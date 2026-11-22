@@ -941,6 +941,12 @@ function GameBackgroundSwitch({
 
   const videoAvailable = Boolean(media.video_url);
   const imageAvailable = Boolean(media.image_url);
+  const activeMode =
+    mode === "video" && !videoAvailable && imageAvailable
+      ? "image"
+      : mode === "image" && !imageAvailable && videoAvailable
+        ? "video"
+        : mode;
 
   useEffect(() => {
     let hideTimer: number | null = null;
@@ -992,12 +998,12 @@ function GameBackgroundSwitch({
         <span
           aria-hidden="true"
           className={`pointer-events-none absolute inset-y-1 left-1 w-9 rounded-full border border-white/30 bg-primary shadow-[inset_0_1px_1px_var(--lg-edge-glint),0_1px_4px_rgba(0,0,0,0.25)] [transition:translate_var(--lg-dur-press)_var(--lg-ease-inertia)] ${
-            mode === "image" ? "translate-x-9" : "translate-x-0"
+            activeMode === "image" ? "translate-x-9" : "translate-x-0"
           }`}
         />
         {BG_MODE_OPTIONS.map((option) => {
           const Icon = option.icon;
-          const active = mode === option.value;
+          const active = activeMode === option.value;
           const available =
             option.value === "video" ? videoAvailable : imageAvailable;
 

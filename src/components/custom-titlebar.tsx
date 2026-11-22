@@ -147,7 +147,6 @@ export const TitlebarControls = () => {
   const [unreadCount, setUnreadCount] = useState(() => getUnreadCount());
   const [hasUrgent, setHasUrgent] = useState(() => hasUrgentUnread());
   const [showCloseConfirm, setShowCloseConfirm] = useState(false);
-  const [closeAction, setCloseAction] = useState<string>("ask");
   const [trayAvailable, setTrayAvailable] = useState(true);
   const [newMessage, setNewMessage] = useState<AppMessage | null>(null);
   const [flyoutOpen, setFlyoutOpen] = useState(true);
@@ -186,16 +185,36 @@ export const TitlebarControls = () => {
     [],
   );
 
-  // Load close action setting
-  useEffect(() => {
-    getConfig<string>("close_action").then((value) => {
-      setCloseAction(value ?? "ask");
-    });
-  }, []);
-
   // 无系统托盘时不允许「最小化到托盘」：窗口一藏就没有任何入口，进程也退不掉。
   useEffect(() => {
     isTrayAvailable().then(setTrayAvailable);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+
+    void listen("window-close-requested", () => {
+      setShowCloseConfirm(true);
+    })
+      .then((dispose) => {
+        if (active) {
+          unlisten = dispose;
+        } else {
+          dispose();
+        }
+      })
+      .catch((error) => {
+        logger.error(
+          "Failed to listen for native close requests: " + error,
+          "Titlebar",
+        );
+      });
+
+    return () => {
+      active = false;
+      unlisten?.();
+    };
   }, []);
 
   const checkMaximizedState = useCallback(async () => {
@@ -239,17 +258,16 @@ export const TitlebarControls = () => {
   }, [checkMaximizedState]);
 
   const handleClose = useCallback(async () => {
-    if (!trayAvailable) {
-      try {
-        await invoke("app_quit");
-      } catch (error) {
-        logger.error("Failed to execute close action: " + error, "Titlebar");
-      }
-      return;
+    let closeAction = "ask";
+    try {
+      closeAction = (await getConfig<string>("close_action")) ?? "ask";
+    } catch (error) {
+      logger.error("Failed to load close action: " + error, "Titlebar");
     }
+
     if (closeAction === "ask") {
       setShowCloseConfirm(true);
-    } else if (closeAction === "minimize_to_tray") {
+    } else if (closeAction === "minimize_to_tray" && trayAvailable) {
       try {
         await invoke("minimize_to_tray");
       } catch (error) {
@@ -262,7 +280,7 @@ export const TitlebarControls = () => {
         logger.error("Failed to execute close action: " + error, "Titlebar");
       }
     }
-  }, [closeAction, trayAvailable]);
+  }, [trayAvailable]);
 
   const handleConfirmClose = useCallback(
     async (action: "close" | "minimize_to_tray") => {
@@ -271,10 +289,6 @@ export const TitlebarControls = () => {
           await invoke("minimize_to_tray");
         } else {
           await invoke("app_quit");
-        }
-        const newAction = await getConfig<string>("close_action");
-        if (newAction) {
-          setCloseAction(newAction);
         }
       } catch (error) {
         logger.error("Failed to execute close action: " + error, "Titlebar");

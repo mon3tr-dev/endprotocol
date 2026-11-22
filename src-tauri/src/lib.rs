@@ -895,6 +895,20 @@ pub(crate) fn create_main_window<R: Runtime>(
                         .and_then(|config| config.get::<String>("close_action"))
                         .unwrap_or_else(|| "ask".to_string());
 
+                    if action == "ask" {
+                        api.prevent_close();
+                        if let Err(error) = window_for_close
+                            .app_handle()
+                            .emit("window-close-requested", ())
+                        {
+                            log_warn!(
+                                "[window] failed to notify frontend about close request: {}",
+                                error
+                            );
+                        }
+                        return;
+                    }
+
                     // 没有系统托盘时不允许隐藏驻留：窗口一藏，普通用户既找不到入口也
                     // 退不掉进程（单实例插件还会让之后启动的新实例顶到旧实例上）。
                     // 此时「关闭」必须真的等于退出。

@@ -92,7 +92,7 @@
 | 9 | lib.rs:299-300 | `Arc::new(Mutex::new(GameLauncherService::new()))` → `.manage()`（tokio Mutex） |
 | 10 | lib.rs:302-305 | `Arc::new(std::sync::Mutex::new(SystemResourceService::new()))` → `.manage()` |
 | 11 | lib.rs:308 | `AccountService::start_auto_refresh(timer_service)` 启动账户自动刷新定时器 |
-| 12 | lib.rs:543 | 创建 `main` 窗口时挂 `CloseRequested`：按 `close_action` 配置决定退出或最小化托盘 |
+| 12 | lib.rs:890 | 创建 `main` 窗口时挂 `CloseRequested`：`close_action=ask` 时拦截原生关闭并 emit `window-close-requested`；否则按配置退出或最小化托盘 |
 
 **静默/驻守模式初始化**（lib.rs:59-75）：仅 `--silent` 在进入 Tauri 之前直接返回（lib.rs:48-51），不做任何事；`--silent --launch-game` 创建不可见驻守实例：只初始化配置服务、记录/更新 `main_exe_path` 并启动游戏，不注册 IPC 命令与单实例插件，不创建窗口/托盘，不启动 logger、`game_playtime`、账户自动刷新、缓存、抽卡/系统资源服务；启动成功后由 `wait_for_game_session` 驻留等待游戏退出，再结束进程。
 
