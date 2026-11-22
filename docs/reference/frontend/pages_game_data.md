@@ -93,7 +93,7 @@
 **主要依赖**：
 - Tauri：`invoke`（`@tauri-apps/api/core`）、`listen` / `UnlistenFn`（`@tauri-apps/api/event`）
 - UI：`GlassButton` / `GlassCard` / `GlassProgressCircle` / `GlassSelect`（`@/components/ui/glass`）、`SimplePagination`（`@/components/simple-pagination`）、`CustomModal` 系列（`@/components/custom-modal`）、`RefreshIcon` / `ChevronDownIcon` / `CheckIcon`（`@/components/ui/app-icon`）、`SearchIcon`（`@/components/icons`）、`clsx`
-- 图表组件：`GachaPityChart`（`@/components/gacha-pity-chart`）、`GachaStatCharts`（`@/components/gacha-stat-charts`）
+- 图表组件：`GachaPityChart`（`@/components/gacha-pity-chart`）、`GachaStatCharts`（`@/components/gacha-stat-charts`）、**`GachaFunStats`（`@/components/gacha-fun-stats`）**
 - 数据：`getSelectedAccount` / `getAccounts` / `Account` / **`GameId`**（`@/utils/accountService`）、`resolveServerLabel`（`@/types`）、`logError`（`@/utils/logger`）、`addMessage`（`@/utils/messageStore`）、`Img`（`@/utils/imageLoader`）
 - 类型：**`ArknightsGachaCategory`** / `GachaCategory` / `GachaPoolKind` / `GachaRecord` / `GachaSyncProgress` / `GachaSyncResult` / `SavedGachaData` / `SavedWeaponGachaData`（`@/types/gacha`）
 
@@ -114,7 +114,7 @@
 | L230–L251 | 生命周期 effect：初始化、`accountChanged` 监听、角色下拉点击外部关闭 |
 | L253–L266 | `gacha-sync-progress` 事件监听（Tauri event，**两个游戏共用同一事件名**） |
 | L268–L354 | `handleSync` 同步主流程（调用 invoke、**按游戏决定是否请求武器**、toast、结果/错误处理、完成后重载 + 重新枚举分类） |
-| L356–L370 | `handleSelectRole`（切换角色时同步切游戏与分类）、`selectedAccount` |
+| L494–L509 | `handleSelectRole`（切换角色时同步切游戏与分类、清空旧数据）、`selectedAccount` |
 | L372–L395 | **`categories`**：按游戏裁剪的分类集合（明日方舟只有 all/special/normal）；切到明日方舟时把停用的分类归位到 `all` |
 | L397–L407 | 数据源选择（角色/武器分离）与 `stats` 统计计算 |
 | L409–L411 | **`supportsFreePull`**：赠送十连仅终末地有，明日方舟隐藏该筛选 |
@@ -128,10 +128,11 @@
 | L561–L776 | JSX header：标题与账号信息、角色下拉菜单、同步按钮 |
 | L777–L794 | 无数据空态（**明日方舟额外列出服务端当前可查的分类** —— 只有 90 天窗口，"0 条"需要有据可查） |
 | L796–L847 | 统计卡片行（总抽/6★/5★/4★，含 RATE 与 AVG） |
-| L849–L855 | `GachaStatCharts` 图表渲染（星级分布/六星间隔/六星累计） |
+| L849–L851 | `GachaFunStats` 趣味统计标签排（运气指数 / 单抽出红 / 十连 N 红 / 十连公招），数据来自 `funStats` 与 `luck` |
+| L853–L859 | `GachaStatCharts` 图表渲染（星级分布/六星间隔/六星累计） |
 | L857–L864 | `GachaPityChart` 保底柱状图渲染 |
 | L866–L1034 | 记录表格卡片：标题与条数、筛选栏、空态、表格、分页 |
-| L1042–L1109 | 分类切换条（`categories` 渲染）：`sticky` 悬浮于内容区底部；指示器宽度按 `categories.length` 计算。⚠️ 移动端 `bottom` 必须让开右下角菜单按钮（见下） |
+| 分类切换条 | 两处：窄屏 `sticky` 条（`hidden narrow:block`）与桌面吸底胶囊（`hidden wide:flex`）。**仅在 `hasAnyRecords` 为真时渲染** —— 空态下切分类毫无意义。指示器宽度按 `categories.length` 计算 |
 | L1111–L1178 | 同步进度 `CustomModal`（错误/进行中/完成三态） |
 | L1179–L1181 | `pctText` 百分比格式化 |
 | L1183–L1190 | `RARITY_COLORS` 稀有度配色表 |
@@ -156,7 +157,7 @@
 | ├ 角色菜单关闭 effect | L242–L251 | 点击 `roleMenuRef` 外部关闭 |
 | ├ 进度监听 effect | L254–L266 | `listen("gacha-sync-progress")`，payload 为 `GachaSyncProgress`，`done` 时 `setSyncing(false)`。**两个游戏共用同一事件名** |
 | ├ `handleSync` | L268 | 同步入口：同步中再点仅重开进度窗；并发调用 `sync_gacha_records`（**后端按游戏自动分流**）与 `sync_weapon_gacha_records`（**仅终末地**；明日方舟用 `Promise.resolve(null)` 短路，不发请求），通过 `syncRequestRef` 序列号丢弃过期请求；合并结果并 `addMessage`（tag `"gacha"`，明日方舟的文案不含武器分项）；失败 toast + 重开窗口；`finally` 重载记录，明日方舟还要重新枚举分类（`cate` 是活的） |
-| ├ `handleSelectRole` | L356 | 本地切换角色（仅本页生效）；**同时切 `game`、重置 `category`/`akCategories`**，明日方舟则拉分类 |
+| ├ `handleSelectRole` | L496 | 本地切换角色（仅本页生效）；**同时切 `game`、重置 `category`/`akCategories`、并立刻清空 `saved`/`weaponSaved`**，明日方舟则拉分类 |
 | ├ `selectedAccount` | L364 | `accounts` 中匹配 `roleId` 的项 |
 | ├ `categories` | L383 | **按游戏裁剪的分类集合**：明日方舟只有 `all`/`special`/`normal`（无联合、无武器） |
 | ├ 分类归位 effect | L389 | 切到明日方舟且当前停在 joint/weapon → 回到 `all` |
@@ -165,6 +166,8 @@
 | ├ 关闭赠送筛选 effect | L413 | `supportsFreePull` 为 false 时清掉 `onlyFree`（否则残留一个按钮已隐藏但仍在生效的过滤条件） |
 | ├ `isCharDraw` | L443 | `all` 分类全收，否则按 `poolKindOf` 匹配当前分类 |
 | ├ `stats` | L446 | 过滤 `kind === "draw"` 且属于当前分类；统计 total/6★/5★/4★、`avgSix`（共享 `calculateGachaSixStarIntervals`，逐池计算六星事件间隔后取平均）、`avgFive`（total/(five+six)）与三个占比。**与游戏无关**：`rarity` 已由后端归一化为星数 |
+| ├ `funStats` | L634 | 同一批过滤后的记录交给 `calculateGachaPullFunStats`（`@/utils/gachaPulls`）→ 单抽/连抽分组与趣味计数。分组口径：**同池且间隔 < 1.5 秒**算一次连抽。依赖数组 `[active, category, isWeapon]`，与 `stats` 保持一致 |
+| ├ `luck` | L648 | 同一批记录交给 `calculateGachaLuckIndex`，期望值按分类给：**武器 25 / 10，角色 35.5 / 8.3**。用错期望会把武器记录系统性判成「运气好」 |
 | ├ `lastSyncText` | L417 | `lastSyncTime` 按语言本地化格式化 |
 | ├ `poolOptions` | L419 | 按记录出现顺序（新→旧）收集去重卡池，显示名优先 `r.poolName` > pools 元信息 > poolId |
 | ├ `hasActiveFilter` | L439 | 关键字/稀有度/NEW/赠送 任一激活 |
@@ -199,9 +202,24 @@
   - 同步路径：`handleSync` → 后端 `sync_gacha_records` / `sync_weapon_gacha_records` 联网抓取并写盘 → 进度经 Tauri 事件 `gacha-sync-progress`（payload 字段 `tabKey`/`tabIndex`/`tabCount`/`page`/`tabFetched`/`totalFetched`/`done`）→ 完成/失败经 `addMessage`（messageStore，tag `"gacha"`）→ `finally` 重新读盘刷新 state。
   - 前端**无额外持久化缓存**，`saved`/`weaponSaved` 仅存于组件 state，页面卸载即丢；切换角色/账号变化会整体重置。
 - **统计逻辑位置**：`stats` useMemo；`pctText`；统计卡片 JSX；`StatCard` 组件。
+- **趣味统计逻辑位置**：分组与计数在 `src/utils/gachaPulls.ts`（`groupGachaPulls` / `calculateGachaPullFunStats`），页面只做 `funStats` useMemo 与 `<GachaFunStats>` 渲染。
+  - **单抽还是连抽没有接口字段**，只能靠 `gachaTs` 推断：同池且相邻两抽间隔 < **1.5 秒**即视为同一次连抽（同一次十连的时间戳完全一致；《明日方舟》是同一 `gachaTs` + 不同 `pos`），与前后都相隔 1.5 秒以上的那一抽才算独立单抽。同一秒内连点的两次单抽会被算成一次连抽 —— 这是需求明确接受的口径。
+  - 口径随分类一起变（`all`/`special`/`joint`/`normal`/`weapon` 各自独立统计），**不跟随**记录表格里的免费/稀有度/关键字过滤。
 - **图表渲染逻辑位置**：`GachaStatCharts`（props：`records`/`pools`/`category`/`isWeapon`/`isZh`，星级分布、六星间隔分布、六星累计，计算在该子组件内）；`GachaPityChart`（props：`roleId`/`records`/`pools`/`category`/`isZh`，顺时针旋转 90° 保底柱状图，子组件内部另调 `resolve_gacha_avatar_map`）。
 - **同步逻辑位置**：`handleSync`；进度事件监听；进度 Modal（错误态/进行中/完成态）；`tabLabel` 用于进度文案。
 - **事件**：Tauri event `gacha-sync-progress`（两游戏共用）；`window` `accountChanged`。
+- ⚠️ **切换角色时的数据刷新**：
+  - **交叉淡出，不清空**：`handleSelectRole` 先 `setContentFading(true)` 让数据区淡到 0，**淡出期间保留旧内容**（不清 `saved`），新数据到手后一次性换上并淡入。
+    - 若像早先那样先 `setSaved(null)`，页面会在淡出的 200ms 里显示「还没有同步过抽卡记录」空态，比硬切更难看。
+    - **最短淡出 140ms**（`MIN_FADE_OUT_MS`）：本地读盘只要 30-80ms，数据一到就立刻淡回会让 200ms 过渡在 1/5 处被取消，观感仍是硬切。用 `performance.now()` 取大而非相加，读盘本来就慢时不额外等待。
+    - **过渡序列号** `contentTransitionRef`：A→B→C 快速连切时，A→B 的迟到回调整体作废，不会把 B 的数据写进 C 的画面。
+    - 只包数据区（页头、角色下拉、分类栏不进过渡容器）—— 它们在切换时内容不变，跟着淡只会显得整页在闪。
+  - **读盘请求带序列号，且两条流各一个**：`charLoadSeqRef` / `weaponLoadSeqRef` 分别自增，各自返回时只校验自己的计数器。IPC 返回顺序不保证与发起顺序一致，没有校验时旧角色的响应可能后到、覆盖新数据。
+  - ⚠️ **千万不要把两个 loader 合并到一个计数器**：`loadSaved` 拿到 1，`loadWeaponSaved` 紧接着把它推到 2，于是 `loadSaved` 返回时 `1 !== 2`，数据被自己作废 —— 页面表现是「切换角色后抽卡记录永远是 0 条」。这个回归真实发生过一次。
+  - **空态不显示分类切换条**：`hasAnyRecords = 角色记录数 + 武器记录数 > 0`，为假时窄屏与桌面两条分类栏都不渲染。判据取两者之和、而不是只看当前分类的 `active` —— 否则在「武器」分类下切到没有武器的角色时整条会消失，用户就没法切回「全部角色」。
+  - **首次进页面才整页转圈**：`initializedRef` 区分首屏与运行中切换，首屏用 `isLoading` 转圈，之后的 `accountChanged` 只淡出数据区 —— 否则页头/角色下拉/分类栏会一起消失再重建。
+  - **切换角色不发网络请求**：切换只是临时预览（不影响主程序选择的角色），记录来自本地 JSON。`handleSelectRole` 里**不调 `loadAkCategories`**（它要现换 u8token 才拿得到 `/api/gacha/cate`）；`initRole` 里分类枚举也改成 `void` 不 await，记录先出、分类晚到。
+  - **头像也不为切换角色联网**：`GachaPityChart` 的 `allowAvatarNetwork` 默认 `false`，只有「刚同步完」的 15 秒窗口内为 `true`。否则看一眼记录就会触发后端拉 3.7 MB 的 `wiki_catalog`。
 - **筛选栏宽度约束**：稀有度分段控件（`RARITY_OPTIONS`，记录表格筛选栏内，行尾为 NEW / 赠送十连按钮）整条带 `shrink-0`，四个按钮 `flex-1 min-w-10 whitespace-nowrap`。它是该行里唯一能被压到比文字还窄的元素（卡池 `GlassSelect` 自带 `shrink-0`、搜索框有 `min-w-44` 下限），一旦被压缩，「全部」会折成两行溢出胶囊，看起来像排版坏掉；窗口更窄时由该行的 `flex-wrap` 换行承接，不要去掉这几个类。
 - ⚠️ **账户切换下拉在窄屏必须以左边缘对齐**（本页与 `building` / `spaceship` / `domain` / `recruitment` / `gacha-records` 五页同一处代码）：
   - 页头是 `flex flex-col sm:flex-row`：**`sm` 以下纵向堆叠**，控件行从页面左边缘开始。下拉若写 `right-0`，就会以按钮右边缘为基准**向左铺 256px**（`w-64`），在小屏上直接溢出屏幕左缘 —— 那段溢出的部分被 `<main>` 的 `overflow-x-hidden` 裁掉，既看不到也点不到。

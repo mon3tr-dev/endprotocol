@@ -560,16 +560,40 @@ fn resolve_missing_from_catalog(
 ///
 /// 该地址已用真实干员验证（HTTP 200 + `image/png` + `Access-Control-Allow-Origin: *`），
 /// 且是**幂等的纯函数**，不需要联网探测，因此明日方舟分支不发起任何请求。
+///
+/// ## `allow_network`：调用方决定是否值得联网
+///
+/// 第 2 步的「重新拉取 wiki_catalog」是 3.7 MB 的请求，不该被「随便看一眼记录」
+/// 触发。前端**切换角色 / 切换分类**时传 `false`：只用已有映射 + 本地
+/// `total.json` 缓存解析，仍解析不到的 id 直接不返回（前端退回文字名称）。
+/// 只有用户刚主动同步完（可能抽到新六星）的短暂窗口内才传 `true`。
+/// 缺省为 `true`，保持「调用方不关心这个参数」时行为不变。
 #[tauri::command]
 pub async fn resolve_gacha_avatar_map(
     account_state: State<'_, Arc<Mutex<AccountService>>>,
     gacha_state: State<'_, Arc<GachaService>>,
     arknights_gacha_state: State<'_, Arc<ArknightsGachaService>>,
     role_id: String,
+    allow_network: Option<bool>,
 ) -> Result<serde_json::Value, String> {
-    log_info!("resolve_gacha_avatar_map: START for role_id={}", role_id);
-    let account = account_state.lock().await;
-    let config_service = account.get_config_service().clone();
+    let allow_network = allow_network.unwrap_or(true);
+    log_info!(
+        "resolve_gacha_avatar_map: START for role_id={} allow_network={}",
+        role_id,
+        allow_network
+    );
+    // 持锁只做「读配置 + 克隆服务」，随后立刻释放。
+    //
+    // 本命令后面会 check_and_refresh_user_cred + query_role_data("wiki_catalog")
+    // —— 后者要拉一份 3.7 MB 的全量 Wiki 目录，慢网络下几秒。若像以前那样
+    // 整个函数都借用着 `account`（也就握着 account_state 的锁），切换角色时
+    // 并发的 get_saved_gacha_records / get_saved_weapon_gacha_records 全部
+    // 排在锁后面，表现就是「换号卡一下、2-5 秒后数据才刷出来」，而且只在
+    // 头像映射缺失/过期（真的要联网）时才出现 —— 正是「时有时无」的来源。
+    let (config_service, account) = {
+        let guard = account_state.lock().await;
+        (guard.get_config_service().clone(), guard.clone())
+    };
 
     let owner = lookup_role_owner(&config_service, &role_id).map_err(|e| {
         log_error!("resolve_gacha_avatar_map: lookup failed: {}", e);
@@ -684,6 +708,34 @@ pub async fn resolve_gacha_avatar_map(
         .filter(|cid| !map.contains_key(*cid))
         .cloned()
         .collect();
+
+    if !missing.is_empty() && !allow_network {
+        // 只读本地：已有映射 + 本地 total.json 缓存，缺解析的就留给文字名称。
+        // 用了 `return` 而不是包一层大 if，让「允许联网」的主路径保持原样。
+        if let Some(cached) = gacha_state.load_total_catalog() {
+            let mut unresolved = missing.clone();
+            let mut map_local = map.clone();
+            let resolved =
+                resolve_missing_from_catalog(&cached, &needed, &mut unresolved, &mut map_local);
+            if resolved > 0 {
+                if let Err(e) = gacha_state.save_avatar_map(&map_local) {
+                    log_warn!("resolve_gacha_avatar_map: save map failed: {}", e);
+                }
+                log_info!(
+                    "resolve_gacha_avatar_map: offline resolve {} (missing {} -> {}), no network",
+                    resolved,
+                    missing.len(),
+                    unresolved.len()
+                );
+                return serde_json::to_value(map_local).map_err(|e| e.to_string());
+            }
+        }
+        log_info!(
+            "resolve_gacha_avatar_map: {} avatars unresolved, network disabled for this call",
+            missing.len()
+        );
+        return serde_json::to_value(map).map_err(|e| e.to_string());
+    }
 
     if !missing.is_empty() {
         // 非致命：先尝试刷新 cred，保证 wiki catalog 请求可用

@@ -335,6 +335,16 @@ impl AsyncAccountService {
 }
 
 /// 账户服务
+///
+/// ⚠️ **可 Clone，且克隆极廉价**：所有字段要么是 `Arc`、要么是 `Option<AppHandle>`
+/// （Tauri 的 AppHandle 本身就是句柄），克隆只复制指针，共享同一份缓存。
+///
+/// 之所以需要 Clone：这个服务被包在 `Arc<tokio::sync::Mutex<..>>` 里，而有些
+/// 命令（典型是 `resolve_gacha_avatar_map`）需要在读配置之后**发起网络请求**。
+/// 若整个请求期间都持有那把锁，同时进来的其它命令（如切换角色时的
+/// `get_saved_gacha_records`）全部排队，界面就会卡住几秒。正确做法是：
+/// 持锁 → 克隆 → 立刻释放锁 → 用克隆发请求。
+#[derive(Clone)]
 pub struct AccountService {
     config_service: Arc<Mutex<ConfigService>>,
     skland_service: Arc<SklandService>,

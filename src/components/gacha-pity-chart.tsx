@@ -269,6 +269,14 @@ interface ChartProps {
   pools: Record<string, GachaPoolInfo>;
   category: GachaCategory;
   isZh: boolean;
+  /**
+   * 是否允许为缺失的六星头像联网补齐。
+   *
+   * 默认 `false`：**切换角色/切换分类只是本地预览**，看一眼记录不该触发一次
+   * 3.7 MB 的 `wiki_catalog` 请求（那是 `resolve_gacha_avatar_map` 的后端行为）。
+   * 调用方只在「用户刚主动同步完」那一刻传 `true` 放行一次。
+   */
+  allowAvatarNetwork?: boolean;
 }
 
 export default function GachaPityChart({
@@ -277,6 +285,7 @@ export default function GachaPityChart({
   pools,
   category,
   isZh,
+  allowAvatarNetwork = false,
 }: ChartProps) {
   // 当前分类下的卡池列表（按记录出现顺序，从新到旧）
   const poolOptions = useMemo(() => {
@@ -332,7 +341,21 @@ export default function GachaPityChart({
     const missing = neededIds.filter((id) => !(id in avatarMapRef.current));
     if (missing.length === 0 || resolvingRef.current) return;
     resolvingRef.current = true;
-    invoke<Record<string, string>>("resolve_gacha_avatar_map", { roleId })
+    /**
+     * `allowNetwork` 透传自 props：**默认只读本地**。
+     *
+     * 本组件挂在抽卡页上，而抽卡页的角色切换是**临时预览**：用户只是想看看
+     * 另一个号的记录，不该因为「保底图要显示六星头像」而触发一次
+     * `wiki_catalog`（3.7 MB）网络请求。缺失的图标有哪些就先返回哪些 ——
+     * 解析不到的柱子会退回文字名称，图表照样能看。
+     *
+     * 只有调用方在「用户刚主动同步完」那一刻传 `allowAvatarNetwork`，
+     * 才会真正联网补全。
+     */
+    invoke<Record<string, string>>("resolve_gacha_avatar_map", {
+      roleId,
+      allowNetwork: allowAvatarNetwork,
+    })
       .then((map) => {
         avatarMapRef.current = { ...avatarMapRef.current, ...map };
         setAvatarMap(avatarMapRef.current);
@@ -343,7 +366,7 @@ export default function GachaPityChart({
       .finally(() => {
         resolvingRef.current = false;
       });
-  }, [roleId, neededIds]);
+  }, [roleId, neededIds, allowAvatarNetwork]);
 
   // 图标 src -> 圆形 dataURL（缓存于组件状态）
   const [avatarImgs, setAvatarImgs] = useState<Record<string, string | null>>({});

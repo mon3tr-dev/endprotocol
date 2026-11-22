@@ -75,7 +75,7 @@
 | `sync_weapon_gacha_records` | commands/gacha.rs:275 | `account_state`、`gacha_state`、`role_id: String` | `Result<serde_json::Value, String>` | `lookup_role_owner` + `fresh_u8token`、`GachaService::sync_weapon_records`。**仅终末地**：明日方舟无武器寻访，直接返回空 `GachaSyncResult`（不发请求、不落盘） |
 | `get_saved_weapon_gacha_records` | commands/gacha.rs:334 | `account_state`、`gacha_state`、`role_id: String` | `Result<serde_json::Value, String>` | `GachaService::load_weapon_records_or_empty`（不联网）。**仅终末地**：明日方舟返回空 `SavedWeaponGachaData` |
 | `get_arknights_gacha_categories` | commands/gacha.rs:395 | `account_state`、`arknights_gacha_state: State<Arc<ArknightsGachaService>>`、`role_id: String` | `Result<serde_json::Value, String>` | `lookup_role_owner` + `fresh_u8token`、`ArknightsGachaService::get_categories`（`GET /api/gacha/cate`）。**仅明日方舟**：对终末地角色返回 Err。空分类列表已被后端转成鉴权错误 |
-| `resolve_gacha_avatar_map` | commands/gacha.rs:564 | `account_state`、`gacha_state`、`arknights_gacha_state`、`role_id: String` | `Result<serde_json::Value, String>` | 终末地：`GachaService::{load_records_or_empty, load_weapon_records_or_empty, load_avatar_map, save_avatar_map, load_total_catalog, save_total_catalog, total_catalog_is_stale}`、`AccountService::{check_and_refresh_user_cred, query_role_data}`、本地 `resolve_missing_from_catalog`。明日方舟：直接按 CDN 规则拼 `web.hycdn.cn/arknights/game/assets/char/avatar/{charId}.png`，**不联网、不读 wiki_catalog**（属终末地目录，不含明日方舟干员） |
+| `resolve_gacha_avatar_map` | commands/gacha.rs:564 | `account_state`、`gacha_state`、`arknights_gacha_state`、`role_id: String`、**`allow_network: Option<bool>`**（缺省 true；前端切角色时传 false，只读本地） | `Result<serde_json::Value, String>` | 终末地：`GachaService::{load_records_or_empty, load_weapon_records_or_empty, load_avatar_map, save_avatar_map, load_total_catalog, save_total_catalog, total_catalog_is_stale}`、`AccountService::{check_and_refresh_user_cred, query_role_data}`、本地 `resolve_missing_from_catalog`。明日方舟：直接按 CDN 规则拼 `web.hycdn.cn/arknights/game/assets/char/avatar/{charId}.png`，**不联网、不读 wiki_catalog**（属终末地目录，不含明日方舟干员） |
 | `get_gacha_record_stats` | commands/gacha.rs:758 | `account_state`、`gacha_state`、`arknights_gacha_state`、`role_id: String` | `Result<serde_json::Value, String>` | 按游戏分流读档后 `GachaService::{group_records_by_pool, count_by_rarity, count_by_char}`（统计函数与游戏无关） |
 | `read_image_file` | commands/image.rs:18 | `path: String` | `Result<tauri::ipc::Response, String>`（原始字节） | `fs::read` |
 | `get_image_cache_dir` | commands/image.rs:16 | 无 | `Result<String, String>` | `utils::paths::image_cache_dir` |
@@ -625,14 +625,25 @@
 
 ### `resolve_gacha_avatar_map`
 - 位置：gacha.rs:564（async）
-- 参数：`account_state`、`gacha_state`、`arknights_gacha_state`、`role_id`
+- 参数：`account_state`、`gacha_state`、`arknights_gacha_state`、`role_id`、**`allow_network: Option<bool>`**（缺省 `true`）
 - 返回：`Result<serde_json::Value, String>`（`{角色/武器 id: 图标 URL}` 映射）
+- ⚠️ **`allow_network = false` 时完全不联网**：只用已有的 `gacha_avatar_map.json` + 本地 `total.json` 缓存解析，解析不到的 id 直接不返回（前端退回文字名称）。前端**切换角色、切换分类**都走这条路径 —— 那些只是本地预览，「看一眼记录就拉 3.7 MB `wiki_catalog`」毫无必要。只有用户刚主动同步完的 15 秒窗口内才传 `true`。
 - 逻辑（**按游戏分流，两条路完全不同**）：
   - **明日方舟**（`owner.is_arknights()`）：读本地记录，筛 `rarity == 6` 的 `char_id`，直接用 `arknights_avatar_url` 拼
     `https://web.hycdn.cn/arknights/game/assets/char/avatar/{charId}.png` 返回。**不联网、不读 `total.json`、不写 `gacha_avatar_map.json`** —— 因为
     `wiki_catalog`（`/web/v1/wiki/item/catalog`）是**终末地**的目录，里面没有明日方舟干员；
     该 CDN 规则是确定的纯函数（已用真实干员验证 200 + `image/png` + `Access-Control-Allow-Origin: *`）。
   - **终末地**：① 仅 `lookup_role_owner` 定位账号，读本地角色+武器记录，筛出 `rarity == 6` 且 `is_draw()` 的条目，构建 `id → 显示名` 的 `needed` 表；② `GachaService::load_avatar_map()` 读已有映射（文件 `gacha_avatar_map.json`，与 `app_config.json` 同级），算出 `missing`；③ 有缺失时先非致命 `check_and_refresh_user_cred`，再用 `load_total_catalog()` 读本地 `total.json` 缓存并调 `resolve_missing_from_catalog` 解析；④ 若仍有未解析 id 且（缓存缺失或已过 `TOTAL_CATALOG_REFRESH_COOLDOWN` 冷却期），则 `AccountService::query_role_data(&role_id, "wiki_catalog", &[])` 重新拉取全量 Wiki 目录、`save_total_catalog` 写盘并再次解析；⑤ 有新增则 `save_avatar_map` 回写文件，最后返回完整 map。
+- ⚠️ **锁的作用域（2026-11 修复）**：本命令需要联网（`check_and_refresh_user_cred` + `query_role_data("wiki_catalog")`，后者要拉 3.7 MB 全量目录），而 `account_state` 是全局唯一的 `Arc<Mutex<AccountService>>`。**持锁只做「读配置 + 克隆服务」，随后立刻释放**：
+  ```rust
+  let (config_service, account) = {
+      let guard = account_state.lock().await;
+      (guard.get_config_service().clone(), guard.clone())
+  };
+  ```
+  `AccountService` 因此标注了 `#[derive(Clone)]`（字段全是 `Arc` / `Option<AppHandle>`，克隆只复制指针、共享同一份缓存）。
+  **历史 bug**：修复前整个函数都借用着 `account`，等于全程握着锁；切换角色时并发的 `get_saved_gacha_records` / `get_saved_weapon_gacha_records` 全排在锁后面，界面卡 2-5 秒才刷新数据。因为只有头像映射缺失/过期（真的要联网）时才慢，所以症状是「时有时无，像卡了一下」。
+  **同类命令不必照搬**：`sync_*` / `get_arknights_gacha_categories` 本身就是要联网且用户可见进度条的长任务，独占锁是预期行为。
 
 ### `get_gacha_record_stats`
 - 位置：gacha.rs:758（async）

@@ -7,6 +7,7 @@ import { GlassButton, GlassCard, GlassProgressCircle, GlassSelect } from "@/comp
 import { SimplePagination } from "@/components/simple-pagination";
 import GachaPityChart from "@/components/gacha-pity-chart";
 import GachaStatCharts from "@/components/gacha-stat-charts";
+import GachaFunStats from "@/components/gacha-fun-stats";
 import {
   CustomModal,
   CustomModalHeader,
@@ -32,6 +33,7 @@ import { resolveServerLabel } from "@/types";
 import { logError } from "@/utils/logger";
 import { addMessage } from "@/utils/messageStore";
 import { calculateGachaSixStarIntervals } from "@/utils/gachaIntervals";
+import { calculateGachaPullFunStats, calculateGachaLuckIndex } from "@/utils/gachaPulls";
 import type {
   ArknightsGachaCategory,
   GachaCategory,
@@ -138,6 +140,15 @@ function formatCategoryName(name: string): string {
   return name.replace(/\s*\n\s*/g, "·");
 }
 
+/**
+ * 切换角色时数据区的**最短淡出时长**（毫秒）。
+ *
+ * 本地读盘只要 30-80ms，若数据一到就立刻淡回，200ms 的过渡会在 1/5 处被取消，
+ * 观感仍是硬切。取 140ms：比 CSS 的 200ms 略短，赶在视觉上「淡出完成」前后
+ * 换数据，既看得见过渡、又不会让人觉得卡。
+ */
+const MIN_FADE_OUT_MS = 140;
+
 /** 进度 tabKey -> 显示名 */
 function tabLabel(tabKey: string, isZh: boolean): string {
   if (tabKey.startsWith("weapon")) return isZh ? "武器" : "Weapon";
@@ -235,28 +246,120 @@ export default function GachaRecordsPage() {
     }
   }, [roleId]);
 
-  const loadSaved = useCallback(async (rid: string) => {
+  /**
+   * 切换角色/账号时的「数据区交叉淡出」。
+   *
+   * 之前的做法是「立刻 `setSaved(null)`」—— 虽然避免了显示旧角色的数据，
+   * 但页面上会**先变成空态、再跳成有数据**，观感是一次闪断（尤其本地 JSON
+   * 有几百 KB 时，空态会实打实地显示上百毫秒）。
+   *
+   * 现在改成**交叉淡出**：先把数据区淡到 0 盖住换数据的那一帧，数据落地后
+   * 再淡回来。整页结构（页头、角色下拉、分类栏）始终不动 —— 它们在切换时
+   * 内容并不变，跟着淡只会显得整页在闪。
+   *
+   * 声明必须放在 `loadSaved` / `initRole` **之前**：那两个回调会引用它们，
+   * 放到后面会在首次渲染时踩 `const` 的暂时性死区。
+   */
+  const [contentFading, setContentFading] = useState(false);
+  /** 内容区淡入的 key：每次切换自增，用来重播入场动画 */
+  const [contentKey, setContentKey] = useState(0);
+  /**
+   * 内容过渡的序列号。
+   *
+   * 快速连续切角色时（A→B→C），每次切换都会开一段「淡出→换数据→淡入」。
+   * 若 A→B 的读盘慢于 B→C，A→B 的回调会在 C 已经显示后把画面淡回来、
+   * 甚至把 B 的数据写进去。这里用序列号让过期过渡整体作废。
+   */
+  const contentTransitionRef = useRef(0);
+
+  /**
+   * 是否已经完成过一次初始化。
+   *
+   * 用来区分「首次进页面」和「运行中切换账号」：
+   * - 首屏什么都没有 → 整页转圈是对的；
+   * - 之后的切换页面上已有完整骨架 → 只让数据区交叉淡出，整页不闪。
+   *
+   * 用 ref 而非 state：`initRole` 是 useCallback，读 state 会拿到闭包里的旧值。
+   */
+  const initializedRef = useRef(false);
+
+  /**
+   * 读盘请求的序列号（**角色与武器各一个**）。
+   *
+   * 切换角色会连续发起 `loadSaved` / `loadWeaponSaved`，而 IPC 返回顺序
+   * **不保证**与发起顺序一致（后端每条命令各自持锁排队）。没有校验时，
+   * 先发起的旧角色请求若后返回，会把刚设置好的新角色数据覆盖成旧角色的。
+   *
+   * ⚠️ **两条流必须用各自的计数器**。共用一个计数器时，`loadSaved` 拿到 1、
+   * `loadWeaponSaved` 紧接着把它推到 2，于是 `loadSaved` 返回时 `1 !== 2`，
+   * 数据被自己作废 —— 表现就是「切了角色，抽卡记录永远是 0 条」。
+   */
+  const charLoadSeqRef = useRef(0);
+  const weaponLoadSeqRef = useRef(0);
+
+  /**
+   * 读盘。**只取数据、不直接写 state** —— 由调用方决定何时提交。
+   *
+   * 这样「切换角色」才能做到：旧内容留在屏幕上淡出（而不是立刻变空态），
+   * 新数据到手后再一次性换上去淡入。若在这里直接 `setSaved`，切换的瞬间
+   * 就会先闪一下空态。
+   *
+   * 返回 `null` 表示请求已过期（有更新的请求在飞），调用方应忽略。
+   */
+  const fetchSaved = useCallback(async (rid: string): Promise<SavedGachaData | null> => {
+    const seq = ++charLoadSeqRef.current;
     try {
       const data = await invoke<SavedGachaData>("get_saved_gacha_records", { roleId: rid });
-      setSaved(data);
-      setError(null);
+      if (seq !== charLoadSeqRef.current) return null;
+      return data;
     } catch (e) {
+      if (seq !== charLoadSeqRef.current) return null;
       logError("[Gacha] Failed to load saved records:", e);
-      setError(String(e));
+      throw e;
     }
   }, []);
 
-  const loadWeaponSaved = useCallback(async (rid: string) => {
-    try {
-      const data = await invoke<SavedWeaponGachaData>("get_saved_weapon_gacha_records", {
-        roleId: rid,
-      });
-      setWeaponSaved(data);
-    } catch (e) {
-      logError("[Gacha] Failed to load weapon records:", e);
-      setWeaponSaved(null);
-    }
-  }, []);
+  const fetchWeaponSaved = useCallback(
+    async (rid: string): Promise<SavedWeaponGachaData | null> => {
+      const seq = ++weaponLoadSeqRef.current;
+      try {
+        const data = await invoke<SavedWeaponGachaData>("get_saved_weapon_gacha_records", {
+          roleId: rid,
+        });
+        if (seq !== weaponLoadSeqRef.current) return null;
+        return data;
+      } catch (e) {
+        if (seq !== weaponLoadSeqRef.current) return null;
+        logError("[Gacha] Failed to load weapon records:", e);
+        return null; // 武器读不到不阻断页面，置空即可
+      }
+    },
+    [],
+  );
+
+  /** 读盘并提交（进页面、同步后重载用；切换角色的淡出流程会用更细的编排） */
+  const loadSaved = useCallback(
+    async (rid: string) => {
+      try {
+        const data = await fetchSaved(rid);
+        if (data) {
+          setSaved(data);
+          setError(null);
+        }
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    [fetchSaved],
+  );
+
+  const loadWeaponSaved = useCallback(
+    async (rid: string) => {
+      const data = await fetchWeaponSaved(rid);
+      if (data) setWeaponSaved(data);
+    },
+    [fetchWeaponSaved],
+  );
 
   /**
    * 拉取《明日方舟》的卡池分类（仅用于展示"有哪些分类"，失败不阻塞页面）。
@@ -280,7 +383,17 @@ export default function GachaRecordsPage() {
 
   // 进入页面时重置为“主程序选择的角色”，本地切换不影响主程序
   const initRole = useCallback(async () => {
-    setIsLoading(true);
+    /**
+     * `isLoading` 只在**首次进页面**时用整页转圈 —— 那时页面上什么都没有，
+     * 转圈是唯一正确的表达。
+     *
+     * 后续的账号切换（`accountChanged`）如果也走整页转圈，页头、角色下拉、
+     * 分类栏会一起消失再重建，观感是「整页闪一下」。所以这里只在首屏设
+     * `isLoading`，之后的切换走数据区交叉淡出，整页结构不动。
+     */
+    const isFirstLoad = !initializedRef.current;
+    if (isFirstLoad) setIsLoading(true);
+    else setContentFading(true);
     try {
       const [selectedId, accs] = await Promise.all([getSelectedAccount(), getAccounts()]);
       const valid = accs.filter((a) => a.status === "online" || a.status === "offline");
@@ -295,11 +408,15 @@ export default function GachaRecordsPage() {
         // 先定游戏再拉数据：分类集合、是否请求武器寻访都取决于它
         const g = valid.find((a) => a.id === rid)?.game;
         setGame(g);
-        await Promise.all([
-          loadSaved(rid),
-          loadWeaponSaved(rid),
-          g === "arknights" ? loadAkCategories(rid) : Promise.resolve(),
-        ]);
+        // 只等本地读盘 —— 记录展示是主路径，不能被分类枚举拖着走
+        await Promise.all([loadSaved(rid), loadWeaponSaved(rid)]);
+        /**
+         * 分类枚举单独发、不 await：它要现换一次 u8token 才拿得到 `/api/gacha/cate`，
+         * 慢网络下几百毫秒到几秒。以前把它塞进上面那个 `Promise.all`，整页要等它
+         * 回来才结束 `isLoading`，于是「进页面先转好一会儿圈」。
+         * 现在记录先出、分类晚到（只影响空态里那行「服务端可查分类」提示）。
+         */
+        if (g === "arknights") void loadAkCategories(rid);
       } else {
         setError(isZh ? "暂无可用角色，请先在账户页添加" : "No role available, please add one in Accounts");
       }
@@ -307,7 +424,10 @@ export default function GachaRecordsPage() {
       logError("[Gacha] Failed to init:", e);
       setError(String(e));
     } finally {
+      initializedRef.current = true;
       setIsLoading(false);
+      setContentFading(false);
+      setContentKey((k) => k + 1);
     }
   }, [loadSaved, loadWeaponSaved, loadAkCategories, isZh]);
 
@@ -483,25 +603,102 @@ export default function GachaRecordsPage() {
       .finally(() => {
         // 只在本请求仍为最新时刷新本地数据
         if (requestSeq === syncRequestRef.current) {
-          loadSaved(roleId);
-          loadWeaponSaved(roleId);
+          void loadSaved(roleId);
+          void loadWeaponSaved(roleId);
           // 同步后重新枚举分类：可能新开了卡池（明日方舟的 cate 是活的）
           if (isArknights) void loadAkCategories(roleId);
+          /**
+           * 打开「允许为头像联网」的时间窗：刚同步完，可能抽出了新六星，
+           * 这时候补头像是合理的。15 秒后自动关闭 —— 之后的切角色/切分类
+           * 又回到只读本地，不会因为停留在这个页面反复拉 Wiki 目录。
+           */
+          setAvatarNetworkWindow(true);
+          window.setTimeout(() => setAvatarNetworkWindow(false), 15_000);
         }
       });
   };
 
-  const handleSelectRole = (rid: string) => {    // 切换角色时游戏可能也变了（终末地 ↔ 明日方舟），分类集合要跟着换
+  /**
+   * 切换角色时的内容过渡。
+   *
+   * 之前的做法是「立刻 `setSaved(null)`」—— 虽然避免了显示旧角色的数据，
+   * 但页面上会**先变成空态、再跳成有数据**，观感是一次闪断（尤其本地 JSON
+   * 有几百 KB 时，空态会实打实地显示上百毫秒）。
+   *
+   * 现在改成**交叉淡出**：先把内容区整体淡到 0、用遮罩盖住换数据的帧，
+   * 数据落地后再淡回来。整页结构（页头、角色下拉、分类栏）始终不动，
+   * 只有数据区在呼吸，视觉上是一段连续的过渡而不是两次跳变。
+   */
+
+  const handleSelectRole = (rid: string) => {
+    if (rid === roleId) {
+      setShowRoleMenu(false);
+      return; // 点的是当前角色：什么都不用做，别闪一下
+    }
     const g = accounts.find((a) => a.id === rid)?.game;
-    setRoleId(rid);
-    setGame(g);
     setShowRoleMenu(false);
     setCategory("all");
     setTablePoolFilter(null);
     setAkCategories([]);
-    loadSaved(rid);
-    loadWeaponSaved(rid);
-    if (g === "arknights") void loadAkCategories(rid);
+    /**
+     * 一个「淡出 → 换数据 → 淡入」的完整过渡。
+     *
+     * 关键点：**淡出期间不碰 `saved`**。旧角色的内容留在屏幕上平滑淡到 0，
+     * 新数据到手后才和淡入一起换上 —— 用户看到的是「旧内容淡出、新内容淡入」，
+     * 中间没有任何空态闪现。
+     *
+     * 若像之前那样先 `setSaved(null)`，页面会在淡出的那 200ms 里显示
+     * 「还没有同步过抽卡记录」的空态卡片，比直接硬切还难看。
+     *
+     * `setRoleId` 仍然立刻生效：页头的角色名要马上变，那是用户点击后的
+     * 直接反馈，等数据回来再变反而显得没响应。
+     *
+     * ⚠️ **切换角色只读本地文件，不发任何网络请求**（记录来自磁盘 JSON，
+     * 统计与图表全由本地算出，头像由 `allowAvatarNetwork=false` 关掉）。
+     */
+    setRoleId(rid);
+    setGame(g);
+
+    const seq = contentTransitionRef.current + 1;
+    contentTransitionRef.current = seq;
+    setContentFading(true);
+    const startedAt = performance.now();
+
+    void Promise.all([fetchSaved(rid), fetchWeaponSaved(rid)])
+      .then(([charData, weaponData]) => {
+        // 期间又切了角色：这次的结果作废，别再动画面（新的一次会自己收尾）
+        if (seq !== contentTransitionRef.current) return;
+        if (charData) {
+          setSaved(charData);
+          setError(null);
+        }
+        setWeaponSaved(weaponData);
+      })
+      .catch((e) => {
+        if (seq !== contentTransitionRef.current) return;
+        setError(String(e));
+      })
+      .finally(async () => {
+        if (seq !== contentTransitionRef.current) return;
+        /**
+         * **保证淡出至少走完 `MIN_FADE_OUT_MS`**。
+         *
+         * 本地读盘通常只要 30-80ms，若数据一到就立刻 `setContentFading(false)`，
+         * 那个 200ms 的 opacity 过渡会在 1/5 处被取消 —— 观感上仍是「啪」一下
+         * 硬切，加过渡等于白加。这里补足最短时长，让淡出真正被看见。
+         *
+         * 用 `performance.now()` 差值而不是无条件 `setTimeout`：读盘本来就慢
+         * （> 200ms）时不再多等，两段时长是「取大」而不是「相加」。
+         */
+        const elapsed = performance.now() - startedAt;
+        const remain = MIN_FADE_OUT_MS - elapsed;
+        if (remain > 0) {
+          await new Promise((resolve) => window.setTimeout(resolve, remain));
+        }
+        if (seq !== contentTransitionRef.current) return;
+        setContentFading(false);
+        setContentKey((k) => k + 1);
+      });
   };
 
   const selectedAccount = useMemo(
@@ -581,6 +778,16 @@ export default function GachaRecordsPage() {
   const active = isWeapon ? weaponSaved : saved;
 
   /**
+   * 当前角色是否有任何可展示的记录 —— 决定要不要显示分类切换条。
+   *
+   * 空态下这条没有意义：只有一个分类可选、切了也还是空的，纯占版面。
+   * 判据取**角色记录 + 武器记录的总和**，而不是只看当前分类的 `active`：
+   * 否则在「武器」分类下切到没有武器的角色时，整条会消失，用户就没法切回「全部角色」了。
+   */
+  const hasAnyRecords =
+    (saved?.records.length ?? 0) > 0 || (weaponSaved?.records.length ?? 0) > 0;
+
+  /**
    * 该游戏是否存在「赠送十连」。
    *
    * 终末地会下发 `isFree`（限定池每期赠送十连），《明日方舟》的
@@ -621,6 +828,47 @@ export default function GachaRecordsPage() {
       ratioFive: total > 0 ? five / total : 0,
       ratioFour: total > 0 ? four / total : 0,
     };
+  }, [active, category, isWeapon]);
+
+  /**
+   * 趣味统计（单抽出红 / 十连公招 / 十连 N 红）。
+   *
+   * 口径与上面的 `stats` 完全一致（同分类、仅 draw 记录），只是额外把相邻同秒
+   * 的记录拼成「一次寻访」。分组算法在 `utils/gachaPulls.ts`，这里不重复实现。
+   */
+  /**
+   * 「可以为六星头像联网」的时间窗。
+   *
+   * 只有**用户主动同步完成**后的几秒内为 `true` —— 那时确实可能抽出了新六星、
+   * 需要去 Wiki 目录补头像。其余所有时刻（进页面、切角色、切分类）都是 `false`，
+   * 保底图只读本地已有映射：切换角色只是临时看一眼记录，为了一张头像去拉
+   * 3.7 MB 的 `wiki_catalog` 完全没必要。
+   */
+  const [avatarNetworkWindow, setAvatarNetworkWindow] = useState(false);
+
+  const funStats = useMemo(() => {
+    const pools = active?.pools ?? {};
+    const filtered = (active?.records ?? []).filter(
+      (r) => r.kind === "draw" && (isWeapon || isCharDraw(r, pools)),
+    );
+    return calculateGachaPullFunStats(filtered);
+  }, [active, category, isWeapon]);
+
+  /**
+   * 运气指数：与 `stats` 同口径的一批记录，按当前分类的六星/五星期望求 z 分数。
+   *
+   * 期望值必须按分类给：武器池 25 抽一个六星、10 抽一个五星，拿角色池的
+   * 35.5 / 8.3 去算会把武器记录系统性地判成「运气好」。
+   */
+  const luck = useMemo(() => {
+    const pools = active?.pools ?? {};
+    const filtered = (active?.records ?? []).filter(
+      (r) => r.kind === "draw" && (isWeapon || isCharDraw(r, pools)),
+    );
+    return calculateGachaLuckIndex(filtered, {
+      sixExpectation: isWeapon ? 25 : 35.5,
+      fiveExpectation: isWeapon ? 10 : 8.3,
+    });
   }, [active, category, isWeapon]);
 
   const lastSyncText = useMemo(() => {
@@ -859,7 +1107,15 @@ export default function GachaRecordsPage() {
                             {resolveServerLabel(acc.server, i18n.language)} · Lv.{acc.level}
                           </p>
                         </div>
-                        {isSelected && <CheckIcon size={14} className="text-primary-text shrink-0" />}
+                        {/* 选中勾淡入：切换角色时它是「点到了」的直接反馈，
+                            硬出现会有一帧突兀；这里与行的底色过渡同步（200ms） */}
+                        <CheckIcon
+                          size={14}
+                          className={clsx(
+                            "text-primary-text shrink-0 transition-opacity duration-200",
+                            isSelected ? "opacity-100" : "opacity-0",
+                          )}
+                        />
                       </button>
                     );
                   })}
@@ -897,11 +1153,15 @@ export default function GachaRecordsPage() {
        * 「某些页面上底部导航整条消失」，已回退。
        *
        * 桌面端（wide，即非窄屏模式）不显示这条：宽屏用下面那条吸底胶囊（原来的布局）。
+       *
+       * **没有记录时整条不渲染**：空态下只有一个「全部角色」可点，切了也还是空的，
+       * 留着纯占版面（截图里就是一条孤零零的胶囊压在空态卡片下方）。
        */}
-      <div
-        className="hidden narrow:block sticky z-30"
-        style={{ top: 10 }}
-      >
+      {hasAnyRecords && (
+        <div
+          className="hidden narrow:block sticky z-30"
+          style={{ top: 10 }}
+        >
         {/* 实底壳：sticky 吸住时内容从下方滚过，半透明玻璃挡不住加粗标题 */}
         <div className="rounded-full bg-background py-1">
           <div className="relative flex h-[62px] items-stretch overflow-hidden rounded-full border border-separator/70 p-1.5 shadow-lg lg-control">
@@ -925,8 +1185,29 @@ export default function GachaRecordsPage() {
             ))}
           </div>
         </div>
-      </div>
+        </div>
+      )}
 
+      {/*
+       * 数据区（切换角色时的淡出/淡入容器）。
+       *
+       * 只包数据、不包页头与分类栏：那两个在切换角色时内容并不变，跟着淡入淡出
+       * 反而显得整页在闪。切角色时旧图表平滑淡出、新数据淡入，中间不留空帧。
+       *
+       * 时长刻意不对称：
+       * - **淡出 200ms**（`duration-200`）：要让人看见「正在换」，太快等于硬切；
+       * - **淡入靠 `animate-fade-in`（纯位移，时长走 `--lg-dur-base`）**：新内容
+       *   直接出现并轻微上浮，不再叠一层透明度 —— 既显得利落，也避免把
+       *   `opacity < 1`（backdrop root，会让子卡片玻璃退化）拖长整段入场。
+       */}
+      <div
+        key={contentKey}
+        className={clsx(
+          "space-y-6 transition-opacity duration-200 ease-out",
+          contentFading ? "opacity-0" : "opacity-100",
+          !contentFading && contentKey > 0 && "animate-fade-in",
+        )}
+      >
       {!active || active.records.length === 0 ? (
         <GlassCard className="p-8 sm:p-16 border border-separator/90">
           <div className="text-center space-y-3">
@@ -978,6 +1259,9 @@ export default function GachaRecordsPage() {
             />
           </div>
 
+          {/* 趣味统计：运气指数 + 单抽出红 / 十连 N 红 / 十连公招 */}
+          <GachaFunStats stats={funStats} luck={luck} isZh={isZh} />
+
           {/* 分析图表：星级分布 / 六星间隔分布 / 六星累计 */}
           <GachaStatCharts
             records={isWeapon ? (weaponSaved?.records ?? []) : (saved?.records ?? [])}
@@ -987,13 +1271,16 @@ export default function GachaRecordsPage() {
             isZh={isZh}
           />
 
-          {/* 寻访保底统计（顺时针旋转 90° 柱状图；武器寻访与角色一致） */}
+          {/* 寻访保底统计（顺时针旋转 90° 柱状图；武器寻访与角色一致）。
+              `allowAvatarNetwork` 只在刚同步完那一小段为 true：那时才值得为
+              新抽到的六星补齐头像；日常切角色/切分类一律只读本地缓存。 */}
           <GachaPityChart
             roleId={roleId}
             records={isWeapon ? (weaponSaved?.records ?? []) : (saved?.records ?? [])}
             pools={isWeapon ? (weaponSaved?.pools ?? {}) : (saved?.pools ?? {})}
             category={category}
             isZh={isZh}
+            allowAvatarNetwork={avatarNetworkWindow}
           />
 
           {/* 抽卡记录详情 */}
@@ -1183,6 +1470,7 @@ export default function GachaRecordsPage() {
           </GlassCard>
         </>
       )}
+      </div>
 
       {/*
        * 窄屏分类栏：**本页不渲染胶囊**，而是把分类项注册给布局层。
@@ -1197,7 +1485,9 @@ export default function GachaRecordsPage() {
        * 只有一层 DOM、一套命中区，行为确定。
        */}
 
-      {/* 桌面端仍在页面内吸底 —— 那里是宽屏布局，没有窄屏导航条。 */}
+      {/* 桌面端仍在页面内吸底 —— 那里是宽屏布局，没有窄屏导航条。
+          与窄屏那条同理：没有记录时整条不渲染（空态下切分类毫无意义）。 */}
+      {hasAnyRecords && (
       <div className="hidden wide:flex sticky z-40 bottom-4 mx-auto rounded-full p-1.5 lg-control border border-separator/70 shadow-lg w-full max-w-2xl">
         {/*
          * 滑动指示器：与窄屏底部胶囊**共用同一组件**，几何完全一致
@@ -1239,6 +1529,7 @@ export default function GachaRecordsPage() {
           );
         })}
       </div>
+      )}
 
       {/* 同步进度 Modal（关闭后后台继续同步） */}
       <CustomModal

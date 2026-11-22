@@ -435,6 +435,63 @@
 
 **备注**：计数器以 `poolId` 独立维护。第一条可用记录作为卡池起点；若本地历史不完整，首个间隔不代表卡池完整历史。间隔值包含六星所在的那一抽。
 
+## `src/utils/gachaPulls.ts`
+**职责**：把抽卡记录切成「一次寻访」（单抽 / 连抽），汇总趣味统计（十连 N 红、十连公招、单抽出红），并计算**运气指数**。供抽卡页的 `GachaFunStats` 使用。
+
+**导出**：`GACHA_PULL_GAP_MS`、`MAX_RED_TIER`、`GachaPullGroup`、`GachaPullFunStats`、`GachaLuckIndex`、`groupGachaPulls`、`calculateGachaPullFunStats`、`calculateGachaLuckIndex`、`luckGradeOf`。私有：`numericTime`、`numericSeq`、`comparePulls`、`belongsToSamePull`、`makeGroup`。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `GACHA_PULL_GAP_MS` | gachaPulls.ts:16 | 判定「同一次寻访」的时间窗，**1500 毫秒**。相邻两抽间隔 < 该值即并入同一组，否则断开 |
+| `MAX_RED_TIER` | gachaPulls.ts:19 | 红色档位上限 `10`（十红）。`multiSix` 数组长度为其 +1，即下标 0..10 |
+| `GachaPullGroup` | gachaPulls.ts:22 | 一次寻访：`records`、`poolId`、`poolName`、`startTs`/`endTs`、`sixCount`/`fiveCount`/`fourCount`、`isSingle` |
+| `GachaPullFunStats` | gachaPulls.ts:42 | 汇总结果：`totalDraws`、`singleCount`、`multiCount`、`singleSix`、`multiSix: number[]`、`publicRecruit`、`maxMultiSix`、`maxGroupSize`、`groups` |
+| `GachaLuckBonus` | gachaPulls.ts:68 | 小概率事件加分：`redTiers: {tier,count,weight}[]`、`earlySixStars: {gap,weight}[]`、`totalWeight`、`bonusPoints` |
+| `GachaLuckIndex` | gachaPulls.ts:86 | 运气指数结果：`index`、`grade`、`confidence`、`raw`（未乘置信度）、`z`（综合 z 分数）、`sixCount`/`expectedSix`、`fiveCount`/`expectedFive`、`sixExpectation`、`fiveExpectation`、`bonus` |
+| `comparePulls`（私有） | gachaPulls.ts:112 | 时间正序；同一时间戳再按 `pos`（仅《明日方舟》）→ `seqId` 数字部分 → 字符串比较兜底 |
+| `belongsToSamePull`（私有） | gachaPulls.ts:131 | **同池**且时间差 < `GACHA_PULL_GAP_MS`。跨池一律断开，避免把两个卡池的红数加在一起 |
+| `groupGachaPulls` | gachaPulls.ts:188 | 过滤 `kind === "draw"` → 按时间正序 → 依时间窗切组。**不要求每组正好 10 抽** |
+| `calculateGachaPullFunStats` | gachaPulls.ts:221 | 逐组累计：单抽且出 6★ → `singleSix`；连抽 → `multiSix[min(sixCount,10)]`、`maxMultiSix`；连抽且 **5★ 与 6★ 都为 0** → `publicRecruit` |
+| `LUCK_SPAN` / `LUCK_SOFTNESS` / `LUCK_WEIGHT_SIX` / `LUCK_WEIGHT_FIVE`（私有） | gachaPulls.ts:330 起 | 100（指数最大偏移）/ 2.5（tanh 软化尺度）/ 1 / 0.45（六星、五星权重） |
+| `LUCK_BONUS_SCALE` / `LUCK_BONUS_CAP` / `LUCK_BONUS_PULL_BASELINE` / `LUCK_RED_TIER_EXPONENT` / `LUCK_EARLY_EXPONENT` / `LUCK_CONFIDENCE_PULLS`（私有） | gachaPulls.ts:352 起 | 2（权重→分）/ 40（bonus 软上限）/ 300（归一基准）/ 1.6 / 1.8 / 10 |
+| `redTierWeight` / `earlySixWeight`（私有） | gachaPulls.ts:385 / :396 | 凸权重函数，见下 |
+| `calculateGachaLuckBonus` | gachaPulls.ts:410 | 小概率事件加分汇总 |
+| `calculateGachaLuckIndex` | gachaPulls.ts:473 | 运气指数主函数，见下方公式 |
+| `luckGradeOf` | gachaPulls.ts:565 | 指数 → 评级，分界按实测分位数标定 |
+
+**运气指数公式**（`calculateGachaLuckIndex`）：
+- **不看「总抽数 ÷ 六星数」**：那个比值丢掉五星，且对抽数极不敏感 —— 210 抽出 11 个六星和 600 抽出 11 个在它眼里只差一个除法，前者远超期望、后者略低。根本问题是它给不出「这算不算运气好」的判据。
+- **主分：二项检验的 z 分数**。每抽是否为六星是独立伯努利事件，`p = 1/E6`。
+  ```
+  z6 = (k - np) / √(np(1-p))            // k 为实际六星数
+  z5 = (五星实际 - np5) / √(np5(1-p5))
+  z  = (w6·z6 + w5·z5) / √(w6² + w5²)    // w6=1, w5=0.45
+  ```
+  z=+2 表示「好到只该有 2.3% 的人碰得上」，**与抽数无关可直接比较**，这是它优于比值法的关键。
+- **tanh 软压缩**：`100 + 100·tanh(z/2.5)`。z 小时近似线性，大 |z| 处平滑饱和 —— 极端样本之间不必再分高下，差别交给 bonus 体现。
+- **小概率事件加分**（`calculateGachaLuckBonus`，独立于主分叠加）：
+  ```
+  十连 N 红：  w = (N-1)^1.6              （N ≥ 2）
+  少抽数出红：  w = (1 - gap/E6)^1.8       （gap < E6 才算）
+  bonus = 40 × tanh(归一权重 × 2 / 40)
+  ```
+  - ⚠️ **两个权重都必须是凸函数（指数 > 1），不能用一次函数**：出双红与出五红不是线性关系 —— 双红在大样本里几乎人人都有，五红是截图发群的级别。凸性让「多一个红」的边际价值随 N 上升（实测双红 1.0 → 十红 33.6，边际增量 1.0 → 5.8）。指数也别调太大（如 3），否则一次十红就能把指数顶满。
+  - 少抽数出红用 `1 - gap/E6` 而不是 `1/gap`：后者在 gap=1 时爆炸到 35.5，前者天然落在 (0,1]（1 抽出红 0.95、10 抽 0.55、35 抽 0）。
+  - **权重和要归一**：小概率事件按次数累加，抽得多碰到的机会多。用 `n^0.75` 归一（基准 300 抽）—— 用 √n 压不住（1500 抽中位数会到 110），用 n 又太狠（罕见事件本就该随样本缓慢累积）。
+  - **极小样本额外衰减**：`min(n,10)/10`。n=1 时归一化反而把权重放大约 128 倍，不加这道闸「1 抽出红」的 raw 会冲到 236。
+- **小样本收缩**：`confidence = 1 - e^(-n/10)`，`index = 100 + (raw-100)·confidence`。10 抽保留约 63% 偏差。
+- **概率口径**：E6/E5 由调用方按分类给（角色 35.5 / 8.3，武器 25 / 10），**不能共用一个常数** —— 拿角色池期望算武器记录会系统性判成「运气好」。
+- **实测分布**（30000 次混合抽数模拟，含 bonus）：p10=57、p25=76、p50=102、p75=132、p90=156、p95=169、p99=189；各抽数档（50~1500）中位数稳定在 100~107。
+- **参考案例**（LUCK_BONUS_SCALE = 2）：210 抽 11 红 21 金 → 168「手气不错」；十连十红 → 188「欧皇」；十连三红 → 184；十连双红 → 172；1 抽出红 → 110（被置信度与样本衰减压住）。
+
+**备注**：
+- **「单抽还是十连」没有接口字段，只能靠时间戳推断**。同一次十连的记录 `gachaTs` 完全一致（终末地实测连毫秒相同；《明日方舟》更直接 —— 同一 `gachaTs` + 不同 `pos`），而两次单抽之间必然隔着动画与结算，间隔远大于 1.5 秒。
+- 这条近似会把「同一秒内连点两次单抽」算成一次连抽 —— **需求已明确接受**（同一秒的全算一次十连），不要为「更精确」再加别的判据。
+- **十连公招的判定排除了 6★**：出了红就该算「N 红」，不该同时算成公招，所以条件是 `sixCount === 0 && fiveCount === 0`。
+- `multiSix` 下标即 6★ 个数，超过 10 按 10 计。抽卡页渲染的是 `slice(2, MAX_RED_TIER + 1)`，即十连双红..十连十红。
+- 记录不可解析时间戳（`Number(gachaTs)` 非有限值）时不会并入任何组，`startTs` 兜底为 0；正常数据不会出现。
+- 纯函数，无 IPC、无事件、无持久化。
+
 ## `src/utils/todoDefaults.ts`
 **职责**：全局「To-Do 卡片」默认值的读写（配置键 `todo_defaults`）。
 **导出**：`getTodoDefaults()`、`setTodoDefaults(patch)`。

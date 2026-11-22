@@ -310,3 +310,35 @@
 - **listen 事件**：无 Tauri `listen`；仅 `window.addEventListener("themeChange")`（gacha-stat-charts.tsx:49，在 `useEchart` 内）。
 - **Props 清单**：`records`、`pools`、`category`、`isWeapon`、`isZh`。
 - **异常/注意点**：① 间隔计数按 `poolId` 分组，与保底图同口径；每池首个六星的间隔从该池保存记录中的第一抽计起，历史记录不完整时不代表账号全历史。赠送无六星时不计，赠送出六星时将本次赠送组截至六星的抽数计入事件。② “平均六星间隔”按同一批事件求均值，不再使用总抽数÷六星数。③ 累积折线按间隔升序汇总卡池数据，参考线位于 `xAxis: expectation`，表示间隔分界；两张折线图的参考线都**保留生长动画**，而「期望 N 抽」文字一律由静止的 `markPoint` 承载（原因见 2/3 条，`markLine.label` 在生长动画期间会被逐帧重定位并在浮点噪声下翻转）。④ 环形图未处理空数据空态（另两张卡片均有）。⑤ `poolKindOf`/`cssVar` 与 `gacha-pity-chart.tsx` 重复。
+
+## `src/components/gacha-fun-stats.tsx`
+**职责**：抽卡页的「趣味统计」——一张 `GlassCard` 里放一排**标签小卡片**：运气指数、单抽出红、十连 N 红（十连双红 / 十连三红 / … / 十连十红）、十连公招。纯展示组件，分组、计数与指数全部来自 [`utils/gachaPulls.ts`](utils_services_b.md)。
+
+**导出**：`GachaFunStats`（default 导出）
+
+**主要依赖**：`@/components/ui/glass` 的 `GlassCard`、`@/utils/gachaPulls`（`GachaPullFunStats` / `GachaLuckIndex` 类型、`MAX_RED_TIER`）、`clsx`。**无任何 Tauri 调用**。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `RED_TIER_LABELS` | gacha-fun-stats.tsx:12 | 9 档中/英叫法：十连双红..十连十红 / 10-pull 2 Reds..10-pull 10 Reds（对应 6★ 个数 2..10） |
+| `CHIP_CLASS` | gacha-fun-stats.tsx:25 | 两种标签配色：`red`（`border-danger/30 bg-danger/10 text-danger-text`）、`purple`（`#6d28d9` 浅色档 / `#a855f7` 深色档，与四星干员紫同色相） |
+| `LUCK_GRADE` | gacha-fun-stats.tsx:32 | 六个评级的文案与配色：欧皇 legendary（红）/ 手气不错 great（金）/ 略欧 good（绿）/ 正常 normal（中性）/ 有点非 bad（紫）/ 非酋 tragic（灰） |
+| `FunChip` | gacha-fun-stats.tsx:70 | 标签数据：`key`、`label`、`count`、`tone` |
+| `GachaFunStats` | gacha-fun-stats.tsx:86 | 主组件 |
+
+**Props**：`stats: GachaPullFunStats`、`luck: GachaLuckIndex`、`isZh: boolean`。
+
+**渲染**：外层 `GlassCard`（`p-3`）内一串 `flex flex-wrap gap-2` 的标签，每个标签是 `rounded-lg border px-2.5 py-1` 的小卡片。顺序为 **运气指数 → 单抽出红 → 十红倒着排到双红 → 十连公招**；红档用 danger 色、公招用紫色、运气指数按评级取色。
+
+**备注**：
+- **invoke 命令**：0 个。
+- **listen 事件**：无（不订阅 `themeChange`，配色走语义色 token 与深色变体类，主题切换自动跟随）。
+- **运气指数标签是唯一常驻的标签**：其余标签在次数为 0 时不渲染，但指数总显示（空记录时是 100「正常」），否则整块会因「没出过红」而空掉。
+- **置信度不足时补 `样本 N`**：`luck.confidence < 0.9` 时（约 23 抽以下）指数已被压向 100，把抽数标出来，免得用户以为公式算错。
+- **`title` 上有口径说明**：悬停解释「100 = 刚好达到期望；六星与五星按各自期望抽数计分，抽数越少越接近 100」。
+- ⚠️ **标签文案自带「十连」前缀**：单看「双红」看不出是一次十连里出的，所以档位名统一是「十连双红」而不是「双红」；「单抽出红」也保留完整说法，两者靠前缀区分。
+- ⚠️ **红档倒序生成**（`for` 从 `redTiers.length - 1` 递减）：真出了十红就该排在这一串的第一个，别改成升序 `forEach` 再补救。
+- 十连公招的判定口径（要求 5★ 与 6★ 都为 0）与运气指数公式都在 `gachaPulls.ts`，本组件不重复判断。
+
+
+
