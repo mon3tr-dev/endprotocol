@@ -316,13 +316,13 @@
 
 **导出**：`GachaFunStats`（default 导出）
 
-**主要依赖**：`@/components/ui/glass` 的 `GlassCard`、`@/utils/gachaPulls`（`GachaPullFunStats` / `GachaLuckIndex` 类型、`MAX_RED_TIER`）、`clsx`。**无任何 Tauri 调用**。
+**主要依赖**：`@/components/ui/glass` 的 `GlassCard`、`GlassTooltip`（运气指数的说明浮层）、`@/utils/gachaPulls`（`GachaPullFunStats` / `GachaLuckIndex` 类型、`MAX_RED_TIER`）、`clsx`。**无任何 Tauri 调用**。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
 | `RED_TIER_LABELS` | gacha-fun-stats.tsx:12 | 9 档中/英叫法：十连双红..十连十红 / 10-pull 2 Reds..10-pull 10 Reds（对应 6★ 个数 2..10） |
 | `CHIP_CLASS` | gacha-fun-stats.tsx:25 | 两种标签配色：`red`（`border-danger/30 bg-danger/10 text-danger-text`）、`purple`（`#6d28d9` 浅色档 / `#a855f7` 深色档，与四星干员紫同色相） |
-| `LUCK_GRADE` | gacha-fun-stats.tsx:32 | 六个评级的文案与配色：欧皇 legendary（红）/ 手气不错 great（金）/ 略欧 good（绿）/ 正常 normal（中性）/ 有点非 bad（紫）/ 非酋 tragic（灰） |
+| `LUCK_GRADE` | gacha-fun-stats.tsx:32 | 六个评级的文案与配色：欧皇 legendary（红）/ 运气非常好 great（金）/ 略欧 good（绿）/ 正常 normal（中性）/ 有点非 bad（紫）/ 非酋 tragic（灰） |
 | `FunChip` | gacha-fun-stats.tsx:70 | 标签数据：`key`、`label`、`count`、`tone` |
 | `GachaFunStats` | gacha-fun-stats.tsx:86 | 主组件 |
 
@@ -334,8 +334,8 @@
 - **invoke 命令**：0 个。
 - **listen 事件**：无（不订阅 `themeChange`，配色走语义色 token 与深色变体类，主题切换自动跟随）。
 - **运气指数标签是唯一常驻的标签**：其余标签在次数为 0 时不渲染，但指数总显示（空记录时是 100「正常」），否则整块会因「没出过红」而空掉。
-- **置信度不足时补 `样本 N`**：`luck.confidence < 0.9` 时（约 23 抽以下）指数已被压向 100，把抽数标出来，免得用户以为公式算错。
-- **`title` 上有口径说明**：悬停解释「100 = 刚好达到期望；六星与五星按各自期望抽数计分，抽数越少越接近 100」。
+- **置信度不足时补 `样本 N`**：`luck.confidence < 0.9` 时（约 23 抽以下）指数已被压向 100，把抽数标出来，免得用户以为算错。
+- **口径说明走 `GlassTooltip`，不写公式**：悬停运气指数标签时只给一句「100 分是期望水平，越高越欧」+ 一句样本量说明（抽数少 → 分数会往 100 靠）。此前是原生 `title` 上拼了三整句（六星/五星期望、小概率事件加分明细、样本归一），既是系统画的黑色方块，又与全站玻璃浮层不是一套风格，还劝人读公式 —— 一律不许回退。
 - ⚠️ **标签文案自带「十连」前缀**：单看「双红」看不出是一次十连里出的，所以档位名统一是「十连双红」而不是「双红」；「单抽出红」也保留完整说法，两者靠前缀区分。
 - ⚠️ **红档倒序生成**（`for` 从 `redTiers.length - 1` 递减）：真出了十红就该排在这一串的第一个，别改成升序 `forEach` 再补救。
 - 十连公招的判定口径（要求 5★ 与 6★ 都为 0）与运气指数公式都在 `gachaPulls.ts`，本组件不重复判断。

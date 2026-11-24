@@ -42,7 +42,6 @@ import { GameSwitchRail } from "@/components/game-switch-rail";
 import { AppInfoDrawer } from "@/components/app-info-drawer";
 import { BellIcon, ChevronDownIcon } from "@/components/ui/app-icon";
 import {
-  getMessages,
   getUnreadCount,
   hasUrgentUnread,
   subscribeMessages,
@@ -990,11 +989,22 @@ function GameBackgroundSwitch({
   if (!videoAvailable && !imageAvailable) return null;
 
   return (
+    /*
+     * 显隐用 visibility + transform，**不能用 opacity**：这一层是
+     * `.lg-media-chip` 玻璃的祖先，祖先 opacity < 1 会成为 backdrop root，
+     * 胶囊的 backdrop-filter 只能采样该 root 内部（空），毛玻璃在整段
+     * 过渡里退化成一块半透明色 —— 正是 globals.css §动效系统记的硬约束。
+     *
+     * visibility 的过渡要**分方向**：出现时立刻可见（delay 0，否则胶囊在
+     * 上浮动画期间整块是 hidden，等于没动画），收起时才延到位移播完
+     * （delay = --lg-dur-base）再隐藏。两个方向共用一条 transition 会出现
+     * 「进入也延迟、退出也延迟」，所以下面按 visible 分别给。
+     */
     <div
-      className={`fixed left-1/2 top-12 z-30 -translate-x-1/2 transition-all duration-300 ease-out will-change-transform ${
+      className={`fixed left-1/2 top-12 z-30 -translate-x-1/2 will-change-transform ${
         visible
-          ? "translate-y-0 scale-100 opacity-100"
-          : "pointer-events-none -translate-y-2 scale-95 opacity-0"
+          ? "visible translate-y-0 scale-100 [transition:translate_var(--lg-dur-base)_var(--lg-ease-emphasized),scale_var(--lg-dur-base)_var(--lg-ease-emphasized),visibility_0s_linear]"
+          : "pointer-events-none invisible -translate-y-2 scale-95 [transition:translate_var(--lg-dur-base)_var(--lg-ease-emphasized),scale_var(--lg-dur-base)_var(--lg-ease-emphasized),visibility_0s_linear_var(--lg-dur-base)]"
       }`}
     >
       <div

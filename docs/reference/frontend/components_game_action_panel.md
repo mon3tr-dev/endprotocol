@@ -48,7 +48,7 @@
 | `formatEta` | 93–100 | 内部工具：剩余秒数 → `m:ss` / `h:mm:ss` |
 | `ButtonProgressRing` | 110–181 | 内部组件：环绕主按钮/预下载按钮描边的百分比进度环，按按钮实测尺寸画胶囊路径（见「进度环形状」） |
 | `DownloadArrowIcon` | 183–209 | 内部组件：下载/安装中按钮里的图标——静止托盘 + 循环向下滑出的箭头（`.launcher-download-arrow`，定义在 `globals.css`） |
-| `ProgressFlyout` | 211–234 | 内部组件：进度浮层外壳（`createPortal` + 玻璃样式 + 边界翻转），安装/校验/预下载共用。材质为 `.lg-media-chip`（媒体层：深 tint 固定、白字恒可读；边缘同样是柔光带，**不写 `border`**）——不能用 `.lg-regular`：浅色主题下半透白底会淹没内容里写死的 `text-white/*` 白字 |
+| `ProgressFlyout` | 258–290 | 内部组件：进度浮层外壳（`createPortal` + 玻璃样式 + 边界翻转），安装/校验/预下载共用。材质为 `.lg-media-chip`（媒体层：深 tint 固定、白字恒可读；边缘同样是柔光带，**不写 `border`**）——不能用 `.lg-regular`：浅色主题下半透白底会淹没内容里写死的 `text-white/*` 白字。**定位与玻璃分成两层**：外层 `fixed` 只负责居中/上下翻转位移，内层才是玻璃宿主 —— 宿主一旦带 transform 就成为 backdrop root，`::before` 的 `backdrop-filter` 采不到背后的视频。入场用 `animate-scale-in`（`--lg-dur-slow` / `--lg-ease-emphasized` / `backwards`），原先是内联 `animation: switch-flyin` 而**该 `@keyframes` 在项目里根本不存在**（等于一直无动画硬闪） |
 | `DownloadProgressBody` | 236–282 | 内部组件：浮层里的下载型内容（已下载/总量、进度条、速度、剩余时间、当前文件） |
 | `DiskSpaceBar` | 284–347 | 内部组件：磁盘占用三色条（已用/需要下载/下载后剩余），安装确认与预下载确认共用 |
 | `GameActionPanel` | 349–3131 | 导出组件主体。props `{ game?: LauncherGame }`：传了就**钉死**在那个游戏上（整页推移时旧页要显示旧游戏的安装状态），不传则跟随全局 store 变化 |

@@ -587,19 +587,29 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 | `ToggleGroupItem` | toggle-group.tsx:34 | forwardRef 直通 `Item`；选中态不再铺 `bg-primary/20` 实色（选中指示由外部拨杆/胶囊承担），hover 走 `.lg-hoverable`；**圆角只由调用点给出（基类不写 `rounded-*`）**——基类曾带 `first:rounded-l-md` / `last:rounded-r-md`（10px），与调用点的 `rounded-full`（`calc(infinity * 1px)`）混用会触发 border-radius 重叠缩放，把具体值那一侧压成 0px，首/末项悬浮高亮块被渲染成直角并顶出胶囊 |
 
 ## `src/components/ui/tooltip.tsx`
-**职责**：纯 CSS 悬浮提示（group-hover 触发，绝对定位在触发元素上方），两套同构实现。
-**导出**：`Tooltip`、`GlassTooltip`
-**主要依赖**：`@/lib/utils`（`cn`）、**`@/hooks/useMediaQuery`（`useSupportsHover`）**
+**职责**：玻璃风格的悬浮提示（hover / 键盘聚焦触发，portal 到 `document.body` 的 `fixed` 浮层）。**替代原生 `title`** —— 系统画的黑色方块与应用玻璃语言无关，不能换行、不跟随主题，长文案尤其难看。
+**导出**：`Tooltip`、`GlassTooltip`、`GlassTooltipProps`
+**主要依赖**：`react`（Context/useRef/useState/useLayoutEffect/useMemo）、`react-dom`（`createPortal`）、`@/lib/utils`（`cn`）、**`@/hooks/useMediaQuery`（`useSupportsHover`）**
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `GlassTooltipProps` | tooltip.tsx:3 | 继承 `HTMLAttributes<HTMLSpanElement>`；声明了 `delay` 但实现未使用 |
-| `GlassTooltip` | tooltip.tsx:7 | 触发容器 `group relative inline-flex` |
-| `GlassTooltip.Content` | tooltip.tsx:15 | `role="tooltip"`，默认透明，`group-hover` 时显现并上浮 4px。**触屏（`useSupportsHover()` 为 false）直接不渲染** —— 触屏上没有悬停，tooltip 永远不显形；而且它的绝对定位层会盖住触发元素下方的一小片区域，手指点上去时可能被它接住（`pointer-events` 虽然是 none，仍会改变点击落点） |
-| `TooltipProps` / `Tooltip` | tooltip.tsx:40 / 42 | 同 GlassTooltip，容器类名改为 `peer/group` |
-| `Tooltip.Content` | tooltip.tsx:50 | 除 `group-hover` 外还响应 `peer-focus-within`（键盘聚焦也显示）。同样在触屏上不渲染 |
+| `GlassTooltipProps` | tooltip.tsx:14 | 继承 `HTMLAttributes<HTMLSpanElement>`；`delay?`（默认 120ms，扫过不连闪）、`variant?`（见下） |
+| `TooltipVariant` / `TOOLTIP_VARIANT` | tooltip.tsx:29 / :135 | 三档材质：`glass`（`lg-regular`，数据页默认）/ `clear`（`lg-clear`，压在照片视频上、文字仍是主题色）/ `media`（`lg-media-chip`，游戏 HUD 恒白字深底）。**media 档不加 `border`**，只保留柔光带 |
+| `anchorOf` | tooltip.tsx:64 | 量触发元素 `getBoundingClientRect()`，默认弹在上方，上方不足 96px 翻到下方；只给候选中心点，**不做夹取** |
+| `TooltipPanel` | tooltip.tsx:150 | 门户渲染主体。`useLayoutEffect` 量出真实宽度后把中心夹在视口内（贴边图标的气泡不会被推出屏幕），再用 `translate(calc(-50% + Npx), …)` 定位；`key={seq}` 保证每次打开重放入场 |
+| `TOOLTIP_PANEL` | tooltip.tsx:142 | 共用外观：`animate-fade-in`（纯位移）+ `rounded-xl` + `px-3 py-2 text-xs leading-relaxed` + `max-w-[min(20rem,…)]` + `whitespace-normal break-words`（**允许换行**，长说明不会被拉成一条长带） |
+| `useTooltipApi` | tooltip.tsx:82 | 状态机：`anchor` / `seq` / `open` / `close`；滚动与窗口缩放时直接收起，避免气泡飘在错位处 |
+| `useTriggerHandlers` | tooltip.tsx:186 | 触发器共用逻辑：延迟弹出 + 离开即收 + 卸载清定时器 |
+| `GlassTooltip` | tooltip.tsx:214 | 触发容器 `relative inline-flex`，只响应 hover；调用方的 `onMouseEnter/onMouseLeave` 仍会被转发 |
+| `GlassTooltip.Content` | tooltip.tsx:250 | `role="tooltip"`。**触屏（`useSupportsHover()` 为 false）不渲染** —— 触屏没有悬停，气泡永远不显形，且它的定位层可能接住手指点击 |
+| `TooltipProps` / `Tooltip` | tooltip.tsx:271 / :277 | 额外响应 `onFocusCapture`/`onBlurCapture`（键盘聚焦也弹出），其余同 `GlassTooltip` |
+| `Tooltip.Content` | tooltip.tsx:315 | 与 `GlassTooltip.Content` 同实现（共用 `TooltipPanel`），差别仅在上面的触发方式 |
 
-**备注**：提示内容必须作为触发元素的兄弟节点（依赖 group/peer 选择器）；`delay` prop 无效（无延迟实现）。
+**备注**：
+- 用法固定为「容器 + `.Content` 兄弟节点」：`<GlassTooltip><X/><GlassTooltip.Content>…</GlassTooltip.Content></GlassTooltip>`。`variant` 通过 Context 下发，写在容器上即可。
+- **入场只做位移/缩放，绝不做淡入**：`opacity < 1` 会让玻璃宿主成为 backdrop root，`backdrop-filter` 当场失效（`globals.css` §动效系统 的硬约束，`.animate-fade-in` 是纯位移实现）。
+- **不要再在提示里写公式**：这是给用户看的一句话说明，不是技术文档。口径细节留在 `utils/gachaPulls.ts` 的注释里。
+- 长文案（日志全文、文件路径）也可以走它，但**装在 `pointer-events-none` 的浮层里的 `title` 是死代码**（永远不触发），别在那里补提示。
 
 ## `src/components/ui/radio-group.tsx`
 **职责**：原生单选组（radio group），不依赖 Radix ToggleGroup。用于「N 选一」且需要明确必选语义的场景（如设置页的网络代理协议 HTTP / SOCKS5）。
@@ -711,7 +721,7 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 
 1. **`StatusDot` 重名双实现**：`app-icon.tsx:41`（`pulse` + `size`）与 `status-dot.tsx:41`（`ping`，固定 12px）。
 2. **图标导出重名**：`icons.tsx` 与 `app-icon.tsx` 均导出 `PlusIcon`、`ChevronLeftIcon`、`EditIcon`、`BellIcon`。
-3. **死/无效 props**：`input.tsx` 的 `variant`、`isClearable`；`tooltip.tsx` 的 `delay`；`modal.tsx` 的 `Backdrop.variant` 与 `Container.scroll`；`badge.tsx` 的 cva `variant/color` 变体值为空串（实际配色由 tone 表决定）。
+3. **死/无效 props**：`input.tsx` 的 `variant`、`isClearable`；`modal.tsx` 的 `Backdrop.variant` 与 `Container.scroll`；`badge.tsx` 的 cva `variant/color` 变体值为空串（实际配色由 tone 表决定）。`tooltip.tsx` 的 `delay` **已实现**（默认 120ms），不再属于此项。
 4. **注释与实现不符**：`back-to-top.tsx:8-9` 注释称超过 50% 显示，实际 `p > 20`（:32）。
 5. **尺寸序列异常**：`modal.tsx:44-52` 中 `xl` 1100px 大于 `2xl` 1000px。
 6. **层级风险**：`GlobalAlertHost` 为 `z-50`，modal/AlertDialog 遮罩为 `z-[100]`，Select 菜单 `z-[9999]`，BackToTop 为 `z-[10003]`。
