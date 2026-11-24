@@ -3,9 +3,174 @@ use crate::utils::{capture, paths};
 use crate::{log_info, log_warn};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
+use serde::Serialize;
 use std::fs;
 use std::path::PathBuf;
+use std::time::UNIX_EPOCH;
 use tauri::ipc::Response;
+
+const ENDFIELD_SCREENSHOT_EXTENSIONS: &[&str] = &["bmp", "jpeg", "jpg", "png", "webp"];
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EndfieldScreenshot {
+    name: String,
+    path: String,
+    size_bytes: u64,
+    modified_at: Option<u64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EndfieldScreenshotGallery {
+    directory: String,
+    directory_exists: bool,
+    screenshots: Vec<EndfieldScreenshot>,
+}
+
+fn endfield_screenshot_dir() -> Result<PathBuf, String> {
+    #[cfg(windows)]
+    {
+        let user_profile = std::env::var_os("USERPROFILE")
+            .ok_or_else(|| "The current Windows user profile is unavailable".to_string())?;
+        Ok(PathBuf::from(user_profile)
+            .join("Pictures")
+            .join("ENDFIELD"))
+    }
+
+    #[cfg(not(windows))]
+    {
+        Err("The Endfield screenshot gallery is only available on Windows".to_string())
+    }
+}
+
+fn is_supported_screenshot(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| {
+            ENDFIELD_SCREENSHOT_EXTENSIONS
+                .iter()
+                .any(|supported| extension.eq_ignore_ascii_case(supported))
+        })
+        .unwrap_or(false)
+}
+
+fn is_valid_screenshot_file_name(file_name: &str) -> bool {
+    let path = std::path::Path::new(file_name);
+    !file_name.is_empty()
+        && path.components().count() == 1
+        && path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| name == file_name)
+            .unwrap_or(false)
+        && is_supported_screenshot(path)
+}
+
+#[tauri::command]
+pub fn get_endfield_screenshots() -> Result<EndfieldScreenshotGallery, String> {
+    let directory = endfield_screenshot_dir()?;
+    if directory.exists() && !directory.is_dir() {
+        return Err(format!(
+            "Endfield screenshot path is not a directory: '{}'",
+            directory.display()
+        ));
+    }
+    let directory_exists = directory.is_dir();
+    let mut screenshots = Vec::new();
+
+    if directory_exists {
+        let canonical_directory = directory.canonicalize().map_err(|error| {
+            format!(
+                "Failed to resolve Endfield screenshot directory '{}': {}",
+                directory.display(),
+                error
+            )
+        })?;
+
+        for entry in fs::read_dir(&canonical_directory).map_err(|error| {
+            format!(
+                "Failed to read Endfield screenshot directory '{}': {}",
+                canonical_directory.display(),
+                error
+            )
+        })? {
+            let entry =
+                entry.map_err(|error| format!("Failed to read a screenshot entry: {}", error))?;
+            let file_type = entry
+                .file_type()
+                .map_err(|error| format!("Failed to inspect screenshot entry: {}", error))?;
+            if !file_type.is_file() || !is_supported_screenshot(&entry.path()) {
+                continue;
+            }
+
+            let metadata = entry
+                .metadata()
+                .map_err(|error| format!("Failed to inspect screenshot metadata: {}", error))?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let modified_at = metadata
+                .modified()
+                .ok()
+                .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+                .map(|duration| duration.as_secs());
+
+            screenshots.push(EndfieldScreenshot {
+                name,
+                path: canonical_directory
+                    .join(entry.file_name())
+                    .to_string_lossy()
+                    .into_owned(),
+                size_bytes: metadata.len(),
+                modified_at,
+            });
+        }
+    }
+
+    screenshots.sort_by(|left, right| {
+        right
+            .modified_at
+            .unwrap_or_default()
+            .cmp(&left.modified_at.unwrap_or_default())
+    });
+
+    Ok(EndfieldScreenshotGallery {
+        directory: directory.to_string_lossy().into_owned(),
+        directory_exists,
+        screenshots,
+    })
+}
+
+#[tauri::command]
+pub fn delete_endfield_screenshot(file_name: String) -> Result<(), String> {
+    let directory = endfield_screenshot_dir()?
+        .canonicalize()
+        .map_err(|error| format!("Failed to resolve Endfield screenshot directory: {}", error))?;
+    if !is_valid_screenshot_file_name(&file_name) {
+        return Err("Invalid Endfield screenshot file name".to_string());
+    }
+
+    let file_name_path = std::path::Path::new(&file_name);
+    let candidate = directory.join(file_name_path);
+    let metadata = fs::symlink_metadata(&candidate)
+        .map_err(|error| format!("Failed to inspect screenshot '{}': {}", file_name, error))?;
+    if !metadata.file_type().is_file() {
+        return Err("The selected screenshot is not a regular file".to_string());
+    }
+
+    let canonical_file = candidate
+        .canonicalize()
+        .map_err(|error| format!("Failed to resolve screenshot '{}': {}", file_name, error))?;
+    if canonical_file.parent() != Some(directory.as_path()) {
+        return Err(
+            "The selected screenshot is outside the Endfield screenshot directory".to_string(),
+        );
+    }
+
+    fs::remove_file(&canonical_file)
+        .map_err(|error| format!("Failed to delete screenshot '{}': {}", file_name, error))?;
+    log_info!("[image] Deleted Endfield screenshot '{}'", file_name);
+    Ok(())
+}
 
 /// 读取本地图片文件，以**原始字节**返回。
 ///
@@ -226,4 +391,26 @@ fn extract_filename_from_url(url: &str) -> Option<String> {
         return None;
     }
     Some(filename.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_supported_screenshot, is_valid_screenshot_file_name};
+    use std::path::Path;
+
+    #[test]
+    fn screenshot_extensions_are_case_insensitive() {
+        assert!(is_supported_screenshot(Path::new("capture.PNG")));
+        assert!(is_supported_screenshot(Path::new("capture.jpeg")));
+        assert!(!is_supported_screenshot(Path::new("capture.txt")));
+    }
+
+    #[test]
+    fn screenshot_delete_only_accepts_supported_file_names() {
+        assert!(is_valid_screenshot_file_name("capture.png"));
+        assert!(!is_valid_screenshot_file_name("../capture.png"));
+        assert!(!is_valid_screenshot_file_name("nested/capture.png"));
+        assert!(!is_valid_screenshot_file_name("capture.exe"));
+        assert!(!is_valid_screenshot_file_name(""));
+    }
 }

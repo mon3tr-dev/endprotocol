@@ -1,7 +1,7 @@
 # 对话框与交互组件 — 文件功能参考
 
 > 逐文件精读源码生成。行号基于当前工作区版本，仅用于快速定位。
-> 覆盖 `src/components/` 下 16 个对话框/交互类文件。
+> 覆盖 `src/components/` 下 17 个对话框/交互类文件。
 
 ## `src/components/custom-modal.tsx`
 **职责**：应用级 Modal 兼容层，把自研 `GlassModal`（液态玻璃）包装成语义化的头部/主体/底部结构，并保留向后兼容的 `size` 语义。全项目业务弹窗（账户切换、添加卡片、选人、标签页编辑等）均基于此层构建。
@@ -442,9 +442,9 @@
 ---
 
 ## `src/components/game-page.tsx`
-**职责**：游戏模式下的**「一页」**——某个游戏（终末地 / 明日方舟）的完整内容层（右侧官方社媒栏 + 底部横幅公告盒 + 操作面板）。切游戏走**整页推移**（旧页与新页同时在场、各自被推走），所以每一页必须持有自己的数据，不能共用一份 state。
+**职责**：游戏模式下的**「一页」**——某个游戏（终末地 / 明日方舟）的完整内容层（右侧官方社媒栏 + 终末地截图图库入口 + 底部横幅公告盒 + 操作面板）。切游戏走**整页推移**（旧页与新页同时在场、各自被推走），所以每一页必须持有自己的数据，不能共用一份 state。
 **导出**：`GamePageContent`、`EMPTY_PAGE_DATA`、`fetchPageData`、`getCachedPageData`、`prefetchOtherGame`；类型 `GamePageData`、`GamePageProps`
-**主要依赖**：`react`、`@/utils/launcherService`（`getNoticeContent`、`getBackgroundImage`、`readGameChannel`、类型 `BannerItem`/`AnnouncementItem`/`SidebarItem`）、`@/stores/launcherGame`（`LauncherGame`）、`@/stores/inAppBrowser`（`openInAppBrowser`）、`@/components/game-action-panel`、`@/components/game-sidebar-rail`
+**主要依赖**：`react`、`@/utils/launcherService`（`getNoticeContent`、`getBackgroundImage`、`readGameChannel`、类型 `BannerItem`/`AnnouncementItem`/`SidebarItem`）、`@/stores/launcherGame`（`LauncherGame`）、`@/stores/inAppBrowser`（`openInAppBrowser`）、`@/components/game-action-panel`、`@/components/game-sidebar-rail`、`@/components/endfield-screenshot-gallery`
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
@@ -465,6 +465,24 @@
 
 ---
 
+## `src/components/endfield-screenshot-gallery.tsx`
+**职责**：终末地游戏模式中的截图图库。入口固定在游戏界面左上方；支持按修改时间倒序浏览本机 `Pictures/ENDFIELD` 截图、原图预览与键盘切换、确认后删除、刷新列表及打开目录。仅 `game === "endfield"` 时挂载。
+**导出**：`EndfieldScreenshotGallery`
+**主要依赖**：`@/utils/screenshotGalleryService`（列表/删除 IPC）、`@/utils/imageLoader`（`Img` 懒加载本地原图）、`@tauri-apps/plugin-opener`（打开截图目录）、`GlassAlertDialog`/`GlassButton`、`MorphIcon`、`react-i18next`。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `formatFileSize` / `readableError` | endfield-screenshot-gallery.tsx | 文件大小格式化与可读错误消息 |
+| `EndfieldScreenshotGallery` | endfield-screenshot-gallery.tsx | 独立 portal 到 `document.body`，避免游戏页面推移层的 stacking context 限制；支持点击预览空白区或按 Escape 返回、方向键切换预览、打开/关闭预览缩放动画、确认删除。图库覆盖层 `z-[120]`，删除确认 `z-[300]` |
+| `loadGallery` | 组件内部 | 带请求序号保护的刷新逻辑；失败显示错误与重试入口，不把错误伪装成空列表 |
+
+**备注**：
+- IPC：`get_endfield_screenshots` / `delete_endfield_screenshot`，统一经 `screenshotGalleryService` 封装；本地图片使用现有 `Img` 缓存和懒加载路径。
+- 后端只从当前 Windows 用户 `%USERPROFILE%\Pictures\ENDFIELD` 枚举常见图片扩展名；删除只接受单个图片文件名，并校验目标仍在该目录内。不存在的目录表现为空图库。
+- 删除前会明确提示「永久删除、无法撤销」；目录打开由 `revealItemInDir` 执行。图库入口与操作按钮使用 `lg-media-chip` 媒体玻璃样式；隐藏缩略图删除键时使用 `visibility`，避免宿主透明度使 `backdrop-filter` 失效。文案位于 `launcher.screenshots.*`（中/英文）。
+
+---
+
 ## 覆盖清单与横向要点
 
 | 文件 | 行数 | 导出符号 |
@@ -477,6 +495,7 @@
 | custom-titlebar.tsx | 419 | `CustomTitlebar`、`TitlebarBrand`、`TitlebarControls` |
 | game-background-video.tsx | 34 | `GameBackgroundVideo`（命名 + 默认） |
 | game-page.tsx | 374 | `GamePageContent`、`EMPTY_PAGE_DATA`、`fetchPageData`、`getCachedPageData`、`prefetchOtherGame` |
+| endfield-screenshot-gallery.tsx | 380+ | `EndfieldScreenshotGallery` |
 | role-select-modal.tsx | 182 | 默认 `RoleSelectModal` |
 | tab-editor-modal.tsx | 244 | `TabEditorModal` |
 | tab-selector.tsx | 207 | `TabSelector` |

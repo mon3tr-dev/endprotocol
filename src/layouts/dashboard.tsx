@@ -23,6 +23,7 @@ import { isNavVisible } from "@/config/gameSupport";
 import { runDashboardLeaveHandler } from "@/utils/tabSnapshotService";
 import {
   getLauncherMode,
+  hydrateLauncherMode,
   subscribeLauncherMode,
   setLauncherBgMedia,
   getGameBgMode,
@@ -206,6 +207,12 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     return subscribeLauncherMode(() => {
       setViewMode(getLauncherMode());
     });
+  }, []);
+
+  // 从后端 app_config 恢复视图模式（localStorage 会被清 WebView2 数据清掉，
+  // 后端配置才是权威）。恢复后 store 会 emit，上面的订阅把 state 同步过来。
+  useEffect(() => {
+    void hydrateLauncherMode();
   }, []);
 
   const prevModeRef = useRef(viewMode);

@@ -4,9 +4,13 @@
 //! 1. **现在**有没有进程正锁着目录里的文件？（游戏本体、杀软扫描、Everything 索引…）
 //!    有的话任务要么直接失败（os error 32），要么写到一半才炸——必须在开始前拦住，
 //!    并且告诉用户**是谁**锁的，而不是甩一个 `The process cannot access the file`。
-//! 2. 任务进行中怎么保证**不会有人中途来锁**？——由我们自己先把关键文件打开成
-//!    独占句柄并持有到任务结束（[`DirLock`]），后来者（用户又点开游戏、另一个
-//!    启动器）会拿不到句柄而自己报错，而不是把我们正在写的文件踩掉。
+//! 2. 任务进行中怎么保证**不会有两个写任务同时跑**？——写任务在安装目录根下
+//!    独占打开一个专用锁文件（[`DirLock`]），持有到任务结束，drop 时释放。
+//!    锁文件不属于游戏清单，任务自己的覆盖/删除不会与它冲突。
+//!
+//!    **不要把游戏本体文件（exe/DLL）当锁**：任务自己也要覆盖/删除它们，独占
+//!    句柄会让自己的 `fs::copy` / `fs::rename` 拿到 os error 32，表现为「切服
+//!    失败、文件被占用，但任务管理器里看不到占用者」——占用者就是本进程。
 //!
 //! 占用检测用 **Restart Manager API**（`rstrtmgr`）：资源监视器「哪个进程锁住了
 //! 这个文件」同款实现，一次会话能报出锁定某个文件的全部进程（PID + 进程名），
@@ -32,20 +36,39 @@ pub struct DirOccupancy {
     pub processes: Vec<LockingProcess>,
 }
 
+/// 安装目录根下的操作锁文件名。它不是游戏文件，写任务不会覆盖它。
+pub const OPERATION_LOCK_FILE: &str = ".endprotocol.lock";
+
+/// 操作锁文件的完整路径。
+pub fn operation_lock_path(install_path: &std::path::Path) -> std::path::PathBuf {
+    install_path.join(OPERATION_LOCK_FILE)
+}
+
+/// 把占用进程列表格式化成前端可解析的 `LOCKED_BY:` 前缀。
+pub fn locked_by_message(processes: &[LockingProcess]) -> String {
+    let listed = processes
+        .iter()
+        .map(|p| format!("{} (PID {})", p.name, p.pid))
+        .collect::<Vec<_>>()
+        .join("|");
+    format!("LOCKED_BY:{listed}")
+}
+
 #[cfg(target_os = "windows")]
 mod imp {
     use super::{DirOccupancy, LockingProcess};
     use std::path::Path;
 
     // windows-sys 需要 Win32_System_RestartManager feature（Cargo.toml 已加）。
-    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_MORE_DATA, NO_ERROR};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, ERROR_LOCK_VIOLATION, ERROR_MORE_DATA, ERROR_SHARING_VIOLATION, GENERIC_READ,
+        GENERIC_WRITE, NO_ERROR,
+    };
     use windows_sys::Win32::System::RestartManager::{
         RmEndSession, RmGetList, RmRegisterResources, RmStartSession, CCH_RM_SESSION_KEY,
         RM_PROCESS_INFO,
     };
 
-    /// 会话里登记的文件上限。安装目录关键文件抽样就几个；给足余量。
-    const MAX_FILES: usize = 32;
     /// `RmGetList` 首次调用探测出的进程数上限再放大一档的余量。
     const MAX_PROCESSES: u32 = 64;
 
@@ -197,47 +220,88 @@ mod imp {
         Some(String::from_utf16_lossy(&buffer[..len as usize]))
     }
 
-    /// 给目录上「写锁」：把抽样关键文件逐一打开成**独占**句柄并持有。
+    /// 给安装目录上「操作锁」：在目录根下创建/独占打开 `.endprotocol.lock` 并持有。
     ///
-    /// `CreateFileW(dwShareMode = 0)`——不共享读也不共享写，任何后来者（游戏本体、
-    /// 另一个启动器、杀软重扫描）对这些文件的打开都会失败，从而在我们写目录期间
-    /// 无法再创建新的占用。句柄存在 [`DirLock`] 里，drop 时释放。
-    pub fn acquire_lock(files: &[&Path]) -> Result<DirLock, String> {
-        use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_READ};
+    /// 只锁这个专用文件，**不锁游戏文件**。`CreateFileW(dwShareMode = 0)` 让任何
+    /// 后来者（另一个实例、启动游戏前的探测）打不开它；而写任务自己覆盖 exe/DLL
+    /// 时不会碰到它，因此不会出现「自己的锁把自己要写的文件挡住」的死结。
+    ///
+    /// 安装目录还不存在（首次安装）时返回空锁——此时没有可串行化的目录，写任务
+    /// 会自己创建目录。
+    pub fn acquire_lock(install_path: &Path) -> Result<DirLock, String> {
+        use windows_sys::Win32::Storage::FileSystem::{
+            CreateFileW, FILE_ATTRIBUTE_HIDDEN, FILE_SHARE_MODE, OPEN_ALWAYS,
+        };
+
+        if !install_path.is_dir() {
+            return Ok(DirLock::acquire_empty());
+        }
+
+        let lock_path = super::operation_lock_path(install_path);
+        let wide = os_str_to_wide_null(lock_path.as_os_str());
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                GENERIC_READ | GENERIC_WRITE,
+                // 不共享：第二个写任务/启动探测会拿到 sharing violation
+                0 as FILE_SHARE_MODE,
+                std::ptr::null(),
+                OPEN_ALWAYS,
+                FILE_ATTRIBUTE_HIDDEN,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle as isize == -1 {
+            // 先取错误码：后面的调用可能覆盖 GetLastError。
+            let error = std::io::Error::last_os_error();
+            return Err(format!(
+                "Another launcher operation is already running for {}: {}",
+                install_path.display(),
+                error
+            ));
+        }
+        let handle =
+            core::ptr::NonNull::new(handle).expect("CreateFileW returned non-null handle");
+        Ok(DirLock {
+            handles: vec![handle],
+        })
+    }
+
+    /// 安装目录是否正被某个写任务持有操作锁（启动游戏前调用）。
+    ///
+    /// 锁文件不存在、或能独占打开 → `false`；被占用（sharing / lock violation）→ `true`。
+    pub fn is_locked(install_path: &Path) -> bool {
         use windows_sys::Win32::Storage::FileSystem::{
             CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_MODE, OPEN_EXISTING,
         };
-        let mut handles: Vec<core::ptr::NonNull<core::ffi::c_void>> =
-            Vec::with_capacity(files.len());
-        for file in files {
-            let wide = os_str_to_wide_null(file.as_os_str());
-            let handle = unsafe {
-                CreateFileW(
-                    wide.as_ptr(),
-                    GENERIC_READ,
-                    // 不共享读也不共享写：任何后来者对这些文件的打开都会失败
-                    0 as FILE_SHARE_MODE,
-                    std::ptr::null(),
-                    OPEN_EXISTING,
-                    FILE_ATTRIBUTE_NORMAL,
-                    std::ptr::null_mut(),
-                )
-            };
-            if handle as isize == -1 {
-                // 目录里该文件可能不存在（未安装/精简目录）——跳过，不算失败。
-                // 但如果存在却打不开，就如实报错（多半是别人已经先占了）。
-                if file.exists() {
-                    for h in handles {
-                        unsafe { CloseHandle(h.as_ptr()) };
-                    }
-                    let error = std::io::Error::last_os_error();
-                    return Err(format!("Lock {}: {}", file.display(), error));
-                }
-                continue;
-            }
-            handles.push(core::ptr::NonNull::new(handle).expect("CreateFileW returned non-null handle"));
+
+        let lock_path = super::operation_lock_path(install_path);
+        if !lock_path.is_file() {
+            return false;
         }
-        Ok(DirLock { handles })
+        let wide = os_str_to_wide_null(lock_path.as_os_str());
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                GENERIC_READ,
+                0 as FILE_SHARE_MODE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle as isize == -1 {
+            let code = std::io::Error::last_os_error().raw_os_error();
+            return matches!(
+                code,
+                Some(c)
+                    if c == ERROR_SHARING_VIOLATION as i32
+                        || c == ERROR_LOCK_VIOLATION as i32
+            );
+        }
+        unsafe { CloseHandle(handle) };
+        false
     }
 
     /// 持有中的目录锁。drop 时全部关闭句柄，恢复共享。
@@ -267,7 +331,7 @@ mod imp {
 }
 
 #[cfg(target_os = "windows")]
-pub use imp::{acquire_lock, check_files, DirLock};
+pub use imp::{acquire_lock, check_files, is_locked, DirLock};
 
 #[cfg(not(target_os = "windows"))]
 mod imp_nonwin {
@@ -290,13 +354,17 @@ mod imp_nonwin {
         }
     }
 
-    pub fn acquire_lock(_files: &[&Path]) -> Result<DirLock, String> {
+    pub fn acquire_lock(_install_path: &Path) -> Result<DirLock, String> {
         Ok(DirLock)
+    }
+
+    pub fn is_locked(_install_path: &Path) -> bool {
+        false
     }
 }
 
 #[cfg(not(target_os = "windows"))]
-pub use imp_nonwin::{acquire_lock, check_files, DirLock};
+pub use imp_nonwin::{acquire_lock, check_files, is_locked, DirLock};
 
 /// 抽样出「代表整个安装目录」的关键文件：可执行文件 + 数据目录里几个大 DLL。
 ///
@@ -368,22 +436,9 @@ mod tests {
             occupancy.processes
         );
 
-        // 被占用时 acquire 必须失败（错误里带文件路径）
-        let blocked = acquire_lock(&[target.as_path()]);
-        let blocked_err = match blocked {
-            Ok(_) => panic!("acquire must fail while the file is locked"),
-            Err(e) => e,
-        };
-        assert!(
-            blocked_err.contains("locked.dat"),
-            "error should name the locked file: {blocked_err}"
-        );
-
-        // 释放后 acquire 成功
         let _ = child.kill();
         let _ = child.wait();
         std::thread::sleep(std::time::Duration::from_millis(500));
-        let _lock = acquire_lock(&[target.as_path()]).expect("acquire after release");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -396,8 +451,40 @@ mod tests {
 
         let occupancy = check_files(&[target.as_path()]);
         assert!(!occupancy.locked);
-        assert!(acquire_lock(&[target.as_path()]).is_ok());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn operation_lock_is_exclusive_and_released_on_drop() {
+        let dir = std::env::temp_dir().join(format!("eptest_oplock_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        assert!(!is_locked(&dir), "a fresh install dir must not be locked");
+        let lock = acquire_lock(&dir).expect("first acquire");
+        assert!(is_locked(&dir), "the operation lock must be visible");
+        assert!(
+            acquire_lock(&dir).is_err(),
+            "a second operation must not acquire the same lock"
+        );
+
+        drop(lock);
+        assert!(!is_locked(&dir), "drop must release the lock");
+        let second = acquire_lock(&dir).expect("acquire after release");
+        drop(second);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_install_dir_yields_empty_lock() {
+        let dir = std::env::temp_dir().join(format!("eptest_oplock_missing_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let lock = acquire_lock(&dir).expect("missing install dir must not fail");
+        assert!(!is_locked(&dir));
+
+        drop(lock);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

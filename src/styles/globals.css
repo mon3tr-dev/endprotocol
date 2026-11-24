@@ -1374,6 +1374,32 @@ html[data-window-radius="self"] {
  * 一旦它作用在玻璃宿主或玻璃祖先上，opacity < 1 会让该元素成为
  * backdrop root，其自身与后代的玻璃在淡入期间全部退化成半透明色。
  * 玻璃浮层的入场请用 transform（见 .animate-scale-in / .lg-float-in）。 */
+@keyframes screenshot-preview-zoom-in {
+  from {
+    transform: scale(0.92);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+.animate-screenshot-preview-zoom-in {
+  animation: screenshot-preview-zoom-in var(--lg-dur-base) var(--lg-ease-emphasized)
+    backwards;
+}
+
+@keyframes screenshot-preview-zoom-out {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(0.92);
+  }
+}
+.animate-screenshot-preview-zoom-out {
+  animation: screenshot-preview-zoom-out var(--lg-dur-fast) var(--lg-ease-exit)
+    forwards;
+}
+
 @keyframes lg-fade-in {
   from {
     opacity: 0;

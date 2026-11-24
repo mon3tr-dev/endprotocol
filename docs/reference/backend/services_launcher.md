@@ -1,12 +1,12 @@
 # GameLauncherService（启动器/下载/进程管理）— 功能参考
 
 > 逐行精读源码生成。行号基于当前工作区版本，仅用于快速定位。
-> 覆盖文件：`src-tauri/src/services/game_launcher_service.rs`（共 4636 行）。
+> 覆盖文件：`src-tauri/src/services/game_launcher_service.rs`（共 4990 行）。
 > 「进程启动/检测/杀死」「磁盘空间」「渠道特征识别」**不在本文件**，位于 `src-tauri/src/commands/launcher.rs`，下文关键流程中单独标注其行号。
 
 **文件职责**：游戏启动器后端核心服务，负责远程版本检查、文件清单下载解密、安装/更新（补丁包优先 + 并发下载 + 断点续传 + MD5 校验 + 暂存原子应用）、完整性校验与修复、预下载（preload）与补丁包应用、渠道切换（5 阶段带回滚）、Banner/公告/背景媒体获取，并维护全局下载/切换取消标志与「活跃操作」状态。**同一套链路同时服务《明日方舟：终末地》与《明日方舟》**——两个游戏的接口、清单加密方式与补丁协议相同，差异（appcode、CDN 路径、exe 名、数据目录名）全部收敛在 `GameChannel` 里。
 
-**状态注册方式**：`lib.rs:379` 创建 `Arc<GameLauncherService>` 并 `app.manage(...)` 注入 Tauri State；command（`commands/launcher.rs`）以 `tauri::State<'_, Arc<GameLauncherService>>` 直接取用。服务**不再被一把外层锁包住**：内部可变状态只有 `active_operation: Arc<Mutex<Option<ActiveOperation>>>`，全部方法都只需 `&self`，所以读写命令可以并发。历史上这里用 `Arc<tokio::sync::Mutex<GameLauncherService>>` 并把锁握满整段操作，于是一次几十分钟的下载会把公告、背景图、状态查询全部堵在锁上——前端刷新后启动流程的任务里正好有公告和背景图，于是卡死在「正在加载初始数据…」。需要互斥的只剩「会写安装目录」的长任务：`launcher_install_or_update` / `launcher_verify_and_repair` / `launcher_preload_download` / `launcher_install_preload` / `launcher_switch_channel` 先经 `commands/launcher.rs` 的 `acquire_write_gate(svc)` 取得 `write_gate`（容量 1 的 `Semaphore`）permit，permit 随函数结束自动释放；取消类接口（`cancel_download` 等）是模块级自由函数，command 直接调用，不取锁。
+**状态注册方式**：`lib.rs:379` 创建 `Arc<GameLauncherService>` 并 `app.manage(...)` 注入 Tauri State；command（`commands/launcher.rs`）以 `tauri::State<'_, Arc<GameLauncherService>>` 直接取用。服务**不再被一把外层锁包住**：内部可变状态只有 `active_operation: Arc<Mutex<Option<ActiveOperation>>>`，全部方法都只需 `&self`，所以读写命令可以并发。历史上这里用 `Arc<tokio::sync::Mutex<GameLauncherService>>` 并把锁握满整段操作，于是一次几十分钟的下载会把公告、背景图、状态查询全部堵在锁上——前端刷新后启动流程的任务里正好有公告和背景图，于是卡死在「正在加载初始数据…」。需要互斥的只剩「会写安装目录」的长任务：`launcher_install_or_update` / `launcher_verify_and_repair` / `launcher_preload_download` / `launcher_install_preload` / `launcher_switch_channel` 先经 `commands/launcher.rs` 的 `acquire_write_gate(svc)` 取得 `write_gate`（容量 1 的 `Semaphore`）permit，permit 随函数结束自动释放；取消类接口（`cancel_download` 等）是模块级自由函数，command 直接调用，不取锁。写安装目录的任务另在安装目录根下独占持有 `.endprotocol.lock`（`utils/dir_lock.rs`，`DirLock` drop 释放）——**只锁这个专用文件，不锁 exe/DLL**：任务自己也要覆盖/删除它们，把游戏文件当锁会让 Phase 3/4 的 `copy`/`rename` 拿到 os error 32。
 
 **主要依赖**：`reqwest::Client`（API 超时 30s、下载客户端连接 30s/读 120s，UA `EndProtocol/0.1.0`）；`futures_util::StreamExt`（字节流）；`tokio::sync::{Mutex, Semaphore}` + `tokio::task::JoinSet`（并发下载/校验）；`walkdir::WalkDir`（目录遍历）；`zip::ZipArchive` + 自定义 `MultipartZipReader`（多分卷 ZIP 解密解压）；`tauri::Emitter`（事件 emit）；`crate::models::game::*`（全部数据结构，定义在 `models/game.rs`）；`crate::utils::capture`（`send`/`send_stream`，网络录制包装）；`crate::utils::hg_crypto`（AES-256-CBC 解密、MD5/SHA-256）；`crate::utils::paths::app_data_dir()`；`uuid::Uuid`、`chrono`、`serde_json`、`tracing`。
 
@@ -23,6 +23,7 @@
 | 官方按 `delete_files.txt` 删除旧文件 | 同上（拼出 `<目录>\delete_files.txt`） | `remove_deleted_files` + `parse_delete_list` |
 | `package_files` 是**本包文件清单**（与 `game_files` 同格式） | 实测阿米娅安装目录那份 510,176 B / 3115 条，固定 AES 解密后为 `{"path","md5","size"}` NDJSON | `verify_archive_package_files`（只校验解压目录里存在的条目，坏包不铺） |
 | 预下载产物在正式更新时被直接消费（`bUsePreDownloadZip`） | 日志 `cga QueryAllBrokenState … bUsePreDownloadZip:{}` / `ClearDownloadFilesIfNeed … bUsePreDownloadPath:{}` | `download_parts_to_staging` 按「同名 + MD5」从 `.staging.preload.*` 复用 |
+| **官方把游戏中间产物放 `<InstallRoot>\launcher_tmp\<GameUUID>\{preload,decompress}`，且预下载分卷带 `.tmp` 后缀、只放 `preload`** | Games.exe `CGameVersion::GetPreDownloadPath_SubPath` 同族构造函数 @`0x0022ca40`（`\predownload`+`\launcher_tmp`）、`0x0022c530`（`\decompress`）；日志 `chdb enter Download ... strDownloadPath:.../predownload, strDecompressPath:.../preload`；全部日志中 `.zip.NNN.tmp` 只落在 `decompress`(182)/`preload`(69)，`download`/`predownload` 零命中；`cul CheckFile ... <preload>\<name>.zip.006.tmp` | 本服务写入 `<InstallRoot>\launcher_tmp\<GameUUID>\preload`（分卷先 `.tmp`、校验后转正）；读取时同时覆盖官方 `preload` 与旧 `.staging.preload.*`，并接受 `.tmp` 名 |
 | 常规更新走补丁包（下载分卷 → 解压 → 覆盖）；官方历史日志里解压事件**全部**是 `update_unzip` | 日志 `LogUnzipFinishEvent … vecFiles=[j9HZmer9RNws8Oly_1_6_4_1_6_3.zip.001]`（= `patch.patches[0]`）；`type:` 取值统计 4/4 为 `update_unzip` | `install_or_update` 优先 `install_from_archive_parts` |
 | 差量包（含 hpatch `_patch` 条目）必须由 Patch.exe 结合本地 base 打补丁 | `Patch.exe!CPatchCotroller::DoPatch` @ `0x000729f0`；`patch.json` 的 `patch[]` 数组语义；线上实测：终末地 1.6.3→1.6.4 的 `v2_patch_info_url` 为空（整文件包），明日方舟 78.0.0→79.0.0 非空（差量包） | 选路阶段用 `PatchInfo::is_delta`（`v2_patch_info_url` 非空）识别差量包；解压阶段仍兜底检测 `_patch` 条目并返回 `ERR_DELTA_ARCHIVE` |
 | 差量包之外，服务端还提供 `patch.url`：**未加密的整补丁 zip，条目就是最终游戏文件** | 实测明日方舟 79.0.0 这份 3,518,344,483 B / 3616 条目 / **0 加密条目 / 0 `_patch` 条目**，抽样 `config.ini`、`WebviewConfig/WebPortalSign.gryph` 的 MD5 与清单一致 | `install_from_whole_patch_zip`（L2647）：差量包场景下先下载明文整包铺盘，失败才回退清单逐文件 |
@@ -37,7 +38,7 @@
 | 19-46 | 模块级静态取消标志 `DOWNLOAD_CANCELLED`(L19)、`SWITCH_CANCELLED`(L20)、`CANCEL_CLEANUP_REQUESTED`(L22) 与暂存/归档常量（L25/27/29/31/42/44/46） |
 | 49-101 | 归档辅助：`is_archive_control_file`(L49)、`parse_delete_list`(L63) |
 | 103-122 | 5 个取消标志自由函数 |
-| 125-210 | `cleanup_staging_files`(L125)、`dir_has_files`(L173)、`has_download_cache`(L181) |
+| 125-210 起 | `cleanup_staging_files`、`dir_has_files`、`has_download_cache`（均已支持官方 `launcher_tmp\<GameUUID>\` 布局）；紧随其后是 GameUUID 解析与官方布局构造函数（`resolve_game_uuid` / `ensure_official_layout` / `official_preload_dir` / `official_decompress_dir` / `migrate_legacy_preload`） |
 | 213-306 | `MultipartZipReader`：把多个 ZIP 分卷当作一个可随机访问的归档读取器 |
 | 309-528 | `GameLauncherService` 初始化、版本检查（`get_latest_package` / `_with_cd_key`） |
 | 530-740 | `check_status`、`scan_install_dir`、本地版本解析、版本比较 |
@@ -85,7 +86,8 @@
 | `INSTALL_STAGING_SUFFIX` | L25 | 清单安装暂存目录后缀 `.staging.resume` |
 | `INSTALL_STAGING_VERSION_SUFFIX` | L27 | 暂存版本标记后缀 `.staging.resume.version` |
 | `STAGED_REUSE_HASH_LIMIT` | L29 | 暂存小文件复用前重新校验 MD5 的尺寸上限（16 MB） |
-| `PRELOAD_VERSION_MARKER` | L31 | 预下载暂存目录内的目标版本标记文件名 `.preload_version` |
+| `PRELOAD_VERSION_MARKER` | L31 | 预下载目录内的目标版本标记文件名 `.preload_version` |
+| `LAUNCHER_TMP_DIR` 等官方布局常量 | L33-61 | `launcher_tmp` + `preload`/`decompress`/`download`/`predownload`/`tmp` + 分卷下载中后缀 `.tmp` |
 | `ARCHIVE_CONTROL_FILES` | L42 | 包内控制文件名单：`package_files` / `delete_files.txt` / `patch.json`（不落盘） |
 | `ARCHIVE_DELETE_LIST` | L44 | 包内删除清单文件名 `delete_files.txt` |
 | `ERR_DELTA_ARCHIVE` | L46 | 差量包错误前缀 `DELTA_ARCHIVE:`，调用方据此回退清单路径 |
@@ -119,9 +121,9 @@
 | `pub fn reset_download_cancel` | L112 | 无输入 → 复位下载取消标志 → 无返回 |
 | `pub fn cancel_switch` | L116 | 无输入 → 置 `SWITCH_CANCELLED` → 无返回 |
 | `pub fn reset_switch_cancel` | L120 | 无输入 → 复位切服取消标志 → 无返回 |
-| `pub fn cleanup_staging_files` | L125 | 输入 `install_path` → 删除 `{path}.switch.download`、父目录下 `{stem}.staging.*`/`{stem}.switch.*`/`{stem}.backup.*` 目录、安装目录内所有 `.download` 文件 → 无返回（失败忽略） |
+| `pub fn cleanup_staging_files` | L125 | 输入 `install_path` → **清空**官方 `launcher_tmp\<32hex>\{preload,decompress,download,predownload,tmp}` 内容但保留目录骨架、删除 `{path}.switch.download`、父目录下 `{stem}.staging.*`/`{stem}.switch.*`/`{stem}.backup.*` 目录、安装目录内所有 `.download` 文件 → 无返回（失败忽略） |
 | `dir_has_files`（私有） | L173 | 输入目录 → 递归判断是否存在文件 → `bool` |
-| `pub fn has_download_cache` | L181 | 输入 `install_path` → 扫父目录 `{stem}.staging.*` 与安装目录内 `.download` 文件 → `bool` |
+| `pub fn has_download_cache` | L181 | 输入 `install_path` → 扫官方 `launcher_tmp\<32hex>\{preload,decompress}` 是否有文件、父目录 `{stem}.staging.*`、安装目录内 `.download` → `bool` |
 | `subtract_download_progress`（私有） | L4371 | 输入进度计数与字节数 → 饱和回退（重试/服务端忽略 Range 时修正计数） → 无返回 |
 | `async fn download_single_file`（私有） | L4381 | 输入共享 `Client`、`url`、`dest_path`、`expected_md5`、共享 `dl_bytes`、`file_size`、`resume` → 流式写盘 + 流式 MD5 校验；`resume` 为真时保留 `.download` 分片并按 Range 续传 → `Result<(),String>` |
 
@@ -148,21 +150,24 @@
 | `pub async fn install_or_update` | L1140 | 常规安装/更新：**补丁包优先**（加密分卷）→ **差量包兜底**（明文整补丁 zip）→ 清单比对逐文件；输入 `max_concurrent`、`resume` |
 | `fn apply_staged_files`（私有） | L1623 | 将清单暂存内容逐文件复制到目标目录 |
 | `pub async fn verify_and_repair` | L1648 | 并发检查文件并重新下载损坏文件；`resume` 控制修复下载的分片保留；返回校验结果 JSON |
-| `pub async fn preload_download` | L2112 | 只下载 `pre_patch` 分卷到版本标记暂存目录并逐卷校验 MD5（**不解压、不应用**，与官方预下载阶段一致） |
+| `pub async fn preload_download` | L2112 | 只下载 `pre_patch` 分卷到 **官方目录 `<InstallRoot>\launcher_tmp\<GameUUID>\preload`** 并逐卷校验 MD5（**不解压、不应用**，与官方预下载阶段一致）；分卷先写 `<名>.tmp`，校验通过才转正；官方留下的 `.tmp` 同名同 MD5 分卷会被直接收养 |
 | `pub async fn install_preload` | L2370 | 取 `patch.cd_key` 后进入归档应用；`pre_patch` 缺失时退回 `patch` 分卷（正式发版后的兜底）；遇到差量包时把 `ERR_DELTA_ARCHIVE` 转成可读提示（不泄漏内部前缀） |
 | `async fn install_from_archive_parts`（私有） | L2484 | **加密分卷链路**：分卷下载（含预下载复用）→ 解密解压 → 包内清单自检 → 控制文件过滤/delete 清单/原子替换 → 落状态 → 清理暂存 |
 | `async fn install_from_whole_patch_zip`（私有） | L2647 | **差量包兜底链路**：下载明文整补丁 zip（`patch.url`，可断点续传 + MD5）→ 解压 → 自检 → 应用 → 落状态；暂存 `{install_path}.staging.wholepatch` |
 | `fn extract_plain_archive`（私有关联 fn） | L2760 | 解压明文整补丁 zip（不需要密码）；仍拒绝 `_patch` / `vfs_files/vfs_patch` 条目 |
-| `async fn download_parts_to_staging`（私有） | L2870 | 分卷并发下载；已存在且 MD5 一致跳过；可按「同名 + MD5」从 `.staging.preload.*` 直接搬用 |
+| `async fn download_parts_to_staging`（私有） | L2870 | 分卷并发下载；已存在且 MD5 一致跳过；可按「同名 + MD5」从官方 `preload` 或旧 `.staging.preload.*` 搬用（**同时接受成品名与 `.tmp` 名**） |
 | `fn extract_encrypted_archive`（私有关联 fn） | L3024 | 用 `MultipartZipReader` + `cd_key` 解密解压分卷 ZIP；**发现 hpatch `_patch`/`vfs_files/vfs_patch` 条目即返回 `ERR_DELTA_ARCHIVE`** |
 | `fn apply_extracted_files`（私有） | L3152 | 应用解压产物：跳过控制文件、`<目标>.hgtmp` 原子替换、校验写入长度 |
 | `fn remove_deleted_files`（私有） | L3257 | 读取 `delete_files.txt`（先试固定 AES 解密、再按明文）→ 删除安装目录中的对应文件 |
 | `fn read_archive_manifest`（私有关联 fn） | L3303 | 读取包内 `game_files` 并解密解析为新版清单 → `Option<(Vec<ManifestFile>, String)>` |
 | `fn verify_archive_package_files`（私有关联 fn） | L3324 | 读取包内 `package_files`（加密 NDJSON）→ 对解压目录里存在的条目逐条校验 MD5，坏包返回 `Err` → `Result<usize,String>`（返回校验条目数） |
-| `fn preload_part_file_name`（私有） | L3376 | 根据分卷 URL 提取安全文件名，非法时回退到编号名 |
-| `fn create_preload_staging`（私有关联 fn） | L3389 | 创建版本标记的预下载暂存目录 |
-| `fn preload_staging_version`（私有关联 fn） | L3399 | 读取预下载暂存目录记录的目标版本 |
-| `fn preload_staging_dir` / `preload_staging_dirs` / `cleanup_preload_staging`（私有） | L3405 | 定位（单个/全部，按修改时间新到旧）与清理预下载暂存目录 |
+| `fn preload_part_file_name`（私有） | — | 根据分卷 URL 提取安全文件名，非法时回退到编号名 |
+| `fn preload_part_tmp_path`（私有） | — | 生成下载中分卷的 `.tmp` 路径（官方两段式命名） |
+| `fn prepare_official_preload_dir`（私有） | — | 复用/重建官方 `preload` 目录并写版本标记，同时触发旧布局迁移 |
+| `fn resolve_game_uuid` / `derive_game_uuid`（模块级） | — | 解析官方 `launcher_tmp\<GameUUID>`：常量 → 目录探测 → 日志探测 → 确定性派生 |
+| `OfficialUpdateState` + `read_official_update_state`（模块级） | — | 读取官方 `launcher_tmp\<GameUUID>\update_state.data`（**明文 JSON**：`uuid`/`dest_version`/`step`/`state`，`step`、`state` 夹逼 0..2）。**只读不写**：官方文件缺失即视为干净状态，写入若语义偏差会误导官方触发修复 |
+| `fn migrate_legacy_preload`（模块级） | — | 把旧 `.staging.preload.*` 分卷搬进官方 `preload`（不覆盖已存在文件） |
+| `fn preload_staging_dirs` / `cleanup_preload_staging`（私有） | — | 列出（新到旧，**同时覆盖官方 `preload` 与旧 `.staging.preload.*`**）与清理预下载目录 |
 | `fn save_payload_state` / `load_payload_state` / `get_payload_state` / `save_preload_state` | L3448 | 读写 `game_state/{channel}.json` 与预下载状态（键就是渠道名，两个游戏天然分开） |
 | `async fn batch_proxy_web`（私有） | L3554 | 批量代理请求并解析响应（含公告结构调试输出） |
 | `pub async fn get_banners` / `get_announcements` | L3629 | 获取 Banner 与公告（各自带回落，见「公告内容回落」） |
@@ -171,7 +176,7 @@
 | `async fn fetch_notice_parts`（私有） | L3767 | 按 `kinds`（`get_banner` / `get_announcement` / `get_sidebar`）发一次 `batch_proxy_web_raw` 请求 |
 | `fn parse_notice_parts`（私有关联 fn） | L3797 | 从原始响应解析出 `NoticeParts`（banner / announcements / sidebars 三项） |
 | `fn parse_sidebars`（私有关联 fn） | L3917 | 把 `get_sidebar_rsp` 的分组结构合并成扁平 `Vec<SidebarItem>`；解析失败只记日志并返回空表 |
-| `pub async fn switch_channel` | L4051 | 输入 `from_channel`、`to_channel`、`install_path`、`app` → 计算清单差异、下载差异文件、备份并应用（备份含将被覆盖的 MD5 差异文件），支持取消回滚 → `Ok(to_remote.version)` / `Err` |
+| `pub async fn switch_channel` | L4124 | 输入 `from_channel`、`to_channel`、`install_path`、`app` → 计算清单差异、下载差异文件、写盘前占用复检（Phase 2.5）、备份并应用（备份含将被覆盖的 MD5 差异文件；Phase 4 先写 `<目标>.hgtmp` 再 `rename`），支持取消/失败回滚 → `Ok(to_remote.version)` / `Err` |
 
 > 模块级另有私有结构体 `NoticeParts`（L66）：`banners` / `announcements` / `sidebars` 三项的解析容器，让三个取数入口共用同一套解析与回落逻辑。
 
@@ -197,8 +202,8 @@
 6. 失败/取消时：`resume` 为真且未要求清理 → 保留暂存与分片供下次续传。
 
 ### 补丁/预下载归档应用（L2484-3450）
-- 暂存：加密分卷用 `{install_path}.staging.patch`（分卷 + `.extracted`）；明文整包用 `{install_path}.staging.wholepatch`（`patch.zip` + `.extracted`）。
-- 分卷复用顺序：本暂存已完整 → `.staging.preload.*` 里同名且 MD5 一致（`rename`，跨卷失败则 `copy` + 复验）→ 重新下载。
+- 暂存：加密分卷用 **`<InstallRoot>\launcher_tmp\<GameUUID>\decompress`**（分卷 + `.extracted`）；明文整包用同目录下 `wholepatch\`（`patch.zip` + `.extracted`）。
+- 分卷复用顺序：本暂存已完整 → 官方/旧预下载目录里同名且 MD5 一致（**同时试成品名与 `.tmp` 名**；`rename`，跨卷失败则 `copy` + 复验）→ 重新下载。
 - 解压：`MultipartZipReader` 顺序拼接分卷 → `ZipArchive::by_index_decrypt(cd_key)`；进度分母用实际条目解压总量；未加密条目会被自动按无密码读取（实测 `by_index_decrypt` 对明文条目忽略密码）。
 - **自检**：用包内 `package_files` 核对解压产物 MD5（只校验存在的条目），失败即拒绝应用。
 - 应用：跳过 `ARCHIVE_CONTROL_FILES`；每个文件先写 `<目标>.hgtmp`，长度校验通过后 `rename` 覆盖；最后按 `delete_files.txt` 删除旧文件。
@@ -240,9 +245,11 @@ B 服三项全空（官服参数与 B 服参数都查过），因此**取到空�
 - 回落请求失败只记日志（`safe_eprintln!`），不覆盖已取到的内容、不让整个请求失败。
 
 ### 渠道检测与切换
-`switch_channel` 依次做**游戏进程预检（Phase 0）**、比较两渠道清单、下载差异文件、备份并移除旧渠道文件、应用新渠道文件、清理暂存；切换期间检查取消标志并尝试回滚。
+`switch_channel` 依次做**游戏进程预检（Phase 0）**、比较两渠道清单、下载差异文件、**写盘前占用复检（Phase 2.5）**、备份并移除旧渠道文件、应用新渠道文件、清理暂存；切换期间检查取消标志并尝试回滚。
 
 **Phase 0 进程预检**：游戏进程在跑（含伴生组件占用文件）时 Phase 4 覆盖写入会拿到 os error 32，所以任何阶段开始前先用 `process::exists_once` 检查游戏进程，在跑即拒绝并返回可读错误。
+
+**Phase 2.5 占用复检**：下载可能持续很久，期间用户可能把游戏打开。Phase 2 下载完成后、Phase 3 动文件前再用 `dir_lock::check_files` 扫一遍关键文件；命中时返回 `LOCKED_BY:进程名 (PID n)|…`、清掉 `.switch.download` 暂存并走终态事件——此时还没删任何文件，目录保持 `from_channel` 完整状态。
 
 **终态事件**：Phase 1 起（`set_active_operation` 已置切换态）的所有失败/取消路径都先 emit `phase: "error"` 的 `launcher://switch-progress` / `launcher://progress` 再返回 `Err`——前端 `localActiveOp` 只在收到终态或组件重挂时清空，缺这一步界面会永远卡在「切换中」。Phase 0 的拒绝发生在置位之前，不发终态。
 
@@ -256,9 +263,9 @@ B 服三项全空（官服参数与 B 服参数都查过），因此**取到空�
 
 即明日方舟换服一次约下载 706 MB、删除 1.9 MB；切换后 `config.ini` 的 channel 随包更新，`launcher_detect_channel` 的识别自动跟随。旧结论「明日方舟渠道差异不在清单里」系推断错误，已被实测推翻。
 
-**备份范围（Phase 3）**：备份「对方渠道没有的文件」+「将被覆盖且本地存在的 MD5 差异文件」（覆盖型只留副本不删原文件，删除型照旧移走）。反向切换时 Phase 2 可命中「Reusing backup」快速路径，官↔B 来回切第二次起只需下载对方独有的 ~186 MB。
+**备份范围（Phase 3）**：备份「对方渠道没有的文件」+「将被覆盖且本地存在的 MD5 差异文件」（覆盖型只留副本不删原文件，删除型照旧移走）。反向切换时 Phase 2 可命中「Reusing backup」快速路径，官↔B 来回切第二次起只需下载对方独有的 ~186 MB。Phase 3 的 copy/delete 失败也会整体回滚（`rollback_switch_backups` 把已移走的删除型文件放回），不会留下删到一半的目录。
 
-**应用失败回滚（Phase 4）**：任一文件覆盖失败（典型：os error 32 文件被占用）时整体回滚——已覆盖文件从备份还原、已删除文件从备份放回，目录回到 `from_channel` 完整状态，错误信息提示关闭占用程序后重试。
+**应用失败回滚（Phase 4）**：每个文件先写 `<目标>.hgtmp`、成功后再 `rename` 覆盖（失败时目标文件保持原样，不会留下半写文件）。任一文件失败（典型：os error 32 文件被占用）时整体回滚——当前失败文件与已覆盖文件从备份还原、已删除文件从备份放回，目录回到 `from_channel` 完整状态；sharing violation 会再查一次 Restart Manager，把真正的占用进程以 `LOCKED_BY:` 附在错误里（前端渲染为可读 message），而不是让用户对着匿名 os error 32 猜。
 
 ### 游戏进程与磁盘辅助（位于 `commands/launcher.rs`）
 启动/检测/终止游戏、检测渠道、检查可执行文件和查询磁盘空间由对应 launcher command 处理，不属于本服务。
@@ -271,9 +278,10 @@ B 服三项全空（官服参数与 B 服参数都查过），因此**取到空�
 - 要取到 `patch` / `pre_patch`，`get_latest_game` 请求必须携带本地版本。
 
 ### 本地路径与持久化
-- 清单安装暂存：`{install_path}.staging.resume` + 版本标记 `{install_path}.staging.resume.version`。
-- 补丁归档暂存：`{install_path}.staging.patch`（含 `.extracted` 解压目录）。
-- 预下载暂存：`{install_path}.staging.preload.{uuid}`，含 `.preload_version` 标记与分卷；正式更新时被补丁路径复用。
+- 清单安装暂存：`{install_path}.staging.resume` + 版本标记 `{install_path}.staging.resume.version`（逐文件安装链路，未改动）。
+- 补丁归档暂存：**`<InstallRoot>\launcher_tmp\<GameUUID>\decompress`**（含 `.extracted` 解压目录；明文整包在 `decompress\wholepatch`）。
+- 预下载暂存：**`<InstallRoot>\launcher_tmp\<GameUUID>\preload`**，含 `.preload_version` 标记与分卷（下载中带 `.tmp`）；正式更新时被补丁路径复用。
+- 官方布局兼容：`launcher_tmp\<GameUUID>` 的 GameUUID 由 `resolve_game_uuid` 解析（已知常量 → 目录探测 → 官方日志 → 确定性派生），旧 `.staging.preload.*` 会被自动迁入官方 `preload`。
 - Payload 状态：`%LOCALAPPDATA%\cn.msk-network.endprotocol\game_state\{channel}.json`。
 - 普通下载临时文件为 `{dest}.download`；应用阶段临时文件为 `{dest}.hgtmp`。
 - 本服务不读写 `app_config.json`；前端设置保存在 `launcher_install_path`、`launcher_channel`、`launcher_verify_threads`、`launcher_download_threads`（默认 8）、`launcher_download_resume`（默认 true）等 localStorage 键中。

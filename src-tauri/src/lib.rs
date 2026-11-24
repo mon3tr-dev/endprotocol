@@ -244,6 +244,8 @@ pub fn run() {
             commands::image::get_backgrounds_dir,
             commands::image::save_background_image,
             commands::image::delete_background_image,
+            commands::image::get_endfield_screenshots,
+            commands::image::delete_endfield_screenshot,
             // Window commands
             commands::window::minimize_window,
             commands::window::toggle_maximize_window,
@@ -310,6 +312,7 @@ pub fn run() {
             commands::launcher::launcher_get_payload_state,
             commands::launcher::launcher_cancel_download,
             commands::launcher::launcher_has_download_cache,
+            commands::launcher::launcher_read_official_update_state,
             commands::launcher::launcher_reset_download_cancel,
             commands::launcher::launcher_decrypt_file,
             commands::launcher::launcher_get_banners,

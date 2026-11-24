@@ -1,7 +1,7 @@
 # Tauri 命令层（IPC 入口）— 文件功能参考
 
 > 逐文件精读源码生成。行号基于当前工作区版本，仅用于快速定位。
-> 覆盖范围：`src-tauri/src/commands/` 下 18 个命令文件（另有 `mod.rs` 共 19 个 `.rs`），当前参考表收录 **139 个不同命令名**；源码含 143 处命令注解（`capture_screen`、`finish_screen_pick`、`download_android_apk`、`run_installer`、`save_tab_snapshot` 各有 `cfg` 门控的两个版本，按名去重后为 138）。另有 APK 安装插件命令，见 [`apk-installer` 插件](bootstrap.md#src-tauri-plugins-apk-installer)。注册入口见 `src-tauri/src/lib.rs` 的 `generate_handler!`。
+> 覆盖范围：`src-tauri/src/commands/` 下 18 个命令文件（另有 `mod.rs` 共 19 个 `.rs`），当前参考表收录 **141 个不同命令名**；源码含 145 处命令注解（`capture_screen`、`finish_screen_pick`、`download_android_apk`、`run_installer`、`save_tab_snapshot` 各有 `cfg` 门控的两个版本，按名去重后为 140）。另有 APK 安装插件命令，见 [`apk-installer` 插件](bootstrap.md#src-tauri-plugins-apk-installer)。注册入口见 `src-tauri/src/lib.rs` 的 `generate_handler!`。
 
 > **平台门控（Android/iOS）**：命令名集合在桌面与移动端**完全一致**（`generate_handler!` 不按平台裁剪），差异只在实现——桌面专属能力在移动端是返回明确错误的 stub，共 5 组：`launcher_browse_folder` / `pick_steam_icon` / `pick_steam_icon_source`（`rfd` 对话框）、`check_update_endpoint` / `install_update_endpoint`（updater 插件）、`capture_screen` / `finish_screen_pick`（GDI 取色）、`save_tab_snapshot`（PrintWindow 快照）、`minimize_window` / `toggle_maximize_window`（窗口化语义，移动端 no-op）。完整差异表见 [docs/development.md](../../development.md) §2.1。
 
@@ -77,12 +77,14 @@
 | `get_arknights_gacha_categories` | commands/gacha.rs:395 | `account_state`、`arknights_gacha_state: State<Arc<ArknightsGachaService>>`、`role_id: String` | `Result<serde_json::Value, String>` | `lookup_role_owner` + `fresh_u8token`、`ArknightsGachaService::get_categories`（`GET /api/gacha/cate`）。**仅明日方舟**：对终末地角色返回 Err。空分类列表已被后端转成鉴权错误 |
 | `resolve_gacha_avatar_map` | commands/gacha.rs:564 | `account_state`、`gacha_state`、`arknights_gacha_state`、`role_id: String`、**`allow_network: Option<bool>`**（缺省 true；前端切角色时传 false，只读本地） | `Result<serde_json::Value, String>` | 终末地：`GachaService::{load_records_or_empty, load_weapon_records_or_empty, load_avatar_map, save_avatar_map, load_total_catalog, save_total_catalog, total_catalog_is_stale}`、`AccountService::{check_and_refresh_user_cred, query_role_data}`、本地 `resolve_missing_from_catalog`。明日方舟：直接按 CDN 规则拼 `web.hycdn.cn/arknights/game/assets/char/avatar/{charId}.png`，**不联网、不读 wiki_catalog**（属终末地目录，不含明日方舟干员） |
 | `get_gacha_record_stats` | commands/gacha.rs:758 | `account_state`、`gacha_state`、`arknights_gacha_state`、`role_id: String` | `Result<serde_json::Value, String>` | 按游戏分流读档后 `GachaService::{group_records_by_pool, count_by_rarity, count_by_char}`（统计函数与游戏无关） |
-| `read_image_file` | commands/image.rs:18 | `path: String` | `Result<tauri::ipc::Response, String>`（原始字节） | `fs::read` |
-| `get_image_cache_dir` | commands/image.rs:16 | 无 | `Result<String, String>` | `utils::paths::image_cache_dir` |
-| `download_image` | commands/image.rs:29 | `url: String`、`cache_dir: String`、`sub_dir: String` | `Result<String, String>` | `resolve_url_subdir`/`all_sub_dir_names`、本地 `extract_filename_from_url`、`capture::send`（reqwest GET，带 Referer） |
-| `get_backgrounds_dir` | commands/image.rs:141 | 无 | `Result<String, String>` | `utils::paths::backgrounds_dir` |
-| `save_background_image` | commands/image.rs:152 | `data: String`（base64/dataURL） | `Result<String, String>` | `paths::backgrounds_dir`、清空目录、`base64` 解码、写 `bg.webp` |
-| `delete_background_image` | commands/image.rs:190 | 无 | `Result<(), String>` | `paths::backgrounds_dir` + 删除目录下全部文件 |
+| `get_endfield_screenshots` | commands/image.rs:71 | 无 | `Result<EndfieldScreenshotGallery, String>` | 枚举当前 Windows 用户 `Pictures/ENDFIELD` 下的常见截图并按修改时间倒序返回 |
+| `delete_endfield_screenshot` | commands/image.rs:138 | `file_name: String` | `Result<(), String>` | 校验单文件名、扩展名与规范化目录边界后删除指定截图 |
+| `read_image_file` | commands/image.rs:177 | `path: String` | `Result<tauri::ipc::Response, String>`（原始字节） | `fs::read` |
+| `get_image_cache_dir` | commands/image.rs:185 | 无 | `Result<String, String>` | `utils::paths::image_cache_dir` |
+| `download_image` | commands/image.rs:198 | `url: String`、`cache_dir: String`、`sub_dir: String` | `Result<String, String>` | `resolve_url_subdir`/`all_sub_dir_names`、本地 `extract_filename_from_url`、`capture::send`（reqwest GET，带 Referer） |
+| `get_backgrounds_dir` | commands/image.rs:313 | 无 | `Result<String, String>` | `utils::paths::backgrounds_dir` |
+| `save_background_image` | commands/image.rs:324 | `data: String`（base64/dataURL） | `Result<String, String>` | `paths::backgrounds_dir`、清空目录、`base64` 解码、写 `bg.webp` |
+| `delete_background_image` | commands/image.rs:362 | 无 | `Result<(), String>` | `paths::backgrounds_dir` + 删除目录下全部文件 |
 | `launcher_get_process_read_bytes` | commands/launcher.rs:47 | 无 | `Result<u64, String>` | Win32 `GetProcessIoCounters`（非 Windows 返回 0） |
 | `launcher_check_status` | commands/launcher.rs:65 | `service: State<Arc<GameLauncherService>>`、`channel: String`、`install_path: String` | `Result<GameStatus, String>` | 本地 `parse_channel`、`GameLauncherService::check_status`；只读命令，下载期间不再排队等锁 |
 | `launcher_install_or_update` | commands/launcher.rs:86 | `app: AppHandle`、`service`、`channel`、`install_path`、`max_concurrent: Option<usize>`（默认 8）、`resume: Option<bool>`（默认 true） | `Result<LauncherResult, String>` | `GameLauncherService::install_or_update`，按线程数并发下载、可断点续传，进度回调 emit `launcher-progress` |
@@ -654,40 +656,46 @@
 ---
 
 ## `src-tauri/src/commands/image.rs`
-**职责**：图片与背景图的本地缓存/读写（217 行 / 6 个命令 + 1 个私有工具函数）。涉及目录：图片缓存目录（`paths::image_cache_dir`，按子目录分类）与背景目录（`paths::backgrounds_dir`，固定单文件 `bg.webp`）。
+**职责**：图片与背景图的本地缓存/读写、终末地截图图库查询/删除（约 400 行 / 8 个命令 + 私有工具函数）。涉及目录：图片缓存目录（`paths::image_cache_dir`，按子目录分类）、背景目录（`paths::backgrounds_dir`，固定单文件 `bg.webp`）与当前 Windows 用户的 `Pictures/ENDFIELD`。
 
 ### `read_image_file`
-- 位置：image.rs:18（同步）；参数：`path: String`；返回：`Result<tauri::ipc::Response, String>`（IPC **原始字节**，前端拿到 `ArrayBuffer`）；逻辑：`fs::read(&path)` 后原样返回，**不校验路径范围**（可读任意本地文件），错误信息含路径。
+- 位置：image.rs:177（同步）；参数：`path: String`；返回：`Result<tauri::ipc::Response, String>`（IPC **原始字节**，前端拿到 `ArrayBuffer`）；逻辑：`fs::read(&path)` 后原样返回，**不校验路径范围**（可读任意本地文件），错误信息含路径。
 - 注意：不要改回 `Result<Vec<u8>, String>`。`Vec<u8>` 会被 Tauri 序列化成 JSON 数字数组，一张 583KB 的图标在 IPC 上膨胀到约 2.3MB 文本，前端 `JSON.parse` 再建一个约 4.6MB 的 `number[]`，合计约 12 倍于文件本身。调用方因此必须把返回值当 `ArrayBuffer` 用（长度取 `byteLength`，不是 `length`）。
 
 ### `get_image_cache_dir`
-- 位置：image.rs:16（同步）；参数：无；返回：`Result<String, String>`；逻辑：`paths::image_cache_dir()` 并 `log_info!` 记录结果。
+- 位置：image.rs:185（同步）；参数：无；返回：`Result<String, String>`；逻辑：`paths::image_cache_dir()` 并 `log_info!` 记录结果。
 
 ### `download_image`
-- 位置：image.rs:29（async）
+- 位置：image.rs:198（async）
 - 参数：`url: String`、`cache_dir: String`、`sub_dir: String`
 - 返回：`Result<String, String>`（本地文件路径）
 - 逻辑：① 空 URL 报错；② `file://` / `http://asset.localhost` 开头视为已本地化直接返回；③ `extract_filename_from_url` 去查询串取最后一段路径作文件名；④ `sub_dir` 为空时先 `resolve_url_subdir(&url)`（URL 注册表）定子目录，未命中则遍历 `all_sub_dir_names()` 扫描已有缓存命中即返回，仍无则回退 `misc`；⑤ `fs::create_dir_all` 建目录，文件已存在直接返回；⑥ 用 `reqwest` + `capture::send` GET（带 `Referer: https://game.skland.com/`）下载、写盘、返回路径。
 
 ### `get_backgrounds_dir`
-- 位置：image.rs:141（同步）；参数：无；返回：`Result<String, String>`；逻辑：`paths::backgrounds_dir()` + `log_info!`。
+- 位置：image.rs:313（同步）；参数：无；返回：`Result<String, String>`；逻辑：`paths::backgrounds_dir()` + `log_info!`。
 
 ### `save_background_image`
-- 位置：image.rs:152（同步）
+- 位置：image.rs:324（同步）
 - 参数：`data: String`（base64 或 `data:` URL）
 - 返回：`Result<String, String>`（保存后路径）
 - 逻辑：建背景目录 → **先删除目录内所有旧文件**（副作用：只保留一张背景）→ 剥掉 `data:…,` 前缀 → base64 解码 → 写入 `bg.webp` → 返回路径。
 
 ### `delete_background_image`
-- 位置：image.rs:190（同步）；参数：无；返回：`Result<(), String>`；逻辑：遍历背景目录删除全部文件（任一删除失败即报错），`log_info!` 记录。
+- 位置：image.rs:362（同步）；参数：无；返回：`Result<(), String>`；逻辑：遍历背景目录删除全部文件（任一删除失败即报错），`log_info!` 记录。
 
-### 私有工具 `extract_filename_from_url`（image.rs:208-217）
+### `get_endfield_screenshots`
+- 位置：image.rs:71（同步）；参数：无；返回：`Result<EndfieldScreenshotGallery, String>`。从 `%USERPROFILE%\Pictures\ENDFIELD` 列出常见图片文件（PNG/JPEG/BMP/WebP），返回目录路径、目录是否存在与文件名/路径/大小/修改时间；不跟随条目符号链接，按修改时间倒序。非 Windows 明确报错，尚不存在的目录作为空图库返回。
+
+### `delete_endfield_screenshot`
+- 位置：image.rs:138（同步）；参数：`file_name: String`；返回：`Result<(), String>`。只接受不含路径分隔符的支持图片文件名；通过符号链接元数据与规范化父目录校验后删除 `Pictures/ENDFIELD` 中的单个常规文件，不接受任意路径。
+
+### 私有工具 `extract_filename_from_url`（image.rs:379-387）
 去 `?` 查询串后取最后一个 `/` 之后的片段，空则 `None`。
 
 ---
 
 ## `src-tauri/src/commands/launcher.rs`
-**职责**：游戏启动器（下载/校验/渠道切换/启动进程）的 IPC 层（约 1000 行 / 27 个命令）。命令以 `State<Arc<GameLauncherService>>` 直接取服务——服务**不再**被一把外层 `Mutex` 包住；会写安装目录的长任务（`launcher_install_or_update`、`launcher_verify_and_repair`、`launcher_install_preload`、`launcher_switch_channel`；`launcher_preload_download` 只写暂存不写安装目录、不做检测）先经 `acquire_write_gate` 取得 `write_gate`（容量 1 的 `Semaphore`）permit，再经 `check_and_lock_install_dir` 做**占用检测 + 目录锁**（`utils/dir_lock.rs`：Restart Manager 查谁锁了关键文件，被占用返回 `LOCKED_BY:进程名 (PID n)|…`；空闲则独占打开关键文件持有到任务结束），然后执行，其余命令（公告/背景图/状态查询/扫描）不再被下载堵住。涉及渠道的先经 `parse_channel` 把字符串转成 `GameChannel` 枚举；耗时操作通过回调 emit `launcher-progress` 事件推送进度。
+**职责**：游戏启动器（下载/校验/渠道切换/启动进程）的 IPC 层（约 1000 行 / 27 个命令）。命令以 `State<Arc<GameLauncherService>>` 直接取服务——服务**不再**被一把外层 `Mutex` 包住；会写安装目录的长任务（`launcher_install_or_update`、`launcher_verify_and_repair`、`launcher_install_preload`、`launcher_switch_channel`；`launcher_preload_download` 只写暂存不写安装目录、不做检测）先经 `acquire_write_gate` 取得 `write_gate`（容量 1 的 `Semaphore`）permit，再经 `check_and_lock_install_dir` 做**占用检测 + 操作锁**（`utils/dir_lock.rs`：Restart Manager 查谁锁了关键文件，被占用返回 `LOCKED_BY:进程名 (PID n)|…`；空闲则独占打开安装目录根下的 `.endprotocol.lock` 持有到任务结束——**不锁 exe/DLL**，否则任务自己的覆盖/删除会拿到 os error 32），然后执行，其余命令（公告/背景图/状态查询/扫描）不再被下载堵住。`launch_game` 启动前用 `dir_lock::is_locked` 探测操作锁，写任务期间拒绝启动游戏。涉及渠道的先经 `parse_channel` 把字符串转成 `GameChannel` 枚举；耗时操作通过回调 emit `launcher-progress` 事件推送进度。
 
 ### 内部结构
 - 1-9：导入（`models::game::*`、`GameLauncherService`、`Emitter`、`utils::official_launcher`）。
@@ -742,6 +750,11 @@
 
 ### `launcher_has_download_cache`
 - 位置：launcher.rs:340（async）；参数：`install_path: String`；返回：`Result<bool, String>`；逻辑：`game_launcher_service::has_download_cache(&path)` 判断是否有暂存目录或 `.download` 文件。
+
+### `launcher_read_official_update_state`
+- 位置：launcher.rs（async）；参数：`channel: GameChannel`、`install_path: String`；返回：`Result<Option<OfficialUpdateState>, String>`；逻辑：先 `resolve_game_uuid(&channel, Some(&path))` 解析 GameUUID，再读 `launcher_tmp\<GameUUID>\update_state.data`。
+- 该文件是**官方明文 JSON**（`uuid`/`dest_version`/`step`/`state`，`step`、`state` 被夹逼到 0..2）；本软件**只读不写**——官方在文件缺失时视为干净状态，写入若语义偏差会让官方误判“更新中断”。
+- 返回 `None`（文件不存在 / 非法 JSON / 读失败）时，调用方应按干净状态处理。
 
 ### `launcher_reset_download_cancel`
 - 位置：launcher.rs:348（async）；参数：无；返回：`Result<(), String>`；逻辑：`game_launcher_service::reset_download_cancel()`。

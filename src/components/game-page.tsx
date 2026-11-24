@@ -19,6 +19,7 @@ import { type LauncherGame } from "@/stores/launcherGame";
 import { openInAppBrowser } from "@/stores/inAppBrowser";
 import { GameActionPanel } from "@/components/game-action-panel";
 import { GameSidebarRail } from "@/components/game-sidebar-rail";
+import { EndfieldScreenshotGallery } from "@/components/endfield-screenshot-gallery";
 
 /**
  * 游戏模式下的「一页」——某个游戏（终末地 / 明日方舟）的完整界面。
@@ -191,6 +192,7 @@ export function GamePageContent({ game, data }: GamePageProps) {
     <>
       {/* 右侧官方社媒栏：收起为浮标，靠近右边缘展开，悬停出二维码 */}
       <GameSidebarRail items={data.sidebars} />
+      {game === "endfield" && <EndfieldScreenshotGallery />}
 
       {/* Content layer */}
       <div className="relative z-10 flex-1 flex flex-col p-3 sm:p-4 lg:p-8">

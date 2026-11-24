@@ -146,6 +146,31 @@ impl GameChannel {
         self.executable_name()
     }
 
+    /// **已知的 GameUUID**（官方启动器 `launcher_tmp\<GameUUID>\` 用的那个标识）。
+    ///
+    /// 逆向依据（Games.exe `sub_00151840` @`0x00151840`，2961 B）：官方从游戏清单解析出
+    /// `uuid` 字段写入启动器配置 `all_game_uuid`，再与 `game_install_path` 一起持久化在
+    /// `1.6.0\eld_Games.db`（加密）中。日志 `csc PrintConfig` 明文可见：
+    /// `strProjectName: endfield, strAppCode: 6LL0KJuqHBVz33WK, strGameUUID: 24dab91f…`
+    ///
+    /// 关键事实：GameUUID **与安装目录无关**，只由「appcode + channel + sub_channel + region」
+    /// 决定，因此本机实测拿到的值可直接当常量用。未收录的渠道返回 `None`，
+    /// 由调用方回退到「目录探测 / 日志探测 / 确定性派生」。
+    pub fn known_game_uuid(&self) -> Option<&'static str> {
+        match self {
+            // 终末地 · 国服官服（本机 E:\Endfield Game 实测）
+            GameChannel::Official => Some("24dab91fe61d1e55938b25b74963cbc5"),
+            // 明日方舟 · 国服官服（注册表 games 目录 + 日志实测 b77c220c…）
+            GameChannel::Arknights => Some("b77c220c33d1428bb253d87d88440297"),
+            // 明日方舟 · 国服 B 服（本机 E:\Arknights Game Bilibili 实测）
+            GameChannel::ArknightsBilibili => Some("e8b95869e858ff877da4d2b6280302ce"),
+            // PopuCom 的值仅用于对照，本项目不支持该游戏
+            // 9882a5f6a48bb3b2d0cd4610b7167114
+            // 终末地 B 服 / 国际服 / GooglePlay 与明日方舟海外：未实测，交给运行时探测
+            GameChannel::Bilibili | GameChannel::Global | GameChannel::GooglePlay => None,
+        }
+    }
+
     /// 该渠道是否支持"渠道切换"（换服）。
     ///
     /// 两个游戏的渠道差异都完整落在各自的 `game_files` 清单里（实测 2026-11-08）：

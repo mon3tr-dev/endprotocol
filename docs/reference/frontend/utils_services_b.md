@@ -173,6 +173,18 @@
 
 **备注**：无 Tauri 命令直调、无 HTTP 端点（全部委托给 `cacheManager`）；无缓存目录与日志写入。占位样式：默认 `bg-default-200 animate-pulse`，`transparentPlaceholder` 时 `bg-transparent`（:76–79）。
 
+## `src/utils/screenshotGalleryService.ts`
+**职责**：终末地截图图库的 IPC 封装与返回类型。读取/删除失败会记录到前端日志并继续向调用方抛错，由图库显示错误态。
+**导出**：类型 `EndfieldScreenshot`、`EndfieldScreenshotGallery`；函数 `getEndfieldScreenshots`、`deleteEndfieldScreenshot`。
+**主要依赖**：`@tauri-apps/api/core`（`invoke`）、`./logger`（`logError`）。
+
+| 符号 | 说明 |
+| --- | --- |
+| `EndfieldScreenshot` | `{ name, path, sizeBytes, modifiedAt }`；`modifiedAt` 为 Unix 秒时间戳或 null |
+| `EndfieldScreenshotGallery` | `{ directory, directoryExists, screenshots }` |
+| `getEndfieldScreenshots` | `invoke("get_endfield_screenshots")`；失败记录日志后 rethrow |
+| `deleteEndfieldScreenshot` | `invoke("delete_endfield_screenshot", { fileName })`；只传文件名，不传任意路径；失败记录日志后 rethrow |
+
 ## `src/utils/skillDescParser.tsx`
 **职责**：技能描述标记语言解析器（共 187 行）。把游戏内 `{param:format}` 占位符与 `<@ba.xxx>`/`<#ba.xxx>`/`<@tips.xxx>` 颜色标记转换为带内联样式的 HTML，并提供直接渲染的 React 组件。
 
@@ -482,7 +494,8 @@
 - **小样本收缩**：`confidence = 1 - e^(-n/10)`，`index = 100 + (raw-100)·confidence`。10 抽保留约 63% 偏差。
 - **概率口径**：E6/E5 由调用方按分类给（角色 35.5 / 8.3，武器 25 / 10），**不能共用一个常数** —— 拿角色池期望算武器记录会系统性判成「运气好」。
 - **实测分布**（30000 次混合抽数模拟，含 bonus）：p10=57、p25=76、p50=102、p75=132、p90=156、p95=169、p99=189；各抽数档（50~1500）中位数稳定在 100~107。
-- **参考案例**（LUCK_BONUS_SCALE = 2）：210 抽 11 红 21 金 → 168「手气不错」；十连十红 → 188「欧皇」；十连三红 → 184；十连双红 → 172；1 抽出红 → 110（被置信度与样本衰减压住）。
+- **参考案例**（LUCK_BONUS_SCALE = 2）：210 抽 11 红 21 金 → 168「运气非常好」；十连十红 → 188「欧皇」；十连三红 → 184；十连双红 → 172；1 抽出红 → 110（被置信度与样本衰减压住）。
+- **评级文案**（`GachaFunStats` 的 `LUCK_GRADE`）：欧皇 legendary ≥189 / 运气非常好 great ≥156 / 略欧 good ≥132 / 正常 normal ≥76 / 有点非 bad ≥57 / 非酋 tragic。**「运气非常好」是第二档，不是最高档** —— 实测 160 上下属于前 10%，比它高的是前 1% 的「欧皇」；别把这一档写成「手气不错」那种听起来只是「还行」的说法。
 
 **备注**：
 - **「单抽还是十连」没有接口字段，只能靠时间戳推断**。同一次十连的记录 `gachaTs` 完全一致（终末地实测连毫秒相同；《明日方舟》更直接 —— 同一 `gachaTs` + 不同 `pos`），而两次单抽之间必然隔着动画与结算，间隔远大于 1.5 秒。

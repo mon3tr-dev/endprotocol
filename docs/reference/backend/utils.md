@@ -473,16 +473,18 @@
 ---
 
 ## `src-tauri/src/utils/dir_lock.rs`
-**职责**：安装目录占用检测与持有锁（Windows 专用，非 Windows 退化为空实现）。回答两个问题：任务开始**前**目录里有没有进程锁着关键文件（游戏本体、杀软扫描、索引工具…）——有的话直接拒绝并报出**是谁**，不等到写盘阶段才甩一个匿名的 os error 32；任务进行**中**由我们自己独占打开关键文件持有句柄（`DirLock`，drop 释放），后来的进程打不开、无法再产生新占用。占用检测走 **Restart Manager API**（`rstrtmgr`，资源监视器「哪个进程锁住了文件」同款），一次报出锁定文件的全部进程（PID + 友好名 + exe 路径）。
-**导出**：`LockingProcess`（`pid`/`name`/`path`，serde 可序列化）、`DirOccupancy`（`locked`/`processes`）、`check_files(files) -> DirOccupancy`、`acquire_lock(files) -> Result<DirLock, String>`、`DirLock`（`acquire_empty()` 空锁占位；`unsafe impl Send`——owned HANDLE 无线程亲和性）、`sample_critical_files(install_path, exe_name, data_dir_name) -> Vec<PathBuf>`（抽样：exe + `xlua.dll`/`globalgamemanagers`/`boot.config` + `hgdownloadsdk.dll`/`U8SDK.dll`/`hgsdk.dll`，只返回存在的）。
-**主要依赖**：`windows-sys`（`Win32_System_RestartManager`：`RmStartSession`/`RmRegisterResources`/`RmGetList`/`RmEndSession`；`Win32_Storage_FileSystem`：`CreateFileW` 独占打开；`Win32_System_Threading`：`QueryFullProcessImageNameW` 取 exe 路径）。
+**职责**：安装目录占用检测与写任务串行化（Windows 专用，非 Windows 退化为空实现）。回答两个问题：任务开始**前**目录里有没有进程锁着关键文件（游戏本体、杀软扫描、索引工具…）——有的话直接拒绝并报出**是谁**，不等到写盘阶段才甩一个匿名的 os error 32；任务进行**中**用安装目录根下的专用锁文件 `.endprotocol.lock` 串行化写任务（`DirLock`，drop 释放），**不锁游戏本体文件**——任务自己也要覆盖/删除它们，独占句柄会让自己的 `fs::copy`/`fs::rename` 拿到 os error 32（表现为「切服失败、文件被占用，但看不到占用者」，占用者其实是本进程）。占用检测走 **Restart Manager API**（`rstrtmgr`，资源监视器「哪个进程锁住了文件」同款），一次报出锁定文件的全部进程（PID + 友好名 + exe 路径）。
+**导出**：`LockingProcess`（`pid`/`name`/`path`，serde 可序列化）、`DirOccupancy`（`locked`/`processes`）、`check_files(files) -> DirOccupancy`、`acquire_lock(install_path) -> Result<DirLock, String>`（安装目录不存在时返回空锁）、`is_locked(install_path) -> bool`（启动游戏前探测写任务是否持有锁）、`locked_by_message(processes) -> String`（`LOCKED_BY:` 前缀）、`OPERATION_LOCK_FILE` / `operation_lock_path`、`DirLock`（`acquire_empty()` 空锁占位；`unsafe impl Send`——owned HANDLE 无线程亲和性）、`sample_critical_files(install_path, exe_name, data_dir_name) -> Vec<PathBuf>`（抽样：exe + `xlua.dll`/`globalgamemanagers`/`boot.config` + `hgdownloadsdk.dll`/`U8SDK.dll`/`hgsdk.dll`，只返回存在的）。
+**主要依赖**：`windows-sys`（`Win32_System_RestartManager`：`RmStartSession`/`RmRegisterResources`/`RmGetList`/`RmEndSession`；`Win32_Storage_FileSystem`：`CreateFileW` 独占打开 `.endprotocol.lock`；`Win32_System_Threading`：`QueryFullProcessImageNameW` 取 exe 路径）。
 | 符号 | 说明 |
 | --- | --- |
 | `check_files` | 开 RM 会话 → 登记文件 → `RmGetList`（`ERROR_MORE_DATA` 时倍增缓冲重试）→ 按 PID 去重；会话失败记 warn 返回空（调用方兜底：真写失败时报 os error 32） |
-| `acquire_lock` | 逐文件 `CreateFileW(dwShareMode=0)`（读权限、不共享）——文件不存在跳过、存在却打不开则关闭已拿句柄并报错（带文件路径，多为别人先占了）；句柄存 `DirLock`，drop 全关 |
-| `mod tests` | 2 个端到端单测：起一个独占持锁 20s 的 PowerShell → `check_files` 报出该进程（断言 `path` 含 powershell——RM 报的是友好名 "Windows PowerShell 5.1" 而非 exe 名）、被占用时 `acquire_lock` 失败且错误含文件名、kill 后 `acquire_lock` 成功；空闲文件报 `locked=false` 且 `acquire_lock` 成功 |
+| `acquire_lock` | 在安装目录根下 `CreateFileW(GENERIC_READ\|GENERIC_WRITE, dwShareMode=0, OPEN_ALWAYS)` 打开隐藏的 `.endprotocol.lock` 并持有；目录不存在返回空锁；被另一个写任务占住时报错。**只锁锁文件，不锁 exe/DLL** |
+| `is_locked` | 尝试独占打开 `.endprotocol.lock`：不存在/能打开 → `false`；`ERROR_SHARING_VIOLATION`/`ERROR_LOCK_VIOLATION` → `true`。`launch_game` 用它拒绝在安装/校验/切服写盘期间启动游戏 |
+| `locked_by_message` | 占用进程列表 → `LOCKED_BY:进程名 (PID n)\|…`，前端 `formatDirLockError` 解析 |
+| `mod tests` | 4 个端到端单测：RM 报出独占持锁的 PowerShell；空闲文件报 `locked=false`；`.endprotocol.lock` 独占、二次 acquire 失败、drop 后释放；安装目录不存在返回空锁 |
 
-**备注**：调用方是 `commands/launcher.rs` 的 `check_and_lock_install_dir`（spawn_blocking 包装）——`launcher_install_or_update` / `launcher_verify_and_repair` / `launcher_install_preload` / `launcher_switch_channel` 四个写安装目录的命令在 `acquire_write_gate` 之后调用它；`launcher_preload_download` 只写独立暂存目录、不碰游戏文件，**不做**检测（游戏可边玩边预下载）。被占用时的错误以 `LOCKED_BY:进程名 (PID n)|…` 前缀返回，前端 `formatDirLockError` 解析为可读 message。
+**备注**：调用方是 `commands/launcher.rs` 的 `check_and_lock_install_dir`（spawn_blocking 包装）——`launcher_install_or_update` / `launcher_verify_and_repair` / `launcher_install_preload` / `launcher_switch_channel` 四个写安装目录的命令在 `acquire_write_gate` 之后调用它；`launcher_preload_download` 只写独立暂存目录、不碰游戏文件，**不做**检测/不取锁（游戏可边玩边预下载）。`launcher_switch_channel` 的 `switch_channel` 在 Phase 2 下载完成后、Phase 3 动文件前会再查一次占用（下载期间用户可能启动游戏），命中返回 `LOCKED_BY` 并清理暂存。锁文件 `.endprotocol.lock` 不在游戏清单里，不会被 `scan_install_dir` 统计，也不会被切服的删除清单删除。被占用时的错误以 `LOCKED_BY:进程名 (PID n)|…` 前缀返回，前端 `formatDirLockError` 解析为可读 message。
 
 ---
 

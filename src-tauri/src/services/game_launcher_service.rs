@@ -1,4 +1,4 @@
-﻿use std::fs;
+use std::fs;
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -29,6 +29,45 @@ const INSTALL_STAGING_VERSION_SUFFIX: &str = ".staging.resume.version";
 const STAGED_REUSE_HASH_LIMIT: u64 = 16 * 1024 * 1024;
 /// é¢„ä¸‹è½½åˆ†å·æš‚å­˜ç›®å½•çš„ç‰ˆæœ¬æ ‡è®°æ–‡ä»¶
 const PRELOAD_VERSION_MARKER: &str = ".preload_version";
+
+// ===== 官方目录布局兼容（launcher_tmp\<GameUUID>\...）=====
+//
+// 官方启动器（Games.exe 1.6.0）把游戏侧所有中间产物放在：
+//   <InstallRoot>\launcher_tmp\<GameUUID>\preload\      预下载分卷（只放分卷，不解压）
+//   <InstallRoot>\launcher_tmp\<GameUUID>\decompress\   正式更新（整包分卷放根 / 差量补丁建 <old-new>\）
+//   <InstallRoot>\launcher_tmp\<GameUUID>\download\     仅作 SDK download_path 传参（实测不存数据）
+//   <InstallRoot>\launcher_tmp\<GameUUID>\predownload\  同上
+//   <InstallRoot>\launcher_tmp\<GameUUID>\tmp\
+//
+// 逆向与实测证据（本机 20 份官方日志交叉验证）：
+// - `chdb enter Download ... strDownloadPath:.../predownload, strDecompressPath:.../preload`
+//   => 预下载时 download_path=predownload、decompress_path=preload；
+// - 全部日志里 `.zip.NNN.tmp` 只落在 `decompress\`(182 次) 与 `preload\`(69 次)，
+//   `download\` / `predownload\` 零命中；
+// - `ccgdz OnGetAllFiles ... m_strZipPath:...\preload` + `bUsePreDownloadZip:true`
+//   => 正式更新直接消费 preload 里的分卷，不重下、不搬运。
+const LAUNCHER_TMP_DIR: &str = "launcher_tmp";
+/// 预下载落盘子目录（官方 `strDecompressPath`）
+const OFFICIAL_PRELOAD_SUBDIR: &str = "preload";
+/// 正式更新落盘子目录
+const OFFICIAL_DECOMPRESS_SUBDIR: &str = "decompress";
+/// 下载路径占位子目录（官方会创建，实测不存数据；我们也建，便于互认与排障）
+const OFFICIAL_DOWNLOAD_SUBDIR: &str = "download";
+/// 预下载 download_path 占位子目录（同上）
+const OFFICIAL_PREDOWNLOAD_SUBDIR: &str = "predownload";
+/// 临时子目录
+const OFFICIAL_TMP_SUBDIR: &str = "tmp";
+/// 下载中分卷的临时后缀（官方 `.zip.00N.tmp`，校验通过后才去后缀）
+const PART_DOWNLOADING_SUFFIX: &str = ".tmp";
+/// 官方「更新断点」状态文件名，位于 `launcher_tmp\<GameUUID>\` 根下。
+///
+/// 逆向结论（Games.exe `CGameUpdateStateCache`）：它是**明文 JSON**，4 个字段：
+/// `uuid` / `dest_version` / `step` / `state`，`step`、`state` 均被夹逼到 0..2。
+/// 序列化器 `sub_00067550`→`sub_000747d0`，解析器 `sub_000675b0`→`sub_000676e0`→`sub_00074890`。
+///
+/// **只读不写**：官方在文件缺失时视为"干净状态"（本机实测每次都是 open file failed 且工作正常）。
+/// 我们若写入但字段语义有偏差，反而会让官方误判为"更新中断"而触发修复流程。
+const UPDATE_STATE_FILE: &str = "update_state.data";
 
 /// è¡¥ä¸ / é¢„ä¸‹è½½åŒ…å†…çš„**æŽ§åˆ¶æ–‡ä»¶**ï¼šå®ƒä»¬ä¸æ˜¯æ¸¸æˆæ–‡ä»¶ï¼Œä¸èƒ½é“ºè¿›å®‰è£…ç›®å½•ã€‚
 ///
@@ -135,7 +174,33 @@ pub fn reset_switch_cancel() {
 /// æ¸…ç†æŒ‡å®šå®‰è£…è·¯å¾„ä¸‹çš„æ‰€æœ‰æš‚å­˜ç›®å½•å’Œ .download ç¼“å­˜æ–‡ä»¶
 pub fn cleanup_staging_files(install_path: &str) {
     let install_dir = Path::new(install_path);
-    // åˆ é™¤åˆ‡æ¢æš‚å­˜ç›®å½•
+    // Clear the official launcher_tmp work dirs but KEEP the directory skeleton
+    // (official keeps `launcher_tmp\<GameUUID>\{preload,decompress,...}` around).
+    let launcher_tmp = launcher_tmp_root(install_path);
+    if let Ok(entries) = fs::read_dir(&launcher_tmp) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !is_hex32(&name) || !entry.path().is_dir() {
+                continue;
+            }
+            for sub in [
+                OFFICIAL_PRELOAD_SUBDIR,
+                OFFICIAL_DECOMPRESS_SUBDIR,
+                OFFICIAL_DOWNLOAD_SUBDIR,
+                OFFICIAL_PREDOWNLOAD_SUBDIR,
+                OFFICIAL_TMP_SUBDIR,
+            ] {
+                let dir = entry.path().join(sub);
+                if !dir.exists() {
+                    continue;
+                }
+                tracing::info!("[cleanup] Clearing work dir: {}", dir.display());
+                let _ = fs::remove_dir_all(&dir);
+                let _ = fs::create_dir_all(&dir);
+            }
+        }
+    }
+    // Remove the switch staging dir
     let switch_staging = format!("{}.switch.download", install_path);
     if Path::new(&switch_staging).exists() {
         tracing::info!("[cleanup] Removing switch staging: {}", switch_staging);
@@ -191,7 +256,26 @@ fn dir_has_files(dir: &Path) -> bool {
 /// æ£€æŸ¥æŒ‡å®šå®‰è£…è·¯å¾„ä¸‹æ˜¯å¦å­˜åœ¨ä¸‹è½½ç¼“å­˜ï¼ˆæš‚å­˜ç›®å½•æˆ– .download æ–‡ä»¶ï¼‰
 pub fn has_download_cache(install_path: &str) -> bool {
     let install_dir = Path::new(install_path);
-    // æ£€æŸ¥ *.staging.* ç›®å½•
+
+    // 1) Official layout: launcher_tmp\<32hex>\preload or \decompress holding parts.
+    //    This is how we notice a pre-download produced by the official launcher.
+    let tmp_root = launcher_tmp_root(install_path);
+    if let Ok(entries) = fs::read_dir(&tmp_root) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !is_hex32(&name) || !entry.path().is_dir() {
+                continue;
+            }
+            for sub in [OFFICIAL_PRELOAD_SUBDIR, OFFICIAL_DECOMPRESS_SUBDIR] {
+                let dir = entry.path().join(sub);
+                if dir.is_dir() && dir_has_files(&dir) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    // 2) Legacy layout: <install>.staging.* dirs
     if let Some(parent) = install_dir.parent() {
         if let Ok(entries) = fs::read_dir(parent) {
             for entry in entries.flatten() {
@@ -219,6 +303,336 @@ pub fn has_download_cache(install_path: &str) -> bool {
         }
     }
     false
+}
+
+// =====================================================================================
+// GameUUID 解析与官方目录布局
+// =====================================================================================
+//
+// 官方 `launcher_tmp\<GameUUID>\` 里的 GameUUID **不是随机生成**：
+//   - 由服务端游戏清单下发（Games.exe `sub_00151840` @0x00151840 解析 `uuid` 字段，
+//     请求参数 app_code/channel/sub_channel/region，响应写入配置 `all_game_uuid`）；
+//   - 持久化在 `1.6.0\eld_Games.db`（加密）的 `all_game_uuid` / `game_install_path`；
+//   - 与"安装目录名"无关，只由 appcode+channel+sub_channel+region 决定。
+//
+// 因此解析顺序（越靠前越权威、越不依赖环境）：
+//   1) `GameChannel::known_game_uuid()`  —— 本机实测过的常量（零成本、确定性）
+//   2) 目录探测：已有 `launcher_tmp\<32hex>\` 就沿用（可能是官方建的，也可能是我们上次建的）
+//   3) 日志探测：`games.log` 的 `csc PrintConfig ... strGameUUID: <uuid>`（官方明文遗留）
+//   4) 确定性派生：由 appcode+channel+sub_channel+region 做稳定哈希（保证同一渠道永远同一个目录，
+//      且不会与已知值冲突——命中 1)~3) 时根本不会走到这里）
+//
+// 这样既不臆造官方值，又保证「我们不依赖官方数据库也能稳定工作」。
+
+fn is_hex32(s: &str) -> bool {
+    s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// `<InstallRoot>\launcher_tmp`
+fn launcher_tmp_root(install_path: &str) -> PathBuf {
+    Path::new(install_path).join(LAUNCHER_TMP_DIR)
+}
+
+/// 扫描 `<InstallRoot>\launcher_tmp\` 下已存在的 32 位 hex 目录，返回最近修改的那个。
+fn detect_game_uuid_from_dirs(install_path: &str) -> Option<String> {
+    let root = launcher_tmp_root(install_path);
+    let entries = fs::read_dir(&root).ok()?;
+    let mut best: Option<(std::time::SystemTime, String)> = None;
+    for entry in entries.flatten() {
+        if !entry.path().is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !is_hex32(&name) {
+            continue;
+        }
+        let modified = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        if best.as_ref().map_or(true, |(t, _)| modified > *t) {
+            best = Some((modified, name));
+        }
+    }
+    best.map(|(_, name)| name)
+}
+
+/// 从官方日志里捞 `strGameUUID: <32hex>`（`games.log` 的 `csc PrintConfig` 行是明文）。
+///
+/// 日志位于 `%LOCALAPPDATA%Low\Hypergryph\<HgUUID>\logs\games*.log`。
+/// 这里只做**尽力而为**：读不到就返回 `None`，绝不因此失败。
+fn detect_game_uuid_from_logs(target_appcode: &str) -> Option<String> {
+    let local_low = std::env::var_os("LOCALAPPDATA")?;
+    let base = PathBuf::from(local_low).join("Low").join("Hypergryph");
+    let hg_dirs = fs::read_dir(&base).ok()?;
+
+    let mut candidates: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    for hg in hg_dirs.flatten() {
+        let logs = hg.path().join("logs");
+        let Ok(files) = fs::read_dir(&logs) else {
+            continue;
+        };
+        for file in files.flatten() {
+            let name = file.file_name().to_string_lossy().to_string();
+            if !name.starts_with("games") || !name.ends_with(".log") {
+                continue;
+            }
+            let modified = file
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            candidates.push((modified, file.path()));
+        }
+    }
+    // 新日志优先：GameUUID 不会变，但新日志更可能包含最近启动的记录
+    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+
+    for (_, path) in candidates.into_iter().take(4) {
+        let Ok(content) = fs::read_to_string(&path) else {
+            continue;
+        };
+        // 只认与目标 appcode 同行的记录，避免把另一个游戏的值拿过来
+        for line in content.lines() {
+            if !line.contains("strGameUUID:") || !line.contains(target_appcode) {
+                continue;
+            }
+            if let Some(idx) = line.find("strGameUUID:") {
+                let rest = &line[idx + "strGameUUID:".len()..];
+                let token = rest
+                    .trim_start()
+                    .split(|c: char| c.is_whitespace() || c == ',' || c == '}')
+                    .next()
+                    .unwrap_or("");
+                if is_hex32(token) {
+                    return Some(token.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 由「appcode + channel + sub_channel + region」确定性派生 32 位 hex。
+///
+/// 只在 `known_game_uuid` / 目录探测 / 日志探测都失败时使用，保证同一渠道永远落到同一目录。
+/// 之所以不是随机 UUID：随机值会让"续传/预下载"在每次进程重启后失效。
+fn derive_game_uuid(channel: &GameChannel) -> String {
+    // FNV-1a 64 位 × 2 轮，拼成 32 hex（够用且无需引入依赖）
+    let seed = format!(
+        "{}|{}|{}|cn",
+        channel.app_code(),
+        channel.channel(),
+        channel.sub_channel()
+    );
+    fn fnv1a(bytes: &[u8], mut hash: u64) -> u64 {
+        for b in bytes {
+            hash ^= *b as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        hash
+    }
+    let h1 = fnv1a(seed.as_bytes(), 0xcbf29ce484222325);
+    let h2 = fnv1a(b"endprotocol", h1 ^ 0x9e3779b97f4a7c15);
+    format!("{h1:016x}{h2:016x}")
+}
+
+/// 解析出该渠道在官方布局下应使用的 GameUUID。
+///
+/// `install_path` 用于目录探测（可能为空：尚未确定安装目录时只做常量/派生）。
+pub fn resolve_game_uuid(channel: &GameChannel, install_path: Option<&str>) -> String {
+    if let Some(known) = channel.known_game_uuid() {
+        return known.to_string();
+    }
+    if let Some(path) = install_path {
+        if let Some(found) = detect_game_uuid_from_dirs(path) {
+            tracing::info!("[uuid] Detected GameUUID from launcher_tmp dir: {}", found);
+            return found;
+        }
+    }
+    if let Some(found) = detect_game_uuid_from_logs(channel.app_code()) {
+        tracing::info!("[uuid] Detected GameUUID from official logs: {}", found);
+        return found;
+    }
+    let derived = derive_game_uuid(channel);
+    tracing::info!("[uuid] Derived GameUUID (no official value found): {}", derived);
+    derived
+}
+
+/// `<InstallRoot>\launcher_tmp\<GameUUID>`
+fn game_work_root(install_path: &str, game_uuid: &str) -> PathBuf {
+    launcher_tmp_root(install_path).join(game_uuid)
+}
+
+/// 预下载落盘目录：`<InstallRoot>\launcher_tmp\<GameUUID>\preload`
+fn official_preload_dir(install_path: &str, game_uuid: &str) -> PathBuf {
+    game_work_root(install_path, game_uuid).join(OFFICIAL_PRELOAD_SUBDIR)
+}
+
+/// 正式更新落盘目录：`<InstallRoot>\launcher_tmp\<GameUUID>\decompress`
+fn official_decompress_dir(install_path: &str, game_uuid: &str) -> PathBuf {
+    game_work_root(install_path, game_uuid).join(OFFICIAL_DECOMPRESS_SUBDIR)
+}
+
+/// 依据官方行为创建 `launcher_tmp\<GameUUID>\{preload,decompress,download,predownload,tmp}`。
+///
+/// 官方 `CreateMutilDirIfNeed` 会在进入下载/预下载前把这些目录都建好；
+/// 我们照做，好处是：目录结构与官方同形，两边的产物能互相发现，排障时也直观。
+fn ensure_official_layout(install_path: &str, game_uuid: &str) -> Result<PathBuf, String> {
+    let root = game_work_root(install_path, game_uuid);
+    for sub in [
+        OFFICIAL_PRELOAD_SUBDIR,
+        OFFICIAL_DECOMPRESS_SUBDIR,
+        OFFICIAL_DOWNLOAD_SUBDIR,
+        OFFICIAL_PREDOWNLOAD_SUBDIR,
+        OFFICIAL_TMP_SUBDIR,
+    ] {
+        let dir = root.join(sub);
+        fs::create_dir_all(&dir)
+            .map_err(|e| format!("Create dir {} failed: {}", dir.display(), e))?;
+    }
+    Ok(root)
+}
+
+/// 把旧布局的预下载产物迁移到官方布局（向前兼容）。
+///
+/// 旧版本用 `<InstallRoot>.staging.preload.<uuid>` 存预下载分卷；升级后如果直接改成
+/// 官方布局，用户已下的几个 GB 就会被丢弃。这里做一次性搬迁：
+/// - 目标：`<InstallRoot>\launcher_tmp\<GameUUID>\preload\`
+/// - 只在目标目录里**没有**同名有效文件时才搬（不覆盖官方/新版已下的分卷）
+/// - 搬空后删除旧目录（失败就保留，下次再试，绝不因为迁移失败阻断主流程）
+///
+/// 返回搬过去的文件数。
+fn migrate_legacy_preload(install_path: &str, game_uuid: &str) -> usize {
+    let parent = match Path::new(install_path).parent() {
+        Some(p) => p,
+        None => return 0,
+    };
+    let stem = match Path::new(install_path).file_name().and_then(|s| s.to_str()) {
+        Some(s) => s,
+        None => return 0,
+    };
+    let prefix = format!("{}.staging.preload.", stem);
+    let target = official_preload_dir(install_path, game_uuid);
+
+    let Ok(entries) = fs::read_dir(parent) else {
+        return 0;
+    };
+    let mut moved = 0usize;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.starts_with(&prefix) || !entry.path().is_dir() {
+            continue;
+        }
+        let legacy = entry.path();
+        if fs::create_dir_all(&target).is_err() {
+            continue;
+        }
+        let Ok(files) = fs::read_dir(&legacy) else {
+            continue;
+        };
+        for file in files.flatten() {
+            let file_name = file.file_name().to_string_lossy().to_string();
+            let dest = target.join(&file_name);
+            if dest.exists() {
+                continue; // 不覆盖已有产物（可能来自官方或新版下载）
+            }
+            let src = file.path();
+            let ok = fs::rename(&src, &dest).is_ok()
+                || (fs::copy(&src, &dest).is_ok() && fs::remove_file(&src).is_ok());
+            if ok {
+                moved += 1;
+            }
+        }
+        // 只有旧目录真的空了才删，避免误删仍有内容的目录
+        let empty = fs::read_dir(&legacy)
+            .map(|it| it.flatten().next().is_none())
+            .unwrap_or(false);
+        if empty {
+            let _ = fs::remove_dir_all(&legacy);
+        }
+    }
+    if moved > 0 {
+        tracing::info!(
+            "[migrate] Moved {} legacy preload file(s) into official layout: {}",
+            moved,
+            target.display()
+        );
+    }
+    moved
+}
+
+/// 官方「更新断点」状态，从 `update_state.data` 读出的明文 JSON。
+///
+/// 我们**只用它做读取判断，不写**（原因见 `UPDATE_STATE_FILE` 注释）。
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct OfficialUpdateState {
+    /// GameUUID（与目录名同一个值）
+    #[serde(default)]
+    pub uuid: String,
+    /// **目标**版本（不是当前版本）
+    #[serde(default)]
+    pub dest_version: String,
+    /// 更新阶段进度位，官方夹逼到 0..2
+    #[serde(default)]
+    pub step: i32,
+    /// 该阶段状态位，官方夹逼到 0..2
+    #[serde(default)]
+    pub state: i32,
+}
+
+impl OfficialUpdateState {
+    /// 官方把 `step`/`state` 夹逼到 0..2（`cmp ...,2` + `cmova ...` 归 0）。
+    /// 超出范围的值在官方逻辑里等价于 0，这里做同样归一化，避免误判。
+    fn normalized(&self) -> (i32, i32) {
+        let norm = |v: i32| if (0..=2).contains(&v) { v } else { 0 };
+        (norm(self.step), norm(self.state))
+    }
+
+    /// 是否表示「有一个进行中的更新被打断」。
+    ///
+    /// 官方判据（`ccgc QueryLastestGameCompleteCheckIsBroken`）：
+    /// 文件存在 && `dest_version` 与本次目标一致 && `step/state` 处于非终态。
+    /// 这里用「任一维度非 0 且非 2」近似"进行中"，与官方三态（0 无 / 1 进行中 / 2 完成）对齐。
+    pub fn looks_interrupted(&self, target_version: &str) -> bool {
+        if self.dest_version != target_version {
+            return false;
+        }
+        let (step, state) = self.normalized();
+        // 0 = 未开始，2 = 已完成；1 = 进行中
+        step == 1 || state == 1
+    }
+}
+
+/// 读取官方更新断点文件（只读）。
+///
+/// 返回 `None` 表示：文件不存在 / 不是合法 JSON / 读失败——这三种情况在官方侧
+/// 都等价于"干净状态"，所以调用方可以安全地继续。
+pub fn read_official_update_state(
+    install_path: &str,
+    game_uuid: &str,
+) -> Option<OfficialUpdateState> {
+    let path = game_work_root(install_path, game_uuid).join(UPDATE_STATE_FILE);
+    let content = fs::read_to_string(&path).ok()?;
+    match serde_json::from_str::<OfficialUpdateState>(&content) {
+        Ok(state) => {
+            tracing::info!(
+                "[update_state] Official断点: uuid={}, dest={}, step={}, state={}",
+                state.uuid,
+                state.dest_version,
+                state.step,
+                state.state
+            );
+            Some(state)
+        }
+        Err(e) => {
+            tracing::warn!(
+                "[update_state] Failed to parse {}: {}",
+                path.display(),
+                e
+            );
+            None
+        }
+    }
 }
 
 struct MultipartZipReader {
@@ -308,6 +722,65 @@ impl Seek for MultipartZipReader {
         }
         self.position = next as u64;
         Ok(self.position)
+    }
+}
+
+/// 写盘前再查一次安装目录占用：下载阶段可能持续很久，期间用户可能把游戏打开。
+fn check_install_dir_occupancy(
+    install_path: &str,
+    ch: &GameChannel,
+) -> crate::utils::dir_lock::DirOccupancy {
+    let files = crate::utils::dir_lock::sample_critical_files(
+        install_path,
+        ch.executable_name(),
+        ch.data_dir_name(),
+    );
+    let refs: Vec<&Path> = files.iter().map(|p| p.as_path()).collect();
+    crate::utils::dir_lock::check_files(&refs)
+}
+
+/// sharing violation 时再问一次 Restart Manager，返回真正的占用进程
+/// （`LOCKED_BY:…`）。调用方必须把它放在错误信息的**最末尾**——前端
+/// `formatDirLockError` 取 `LOCKED_BY:` 之后到行尾的内容当进程列表。
+fn locker_suffix(path: &Path, error: &std::io::Error) -> Option<String> {
+    let sharing = matches!(error.raw_os_error(), Some(5) | Some(32) | Some(33));
+    if !sharing {
+        return None;
+    }
+    let occupancy = crate::utils::dir_lock::check_files(&[path]);
+    if !occupancy.locked {
+        return None;
+    }
+    Some(crate::utils::dir_lock::locked_by_message(
+        &occupancy.processes,
+    ))
+}
+
+/// 写盘失败 → 可读错误；sharing violation 时把占用进程（`LOCKED_BY:…`）附在末尾。
+fn switch_write_error(action: &str, path: &Path, error: &std::io::Error) -> String {
+    let mut message = format!("{action} {}: {}", path.display(), error);
+    if let Some(suffix) = locker_suffix(path, error) {
+        message.push(' ');
+        message.push_str(&suffix);
+    }
+    message
+}
+
+/// 把 Phase 3 已移走的旧文件从 `.switch/<from>` 备份放回原处（回滚用）。
+fn rollback_switch_backups(backed_up_files: &[(PathBuf, PathBuf)]) {
+    for (original, backup) in backed_up_files {
+        if !original.exists() && backup.exists() {
+            if let Some(parent) = original.parent() {
+                fs::create_dir_all(parent).ok();
+            }
+            if let Err(error) = fs::copy(backup, original) {
+                tracing::error!(
+                    "[switch] Rollback failed for {}: {}",
+                    original.display(),
+                    error
+                );
+            }
+        }
     }
 }
 
@@ -598,12 +1071,31 @@ impl GameLauncherService {
             && local_version.as_deref() != remote.preload_version.as_deref();
         let preload_installable = has_preload && preload_cd_key.is_some();
 
-        // Check persisted preload state to see if preload was completed for this version
+        // 是否「已预下载」= 状态文件说完成了 **且** 磁盘上真的还有该版本的分卷。
+        //
+        // 只信状态文件会出 bug：`preload_completed` 是写入当时的快照，之后 `launcher_tmp`
+        // 可能被手动删除、被官方清理、或随换目录丢失，界面就会谎报「已预下载」。
         let preload_completed = if has_preload {
-            let persisted = self.load_payload_state(channel);
-            if let Some(ref state) = persisted {
-                state.preload_completed
-                    && state.preload_version.as_deref() == remote.preload_version.as_deref()
+            let persisted_ok = self
+                .load_payload_state(channel)
+                .map(|state| {
+                    state.preload_completed
+                        && state.preload_version.as_deref() == remote.preload_version.as_deref()
+                })
+                .unwrap_or(false);
+            if persisted_ok {
+                let target = remote.preload_version.as_deref().unwrap_or_default();
+                let present = self.preload_payload_present(install_path, target);
+                if !present {
+                    tracing::warn!(
+                        "[check_status] Preload marked completed but no payload on disk \
+                         (version={}); reporting as not preloaded",
+                        target
+                    );
+                    // 顺手把过期的完成标志复位，避免下次启动再次误报
+                    let _ = self.save_preload_state(channel, target, false);
+                }
+                present
             } else {
                 false
             }
@@ -2187,22 +2679,13 @@ impl GameLauncherService {
             verified_bytes: 0,
         });
 
-        // åŒç‰ˆæœ¬çš„æ—§æš‚å­˜ç›´æŽ¥å¤ç”¨ï¼Œå¼‚ç‰ˆæœ¬å…ˆåˆ é™¤ã€‚
-        let staging_path = match self.preload_staging_dir(install_path) {
-            Some(dir)
-                if Self::preload_staging_version(&dir).as_deref()
-                    == Some(preload_version.as_str()) =>
-            {
-                tracing::info!("[preload] Reusing preload staging dir: {}", dir);
-                PathBuf::from(dir)
-            }
-            Some(dir) => {
-                tracing::info!("[preload] Removing stale preload staging dir: {}", dir);
-                let _ = fs::remove_dir_all(&dir);
-                Self::create_preload_staging(install_path, &preload_version)?
-            }
-            None => Self::create_preload_staging(install_path, &preload_version)?,
-        };
+        // Official layout: <InstallRoot>\launcher_tmp\<GameUUID>\preload
+        // Same version => reuse (keep downloaded parts for resume); changed => wipe + recreate.
+        let staging_path = Self::prepare_official_preload_dir(channel, install_path, &preload_version)?;
+        tracing::info!(
+            "[preload] Using official preload dir: {}",
+            staging_path.display()
+        );
         // 5. å¹¶å‘ä¸‹è½½æ‰€æœ‰åˆ†å·ï¼ˆdownload_single_file å†…éƒ¨å®Œæˆå•å· MD5 æ ¡éªŒä¸Žæ–­ç‚¹ç»­ä¼ ï¼‰
         let downloaded_bytes = Arc::new(AtomicU64::new(0));
         let finished_parts = Arc::new(AtomicUsize::new(0));
@@ -2241,8 +2724,13 @@ impl GameLauncherService {
 
         for (index, part) in parts.iter().enumerate() {
             let file_name = Self::preload_part_file_name(&part.url, index);
-            let dest = staging_path.join(&file_name);
+            // Download into the official `.tmp` name; we only rename to the final name
+            // after MD5 passes, so an interrupted run can never leave a "looks complete"
+            // part behind. The official launcher behaves the same way.
+            let final_path = staging_path.join(&file_name);
+            let dest = Self::preload_part_tmp_path(&staging_path, &file_name);
             let dest_str = dest.to_string_lossy().to_string();
+            let final_str = final_path.to_string_lossy().to_string();
             let part_url = part.url.clone();
             let part_md5 = part.md5.clone();
             let part_size = part.size();
@@ -2261,9 +2749,9 @@ impl GameLauncherService {
                     return Err("Download cancelled".to_string());
                 }
 
-                // ç»­ä¼ ï¼šå·²ä¸‹è½½ä¸” MD5 ä¸€è‡´çš„åˆ†å·ç›´æŽ¥è·³è¿‡
-                if Path::new(&dest_str).exists()
-                    && hg_crypto::verify_md5(&dest_str, &part_md5).unwrap_or(false)
+                // (a) Already finished by us (no .tmp suffix) and MD5 matches
+                if Path::new(&final_str).exists()
+                    && hg_crypto::verify_md5(&final_str, &part_md5).unwrap_or(false)
                 {
                     tracing::info!("[preload] Reusing completed part: {}", file_name);
                     db.fetch_add(part_size, Ordering::Relaxed);
@@ -2271,6 +2759,23 @@ impl GameLauncherService {
                     return Ok(());
                 }
 
+                // (b) The OFFICIAL launcher leaves parts as `<name>.tmp` in preload/.
+                //     If such a file matches by MD5, adopt it instead of re-downloading.
+                if Path::new(&dest_str).exists()
+                    && hg_crypto::verify_md5(&dest_str, &part_md5).unwrap_or(false)
+                {
+                    if fs::rename(&dest_str, &final_str).is_ok() {
+                        tracing::info!(
+                            "[preload] Adopted official pre-downloaded part: {}",
+                            file_name
+                        );
+                        db.fetch_add(part_size, Ordering::Relaxed);
+                        fp.fetch_add(1, Ordering::Relaxed);
+                        return Ok(());
+                    }
+                }
+
+                // (c) Normal download into the .tmp name
                 let result = download_single_file(
                     &client, &part_url, &dest_str, &part_md5, db, part_size, resume,
                 )
@@ -2278,6 +2783,18 @@ impl GameLauncherService {
 
                 match result {
                     Ok(()) => {
+                        // Promote .tmp -> final only after verification
+                        if fs::rename(&dest_str, &final_str).is_err() {
+                            let copied = fs::copy(&dest_str, &final_str).is_ok();
+                            if copied {
+                                let _ = fs::remove_file(&dest_str);
+                            } else {
+                                return Err(format!(
+                                    "Promote downloaded part failed: {}",
+                                    file_name
+                                ));
+                            }
+                        }
                         fp.fetch_add(1, Ordering::Relaxed);
                         Ok(())
                     }
@@ -2508,7 +3025,10 @@ impl GameLauncherService {
         }
         CANCEL_CLEANUP_REQUESTED.store(false, Ordering::SeqCst);
 
-        let staging_path = PathBuf::from(format!("{}.staging.patch", install_path));
+        // Official layout: <InstallRoot>\launcher_tmp\<GameUUID>\decompress
+        let game_uuid = resolve_game_uuid(channel, Some(install_path));
+        ensure_official_layout(install_path, &game_uuid)?;
+        let staging_path = official_decompress_dir(install_path, &game_uuid);
         fs::create_dir_all(&staging_path).map_err(|e| format!("Create patch staging: {}", e))?;
 
         // å¯å¤ç”¨çš„åˆ†å·æ¥æºï¼šæ‰€æœ‰é¢„ä¸‹è½½æš‚å­˜ç›®å½•ï¼ˆå®˜æ–¹"é¢„ä¸‹è½½äº§ç‰©åœ¨æ­£å¼æ›´æ–°æ—¶ç›´æŽ¥æ¶ˆè´¹"ï¼‰
@@ -2666,7 +3186,11 @@ impl GameLauncherService {
     ) -> Result<String, String> {
         CANCEL_CLEANUP_REQUESTED.store(false, Ordering::SeqCst);
 
-        let staging_path = PathBuf::from(format!("{}.staging.wholepatch", install_path));
+        // Official layout: use launcher_tmp\<GameUUID>\decompress, and keep the whole
+        // patch zip under a dedicated subdir so it never collides with split parts.
+        let game_uuid = resolve_game_uuid(channel, Some(install_path));
+        ensure_official_layout(install_path, &game_uuid)?;
+        let staging_path = official_decompress_dir(install_path, &game_uuid).join("wholepatch");
         fs::create_dir_all(&staging_path).map_err(|e| format!("Create whole-patch staging: {}", e))?;
         let archive_path = staging_path.join("patch.zip");
         let archive_str = archive_path.to_string_lossy().to_string();
@@ -2930,8 +3454,11 @@ impl GameLauncherService {
 
         for (index, part) in parts.iter().enumerate() {
             let file_name = Self::preload_part_file_name(&part.url, index);
-            let dest = staging_path.join(&file_name);
+            // Download into the official `.tmp` name, promote to the final name after MD5.
+            let final_path = staging_path.join(&file_name);
+            let dest = Self::preload_part_tmp_path(staging_path, &file_name);
             let dest_str = dest.to_string_lossy().to_string();
+            let final_str = final_path.to_string_lossy().to_string();
             let part_url = part.url.clone();
             let part_md5 = part.md5.clone();
             let part_size = part.size();
@@ -2960,36 +3487,43 @@ impl GameLauncherService {
                     return Ok(());
                 }
 
-                // 2) å¤ç”¨é¢„ä¸‹è½½æš‚å­˜é‡Œçš„åŒååˆ†å·ï¼ˆå†…å®¹å¯»å€ï¼šåŒå + MD5 ä¸€è‡´ï¼‰
+                // 2) Reuse a part from a preload staging dir (content match: name + MD5).
+                //    Accept BOTH the finished name and the official `.tmp` name, because the
+                //    official launcher keeps pre-downloaded parts as `<name>.tmp`.
                 for dir in &reuse {
-                    let candidate = dir.join(&file_name);
-                    if candidate == Path::new(&dest_str) || !candidate.is_file() {
-                        continue;
-                    }
-                    let candidate_str = candidate.to_string_lossy().to_string();
-                    if !hg_crypto::verify_md5(&candidate_str, &part_md5).unwrap_or(false) {
-                        continue;
-                    }
-                    if let Some(parent) = Path::new(&dest_str).parent() {
-                        let _ = fs::create_dir_all(parent);
-                    }
-                    let moved = fs::rename(&candidate, &dest_str).is_ok()
-                        || (fs::copy(&candidate, &dest_str).is_ok()
-                            && hg_crypto::verify_md5(&dest_str, &part_md5).unwrap_or(false));
-                    if moved {
-                        let _ = fs::remove_file(&candidate);
-                        tracing::info!(
-                            "[archive] Reused pre-downloaded part {} from {}",
-                            file_name,
-                            dir.display()
-                        );
-                        db.fetch_add(part_size, Ordering::Relaxed);
-                        fp.fetch_add(1, Ordering::Relaxed);
-                        return Ok(());
+                    for candidate_name in
+                        [file_name.clone(), format!("{}{}", file_name, PART_DOWNLOADING_SUFFIX)]
+                    {
+                        let candidate = dir.join(&candidate_name);
+                        if candidate == Path::new(&dest_str) || !candidate.is_file() {
+                            continue;
+                        }
+                        let candidate_str = candidate.to_string_lossy().to_string();
+                        if !hg_crypto::verify_md5(&candidate_str, &part_md5).unwrap_or(false) {
+                            continue;
+                        }
+                        if let Some(parent) = Path::new(&dest_str).parent() {
+                            let _ = fs::create_dir_all(parent);
+                        }
+                        let moved = fs::rename(&candidate, &dest_str).is_ok()
+                            || (fs::copy(&candidate, &dest_str).is_ok()
+                                && hg_crypto::verify_md5(&dest_str, &part_md5)
+                                    .unwrap_or(false));
+                        if moved {
+                            let _ = fs::remove_file(&candidate);
+                            tracing::info!(
+                                "[archive] Reused pre-downloaded part {} from {}",
+                                candidate_name,
+                                dir.display()
+                            );
+                            db.fetch_add(part_size, Ordering::Relaxed);
+                            fp.fetch_add(1, Ordering::Relaxed);
+                            return Ok(());
+                        }
                     }
                 }
 
-                // 3) æ­£å¸¸ä¸‹è½½
+                // 3) Normal download
                 let result = download_single_file(
                     &client, &part_url, &dest_str, &part_md5, db, part_size, resume,
                 )
@@ -2997,6 +3531,17 @@ impl GameLauncherService {
 
                 match result {
                     Ok(()) => {
+                        // Promote .tmp -> final after verification (official two-phase style)
+                        if fs::rename(&dest_str, &final_str).is_err() {
+                            if fs::copy(&dest_str, &final_str).is_ok() {
+                                let _ = fs::remove_file(&dest_str);
+                            } else {
+                                return Err(format!(
+                                    "Promote downloaded part failed: {}",
+                                    file_name
+                                ));
+                            }
+                        }
                         fp.fetch_add(1, Ordering::Relaxed);
                         Ok(())
                     }
@@ -3198,6 +3743,20 @@ impl GameLauncherService {
             if is_archive_control_file(&relative) {
                 continue;
             }
+            // Never apply archive content into our own work area (see remove_deleted_files).
+            if relative
+                .components()
+                .next()
+                .and_then(|c| c.as_os_str().to_str())
+                .map(|first| first.eq_ignore_ascii_case(LAUNCHER_TMP_DIR))
+                .unwrap_or(false)
+            {
+                tracing::warn!(
+                    "[apply] Refusing to overwrite work area: {}",
+                    relative.display()
+                );
+                continue;
+            }
             let size = entry
                 .metadata()
                 .map_err(|e| format!("Read extracted file metadata: {}", e))?
@@ -3294,6 +3853,24 @@ impl GameLauncherService {
         for relative in parse_delete_list(&content) {
             let relative = relative.trim_start_matches("./");
             if Self::validate_path(relative).is_err() {
+                skipped += 1;
+                continue;
+            }
+            // Never let an archive delete list touch our own work area: `launcher_tmp`
+            // lives INSIDE the install dir, and a malformed/legacy list could otherwise
+            // wipe in-progress downloads or a verified preload payload.
+            if relative
+                .replace('\\', "/")
+                .split('/')
+                .next()
+                .map(|first| first.eq_ignore_ascii_case(LAUNCHER_TMP_DIR))
+                .unwrap_or(false)
+            {
+                tracing::warn!(
+                    "[apply] Ignoring delete entry inside {}: {}",
+                    LAUNCHER_TMP_DIR,
+                    relative
+                );
                 skipped += 1;
                 continue;
             }
@@ -3398,6 +3975,47 @@ impl GameLauncherService {
     }
 
     /// ä»Žåˆ†å· URL æŽ¨æ–­æœ¬åœ°æ–‡ä»¶åï¼ˆåŽ»æŽ‰æŸ¥è¯¢ä¸²ï¼‰ï¼›æ–‡ä»¶åéžæ³•æ—¶å›žé€€ä¸º part_###.zip
+    /// 校验「预下载产物是否真的还在磁盘上」。
+    ///
+    /// 为什么需要：`game_state/{channel}.json` 里的 `preload_completed` 只是**写入当时的快照**，
+    /// 之后用户可能手动删了 `launcher_tmp`、被官方启动器清理、或换了安装目录。
+    /// 若直接相信这个标志，界面就会显示「已预下载」但本地一个分卷都没有（真实发生过的 bug）。
+    ///
+    /// 判据（与官方 `ccgdz OnGetAllFiles` + `cul CheckFile` 一致）：
+    /// 在任一预下载目录里至少存在一个**非空**分卷文件；若该目录带版本标记，标记须与目标版本一致。
+    fn preload_payload_present(&self, install_path: &str, target_version: &str) -> bool {
+        for dir in self.preload_staging_dirs(install_path) {
+            // 有版本标记时以标记为准；官方自己下的产物没有标记，此时退化为「只要有分卷就算存在」。
+            let marker_version = Self::preload_staging_version(&dir.to_string_lossy());
+            if let Some(version) = marker_version.as_deref() {
+                if version != target_version {
+                    continue;
+                }
+            }
+            let has_part = fs::read_dir(&dir)
+                .map(|entries| {
+                    entries.flatten().any(|entry| {
+                        let path = entry.path();
+                        let name = entry.file_name().to_string_lossy().to_string();
+                        if !path.is_file() {
+                            return false;
+                        }
+                        // 忽略标记文件与官方元数据
+                        if name.starts_with('.') || name.eq_ignore_ascii_case(UPDATE_STATE_FILE) {
+                            return false;
+                        }
+                        // 0 字节视为未完成
+                        path.metadata().map(|m| m.len() > 0).unwrap_or(false)
+                    })
+                })
+                .unwrap_or(false);
+            if has_part {
+                return true;
+            }
+        }
+        false
+    }
+
     fn preload_part_file_name(url: &str, index: usize) -> String {
         let path = url.split('?').next().unwrap_or("");
         let name = path.rsplit('/').next().unwrap_or("");
@@ -3408,56 +4026,109 @@ impl GameLauncherService {
         }
     }
 
-    /// é¢„ä¸‹è½½æš‚å­˜ç›®å½•å†…çš„ç‰ˆæœ¬æ ‡è®°æ–‡ä»¶åï¼ˆè§æ¨¡å—çº§ `PRELOAD_VERSION_MARKER`ï¼‰
-
-    /// æ–°å»ºé¢„ä¸‹è½½æš‚å­˜ç›®å½•å¹¶å†™å…¥ç›®æ ‡ç‰ˆæœ¬æ ‡è®°
-    fn create_preload_staging(install_path: &str, version: &str) -> Result<PathBuf, String> {
-        let dir = format!("{}.staging.preload.{}", install_path, uuid::Uuid::new_v4());
-        let path = PathBuf::from(&dir);
-        fs::create_dir_all(&path).map_err(|e| format!("Create staging dir: {}", e))?;
-        fs::write(path.join(PRELOAD_VERSION_MARKER), version)
-            .map_err(|e| format!("Write preload marker: {}", e))?;
-        Ok(path)
+    /// Official-style in-progress part file name: `<name>.zip.00N.tmp`.
+    ///
+    /// The official launcher downloads parts with a `.tmp` suffix and only strips it
+    /// after MD5 verification; mirroring that avoids reusing half-written parts.
+    fn preload_part_tmp_path(dir: &Path, file_name: &str) -> PathBuf {
+        dir.join(format!("{}{}", file_name, PART_DOWNLOADING_SUFFIX))
     }
 
-    /// è¯»å–é¢„ä¸‹è½½æš‚å­˜ç›®å½•è®°å½•çš„ç›®æ ‡ç‰ˆæœ¬
+    /// Create/reuse the **official-layout** preload dir:
+    /// `<InstallRoot>\launcher_tmp\<GameUUID>\preload`.
+    ///
+    /// Same target version => reuse (keep parts for resume). Version changed => wipe + recreate.
+    fn prepare_official_preload_dir(
+        channel: &GameChannel,
+        install_path: &str,
+        version: &str,
+    ) -> Result<PathBuf, String> {
+        let game_uuid = resolve_game_uuid(channel, Some(install_path));
+        ensure_official_layout(install_path, &game_uuid)?;
+        let dir = official_preload_dir(install_path, &game_uuid);
+        let marker = dir.join(PRELOAD_VERSION_MARKER);
+        let same_version = fs::read_to_string(&marker)
+            .map(|content| content.trim() == version)
+            .unwrap_or(false);
+        if !same_version && dir.exists() {
+            tracing::info!(
+                "[preload] Version changed, clearing official preload dir: {}",
+                dir.display()
+            );
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).map_err(|e| format!("Create preload dir: {}", e))?;
+        }
+        // Forward compatibility: adopt parts left by older versions of this app.
+        // Done AFTER the version check so we never migrate into a directory we just wiped
+        // for a different target version.
+        migrate_legacy_preload(install_path, &game_uuid);
+        fs::create_dir_all(&dir).map_err(|e| format!("Create preload dir: {}", e))?;
+        fs::write(&marker, version).map_err(|e| format!("Write preload marker: {}", e))?;
+        Ok(dir)
+    }
+
+
+    /// 读取预下载目录内记录的目标版本（`.preload_version` 标记）。
+    ///
+    /// 官方自己下载的产物**没有**这个标记，此时返回 `None`，调用方应退化为
+    /// 「只要目录里有非空分卷就算存在」。
     fn preload_staging_version(dir: &str) -> Option<String> {
         let content = fs::read_to_string(Path::new(dir).join(PRELOAD_VERSION_MARKER)).ok()?;
         Some(content.trim().to_string())
     }
 
-    /// èŽ·å–é¢„ä¸‹è½½ staging ç›®å½•è·¯å¾„ï¼ˆæœ€æ–°çš„ä¸€ä¸ªï¼‰
-    fn preload_staging_dir(&self, install_path: &str) -> Option<String> {
-        self.preload_staging_dirs(install_path)
-            .into_iter()
-            .next()
-            .map(|path| path.to_string_lossy().to_string())
-    }
-
-    /// åˆ—å‡ºå…¨éƒ¨é¢„ä¸‹è½½ staging ç›®å½•ï¼ˆå¯èƒ½æ®‹ç•™å¤šä¸ªç‰ˆæœ¬ï¼Œæ­£å¼æ›´æ–°æ—¶éƒ½è¦ä½œä¸ºå¤ç”¨æ¥æºï¼‰
+    /// List all reusable preload payload dirs (newest first).
+    ///
+    /// Covers BOTH layouts so the two implementations recognise each other:
+    /// 1. Official `<InstallRoot>\launcher_tmp\<32hex>\preload`
+    /// 2. Legacy `<InstallRoot>.staging.preload.<uuid>` (older versions of this app)
     fn preload_staging_dirs(&self, install_path: &str) -> Vec<PathBuf> {
-        let Some(parent) = Path::new(install_path).parent() else {
-            return Vec::new();
-        };
-        let Some(stem) = Path::new(install_path).file_name().and_then(|s| s.to_str()) else {
-            return Vec::new();
-        };
-        let prefix = format!("{}.staging.preload.", stem);
         let mut dirs: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
-        if let Ok(entries) = fs::read_dir(parent) {
+
+        // 1) Official layout: <InstallRoot>\launcher_tmp\<32hex>\preload
+        //    (created by the official launcher, or by us). Official stores `.zip.00N.tmp`
+        //    there, so no suffix filtering here -- callers match by name + MD5.
+        let tmp_root = launcher_tmp_root(install_path);
+        if let Ok(entries) = fs::read_dir(&tmp_root) {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().to_string();
-                if !name.starts_with(&prefix) || !entry.path().is_dir() {
+                if !is_hex32(&name) || !entry.path().is_dir() {
                     continue;
                 }
-                let modified = entry
+                let preload = entry.path().join(OFFICIAL_PRELOAD_SUBDIR);
+                if !preload.is_dir() {
+                    continue;
+                }
+                let modified = preload
                     .metadata()
                     .and_then(|meta| meta.modified())
                     .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-                dirs.push((modified, entry.path()));
+                dirs.push((modified, preload));
             }
         }
-        // æ–°åˆ°æ—§ï¼šä¼˜å…ˆå¤ç”¨æœ€è¿‘ä¸€æ¬¡é¢„ä¸‹è½½çš„äº§ç‰©
+
+        // 2) Legacy layout: <install>.staging.preload.* (previous versions of this app)
+        if let (Some(parent), Some(stem)) = (
+            Path::new(install_path).parent(),
+            Path::new(install_path).file_name().and_then(|s| s.to_str()),
+        ) {
+            let prefix = format!("{}.staging.preload.", stem);
+            if let Ok(entries) = fs::read_dir(parent) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if !name.starts_with(&prefix) || !entry.path().is_dir() {
+                        continue;
+                    }
+                    let modified = entry
+                        .metadata()
+                        .and_then(|meta| meta.modified())
+                        .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                    dirs.push((modified, entry.path()));
+                }
+            }
+        }
+
+        // Newest first: prefer the most recent preload payload
         dirs.sort_by(|a, b| b.0.cmp(&a.0));
         dirs.into_iter().map(|(_, path)| path).collect()
     }
@@ -4340,6 +5011,31 @@ impl GameLauncherService {
             downloaded_files.len()
         );
 
+        // ===== Phase 2.5: 写盘前再查一次占用 =====
+        // 下载可能持续很久，期间用户可能把游戏打开；此时还没删任何文件，
+        // 直接干净退出比 Phase 3 删到一半再失败好。命中时返回 LOCKED_BY。
+        let occupancy = {
+            let install_path = install_path.to_string();
+            let channel = to_channel.clone();
+            tokio::task::spawn_blocking(move || check_install_dir_occupancy(&install_path, &channel))
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::warn!("[switch] Occupancy re-check failed: {error}");
+                    crate::utils::dir_lock::DirOccupancy {
+                        locked: false,
+                        processes: Vec::new(),
+                    }
+                })
+        };
+        if occupancy.locked {
+            let message = crate::utils::dir_lock::locked_by_message(&occupancy.processes);
+            tracing::warn!("[switch] Refused before apply: {message}");
+            let _ = fs::remove_dir_all(&staging_dir);
+            self.set_active_operation(None).await;
+            emit_terminal("error");
+            return Err(message);
+        }
+
         // ===== Phase 3: Backup old files + delete =====
         let backup_dir = backup_root.join(from_channel.as_str());
         let mut backed_up_files: Vec<(PathBuf, PathBuf)> = Vec::new();
@@ -4361,16 +5057,10 @@ impl GameLauncherService {
         for (idx, (file, will_overwrite)) in backup_source.iter().enumerate() {
             if SWITCH_CANCELLED.load(Ordering::SeqCst) {
                 tracing::info!("[switch] Cancelled during backup, restoring");
-                for (original, backup) in &backed_up_files {
-                    if !original.exists() && backup.exists() {
-                        if let Some(parent) = original.parent() {
-                            fs::create_dir_all(parent).ok();
-                        }
-                        fs::copy(backup, original).ok();
-                    }
-                }
-                // è¦†ç›–åž‹å¤‡ä»½çš„åŽŸæ–‡ä»¶ä»åœ¨åŽŸåœ°ï¼ˆPhase 4 æ‰è¦†ç›–ï¼‰ï¼Œæ— éœ€æ¢å¤ï¼›
-                // åˆ é™¤åž‹å¤‡ä»½ç”±ä¸Šé¢ backed_up_files å¾ªçŽ¯è¿˜åŽŸ
+                rollback_switch_backups(&backed_up_files);
+                // 覆盖型备份的原文件仍在原地（Phase 4 才覆盖），无需恢复；
+                // 删除型备份由上面的回滚放回。
+                let _ = fs::remove_dir_all(&staging_dir);
                 self.set_active_operation(None).await;
                 emit_terminal("error");
                 reset_switch_cancel();
@@ -4394,17 +5084,22 @@ impl GameLauncherService {
 
             if original.exists() {
                 if let Err(e) = fs::copy(&original, &backup) {
+                    // 失败时原文件还没动，但之前删除型备份可能已移走旧文件：整体还原。
+                    rollback_switch_backups(&backed_up_files);
+                    let _ = fs::remove_dir_all(&staging_dir);
                     self.set_active_operation(None).await;
                     emit_terminal("error");
-                    return Err(format!("Backup copy: {}", e));
+                    return Err(switch_write_error("Backup copy", &original, &e));
                 }
-                // è¦†ç›–åž‹å¤‡ä»½åªç•™å‰¯æœ¬ï¼Œä¸åˆ åŽŸæ–‡ä»¶ï¼ˆåŽŸæ–‡ä»¶ä¼šåœ¨ Phase 4 è¢«è¦†ç›–ï¼‰ï¼›
-                // åˆ é™¤åž‹å¤‡ä»½ç…§æ—§ç§»èµ°åŽŸæ–‡ä»¶
+                // 覆盖型备份只留副本，不删原文件（原文件会在 Phase 4 被覆盖）；
+                // 删除型备份照旧移走原文件
                 if !will_overwrite {
                     if let Err(e) = fs::remove_file(&original) {
+                        rollback_switch_backups(&backed_up_files);
+                        let _ = fs::remove_dir_all(&staging_dir);
                         self.set_active_operation(None).await;
                         emit_terminal("error");
-                        return Err(format!("Delete original: {}", e));
+                        return Err(switch_write_error("Delete original", &original, &e));
                     }
                 }
                 backed_up_files.push((original, backup));
@@ -4433,6 +5128,9 @@ impl GameLauncherService {
                         fs::copy(backup, dst).ok();
                     }
                 }
+                // 删除型旧文件（Phase 3 已移走）不在 moved_files 里，单独放回。
+                rollback_switch_backups(&backed_up_files);
+                let _ = fs::remove_dir_all(&staging_dir);
                 self.set_active_operation(None).await;
                 emit_terminal("error");
                 reset_switch_cancel();
@@ -4454,15 +5152,34 @@ impl GameLauncherService {
                 files_to_download.len(),
             );
 
-            if let Err(e) = fs::copy(&src, &dst) {
-                // ç›®æ ‡æ–‡ä»¶è¢«å ç”¨ï¼ˆos error 32ï¼Œæ¸¸æˆ/æ€è½¯/ä¼´ç”Ÿè¿›ç¨‹ï¼‰æˆ–å…¶å®ƒ IO å¤±è´¥ï¼š
-                // ç›®å½•æ­¤åˆ»åœåœ¨åŠåˆ‡æ¢çŠ¶æ€ï¼Œå¿…é¡»æ•´ä½“å›žæ»šâ€”â€”å·²è¦†ç›–çš„æ–‡ä»¶ä»Žå¤‡ä»½è¿˜åŽŸï¼Œ
-                // å·²åˆ é™¤çš„æ–‡ä»¶ä»Žå¤‡ä»½æ”¾å›žï¼Œè®©ç›®å½•å›žåˆ° from_channel çš„å®Œæ•´çŠ¶æ€ã€‚
+            // 原子替换：先写 `<目标>.hgtmp`，成功后再 rename 覆盖。失败时目标文件
+            // 保持原样（不会像 fs::copy 那样留下写了一半的文件）。
+            let temp_path = PathBuf::from(format!("{}.hgtmp", dst.display()));
+            let _ = fs::remove_file(&temp_path);
+            let apply_result = (|| -> std::io::Result<()> {
+                fs::copy(&src, &temp_path)?;
+                fs::rename(&temp_path, &dst)?;
+                Ok(())
+            })();
+            if let Err(e) = apply_result {
+                let _ = fs::remove_file(&temp_path);
+                // 目标文件被占用（os error 32，游戏/杀软/伴生进程）或其它 IO 失败：
+                // 目录此刻停在半切换状态，必须整体回滚——已覆盖的文件从备份还原，
+                // 已删除的文件从备份放回，让目录回到 from_channel 的完整状态。
                 tracing::error!(
                     "[switch] Apply failed for {} ({}), rolling back",
                     file.path,
                     e
                 );
+                // 当前文件可能已有旧版本：先单独从备份还原（它不在 moved_files 里）。
+                let relative = dst.strip_prefix(game_dir).unwrap_or(&dst);
+                let backup = backup_dir.join(relative);
+                if backup.exists() {
+                    if let Some(parent) = dst.parent() {
+                        fs::create_dir_all(parent).ok();
+                    }
+                    fs::copy(&backup, &dst).ok();
+                }
                 for dst_moved in &moved_files {
                     let _ = fs::remove_file(dst_moved);
                     let relative = dst_moved.strip_prefix(game_dir).unwrap_or(dst_moved);
@@ -4474,21 +5191,21 @@ impl GameLauncherService {
                         fs::copy(&backup, dst_moved).ok();
                     }
                 }
-                for (original, backup) in &backed_up_files {
-                    if !original.exists() && backup.exists() {
-                        if let Some(parent) = original.parent() {
-                            fs::create_dir_all(parent).ok();
-                        }
-                        fs::copy(backup, original).ok();
-                    }
-                }
+                rollback_switch_backups(&backed_up_files);
                 let _ = fs::remove_dir_all(&staging_dir);
                 self.set_active_operation(None).await;
                 emit_terminal("error");
-                return Err(format!(
-                    "Move to game dir: {} â€” switched files were rolled back. Close the game and programs that may lock its files, then retry.",
+                // 回滚说明放在前面、`LOCKED_BY:` 放最末尾，前端只把后者当进程列表。
+                let mut message = format!(
+                    "Move to game dir {}: {} — switched files were rolled back. Close the game and programs that may lock its files, then retry.",
+                    dst.display(),
                     e
-                ));
+                );
+                if let Some(suffix) = locker_suffix(&dst, &e) {
+                    message.push(' ');
+                    message.push_str(&suffix);
+                }
+                return Err(message);
             }
             moved_files.push(dst);
         }
@@ -4881,5 +5598,520 @@ mod notice_fallback_tests {
 
         assert!(!bili_ann.is_empty(), "ç»ˆæœ«åœ° B æœå…¬å‘Šåº”å›žè½åˆ°å®˜æœ");
         assert_eq!(bili_ann.len(), official_ann.len());
+    }
+}
+
+#[cfg(test)]
+mod official_layout_tests {
+    use super::*;
+    use crate::models::game::GameChannel;
+
+    /// Known GameUUIDs must match what the official launcher actually created on disk.
+    #[test]
+    fn known_game_uuid_matches_official_layout() {
+        assert_eq!(
+            GameChannel::Official.known_game_uuid(),
+            Some("24dab91fe61d1e55938b25b74963cbc5")
+        );
+        assert_eq!(
+            GameChannel::ArknightsBilibili.known_game_uuid(),
+            Some("e8b95869e858ff877da4d2b6280302ce")
+        );
+        // Channels we have not measured on this machine must NOT fabricate a value.
+        assert_eq!(GameChannel::Bilibili.known_game_uuid(), None);
+        assert_eq!(GameChannel::Global.known_game_uuid(), None);
+    }
+
+    /// Derived fallback must be stable and must never collide with a known value.
+    #[test]
+    fn derived_game_uuid_is_stable_and_distinct() {
+        let a = derive_game_uuid(&GameChannel::Bilibili);
+        let b = derive_game_uuid(&GameChannel::Bilibili);
+        assert_eq!(a, b, "derivation must be deterministic for resume to work");
+        assert!(is_hex32(&a));
+
+        // Distinct channels derive distinct ids
+        let uuids = [
+            derived_or_known(&GameChannel::Official),
+            derived_or_known(&GameChannel::Bilibili),
+            derived_or_known(&GameChannel::Global),
+            derived_or_known(&GameChannel::GooglePlay),
+            derived_or_known(&GameChannel::Arknights),
+            derived_or_known(&GameChannel::ArknightsBilibili),
+        ];
+        let unique: HashSet<&String> = uuids.iter().collect();
+        assert_eq!(unique.len(), uuids.len(), "each channel must map to its own dir");
+    }
+
+    fn derived_or_known(channel: &GameChannel) -> String {
+        channel
+            .known_game_uuid()
+            .map(str::to_string)
+            .unwrap_or_else(|| derive_game_uuid(channel))
+    }
+
+    /// `is_hex32` must reject anything that is not exactly 32 hex chars,
+    /// otherwise we would treat arbitrary folders as game work roots.
+    #[test]
+    fn hex32_validation() {
+        assert!(is_hex32("24dab91fe61d1e55938b25b74963cbc5"));
+        assert!(!is_hex32("24dab91fe61d1e55938b25b74963cbc"));      // 31
+        assert!(!is_hex32("24dab91fe61d1e55938b25b74963cbc55"));     // 33
+        assert!(!is_hex32("zzdab91fe61d1e55938b25b74963cbc5"));      // non-hex
+        assert!(!is_hex32("download"));
+        assert!(!is_hex32(""));
+    }
+
+    /// Path construction must follow the official layout exactly.
+    #[test]
+    fn official_paths_layout() {
+        let base = r"E:\Endfield Game";
+        let uuid = "24dab91fe61d1e55938b25b74963cbc5";
+        assert_eq!(
+            launcher_tmp_root(base),
+            PathBuf::from(r"E:\Endfield Game\launcher_tmp")
+        );
+        assert_eq!(
+            official_preload_dir(base, uuid),
+            PathBuf::from(r"E:\Endfield Game\launcher_tmp\24dab91fe61d1e55938b25b74963cbc5\preload")
+        );
+        assert_eq!(
+            official_decompress_dir(base, uuid),
+            PathBuf::from(r"E:\Endfield Game\launcher_tmp\24dab91fe61d1e55938b25b74963cbc5\decompress")
+        );
+    }
+
+    /// The in-progress suffix must produce `<name>.tmp`, matching the official launcher,
+    /// so both sides can find each other's parts.
+    #[test]
+    fn part_tmp_suffix() {
+        let dir = Path::new("preload");
+        let p = GameLauncherService::preload_part_tmp_path(dir, "game.zip.001");
+        assert_eq!(p, PathBuf::from("preload/game.zip.001.tmp"));
+    }
+}
+
+#[cfg(test)]
+mod official_layout_fs_tests {
+    use super::*;
+    use crate::models::game::GameChannel;
+
+    fn temp_install(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "endprotocol-layout-{}-{}",
+            tag,
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+
+    /// Creating the layout must produce the exact official subdirectory set.
+    #[test]
+    fn ensure_official_layout_creates_all_subdirs() {
+        let install = temp_install("ensure");
+        let path = install.to_string_lossy().to_string();
+        let uuid = GameChannel::Official.known_game_uuid().unwrap();
+        ensure_official_layout(&path, uuid).unwrap();
+        for sub in [
+            OFFICIAL_PRELOAD_SUBDIR,
+            OFFICIAL_DECOMPRESS_SUBDIR,
+            OFFICIAL_DOWNLOAD_SUBDIR,
+            OFFICIAL_PREDOWNLOAD_SUBDIR,
+            OFFICIAL_TMP_SUBDIR,
+        ] {
+            assert!(
+                game_work_root(&path, uuid).join(sub).is_dir(),
+                "missing {sub}"
+            );
+        }
+        let _ = fs::remove_dir_all(&install);
+    }
+
+    /// A preload payload written by us must be discoverable as a reuse source,
+    /// and a payload the OFFICIAL launcher left as `<name>.tmp` must also be found.
+    #[test]
+    fn preload_dirs_cover_both_layouts() {
+        let install = temp_install("discover");
+        let path = install.to_string_lossy().to_string();
+        let uuid = GameChannel::Official.known_game_uuid().unwrap();
+        ensure_official_layout(&path, uuid).unwrap();
+
+        let preload = official_preload_dir(&path, uuid);
+        fs::write(preload.join("a.zip.001"), b"ours").unwrap();
+        fs::write(preload.join("b.zip.002.tmp"), b"official").unwrap();
+
+        // Legacy layout from an older version of this app
+        let legacy = PathBuf::from(format!("{}.staging.preload.deadbeef", path));
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join("c.zip.003"), b"legacy").unwrap();
+
+        let svc = GameLauncherService::new();
+        let dirs = svc.preload_staging_dirs(&path);
+        let names: Vec<String> = dirs
+            .iter()
+            .map(|d| d.to_string_lossy().replace('\\', "/"))
+            .collect();
+
+        assert!(
+            names.iter().any(|n| n.ends_with(&format!("/launcher_tmp/{}/preload", uuid))),
+            "official preload dir must be listed: {names:?}"
+        );
+        assert!(
+            names.iter().any(|n| n.ends_with(".staging.preload.deadbeef")),
+            "legacy preload dir must be listed for forward compatibility: {names:?}"
+        );
+
+        // has_download_cache must see payloads in the official layout
+        assert!(has_download_cache(&path), "official preload parts must count as cache");
+
+        let _ = fs::remove_dir_all(&install);
+        let _ = fs::remove_dir_all(&legacy);
+    }
+
+    /// A payload left in the legacy directory must be migrated into the official
+    /// layout on the next preload, without overwriting anything already there.
+    #[test]
+    fn legacy_preload_is_migrated() {
+        let install = temp_install("migrate");
+        let path = install.to_string_lossy().to_string();
+        let uuid = GameChannel::Official.known_game_uuid().unwrap();
+        ensure_official_layout(&path, uuid).unwrap();
+
+        let preload = official_preload_dir(&path, uuid);
+        fs::write(preload.join("exists.zip.001"), b"new").unwrap();
+
+        let legacy = PathBuf::from(format!("{}.staging.preload.cafebabe", path));
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join("exists.zip.001"), b"old").unwrap(); // must NOT overwrite
+        fs::write(legacy.join("fresh.zip.002"), b"payload").unwrap();
+
+        let moved = migrate_legacy_preload(&path, uuid);
+        assert_eq!(moved, 1, "only the non-conflicting file should move");
+        assert_eq!(fs::read(preload.join("fresh.zip.002")).unwrap(), b"payload");
+        assert_eq!(
+            fs::read(preload.join("exists.zip.001")).unwrap(),
+            b"new",
+            "existing target must win"
+        );
+
+        let _ = fs::remove_dir_all(&install);
+    }
+
+}
+
+#[cfg(test)]
+mod work_area_guard_tests {
+    use super::*;
+
+    /// A delete list entry pointing into launcher_tmp must be ignored, otherwise a bad
+    /// or legacy archive could wipe in-progress downloads / a verified preload payload.
+    #[test]
+    fn delete_list_cannot_touch_work_area() {
+        let install = std::env::temp_dir().join(format!(
+            "endprotocol-guard-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&install);
+        fs::create_dir_all(install.join(LAUNCHER_TMP_DIR).join("deadbeef")).unwrap();
+        let victim = install
+            .join(LAUNCHER_TMP_DIR)
+            .join("deadbeef")
+            .join("keep.zip.001");
+        fs::write(&victim, b"important").unwrap();
+
+        // Build a fake extracted dir holding only delete_files.txt
+        let extracted = install.join("_extracted");
+        fs::create_dir_all(&extracted).unwrap();
+        let list = format!(
+            "launcher_tmp/deadbeef/keep.zip.001\n{}/deadbeef/keep.zip.001\n",
+            LAUNCHER_TMP_DIR
+        );
+        fs::write(extracted.join(ARCHIVE_DELETE_LIST), list).unwrap();
+
+        let svc = GameLauncherService::new();
+        svc.remove_deleted_files(&extracted, &install).unwrap();
+
+        assert!(
+            victim.is_file(),
+            "work area file must survive a delete list"
+        );
+        let _ = fs::remove_dir_all(&install);
+    }
+}
+
+#[cfg(test)]
+mod real_install_probe {
+    use super::*;
+    use crate::models::game::GameChannel;
+
+    /// Non-hermetic probe: only asserts when the real install dir exists on this machine.
+    /// Verifies our resolved GameUUID matches the folder the official launcher created.
+    #[test]
+    fn resolves_same_uuid_as_official_dir() {
+        let install = r"E:\Endfield Game";
+        if !Path::new(install).is_dir() {
+            eprintln!("skipping: {} not present", install);
+            return;
+        }
+        let uuid = resolve_game_uuid(&GameChannel::Official, Some(install));
+        let expected = official_preload_dir(install, &uuid);
+        eprintln!("install={install}");
+        eprintln!("resolved uuid={uuid}");
+        eprintln!("preload dir={}", expected.display());
+
+        // The official dir must be <install>\launcher_tmp\<32hex>, and our uuid must be
+        // one of the hex dirs that actually exists there.
+        let tmp = launcher_tmp_root(install);
+        if tmp.is_dir() {
+            let existing: Vec<String> = fs::read_dir(&tmp)
+                .unwrap()
+                .flatten()
+                .filter(|e| e.path().is_dir())
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .collect();
+            eprintln!("existing launcher_tmp dirs={existing:?}");
+            if !existing.is_empty() {
+                assert!(
+                    existing.iter().any(|d| d == &uuid),
+                    "resolved uuid {uuid} must match an existing official dir {existing:?}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod official_update_state_tests {
+    use super::*;
+
+    /// The file is plain JSON with exactly the four keys the reverse engineering found.
+    #[test]
+    fn parses_official_json_shape() {
+        let raw = r#"{"uuid":"24dab91fe61d1e55938b25b74963cbc5","dest_version":"1.6.4","step":1,"state":1}"#;
+        let parsed: OfficialUpdateState = serde_json::from_str(raw).unwrap();
+        assert_eq!(parsed.uuid, "24dab91fe61d1e55938b25b74963cbc5");
+        assert_eq!(parsed.dest_version, "1.6.4");
+        assert_eq!(parsed.step, 1);
+        assert_eq!(parsed.state, 1);
+    }
+
+    /// Official clamps step/state to 0..2 (cmp ...,2 + cmova -> 0), so out-of-range
+    /// values must behave like 0 instead of being treated as "in progress".
+    #[test]
+    fn clamps_out_of_range_values() {
+        let s = OfficialUpdateState {
+            uuid: "u".into(),
+            dest_version: "1.6.4".into(),
+            step: 7,
+            state: 9,
+        };
+        assert_eq!(s.normalized(), (0, 0));
+        assert!(!s.looks_interrupted("1.6.4"));
+
+        let neg = OfficialUpdateState {
+            uuid: "u".into(),
+            dest_version: "1.6.4".into(),
+            step: -3,
+            state: -1,
+        };
+        assert_eq!(neg.normalized(), (0, 0));
+        assert!(!neg.looks_interrupted("1.6.4"));
+    }
+
+    /// Only "in progress" (1) counts as interrupted; 0 (none) and 2 (done) do not.
+    #[test]
+    fn interruption_detection() {
+        let mk = |step, state, ver: &str| OfficialUpdateState {
+            uuid: "u".into(),
+            dest_version: ver.to_string(),
+            step,
+            state,
+        };
+        assert!(mk(1, 0, "1.6.4").looks_interrupted("1.6.4"));
+        assert!(mk(0, 1, "1.6.4").looks_interrupted("1.6.4"));
+        assert!(!mk(0, 0, "1.6.4").looks_interrupted("1.6.4"));
+        assert!(!mk(2, 2, "1.6.4").looks_interrupted("1.6.4"));
+        // Version mismatch never counts: it is a stale record for another target.
+        assert!(!mk(1, 1, "1.5.0").looks_interrupted("1.6.4"));
+    }
+
+    /// A missing file must read as None (clean state), matching official behaviour.
+    #[test]
+    fn missing_file_is_clean_state() {
+        let install = std::env::temp_dir().join(format!(
+            "endprotocol-us-state-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&install);
+        fs::create_dir_all(&install).unwrap();
+        let path = install.to_string_lossy().to_string();
+        let uuid = GameChannel::Official.known_game_uuid().unwrap();
+        ensure_official_layout(&path, uuid).unwrap();
+
+        // Not created yet
+        assert!(read_official_update_state(&path, uuid).is_none());
+
+        // Written as the official launcher would
+        let state_path = game_work_root(&path, uuid).join(UPDATE_STATE_FILE);
+        fs::write(
+            &state_path,
+            r#"{"uuid":"24dab91fe61d1e55938b25b74963cbc5","dest_version":"1.6.4","step":1,"state":0}"#,
+        )
+        .unwrap();
+        let got = read_official_update_state(&path, uuid).expect("should parse");
+        assert_eq!(got.dest_version, "1.6.4");
+        assert!(got.looks_interrupted("1.6.4"));
+
+        // Garbage must also degrade to None, never panic
+        fs::write(&state_path, b"not json at all").unwrap();
+        assert!(read_official_update_state(&path, uuid).is_none());
+
+        let _ = fs::remove_dir_all(&install);
+    }
+}
+
+#[cfg(test)]
+mod preload_presence_tests {
+    use super::*;
+    use crate::models::game::GameChannel;
+
+    fn temp_install(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "endprotocol-presence-{}-{}",
+            tag,
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// The exact bug: state says "completed" but the directory holds no parts.
+    #[test]
+    fn empty_preload_dir_is_not_present() {
+        let install = temp_install("empty");
+        let path = install.to_string_lossy().to_string();
+        let uuid = GameChannel::Official.known_game_uuid().unwrap();
+        ensure_official_layout(&path, uuid).unwrap();
+
+        let svc = GameLauncherService::new();
+        // Directory exists but is empty -> must NOT be reported as present
+        assert!(!svc.preload_payload_present(&path, "1.7.2"));
+
+        // Marker written for the right version, still no parts
+        let preload = official_preload_dir(&path, uuid);
+        fs::write(preload.join(PRELOAD_VERSION_MARKER), "1.7.2").unwrap();
+        assert!(!svc.preload_payload_present(&path, "1.7.2"));
+
+        let _ = fs::remove_dir_all(&install);
+    }
+
+    /// A real, non-empty part must be detected; zero-byte parts must not count.
+    #[test]
+    fn only_non_empty_parts_count() {
+        let install = temp_install("parts");
+        let path = install.to_string_lossy().to_string();
+        let uuid = GameChannel::Official.known_game_uuid().unwrap();
+        ensure_official_layout(&path, uuid).unwrap();
+        let preload = official_preload_dir(&path, uuid);
+        let svc = GameLauncherService::new();
+
+        // 0-byte part must not count as a usable payload
+        fs::write(preload.join("game.zip.001.tmp"), b"").unwrap();
+        assert!(!svc.preload_payload_present(&path, "1.7.2"));
+
+        // Non-empty part (official .tmp naming) must count
+        fs::write(preload.join("game.zip.001.tmp"), b"payload").unwrap();
+        assert!(svc.preload_payload_present(&path, "1.7.2"));
+
+        let _ = fs::remove_dir_all(&install);
+    }
+
+    /// A stale marker for a different version must not qualify.
+    #[test]
+    fn version_mismatch_is_not_present() {
+        let install = temp_install("ver");
+        let path = install.to_string_lossy().to_string();
+        let uuid = GameChannel::Official.known_game_uuid().unwrap();
+        ensure_official_layout(&path, uuid).unwrap();
+        let preload = official_preload_dir(&path, uuid);
+        let svc = GameLauncherService::new();
+
+        fs::write(preload.join(PRELOAD_VERSION_MARKER), "1.6.0").unwrap();
+        fs::write(preload.join("game.zip.001"), b"payload").unwrap();
+
+        assert!(!svc.preload_payload_present(&path, "1.7.2"), "stale version must not count");
+        assert!(svc.preload_payload_present(&path, "1.6.0"), "matching version must count");
+
+        let _ = fs::remove_dir_all(&install);
+    }
+
+    /// Marker files themselves must never be mistaken for a payload.
+    #[test]
+    fn marker_file_alone_is_not_a_payload() {
+        let install = temp_install("marker");
+        let path = install.to_string_lossy().to_string();
+        let uuid = GameChannel::Official.known_game_uuid().unwrap();
+        ensure_official_layout(&path, uuid).unwrap();
+        let preload = official_preload_dir(&path, uuid);
+        let svc = GameLauncherService::new();
+
+        fs::write(preload.join(PRELOAD_VERSION_MARKER), "1.7.2").unwrap();
+        fs::write(preload.join(".DS_Store"), b"x").unwrap();
+        assert!(!svc.preload_payload_present(&path, "1.7.2"));
+
+        let _ = fs::remove_dir_all(&install);
+    }
+}
+
+#[cfg(test)]
+mod real_machine_preload_probe {
+    use super::*;
+    use crate::models::game::GameChannel;
+
+    /// Reproduces the reported bug against the REAL machine state:
+    /// `official.json` said `preload_completed=true` for 1.7.2, but
+    /// `E:\Endfield Game\launcher_tmp\<uuid>\` has no `preload\` payload at all.
+    ///
+    /// The fix must report "not preloaded" so the UI stops lying.
+    #[test]
+    fn stale_completed_flag_is_not_trusted() {
+        let install = r"E:\Endfield Game";
+        if !Path::new(install).is_dir() {
+            eprintln!("skip: {} absent", install);
+            return;
+        }
+        let uuid = resolve_game_uuid(&GameChannel::Official, Some(install));
+        let svc = GameLauncherService::new();
+
+        let present = svc.preload_payload_present(install, "1.7.2");
+        eprintln!("install={install}");
+        eprintln!("uuid={uuid}");
+        eprintln!("preload_payload_present(1.7.2)={present}");
+
+        // Whatever the answer is, it must agree with what is actually on disk.
+        let preload_dir = official_preload_dir(install, &uuid);
+        let real_parts = if preload_dir.is_dir() {
+            fs::read_dir(&preload_dir)
+                .map(|it| {
+                    it.flatten()
+                        .filter(|e| e.path().is_file())
+                        .filter(|e| e.path().metadata().map(|m| m.len() > 0).unwrap_or(false))
+                        .count()
+                })
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        eprintln!("real non-empty parts in {}: {}", preload_dir.display(), real_parts);
+        assert_eq!(
+            present,
+            real_parts > 0,
+            "presence check must match real disk state"
+        );
+        println!("PROBE_OK present={} real_parts={}", present, real_parts);
     }
 }

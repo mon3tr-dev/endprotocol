@@ -64,42 +64,22 @@ fn check_and_lock_install_dir_sync(
     install_path: &str,
     ch: &GameChannel,
 ) -> Result<crate::utils::dir_lock::DirLock, String> {
-    use crate::utils::dir_lock::{acquire_lock, check_files, sample_critical_files};
+    use crate::utils::dir_lock::{
+        acquire_lock, check_files, locked_by_message, sample_critical_files,
+    };
 
-    let files = sample_critical_files(
-        install_path,
-        ch.executable_name(),
-        ch.data_dir_name(),
-    );
-    if files.is_empty() {
-        // ç›®å½•è¿˜æ²¡æœ‰å¯æ‰§è¡Œæ–‡ä»¶ï¼ˆé¦–æ¬¡å®‰è£…ï¼‰æ— ä»Žå ç”¨ï¼Œç›´æŽ¥æ”¾è¡Œ
-        return Ok(crate::utils::dir_lock::DirLock::acquire_empty());
-    }
-
-    let files_ref: Vec<&std::path::Path> =
-        files.iter().map(|p| p.as_path()).collect();
+    let files = sample_critical_files(install_path, ch.executable_name(), ch.data_dir_name());
+    let files_ref: Vec<&std::path::Path> = files.iter().map(|p| p.as_path()).collect();
     let occupancy = check_files(&files_ref);
     if occupancy.locked {
-        let listed = occupancy
-            .processes
-            .iter()
-            .map(|p| format!("{} (PID {})", p.name, p.pid))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let listed = locked_by_message(&occupancy.processes);
         tracing::warn!("[dirlock] install dir {install_path} is locked by: {listed}");
-        // æœºå™¨å¯è¯»æ ¼å¼ï¼ˆå‰ç«¯è§£æžå±•ç¤ºï¼‰ï¼šLOCKED_BY:è¿›ç¨‹å (PID n)|è¿›ç¨‹å (PID n)â€¦
-        return Err(format!(
-            "LOCKED_BY:{}",
-            occupancy
-                .processes
-                .iter()
-                .map(|p| format!("{} (PID {})", p.name, p.pid))
-                .collect::<Vec<_>>()
-                .join("|")
-        ));
+        return Err(listed);
     }
 
-    acquire_lock(&files_ref)
+    // 锁的是目录根下的专用锁文件，不是 exe/DLL：任务自己也要覆盖这些文件，
+    // 用它们做独占句柄会让 Phase 3/4 的 copy/rename 拿到 os error 32。
+    acquire_lock(std::path::Path::new(install_path))
 }
 
 /// Return the process-level bytes read counter used by Task Manager's disk rate.
@@ -403,12 +383,35 @@ pub async fn launcher_cancel_download(install_path: Option<String>) -> Result<()
     Ok(())
 }
 
-/// æ£€æŸ¥æ˜¯å¦å­˜åœ¨ä¸‹è½½ç¼“å­˜ï¼ˆæš‚å­˜ç›®å½•æˆ– .download æ–‡ä»¶ï¼‰
+/// 检查是否存在下载缓存（暂存目录或 .download 文件）
 #[tauri::command]
 pub async fn launcher_has_download_cache(install_path: String) -> Result<bool, String> {
     Ok(crate::services::game_launcher_service::has_download_cache(
         &install_path,
     ))
+}
+
+/// 读取**官方启动器**的更新断点状态（`launcher_tmp\<GameUUID>\update_state.data`）。
+///
+/// 该文件是明文 JSON（`uuid` / `dest_version` / `step` / `state`）。本软件**只读不写**：
+/// 官方在文件缺失时视为干净状态，写入若字段语义有偏差反而会让官方误判"更新中断"。
+///
+/// 返回 `None` 表示：没有官方断点（文件不存在或无法解析），调用方按干净状态处理即可。
+#[tauri::command]
+pub async fn launcher_read_official_update_state(
+    channel: crate::models::game::GameChannel,
+    install_path: String,
+) -> Result<Option<crate::services::game_launcher_service::OfficialUpdateState>, String> {
+    let uuid = crate::services::game_launcher_service::resolve_game_uuid(
+        &channel,
+        Some(&install_path),
+    );
+    Ok(
+        crate::services::game_launcher_service::read_official_update_state(
+            &install_path,
+            &uuid,
+        ),
+    )
 }
 
 /// é‡ç½®ä¸‹è½½å–æ¶ˆæ ‡å¿—
@@ -555,6 +558,20 @@ pub(crate) async fn launch_game(
     } else {
         Vec::new()
     };
+
+    // 安装/校验/切服正在写这个目录时不要启动游戏：游戏进程会锁住 exe/DLL，
+    // 与写任务争用同一批文件。操作锁由写任务持有，drop 即释放。
+    if crate::utils::dir_lock::is_locked(std::path::Path::new(&install_path)) {
+        return Ok(LauncherResult {
+            success: false,
+            message: launch_message(
+                LaunchToken::Unknown,
+                "a launcher operation is writing this installation; wait for it to finish before starting the game",
+            ),
+            version: None,
+            warning: None,
+        });
+    }
 
     if !exe_path.exists() {
         return Ok(LauncherResult {

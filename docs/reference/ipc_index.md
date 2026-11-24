@@ -40,7 +40,8 @@
 | `clear_proxy_settings` | [src-tauri/src/commands/proxy.rs:85](backend/commands.md) | [src/utils/proxyService.ts](../../src/utils/proxyService.ts) |
 | `close_window` | [src-tauri/src/commands/window.rs:50](backend/commands.md) | — |
 | `create_game_shortcut` | [src-tauri/src/commands/startup.rs:404](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
-| `delete_background_image` | [src-tauri/src/commands/image.rs:202](backend/commands.md) | [src/components/appearance-settings.tsx](../../src/components/appearance-settings.tsx) |
+| `delete_background_image` | [src-tauri/src/commands/image.rs:362](backend/commands.md) | [src/components/appearance-settings.tsx](../../src/components/appearance-settings.tsx) |
+| `delete_endfield_screenshot` | [src-tauri/src/commands/image.rs:138](backend/commands.md) | [src/utils/screenshotGalleryService.ts](../../src/utils/screenshotGalleryService.ts) |
 | `delete_skland_account` | [src-tauri/src/commands/account.rs:171](backend/commands.md) | [src/utils/accountService.ts](../../src/utils/accountService.ts) |
 | `delete_tab_snapshot` | [src-tauri/src/commands/window.rs:114](backend/commands.md) | [src/utils/tabSnapshotService.ts](../../src/utils/tabSnapshotService.ts) |
 | `do_arknights_attendance` | [src-tauri/src/commands/arknights.rs:81](backend/commands.md) | [src/utils/attendanceService.ts](../../src/utils/attendanceService.ts)（经 `performAttendanceSignIn` / `signInWithFeedback`） |
@@ -48,7 +49,7 @@
 | `do_attendance` | [src-tauri/src/commands/attendance.rs:182](backend/commands.md) | [src/utils/attendanceService.ts](../../src/utils/attendanceService.ts)（经 `performAttendanceSignIn` / `signInWithFeedback`） |
 | `download_file` | [src-tauri/src/commands/updater.rs:231](backend/commands.md) | — |
 | `download_android_apk` | [src-tauri/src/commands/updater.rs:348](backend/commands.md) | [src/utils/updateService.ts](../../src/utils/updateService.ts) |
-| `download_image` | [src-tauri/src/commands/image.rs:38](backend/commands.md) | [src/components/cards/character-list/char-select-modal.tsx](../../src/components/cards/character-list/char-select-modal.tsx)<br>[src/utils/imageCacheManager.ts](../../src/utils/imageCacheManager.ts) |
+| `download_image` | [src-tauri/src/commands/image.rs:198](backend/commands.md) | [src/components/cards/character-list/char-select-modal.tsx](../../src/components/cards/character-list/char-select-modal.tsx)<br>[src/utils/imageCacheManager.ts](../../src/utils/imageCacheManager.ts) |
 | `export_diagnostics` | [src-tauri/src/commands/diagnostics.rs:14](backend/commands.md) | [src/utils/diagnostics.ts](../../src/utils/diagnostics.ts) |
 | `extract_steam_icon` | [src-tauri/src/commands/startup.rs:396](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `fetch_url` | [src-tauri/src/commands/updater.rs:203](backend/commands.md) | [src/utils/updateService.ts](../../src/utils/updateService.ts) |
@@ -64,13 +65,14 @@
 | `get_arknights_player_info` | [src-tauri/src/commands/arknights.rs:23](backend/commands.md) | [src/components/cards/account-info/index.tsx](../../src/components/cards/account-info/index.tsx)<br>[src/components/cards/account-progress/index.tsx](../../src/components/cards/account-progress/index.tsx) |
 | `get_attendance` | [src-tauri/src/commands/attendance.rs:60](backend/commands.md) | [src/components/cards/attendance/index.tsx](../../src/components/cards/attendance/index.tsx)<br>[src/pages/attendance.tsx](../../src/pages/attendance.tsx) |
 | `get_backend_logs` | [src-tauri/src/commands/logs.rs:4](backend/commands.md) | [src/pages/developer.tsx](../../src/pages/developer.tsx) |
-| `get_backgrounds_dir` | [src-tauri/src/commands/image.rs:153](backend/commands.md) | — |
+| `get_backgrounds_dir` | [src-tauri/src/commands/image.rs:313](backend/commands.md) | — |
 | `get_card_settings` | [src-tauri/src/commands/card_config.rs:9](backend/commands.md) | [src/utils/cardConfigService.ts](../../src/utils/cardConfigService.ts) |
 | `get_config` | [src-tauri/src/commands/config.rs:10](backend/commands.md) | [src/utils/configService.ts](../../src/utils/configService.ts)<br>[src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `get_gacha_pool_meta` | [src-tauri/src/commands/gacha.rs:148](backend/commands.md) | — |
 | `get_gacha_record_stats` | [src-tauri/src/commands/gacha.rs:759](backend/commands.md) | — |
 | `get_game_launch_command` | [src-tauri/src/commands/startup.rs:300](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
-| `get_image_cache_dir` | [src-tauri/src/commands/image.rs:25](backend/commands.md) | [src/components/cards/character-list/char-select-modal.tsx](../../src/components/cards/character-list/char-select-modal.tsx)<br>[src/utils/imageCacheManager.ts](../../src/utils/imageCacheManager.ts) |
+| `get_endfield_screenshots` | [src-tauri/src/commands/image.rs:71](backend/commands.md) | [src/utils/screenshotGalleryService.ts](../../src/utils/screenshotGalleryService.ts) |
+| `get_image_cache_dir` | [src-tauri/src/commands/image.rs:185](backend/commands.md) | [src/components/cards/character-list/char-select-modal.tsx](../../src/components/cards/character-list/char-select-modal.tsx)<br>[src/utils/imageCacheManager.ts](../../src/utils/imageCacheManager.ts) |
 | `get_log_dir` | [src-tauri/src/commands/diagnostics.rs:6](backend/commands.md) | [src/utils/diagnostics.ts](../../src/utils/diagnostics.ts) |
 | `get_pending_crash_reports` | [src-tauri/src/commands/diagnostics.rs:24](backend/commands.md) | [src/utils/diagnostics.ts](../../src/utils/diagnostics.ts) |
 | `get_proxy_config` | [src-tauri/src/commands/config.rs:17](backend/commands.md) | — |
@@ -109,6 +111,7 @@
 | `launcher_get_process_read_bytes` | [src-tauri/src/commands/launcher.rs:106](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `launcher_get_remote_version` | [src-tauri/src/commands/launcher.rs:273](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `launcher_has_download_cache` | [src-tauri/src/commands/launcher.rs:407](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
+| `launcher_read_official_update_state` | [src-tauri/src/commands/launcher.rs](../../src-tauri/src/commands/launcher.rs) | — | 读取官方 `launcher_tmp\<GameUUID>\update_state.data`（只读，返回 `null` 表示无断点） |
 | `launcher_install_or_update` | [src-tauri/src/commands/launcher.rs:145](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `launcher_install_preload` | [src-tauri/src/commands/launcher.rs:331](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `launcher_kill_game` | [src-tauri/src/commands/launcher.rs:943](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
@@ -124,7 +127,7 @@
 | `pick_steam_icon` | [src-tauri/src/commands/startup.rs:374](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `pick_steam_icon_source` | [src-tauri/src/commands/startup.rs:384](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `query_role_data` | [src-tauri/src/commands/account.rs:393](backend/commands.md) | [src/utils/roleDataService.ts](../../src/utils/roleDataService.ts)<br>[src/utils/roleDetailService.ts](../../src/utils/roleDetailService.ts) |
-| `read_image_file` | [src-tauri/src/commands/image.rs:17](backend/commands.md) | [src/components/appearance-settings.tsx](../../src/components/appearance-settings.tsx)<br>[src/components/game-launch-settings.tsx](../../src/components/game-launch-settings.tsx)<br>[src/utils/backgroundSettings.ts](../../src/utils/backgroundSettings.ts)<br>[src/utils/imageCacheManager.ts](../../src/utils/imageCacheManager.ts) |
+| `read_image_file` | [src-tauri/src/commands/image.rs:177](backend/commands.md) | [src/components/appearance-settings.tsx](../../src/components/appearance-settings.tsx)<br>[src/components/game-launch-settings.tsx](../../src/components/game-launch-settings.tsx)<br>[src/utils/backgroundSettings.ts](../../src/utils/backgroundSettings.ts)<br>[src/utils/imageCacheManager.ts](../../src/utils/imageCacheManager.ts) |
 | `read_system_proxy` | [src-tauri/src/commands/proxy.rs:13](backend/commands.md) | [src/utils/proxyService.ts](../../src/utils/proxyService.ts) |
 | `refresh_accounts` | [src-tauri/src/commands/account.rs:193](backend/commands.md) | [src/utils/accountService.ts](../../src/utils/accountService.ts) |
 | `remove_card_settings` | [src-tauri/src/commands/card_config.rs:66](backend/commands.md) | [src/utils/cardConfigService.ts](../../src/utils/cardConfigService.ts) |
@@ -135,7 +138,7 @@
 | `resolve_gacha_avatar_map` | [src-tauri/src/commands/gacha.rs:565](backend/commands.md) | [src/components/gacha-pity-chart.tsx](../../src/components/gacha-pity-chart.tsx) |
 | `revoke_role_u8token` | [src-tauri/src/commands/account.rs:352](backend/commands.md) | [src/utils/accountService.ts](../../src/utils/accountService.ts) |
 | `run_installer` | [src-tauri/src/commands/updater.rs:448](backend/commands.md) | — |
-| `save_background_image` | [src-tauri/src/commands/image.rs:164](backend/commands.md) | [src/components/appearance-settings.tsx](../../src/components/appearance-settings.tsx) |
+| `save_background_image` | [src-tauri/src/commands/image.rs:324](backend/commands.md) | [src/components/appearance-settings.tsx](../../src/components/appearance-settings.tsx) |
 | `save_card_settings` | [src-tauri/src/commands/card_config.rs:26](backend/commands.md) | [src/utils/cardConfigService.ts](../../src/utils/cardConfigService.ts) |
 | `save_proxy_settings` | [src-tauri/src/commands/proxy.rs:71](backend/commands.md) | [src/utils/proxyService.ts](../../src/utils/proxyService.ts) |
 | `save_selected_roles` | [src-tauri/src/commands/account.rs:264](backend/commands.md) | [src/components/role-select-modal.tsx](../../src/components/role-select-modal.tsx)<br>[src/utils/accountService.ts](../../src/utils/accountService.ts) |
