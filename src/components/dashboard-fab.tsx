@@ -46,7 +46,7 @@ export function DashboardFAB({
           <button
             type="button"
             onClick={onToggleEdit}
-            className="lg-regular flex min-w-[160px] items-center justify-center gap-2 rounded-2xl border border-separator/70 px-4 h-11 text-sm font-medium text-foreground [transition:transform_var(--lg-dur-press)_var(--lg-ease-spring),translate_var(--lg-dur-press)_var(--lg-ease-spring),scale_var(--lg-dur-press)_var(--lg-ease-spring),box-shadow_var(--lg-dur-fast)_var(--lg-ease-standard)] cursor-pointer hover:text-primary-text hover:scale-105 active:scale-95"
+            className="lg-regular flex min-w-[160px] items-center justify-center gap-2 rounded-2xl border border-separator/60 px-4 h-11 text-sm font-medium text-foreground [transition:transform_var(--lg-dur-press)_var(--lg-ease-spring),translate_var(--lg-dur-press)_var(--lg-ease-spring),scale_var(--lg-dur-press)_var(--lg-ease-spring),box-shadow_var(--lg-dur-fast)_var(--lg-ease-standard)] cursor-pointer hover:text-primary-text hover:scale-105 active:scale-95"
           >
             <MorphIcon
               icon={isEditMode ? Check : Pencil}

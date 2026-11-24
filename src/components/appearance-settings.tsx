@@ -844,7 +844,7 @@ export function AppearanceSettings() {
                       />
                       <div
                         ref={pickerRef}
-                        className="lg-regular fixed p-4 rounded-2xl animate-scale-in z-[9999] w-64"
+                        className="lg-regular fixed p-4 rounded-2xl border border-separator/60 animate-scale-in z-[9999] w-64"
                         style={{
                           top: pickerPos?.top ?? -9999,
                           left: pickerPos?.left ?? -9999,
@@ -1103,7 +1103,7 @@ export function AppearanceSettings() {
                 }}
               />
               <div
-                className="lg-regular fixed z-[9999] rounded-xl p-1 w-36 animate-scale-in"
+                className="lg-regular fixed z-[9999] rounded-xl border border-separator/60 p-1 w-36 animate-scale-in"
                 style={{
                   top: Math.min(ctxMenu.y, window.innerHeight - 96),
                   left: Math.min(ctxMenu.x, window.innerWidth - 152),

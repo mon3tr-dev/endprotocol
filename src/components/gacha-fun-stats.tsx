@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { GlassCard } from "@/components/ui/glass";
+import { GlassCard, GlassTooltip } from "@/components/ui/glass";
 import type { GachaPullFunStats, GachaLuckIndex } from "@/utils/gachaPulls";
 import { MAX_RED_TIER } from "@/utils/gachaPulls";
 
@@ -39,8 +39,8 @@ const LUCK_GRADE: Record<
     className: "border-danger/30 bg-danger/10 text-danger-text",
   },
   great: {
-    zh: "手气不错",
-    en: "Lucky",
+    zh: "运气非常好",
+    en: "Very Lucky",
     className:
       "border-[#a16207]/30 bg-[#a16207]/10 text-[#a16207] dark:border-[#ffd700]/30 dark:bg-[#ffd700]/15 dark:text-[#ffd700]",
   },
@@ -127,52 +127,58 @@ export default function GachaFunStats({
   }
 
   const grade = LUCK_GRADE[luck.grade];
-  // 抽数太少时指数被置信度压向 100，直接标出来，免得用户以为公式算错了
+  // 抽数太少时指数被置信度压向 100，直接标出来，免得用户以为算错了
   const lowConfidence = luck.confidence < 0.9;
 
   return (
     <GlassCard className="p-3 border border-separator/90">
       <div className="flex flex-wrap items-center gap-2">
         {/* 运气指数始终显示：它是这一排里唯一有连续数值的标签 */}
-        <span
-          className={clsx(
-            "inline-flex items-baseline gap-1.5 rounded-lg border px-2.5 py-1",
-            "text-xs font-semibold leading-tight",
-            grade.className,
-          )}
-          title={
-            isZh
-              ? [
-                  `100 = 刚好达到期望（六星 ${luck.expectedSix.toFixed(1)} / 五星 ${luck.expectedFive.toFixed(1)}，实际 ${luck.sixCount} / ${luck.fiveCount}）`,
-                  luck.bonus.bonusPoints > 0.5
-                    ? `小概率事件加成 +${luck.bonus.bonusPoints.toFixed(0)} 分` +
-                      (luck.bonus.redTiers.length > 0
-                        ? `（${luck.bonus.redTiers.map((r) => `${r.tier}红×${r.count}`).join("、")}）`
-                        : "") +
-                      (luck.bonus.earlySixStars.length > 0
-                        ? `（比期望早出红 ${luck.bonus.earlySixStars.length} 次）`
-                        : "")
-                    : "小概率事件（十连多红、早出红）会额外加分",
-                  "抽数越少越接近 100",
-                ].join("\n")
-              : [
-                  `100 = exactly on par (expected ${luck.expectedSix.toFixed(1)} 6★ / ${luck.expectedFive.toFixed(1)} 5★, got ${luck.sixCount} / ${luck.fiveCount})`,
-                  luck.bonus.bonusPoints > 0.5
-                    ? `Rare-event bonus +${luck.bonus.bonusPoints.toFixed(0)}`
-                    : "Multi-6★ pulls and early 6★ pulls add bonus points",
-                  "Small samples stay near 100",
-                ].join("\n")
-          }
-        >
-          {isZh ? "运气指数" : "Luck"}
-          <span className="tabular-nums text-sm font-bold">{Math.round(luck.index)}</span>
-          <span className="opacity-80">{isZh ? grade.zh : grade.en}</span>
-          {lowConfidence && (
-            <span className="opacity-60">
-              {isZh ? `样本 ${stats.totalDraws}` : `n=${stats.totalDraws}`}
+        <GlassTooltip>
+          <span
+            className={clsx(
+              "inline-flex items-baseline gap-1.5 rounded-lg border px-2.5 py-1",
+              "text-xs font-semibold leading-tight",
+              grade.className,
+            )}
+          >
+            {isZh ? "运气指数" : "Luck"}
+            <span className="tabular-nums text-sm font-bold">
+              {Math.round(luck.index)}
             </span>
-          )}
-        </span>
+            <span className="opacity-80">{isZh ? grade.zh : grade.en}</span>
+            {lowConfidence && (
+              <span className="opacity-60">
+                {isZh ? `样本 ${stats.totalDraws}` : `n=${stats.totalDraws}`}
+              </span>
+            )}
+          </span>
+          <GlassTooltip.Content>
+            {/* 只说人话，不列公式：想要口径的用户看得到「100 = 期望」就够了，
+                六星/五星期望、加分明细这些属于 utils/gachaPulls.ts 的注释。 */}
+            {isZh ? (
+              <>
+                <span className="block">100 分是期望水平，越高越欧。</span>
+                <span className="mt-1 block text-muted">
+                  {lowConfidence
+                    ? `只抽了 ${stats.totalDraws} 抽，分数会往 100 靠。`
+                    : `共 ${stats.totalDraws} 抽，分数已经稳定。`}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="block">
+                  100 means on par with expectation — higher is luckier.
+                </span>
+                <span className="mt-1 block text-muted">
+                  {lowConfidence
+                    ? `Only ${stats.totalDraws} pulls so far, so the score leans toward 100.`
+                    : `${stats.totalDraws} pulls — the score is settled.`}
+                </span>
+              </>
+            )}
+          </GlassTooltip.Content>
+        </GlassTooltip>
 
         {chips.map((chip) => (
           <span

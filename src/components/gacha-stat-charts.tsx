@@ -265,7 +265,8 @@ export default function GachaStatCharts({
         backgroundColor: "transparent",
         borderColor: "transparent",
         className: "lg-regular rounded-xl",
-        extraCssText: "border:1px solid var(--separator);border-radius:12px;",
+        extraCssText:
+          "border:1px solid color-mix(in oklch, var(--separator) 60%, transparent);border-radius:12px;",
         padding: [8, 12],
         textStyle: { color: "var(--foreground)", fontSize: 12 },
         formatter: (p: any) => {
@@ -318,7 +319,8 @@ export default function GachaStatCharts({
         backgroundColor: "transparent",
         borderColor: "transparent",
         className: "lg-regular rounded-xl",
-        extraCssText: "border:1px solid var(--separator);border-radius:12px;",
+        extraCssText:
+          "border:1px solid color-mix(in oklch, var(--separator) 60%, transparent);border-radius:12px;",
         padding: [8, 12],
         textStyle: { color: "var(--foreground)", fontSize: 12 },
         axisPointer: { type: "line" },
@@ -407,7 +409,8 @@ export default function GachaStatCharts({
         backgroundColor: "transparent",
         borderColor: "transparent",
         className: "lg-regular rounded-xl",
-        extraCssText: "border:1px solid var(--separator);border-radius:12px;",
+        extraCssText:
+          "border:1px solid color-mix(in oklch, var(--separator) 60%, transparent);border-radius:12px;",
         padding: [8, 12],
         textStyle: { color: "var(--foreground)", fontSize: 12 },
         axisPointer: { type: "line" },

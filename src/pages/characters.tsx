@@ -142,7 +142,7 @@ function FloatSelect({
         createPortal(
           <div
             ref={dropdownRef}
-            className="lg-regular fixed z-[999] min-w-[120px] rounded-xl border border-separator/60  shadow-xl animate-scale-in"
+            className="lg-regular fixed z-[999] min-w-[120px] rounded-xl border border-separator/60 animate-scale-in"
             style={{
               top: dropdownPos.top,
               left: dropdownPos.left,

@@ -9,6 +9,7 @@ import {
   GlassSkeleton,
   GlassSwitch,
   GlassTable,
+  GlassTooltip,
 } from "@/components/ui/glass";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { getConfig, setConfig } from "@/utils/configService";
@@ -1194,12 +1195,21 @@ export default function DeveloperPage() {
                       <span className="shrink leading-5 text-muted/50 font-normal max-w-[7.5rem] truncate">
                         {entry.module}
                       </span>
-                      <span
-                        className={`leading-5 break-all basis-full min-w-0 font-normal ${LEVEL_TEXT[entry.level]}`}
-                        title={entry.message.length > MAX_MESSAGE_LENGTH ? entry.message : undefined}
+                      <GlassTooltip
+                        className="block basis-full min-w-0"
+                        delay={0}
                       >
-                        {truncateMessage(entry.message)}
-                      </span>
+                        <span
+                          className={`block leading-5 break-all text-left font-normal ${LEVEL_TEXT[entry.level]}`}
+                        >
+                          {truncateMessage(entry.message)}
+                        </span>
+                        {entry.message.length > MAX_MESSAGE_LENGTH && (
+                          <GlassTooltip.Content className="max-w-[min(32rem,calc(100vw-2rem))] font-mono">
+                            {entry.message}
+                          </GlassTooltip.Content>
+                        )}
+                      </GlassTooltip>
                     </div>
                   );
                 })}

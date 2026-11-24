@@ -101,7 +101,6 @@ function GlassSelect({
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const mh = menu.offsetHeight;
-    const mw = menu.offsetWidth;
     setPos((prev) => {
       let left = prev.left;
       let top = prev.top;

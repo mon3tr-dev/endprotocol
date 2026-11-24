@@ -261,7 +261,19 @@ function DownloadArrowIcon({ className }: { className?: string }) {
  * `.lg-regular`——后者浅色主题下是半透白底，而浮层内容（DownloadProgressBody、
  * 切换阶段文案）全是写死的 `text-white/*` 白字设计，浅色模式下白字压白底
  * 直接看不清。浮层永远压在游戏壁纸/视频上，与时间胶囊、「取消切换」按钮同属
- * 游戏 HUD，就该用同一套媒体层材质：无论主题深浅、壁纸亮暗都是深底白字。 */
+ * 游戏 HUD，就该用同一套媒体层材质：无论主题深浅、壁纸亮暗都是深底白字。
+ *
+ * 定位与外层分离：外层只负责 fixed 定位 + 居中/翻转位移，内层才是玻璃宿主。
+ * 一一对应两条硬约束：
+ *  1. **玻璃宿主自己不能带 transform** —— 宿主一旦有 transform 就成为
+ *     backdrop root，`::before` 的 backdrop-filter 采不到背后的视频，玻璃
+ *     退化成半透明色块。居中位移必须由外层承担。
+ *  2. 入场动画走 `animate-scale-in`（`--lg-dur-slow` / `--lg-ease-emphasized`
+ *     + fill-mode backwards），与下拉、右键菜单、消息浮层同一套。这里原先
+ *     写的是内联 `animation: switch-flyin 0.15s ease-out`，而 `switch-flyin`
+ *     这个 `@keyframes` **在项目里根本不存在** —— 浮层其实一直在无动画硬闪。
+ *     同时 `.lg-media-chip` 不自带阴影，原先的 `shadow-2xl` 是一层写死的
+ *     黑色投影，与 `--lg-shadow-float` 那套令牌不是一回事，一并去掉。 */
 function ProgressFlyout({
   pos,
   children,
@@ -271,16 +283,17 @@ function ProgressFlyout({
 }) {
   return createPortal(
     <div
-      className="fixed z-[200] lg-media-chip w-64 rounded-xl shadow-2xl px-4 py-3 pointer-events-none"
+      className="pointer-events-none fixed z-[200]"
       style={{
         left: pos.x,
         top: pos.y,
         transform:
           pos.y < 200 ? "translate(-50%, 0)" : "translate(-50%, -100%)",
-        animation: "switch-flyin 0.15s ease-out",
       }}
     >
-      {children}
+      <div className="lg-media-chip w-64 rounded-xl px-4 py-3 animate-scale-in">
+        {children}
+      </div>
     </div>,
     document.body,
   );
@@ -2114,10 +2127,27 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
                 d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M9 19l3 3m0 0l3-3m-3 3V10"
               />
             </svg>
-            <span className="relative z-10 whitespace-nowrap">
-              {preloadHovered
-                ? t("launcher.preload_cancel")
-                : `${t("launcher.preloading")} ${preloadPercent}%`}
+            {/* 文案宽度锁定：悬停切换「取消预下载」、进度数字从 9% 进位到 10%/100%
+             *  时按钮都会左右跳。把两种文案（百分比取最长形态 100%）都叠在同一个
+             *  网格格子里当探针，宽度自然取最宽的一条，与主按钮的轮播探针同源。 */}
+            <span className="relative z-10 grid place-items-center">
+              {[
+                `${t("launcher.preloading")} 100%`,
+                t("launcher.preload_cancel"),
+              ].map((probe) => (
+                <span
+                  key={probe}
+                  aria-hidden="true"
+                  className="col-start-1 row-start-1 invisible whitespace-nowrap"
+                >
+                  {probe}
+                </span>
+              ))}
+              <span className="col-start-1 row-start-1 whitespace-nowrap">
+                {preloadHovered
+                  ? t("launcher.preload_cancel")
+                  : `${t("launcher.preloading")} ${preloadPercent}%`}
+              </span>
             </span>
             <ButtonProgressRing progress={preloadPercent} />
           </button>
@@ -2149,12 +2179,14 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
           )}
 
         {hasPreload && isInstalled && !preloading && !preloadCompleted && (
+          // 预下载按钮悬停即出进度浮层（见下方），这里不再挂 `title`：
+          // 两个提示同时弹出会互相遮挡，浮层里已经有阶段与字节数。
           <button
             type="button"
             onClick={handlePreloadClick}
             disabled={isActionRunning}
             className={`${PILL_BASE} ${PILL_INTERACTIVE} ${PILL_TEXT} px-4 gap-2`}
-            title={
+            aria-label={
               preloadTotalBytes > 0
                 ? `${t("launcher.preload_tooltip")} · ${formatBytes(preloadTotalBytes)}`
                 : t("launcher.preload_tooltip")
@@ -2440,10 +2472,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
                     </span>
                   </div>
                   {progress.current_file && (
-                    <div
-                      className="mt-1.5 text-[10px] text-white/30 truncate"
-                      title={progress.current_file}
-                    >
+                    <div className="mt-1.5 text-[10px] text-white/30 truncate">
                       {progress.current_file.split("/").pop()}
                     </div>
                   )}
@@ -2534,10 +2563,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
                     </span>
                   </div>
                   {progress.current_file && (
-                    <div
-                      className="mt-1.5 text-[10px] text-white/30 truncate"
-                      title={progress.current_file}
-                    >
+                    <div className="mt-1.5 text-[10px] text-white/30 truncate">
                       {progress.current_file.split("/").pop()}
                     </div>
                   )}
@@ -2631,10 +2657,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
                           </span>
                         </div>
                         {switchProgress.current_file && (
-                          <div
-                            className="mt-1 text-[10px] text-white/30 truncate"
-                            title={switchProgress.current_file}
-                          >
+                          <div className="mt-1 text-[10px] text-white/30 truncate">
                             {switchProgress.current_file.split("/").pop()}
                           </div>
                         )}
@@ -2695,7 +2718,12 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
             <div
               ref={menuFlyoutRef}
               data-flyout-menu
-              className="fixed z-[200] lg-regular w-52 rounded-xl border border-separator/70 shadow-2xl animate-fade-in p-1"
+              // 与下拉菜单 / 右键菜单 / 选择器浮层统一：`.lg-regular` 玻璃 +
+              // `rounded-xl` + `border-separator/60` + `animate-scale-in`。
+              // 这里原先多挂了一个 `shadow-2xl`——在 `.lg-regular` 上是**死代码**
+              // （该类未被 @layer 包裹，`box-shadow: var(--lg-shadow-regular)`
+              // 一律压过 Tailwind 的 shadow-* 工具类），留着只会误导后来者。
+              className="lg-regular fixed z-[200] w-52 rounded-xl border border-separator/60 p-1 animate-scale-in"
               style={{
                 left: menuFlyoutPos.x,
                 top: menuFlyoutPos.y,

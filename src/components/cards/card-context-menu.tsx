@@ -91,7 +91,7 @@ export function CardContextMenu({
             className={`mx-1 box-border w-[calc(100%-0.5rem)] cursor-pointer rounded-lg px-3 py-2 text-left text-sm transition-colors flex items-center gap-2 ${
               item.danger
                 ? "text-danger-text hover:bg-danger/10"
-                : "context-item-normal"
+                : "lg-hoverable text-foreground"
             }`}
             onClick={() => {
               item.onPress();

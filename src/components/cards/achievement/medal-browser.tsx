@@ -192,8 +192,8 @@ export function MedalBrowser({
               )}
             </div>
             {globalQuery.trim() && (
-              <div className="absolute left-1.5 right-1.5 top-full z-20 rounded-lg border border-separator/70 lg-regular shadow-xl animate-scale-in">
-                <div className="max-h-72 overflow-y-auto rounded-lg">
+              <div className="lg-regular absolute left-1.5 right-1.5 top-full z-20 rounded-xl border border-separator/60 animate-scale-in">
+                <div className="max-h-72 overflow-y-auto rounded-xl">
                   {globalResults.length > 0 ? (
                     globalResults.slice(0, 50).map((medal) => (
                       <button

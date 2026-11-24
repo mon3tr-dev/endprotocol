@@ -198,7 +198,7 @@ function FloatSelect({
         createPortal(
           <div
             ref={dropdownRef}
-            className="fixed z-[999] min-w-[120px] rounded-xl border border-separator/60 bg-background glass-surface-strong shadow-xl animate-scale-in"
+            className="fixed z-[999] min-w-[120px] rounded-xl border border-separator/60 glass-surface-strong animate-scale-in"
             style={{
               top: dropdownPos.top,
               left: dropdownPos.left,
@@ -223,8 +223,8 @@ function FloatSelect({
                     onChange(opt.value);
                     setOpen(false);
                   }}
-                  className={`w-full text-left px-3 py-1.5 text-xs whitespace-nowrap transition-colors cursor-pointer
-                  ${active ? "bg-blue-500/15 text-blue-500 font-semibold" : "text-foreground hover:bg-neutral-100 dark:hover:bg-neutral-800"}`}
+                  className={`w-full text-left px-3 py-1.5 text-xs whitespace-nowrap cursor-pointer
+                  ${active ? "bg-primary/10 text-primary-text font-semibold" : "text-foreground lg-hoverable"}`}
                 >
                   {opt.tone ? (
                     <span className={rarityToneClass[opt.tone]}>

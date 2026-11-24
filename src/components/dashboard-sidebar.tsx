@@ -1377,7 +1377,7 @@ export const Sidebar = ({
                 createPortal(
                   <div
                     ref={searchMenuRef}
-                    className="lg-regular fixed z-[9999] border border-separator/60 rounded-lg max-h-[400px] flex flex-col animate-scale-in"
+                    className="lg-regular fixed z-[9999] border border-separator/60 rounded-xl max-h-[400px] flex flex-col animate-scale-in"
                     style={{
                       top: searchMenuPos.top + 8,
                       left: searchMenuPos.left,
@@ -1387,7 +1387,7 @@ export const Sidebar = ({
                   >
                     {/* 玻璃宿主与滚动容器分层：::before 材质层是 abspos 子元素，
                      * 宿主自己滚动时毛玻璃会随内容一起滚走。 */}
-                    <div className="flex-1 min-h-0 overflow-y-auto rounded-t-lg">
+                    <div className="flex-1 min-h-0 overflow-y-auto rounded-t-xl">
                     {searchResults.length === 0 ? (
                       <div className="py-6 text-center">
                         <SearchIcon className="w-8 h-8 text-muted mx-auto mb-2 opacity-50" />

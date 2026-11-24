@@ -484,7 +484,7 @@ function FreeDragCard({
 
       {/* Grid Coordinates Display - Show when dragging */}
       {showGridCoords && (
-        <div className="absolute -top-8 left-0 z-30 px-2 py-1 lg-regular rounded shadow-lg text-xs font-mono whitespace-nowrap">
+        <div className="lg-regular absolute -top-8 left-0 z-30 px-2 py-1 rounded-xl text-xs font-mono whitespace-nowrap">
           <span className="text-primary-text">Row: {card.y ?? 0}</span>
           <span className="mx-2 text-divider">|</span>
           <span className="text-secondary">Col: {card.x ?? 0}</span>
@@ -1104,7 +1104,7 @@ export function CardContainer({
             data-testid="highlight-grid"
           >
             <div
-              className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-sm font-bold bg-content1/90 px-3 py-2 rounded shadow-lg whitespace-nowrap flex items-center gap-1 ${
+              className={`lg-regular absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-sm font-bold px-3 py-2 rounded-xl whitespace-nowrap flex items-center gap-1 ${
                 hasCollision ? "text-danger-text" : "text-primary-text"
               }`}
             >

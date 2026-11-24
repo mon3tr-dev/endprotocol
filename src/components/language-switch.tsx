@@ -151,11 +151,11 @@ export const LanguageSwitch = ({ compact = false }: LanguageSwitchProps) => {
       {isOpen && createPortal(
         <div
           ref={menuRef}
-          className="lg-regular fixed z-[9999] w-[220px] border border-separator/60 rounded-lg overflow-hidden animate-scale-in"
+          className="lg-regular fixed z-[9999] w-[220px] border border-separator/60 rounded-xl overflow-hidden animate-scale-in"
           style={{ top: dropdownPos.top, left: dropdownPos.left }}
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="p-2 border-b border-separator">
+          <div className="p-2 border-b border-separator/60">
             <GlassInput
               placeholder="Search language..."
               value={searchQuery}
@@ -163,7 +163,7 @@ export const LanguageSwitch = ({ compact = false }: LanguageSwitchProps) => {
               size="sm"
             />
           </div>
-          <div className="max-h-[200px] overflow-y-auto">
+          <div className="max-h-[200px] overflow-y-auto rounded-b-xl">
             {filteredLanguages.map((lang) => (
               <button
                 key={lang.key}
