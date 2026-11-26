@@ -14,14 +14,16 @@ use tokio::sync::Mutex;
 
 mod commands;
 pub mod models;
+#[cfg(desktop)]
+mod ocr;
 pub mod services;
 mod tray;
 pub mod utils;
 
 use services::account_service::AccountService;
+use services::arknights_gacha_service::ArknightsGachaService;
 use services::avatar_cache_service::AvatarCacheService;
 use services::config_service::ConfigService;
-use services::arknights_gacha_service::ArknightsGachaService;
 use services::gacha_service::GachaService;
 use services::game_launcher_service::GameLauncherService;
 use services::network_service::NetworkService;
@@ -246,6 +248,11 @@ pub fn run() {
             commands::image::delete_background_image,
             commands::image::get_endfield_screenshots,
             commands::image::delete_endfield_screenshot,
+            // Endfield screenshot OCR (the model is downloaded and verified on first use)
+            commands::ocr::initialize_ocr,
+            commands::ocr::get_ocr_status,
+            commands::ocr::get_ocr_model_info,
+            commands::ocr::recognize_endfield_screenshot,
             // Window commands
             commands::window::minimize_window,
             commands::window::toggle_maximize_window,
@@ -378,6 +385,20 @@ pub fn run() {
             utils::api_health::init(app.handle().clone());
             let config_service = create_config_service()?;
             app.manage(config_service.clone());
+            #[cfg(desktop)]
+            {
+                let ocr_intra_op_threads = match config_service.lock() {
+                    Ok(config) => config.get::<usize>("ocr_intra_op_threads"),
+                    Err(error) => {
+                        crate::log_warn!(
+                            "[ocr] Could not read OCR thread configuration; using the CPU-based default: {}",
+                            error
+                        );
+                        None
+                    }
+                };
+                app.manage(Arc::new(ocr::OcrService::new(ocr_intra_op_threads)));
+            }
 
             // 在业务服务启动前应用开发者模式 / 日志级别配置。
             {
@@ -627,8 +648,11 @@ fn start_game_from_config<R: Runtime>(
     let dx11 = dx11.unwrap_or(stored_dx11);
     let app_handle = app.clone();
     // 驻守实例要知道自己该等哪个进程（终末地 / 明日方舟），先解析出来再移交 channel
-    let game_process = commands::launcher::channel_process_name(&channel)
-        .unwrap_or_else(|| models::game::GameChannel::Official.process_name().to_string());
+    let game_process = commands::launcher::channel_process_name(&channel).unwrap_or_else(|| {
+        models::game::GameChannel::Official
+            .process_name()
+            .to_string()
+    });
     tauri::async_runtime::spawn(async move {
         match commands::launcher::launch_game(install_path, channel, dx11).await {
             Ok(result) if result.success => {
@@ -691,27 +715,24 @@ fn write_startup_error(message: &str) {
 fn create_full_windows<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String> {
     create_main_window(app)?;
     if app.get_webview_window("tray-panel").is_none() {
-        let tray_panel = WebviewWindowBuilder::new(
-            app,
-            "tray-panel",
-            app_webview_url(app, "tray-panel.html")?,
-        )
-        .title("tray-panel")
-        .inner_size(288.0, 376.0)
-        .resizable(false)
-        .decorations(false)
-        .transparent(true)
-        .visible(false)
-        .skip_taskbar(true)
-        .always_on_top(true)
-        .effects(
-            tauri::window::EffectsBuilder::new()
-                .effect(tauri::window::Effect::Acrylic)
-                .color(tauri::window::Color(18, 18, 20, 30))
-                .build(),
-        )
-        .build()
-        .map_err(|error| error.to_string())?;
+        let tray_panel =
+            WebviewWindowBuilder::new(app, "tray-panel", app_webview_url(app, "tray-panel.html")?)
+                .title("tray-panel")
+                .inner_size(288.0, 376.0)
+                .resizable(false)
+                .decorations(false)
+                .transparent(true)
+                .visible(false)
+                .skip_taskbar(true)
+                .always_on_top(true)
+                .effects(
+                    tauri::window::EffectsBuilder::new()
+                        .effect(tauri::window::Effect::Acrylic)
+                        .color(tauri::window::Color(18, 18, 20, 30))
+                        .build(),
+                )
+                .build()
+                .map_err(|error| error.to_string())?;
         exclude_from_alt_tab(&tray_panel);
     }
     Ok(())
@@ -821,7 +842,10 @@ fn apply_webview2_browser_args() {
     // SAFETY: 这是单线程的进程启动阶段（Tauri 尚未初始化、任何 webview 都还没建、
     // 也没有其它线程在读环境），满足 `std::env::set_var` 的安全前提。
     unsafe {
-        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", WEBVIEW2_BROWSER_ARGS);
+        std::env::set_var(
+            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+            WEBVIEW2_BROWSER_ARGS,
+        );
     }
 }
 
@@ -882,7 +906,9 @@ pub(crate) fn create_main_window<R: Runtime>(
         // 这里复用 Tauri 从 `bundle.icon` 解析出的 `default_window_icon`
         // （托盘用的也是它），保证三处图标同源。
         if let Some(icon) = app.default_window_icon() {
-            window_builder = window_builder.icon(icon.clone()).map_err(|error| error.to_string())?;
+            window_builder = window_builder
+                .icon(icon.clone())
+                .map_err(|error| error.to_string())?;
         }
 
         let webview_window = window_builder.build().map_err(|error| error.to_string())?;
@@ -940,8 +966,7 @@ pub(crate) fn create_main_window<R: Runtime>(
 /// 因此移动端不引用本函数（加 `cfg(desktop)` 避免 dead_code 告警）。
 #[cfg(desktop)]
 fn app_webview_url<R: Runtime>(
-    #[cfg_attr(not(debug_assertions), allow(unused_variables))]
-    app: &tauri::AppHandle<R>,
+    #[cfg_attr(not(debug_assertions), allow(unused_variables))] app: &tauri::AppHandle<R>,
     asset_path: &str,
 ) -> Result<WebviewUrl, String> {
     #[cfg(debug_assertions)]
