@@ -216,12 +216,14 @@ export async function installOrUpdate(
   channel: GameChannel,
   installPath: string,
   maxConcurrent?: number,
+  deployConcurrent?: number,
   resume?: boolean,
 ): Promise<LauncherResult> {
   return invoke<LauncherResult>("launcher_install_or_update", {
     channel,
     installPath,
     maxConcurrent: maxConcurrent ?? null,
+    deployConcurrent: deployConcurrent ?? null,
     resume: resume ?? true,
   });
 }

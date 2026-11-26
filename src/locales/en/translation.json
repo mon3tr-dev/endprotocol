@@ -379,8 +379,8 @@
       "title": "Game Launch",
       "verify_threads": "Verify Thread Count",
       "verify_threads_desc": "Number of parallel threads for file verification",
-      "download_threads": "Download Thread Count",
-      "download_threads_desc": "Number of parallel file downloads; more threads can speed up downloading",
+      "download_threads": "Download Threads",
+      "download_threads_desc": "Total connection budget; large files are sliced.",
       "download_resume": "Resume Downloads",
       "download_resume_desc": "Keep downloaded progress after cancelling or interrupting, and continue next time",
       "bg_media": "Game Background",
@@ -432,7 +432,9 @@
       "steam_add_confirm": "Add",
       "steam_created_title": "Added to Steam library",
       "steam_created_body": "{{name}} was written to Steam's non-Steam game list. If Steam is running, restart it completely before the entry shows up in the library.",
-      "command_fallback": "You can still copy the command above and launch the game from a command line."
+      "command_fallback": "You can still copy the command above and launch the game from a command line.",
+      "deploy_threads": "Deploy Threads",
+      "deploy_threads_desc": "Parallel unpack and patch; uses CPU and disk."
     },
     "appearance": {
       "title": "Appearance",

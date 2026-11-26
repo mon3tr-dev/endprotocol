@@ -822,6 +822,13 @@ fn rollback_switch_backups(backed_up_files: &[(PathBuf, PathBuf)]) {
 /// 所以既要「多文件并发」也要「单文件字节级分片」，两者相乘不超过本上限。
 pub const MAX_CONCURRENCY: usize = 64;
 
+/// 部署并发上限（解包 + 打补丁的 worker 线程数）。
+///
+/// 与下载**分开设置**：下载受网络限制，部署受 CPU(hpatch 游程) 与磁盘限制，
+/// 两者的最优值本来就不同；合成一个滑块后只能二选一。
+/// 上限 64 与下载保持一致，但默认值低得多（见前端设置项）。
+pub const MAX_DEPLOY_WORKERS: usize = 64;
+
 /// 大文件阈值：低于它的文件不分片（切了只多几次握手）。
 pub const SLICE_THRESHOLD: u64 = 16 * 1024 * 1024;
 
@@ -1729,9 +1736,11 @@ impl GameLauncherService {
         install_path: &str,
         progress_callback: Arc<dyn Fn(DownloadProgress) + Send + Sync>,
         max_concurrent: usize,
+        deploy_concurrent: usize,
         resume: bool,
     ) -> Result<String, String> {
         let max_concurrent = max_concurrent.clamp(1, MAX_CONCURRENCY);
+        let deploy_concurrent = deploy_concurrent.clamp(1, MAX_DEPLOY_WORKERS);
         CANCEL_CLEANUP_REQUESTED.store(false, Ordering::SeqCst);
         if self.has_active_operation().await {
             return Err("Another operation is in progress".to_string());
@@ -1820,6 +1829,7 @@ impl GameLauncherService {
                             key,
                             progress_callback.clone(),
                             max_concurrent,
+                            deploy_concurrent,
                             resume,
                         )
                         .await
@@ -3497,6 +3507,7 @@ impl GameLauncherService {
         cd_key: &str,
         output_dir: &Path,
         wanted: &HashSet<String>,
+        deploy_workers: usize,
         progress_callback: Arc<dyn Fn(DownloadProgress) + Send + Sync>,
     ) -> Result<(usize, u64), String> {
         // 先建一次 archive，拿到索引与计划字节数
@@ -3516,21 +3527,42 @@ impl GameLauncherService {
                 if !wanted.contains(&name) {
                     continue;
                 }
-                if let Ok(entry) = archive.by_index(i) {
-                    planned = planned.saturating_add(entry.size());
+                // **必须用 `by_index_raw`**：补丁分卷是 WinZip AES 加密的，
+                // 不带密码的 `by_index` 会直接失败，`planned` 就永远累加不上去
+                // ——进度分母于是恒为 0，前端进度条卡在 0% 不动，
+                // 而后台其实一直在正常解包（日志狂刷文件名）。
+                // `by_index_raw` 只读中央目录里的大小，不需要解密。
+                match archive.by_index_raw(i) {
+                    Ok(entry) => planned = planned.saturating_add(entry.size()),
+                    Err(e) => tracing::warn!(
+                        "[v2] could not size archive entry {}: {}",
+                        name,
+                        e
+                    ),
                 }
                 indices.push(i);
             }
             (indices, planned)
         };
 
-        // 部署是 CPU(hpatch 游程)+IO 混合：实测 8 线程在 SSD 上可到
-        // ~560 MiB/s 聚合，超过核数后收益递减。取「核数」上限 16。
-        let workers = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(4)
-            .clamp(1, 16)
-            .min(indices.len().max(1));
+        tracing::info!(
+            "[v2] extracting {} entr(ies), {} bytes planned",
+            indices.len(),
+            planned
+        );
+        // 先发一条初始进度：让界面立刻显示「0 / 总量」而不是停在上一阶段，
+        // 同时把分母交出去，前端不必等第一个字节才知道总大小。
+        progress_callback(DownloadProgress {
+            downloaded: 0,
+            total: planned,
+            stage: InstallStage::Applying.as_str().to_string(),
+            current_file: None,
+            file_index: 0,
+            file_count: 0,
+            verified_bytes: 0,
+        });
+
+        let workers = deploy_workers.max(1).min(indices.len().max(1));
 
         let next = AtomicUsize::new(0);
         let done = Arc::new(AtomicU64::new(0));
@@ -3672,15 +3704,11 @@ impl GameLauncherService {
         extract_dir: &Path,
         install_dir: &Path,
         satisfied: &HashSet<usize>,
+        deploy_workers: usize,
         progress_callback: &Arc<dyn Fn(DownloadProgress) + Send + Sync>,
     ) -> Result<DeltaApplyStats, String> {
         let total = index.files.len();
-        // 部署是 CPU(hpatch 游程)+IO 混合：实测 8 线程在 SSD 上可到
-        // ~560 MiB/s 聚合，超过核数后收益递减。取「核数」上限 16。
-        let workers = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(4)
-            .clamp(1, 16);
+        let workers = deploy_workers.max(1);
 
         // base 引用计数：同一个 base 可能被多个目标复用，归零才能删
         let targets: HashSet<&str> = index.files.iter().map(|e| e.name.as_str()).collect();
@@ -4088,6 +4116,7 @@ impl GameLauncherService {
         cd_key: &str,
         progress_callback: Arc<dyn Fn(DownloadProgress) + Send + Sync>,
         max_concurrent: usize,
+        deploy_workers: usize,
         resume: bool,
     ) -> Result<String, String> {
         CANCEL_CLEANUP_REQUESTED.store(false, Ordering::SeqCst);
@@ -4098,6 +4127,12 @@ impl GameLauncherService {
         fs::create_dir_all(&staging_path).map_err(|e| format!("Create patch staging: {}", e))?;
         let reuse_dirs = self.preload_staging_dirs(install_path);
         let install_dir = PathBuf::from(install_path);
+
+        tracing::info!(
+            "[v2] download budget={}, deploy workers={}",
+            max_concurrent,
+            deploy_workers
+        );
 
         // 1) 先判断本地已经满足的条目，避免重复下载/重复哈希
         let install_probe = install_dir.clone();
@@ -4176,6 +4211,7 @@ impl GameLauncherService {
                 &key_task,
                 &extract_dir_task,
                 &wanted,
+                deploy_workers,
                 extract_progress,
             )
         })
@@ -4203,6 +4239,7 @@ impl GameLauncherService {
                 &extract_for_task,
                 &install_for_task,
                 &satisfied,
+                deploy_workers,
                 &apply_progress,
             )
         })

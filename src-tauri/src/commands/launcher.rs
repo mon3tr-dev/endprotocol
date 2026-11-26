@@ -2,6 +2,7 @@
 use std::os::windows::process::CommandExt;
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
+use std::time::{Duration, Instant};
 use tauri::Emitter;
 
 use crate::models::game::*;
@@ -133,6 +134,7 @@ pub async fn launcher_install_or_update(
     channel: String,
     install_path: String,
     max_concurrent: Option<usize>,
+    deploy_concurrent: Option<usize>,
     resume: Option<bool>,
 ) -> Result<LauncherResult, String> {
     tracing::info!(
@@ -147,16 +149,25 @@ pub async fn launcher_install_or_update(
     let _dir_lock = check_and_lock_install_dir(install_path.clone(), ch.clone()).await?;
 
     let app_handle = app.clone();
+    // 进度事件密度极高（每个分片一次，部署阶段上千次），逐条打 DEBUG 会把日志
+    // 灌爆并挤掉真正有用的行。这里按「阶段变化 + 每 N 秒一条」节流，
+    // 并且不打文件路径——完整路径对排障没用，却占了大部分字节。
+    let progress_log_at = Arc::new(StdMutex::new((String::new(), Instant::now())));
     let progress_cb = Arc::new(move |progress: DownloadProgress| {
-        tracing::debug!(
-            "[progress] stage={}, downloaded={}, total={}, file={:?}, {}/{}",
-            progress.stage,
-            progress.downloaded,
-            progress.total,
-            progress.current_file,
-            progress.file_index,
-            progress.file_count
-        );
+        if let Ok(mut guard) = progress_log_at.lock() {
+            let stage_changed = guard.0 != progress.stage;
+            if stage_changed || guard.1.elapsed() >= Duration::from_secs(5) {
+                tracing::info!(
+                    "[progress] stage={}, downloaded={}, total={}, files={}/{}",
+                    progress.stage,
+                    progress.downloaded,
+                    progress.total,
+                    progress.file_index,
+                    progress.file_count
+                );
+                *guard = (progress.stage.clone(), Instant::now());
+            }
+        }
         let _ = app_handle.emit("launcher-progress", &progress);
     });
 
@@ -166,6 +177,7 @@ pub async fn launcher_install_or_update(
             &install_path,
             progress_cb,
             max_concurrent.unwrap_or(crate::services::game_launcher_service::MAX_CONCURRENCY),
+            deploy_concurrent.unwrap_or(crate::services::game_launcher_service::MAX_DEPLOY_WORKERS),
             resume.unwrap_or(true),
         )
         .await

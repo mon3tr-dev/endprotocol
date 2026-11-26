@@ -43,12 +43,24 @@ import {
 export const CANCEL_BEHAVIOR_KEY = "launcher_cancel_behavior";
 export const VERIFY_THREADS_KEY = "launcher_verify_threads";
 export const DOWNLOAD_THREADS_KEY = "launcher_download_threads";
+export const DEPLOY_THREADS_KEY = "launcher_deploy_threads";
 export const DOWNLOAD_RESUME_KEY = "launcher_download_resume";
 export const DX11_KEY = "launcher_dx11";
 export const GAME_LAUNCH_SYNC_EVENT = "game-launch-settings-sync";
 
 const COPY_FEEDBACK_MS = 3000;
-const DEFAULT_DOWNLOAD_THREADS = 8;
+const DEFAULT_DOWNLOAD_THREADS = 16;
+/**
+ * 下载线程数上限，与后端 `game_launcher_service::MAX_CONCURRENCY` 对齐。
+ *
+ * 这是**连接预算**：单文件会被切成多片并行拉取，实际连接数 =
+ * 同时下载的文件数 × 每文件分片数，不超过该值。
+ */
+export const MAX_DOWNLOAD_THREADS = 64;
+/** 部署（解包 + 打补丁）worker 数上限，对齐 `MAX_DEPLOY_WORKERS`。 */
+export const MAX_DEPLOY_THREADS = 64;
+/** 部署默认值：比下载低，因为部署吃 CPU 与磁盘，堆线程收益有限。 */
+const DEFAULT_DEPLOY_THREADS = 16;
 
 /**
  * 设置键 → 实际存储键。
@@ -90,6 +102,24 @@ export const readVerifyThreads = (
   }
 };
 
+/** 部署线程数（解包 + 打补丁），与下载分开配置。 */
+export const readDeployThreads = (
+  game: LauncherGame = getActiveGame(),
+): number => {
+  try {
+    const parsed = parseInt(
+      localStorage.getItem(scopedKey(DEPLOY_THREADS_KEY, game)) ||
+        String(DEFAULT_DEPLOY_THREADS),
+      10,
+    );
+    return Number.isFinite(parsed)
+      ? Math.min(MAX_DEPLOY_THREADS, Math.max(1, parsed))
+      : DEFAULT_DEPLOY_THREADS;
+  } catch {
+    return DEFAULT_DEPLOY_THREADS;
+  }
+};
+
 export const readDownloadThreads = (
   game: LauncherGame = getActiveGame(),
 ): number => {
@@ -100,7 +130,7 @@ export const readDownloadThreads = (
       10,
     );
     return Number.isFinite(parsed)
-      ? Math.min(32, Math.max(1, parsed))
+      ? Math.min(MAX_DOWNLOAD_THREADS, Math.max(1, parsed))
       : DEFAULT_DOWNLOAD_THREADS;
   } catch {
     return DEFAULT_DOWNLOAD_THREADS;
@@ -158,6 +188,9 @@ export function GameLaunchSettingsFields() {
   const [downloadThreads, setDownloadThreads] = useState(() =>
     readDownloadThreads(game),
   );
+  const [deployThreads, setDeployThreads] = useState(() =>
+    readDeployThreads(game),
+  );
   const [downloadResume, setDownloadResume] = useState(() =>
     readDownloadResume(game),
   );
@@ -169,6 +202,7 @@ export function GameLaunchSettingsFields() {
       setCancelBehavior(readCancelBehavior(game));
       setVerifyThreads(readVerifyThreads(game));
       setDownloadThreads(readDownloadThreads(game));
+      setDeployThreads(readDeployThreads(game));
       setDownloadResume(readDownloadResume(game));
       setDx11(readDx11(game));
     };
@@ -202,6 +236,11 @@ export function GameLaunchSettingsFields() {
       scopedKey(DOWNLOAD_THREADS_KEY, game),
       String(value),
     );
+  };
+
+  const handleDeployThreadsChange = (value: number) => {
+    setDeployThreads(value);
+    persistGameLaunchSetting(scopedKey(DEPLOY_THREADS_KEY, game), String(value));
   };
 
   const handleDownloadResumeChange = (value: boolean) => {
@@ -296,7 +335,7 @@ export function GameLaunchSettingsFields() {
           <div className="flex items-center gap-3 sm:w-72 shrink-0">
             <Slider
               min={1}
-              max={32}
+              max={MAX_DOWNLOAD_THREADS}
               step={1}
               value={[downloadThreads]}
               aria-label={t("settings.game_launch.download_threads")}
@@ -305,6 +344,36 @@ export function GameLaunchSettingsFields() {
             />
             <span className="w-8 text-right text-sm tabular-nums text-muted">
               {downloadThreads}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <SettingsDivider />
+
+      {/* Deploy Threads */}
+      <div id="settings-deploy-threads">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="min-w-0">
+            <p className="font-medium text-foreground">
+              {t("settings.game_launch.deploy_threads")}
+            </p>
+            <p className="text-sm text-muted mt-0.5">
+              {t("settings.game_launch.deploy_threads_desc")}
+            </p>
+          </div>
+          <div className="flex items-center gap-3 sm:w-72 shrink-0">
+            <Slider
+              min={1}
+              max={MAX_DEPLOY_THREADS}
+              step={1}
+              value={[deployThreads]}
+              aria-label={t("settings.game_launch.deploy_threads")}
+              className="w-full"
+              onValueChange={([value]) => handleDeployThreadsChange(value)}
+            />
+            <span className="w-8 text-right text-sm tabular-nums text-muted">
+              {deployThreads}
             </span>
           </div>
         </div>

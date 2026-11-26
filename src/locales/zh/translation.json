@@ -380,7 +380,7 @@
       "verify_threads": "校验线程数",
       "verify_threads_desc": "文件校验时的并行线程数",
       "download_threads": "下载线程数",
-      "download_threads_desc": "文件下载时的并行线程数，线程越多下载越快",
+      "download_threads_desc": "总连接预算；大文件会分片并行下载。",
       "download_resume": "断点续传",
       "download_resume_desc": "取消或中断下载后保留已下载内容，下次继续下载",
       "bg_media": "游戏界面背景",
@@ -432,7 +432,9 @@
       "steam_add_confirm": "添加",
       "steam_created_title": "已添加到 Steam 库",
       "steam_created_body": "{{name}} 已写入 Steam 的第三方游戏列表。若 Steam 正在运行，请完全退出并重新启动 Steam 后才能在库中看到该条目。",
-      "command_fallback": "您仍可复制上方命令并通过命令行启动游戏。"
+      "command_fallback": "您仍可复制上方命令并通过命令行启动游戏。",
+      "deploy_threads": "部署线程数",
+      "deploy_threads_desc": "解包与打补丁的并行度，吃 CPU 和磁盘。"
     },
     "appearance": {
       "title": "外观",

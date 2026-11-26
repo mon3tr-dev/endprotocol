@@ -193,6 +193,20 @@ export function buildSettingsSections({
                 keywords: ["thread", "线程", "下载", "download", "速度"],
               },
               {
+                id: "settings-deploy-threads",
+                labelKey: "settings.game_launch.deploy_threads",
+                keywords: [
+                  "thread",
+                  "线程",
+                  "部署",
+                  "安装",
+                  "deploy",
+                  "install",
+                  "patch",
+                  "补丁",
+                ],
+              },
+              {
                 id: "settings-download-resume",
                 labelKey: "settings.game_launch.download_resume",
                 keywords: ["resume", "断点", "续传", "下载", "download"],

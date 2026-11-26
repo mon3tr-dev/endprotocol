@@ -73,6 +73,7 @@ import {
   readCancelBehavior,
   readDownloadResume,
   readDownloadThreads,
+  readDeployThreads,
   readDx11,
   readVerifyThreads,
   setDx11Setting,
@@ -486,6 +487,8 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
     null,
   );
   const [downloadSpeed, setDownloadSpeed] = useState(0);
+  /** 部署（解包 + 应用）阶段的写盘/处理速度，字节/秒 */
+  const [applySpeed, setApplySpeed] = useState(0);
   const [channelSelectOpen, setChannelSelectOpen] = useState(false);
   const [pendingInstallPath, setPendingInstallPath] = useState<string | null>(
     null,
@@ -513,6 +516,8 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
     y: number;
   } | null>(null);
   const speedRef = useRef({ lastBytes: 0, lastTime: Date.now() });
+  /** 部署速度差分基准（与下载分开，避免两个阶段互相污染） */
+  const applySpeedRef = useRef({ lastBytes: 0, lastTime: Date.now() });
   const verifySpeedRef = useRef({
     lastReadBytes: 0,
     lastTime: Date.now(),
@@ -835,6 +840,22 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
           ref.lastBytes = p.downloaded;
           ref.lastTime = now;
         }
+      } else if (p.stage === "applying") {
+        // 部署阶段单独统计速度：口径有两种——
+        // 解包时 `downloaded` 是累计解出字节；应用时是累计写的字节。
+        // 两种都单调递增，所以用同一个差分即可，平均窗口拉长到 2 秒
+        // （写盘速度本身就比网络抖动大）。
+        const now = Date.now();
+        const ref = applySpeedRef.current;
+        const dt = (now - ref.lastTime) / 1000;
+        if (dt >= 2 && p.downloaded >= ref.lastBytes) {
+          const instant = (p.downloaded - ref.lastBytes) / dt;
+          setApplySpeed((prev) =>
+            prev > 0 ? prev * 0.6 + instant * 0.4 : instant,
+          );
+          ref.lastBytes = p.downloaded;
+          ref.lastTime = now;
+        }
       } else if (p.stage === "verifying") {
         void getProcessReadBytes()
           .then((readBytes) => {
@@ -855,7 +876,9 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
       } else {
         setDownloadSpeed(0);
         setVerifySpeed(0);
+        setApplySpeed(0);
         speedRef.current = { lastBytes: 0, lastTime: Date.now() };
+        applySpeedRef.current = { lastBytes: 0, lastTime: Date.now() };
         verifySpeedRef.current = {
           lastReadBytes: 0,
           lastTime: Date.now(),
@@ -867,6 +890,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
         setLocalActiveOp(null);
         setDownloadSpeed(0);
         setVerifySpeed(0);
+        setApplySpeed(0);
         setTimeout(() => {
           refreshStatus();
         }, 500);
@@ -1032,6 +1056,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
           channel,
           installPath,
           readDownloadThreads(game),
+          readDeployThreads(game),
           readDownloadResume(game),
         );
         // 更新前不校验：装完再统一校验一次（与 handleUpdate 使用同一套判定）
@@ -1366,6 +1391,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
             channel,
             installPath,
             readDownloadThreads(game),
+            readDeployThreads(game),
             readDownloadResume(game),
           );
     } catch (error) {
@@ -2550,7 +2576,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
               {isApplying && (
                 <>
                   {(() => {
-                    // 部署阶段前端要兼容两种上报口径：
+                    // 部署阶段兼容两种上报口径：
                     //  - 解包（从加密分卷里取条目）：`file_count == 0`，按**字节**走；
                     //  - 应用（打补丁/整文件铺盘）：按**条目数** `file_index/file_count`。
                     const byFiles = progress.file_count > 0;
@@ -2562,6 +2588,13 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
                       : progress.total;
                     const pct =
                       count > 0 ? Math.min(100, (done / count) * 100) : 0;
+                    // 预计剩余：只在这一阶段数据足够时给（速度是 2 秒窗口的平滑值）
+                    const eta =
+                      applySpeed > 0 && count > done
+                        ? formatEta(
+                            Math.round((count - done) / (applySpeed || 1)),
+                          )
+                        : "";
                     return (
                       <>
                         <div className="flex items-center justify-between text-xs text-white/50 mb-1.5">
@@ -2576,22 +2609,21 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
                         </div>
                         <div className="flex items-center justify-between text-[10px] text-white/40">
                           <span>
+                            {applySpeed > 0
+                              ? `${formatBytes(Math.round(applySpeed))}/s`
+                              : "—"}
+                          </span>
+                          <span>{eta || t("launcher.calculating")}</span>
+                        </div>
+                        <div className="mt-1 flex items-center justify-between text-[10px] text-white/40">
+                          <span>
                             {count > 0
                               ? byFiles
                                 ? `${done} / ${count}`
                                 : `${formatBytes(done)} / ${formatBytes(count)}`
                               : ""}
                           </span>
-                          <span>{byFiles ? formatBytes(progress.downloaded) : ""}</span>
                         </div>
-                        {progress.current_file && (
-                          <div
-                            className="mt-1.5 text-[10px] text-white/30 truncate"
-                            title={progress.current_file}
-                          >
-                            {progress.current_file.split("/").pop()}
-                          </div>
-                        )}
                       </>
                     );
                   })()}
