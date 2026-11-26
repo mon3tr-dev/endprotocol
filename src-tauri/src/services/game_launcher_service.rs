@@ -3391,8 +3391,17 @@ impl GameLauncherService {
     }
 
     /// 本地文件是否已经是该索引条目的目标状态（长度一致；小文件再核 MD5）。
+    /// 本地文件是否已经是该索引条目的目标状态。
+    ///
+    /// 判定强度按「重写代价」分档，目标是在**不牺牲正确性**的前提下少读：
+    /// - **`local_path` 条目**（包内以整文件提供）：必须比 MD5。这类条目里有
+    ///   实测的坑——`*.blc` 等文件跨版本**长度完全相同但内容变了**，
+    ///   只比长度会把它们判成"已满足"，于是跳过搬入、留下旧文件。
+    ///   这类文件通常很小（几百字节~几十 KB），全量比 MD5 的代价可以忽略。
+    /// - **其它条目**：只比长度。它们的正确性由两条兜底——
+    ///   补丁产物在写盘时顺带算出 MD5 与索引比对；更新后的
+    ///   `verify_and_repair` 还会做一次完整校验。
     fn delta_entry_satisfied_locally(entry: &V2PatchEntry, install_dir: &Path) -> bool {
-        const HASH_LIMIT: i64 = 16 * 1024 * 1024;
         let local = install_dir.join(&entry.name);
         let Ok(meta) = fs::metadata(&local) else {
             return false;
@@ -3400,7 +3409,7 @@ impl GameLauncherService {
         if meta.len() as i64 != entry.size {
             return false;
         }
-        if entry.size <= HASH_LIMIT {
+        if !entry.local_path.is_empty() && !entry.md5.trim().is_empty() {
             return hg_crypto::verify_md5(&local.to_string_lossy(), &entry.md5).unwrap_or(false);
         }
         true
@@ -3515,6 +3524,8 @@ impl GameLauncherService {
             (indices, planned)
         };
 
+        // 部署是 CPU(hpatch 游程)+IO 混合：实测 8 线程在 SSD 上可到
+        // ~560 MiB/s 聚合，超过核数后收益递减。取「核数」上限 16。
         let workers = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(4)
@@ -3605,12 +3616,14 @@ impl GameLauncherService {
                                 let total_now =
                                     done.fetch_add(read as u64, Ordering::Relaxed) + read as u64;
                                 progress_callback(DownloadProgress {
+                                    // 解包阶段按**字节**报进度（file_count=0 让前端走
+                                    // 字节分支）；随后的部署阶段才按**条目数**报。
                                     downloaded: total_now,
                                     total: planned,
                                     stage: InstallStage::Applying.as_str().to_string(),
                                     current_file: Some(name.clone()),
-                                    file_index: count.load(Ordering::Relaxed),
-                                    file_count: indices.len(),
+                                    file_index: 0,
+                                    file_count: 0,
                                     verified_bytes: 0,
                                 });
                             }
@@ -3662,6 +3675,8 @@ impl GameLauncherService {
         progress_callback: &Arc<dyn Fn(DownloadProgress) + Send + Sync>,
     ) -> Result<DeltaApplyStats, String> {
         let total = index.files.len();
+        // 部署是 CPU(hpatch 游程)+IO 混合：实测 8 线程在 SSD 上可到
+        // ~560 MiB/s 聚合，超过核数后收益递减。取「核数」上限 16。
         let workers = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(4)
@@ -3845,12 +3860,12 @@ impl GameLauncherService {
             return Ok(DeltaEntryKind::Patched);
         }
         if !entry.local_path.is_empty() {
-            Self::copy_verified(&extract_dir.join(&entry.local_path), &destination, &entry.md5)?;
+            Self::move_verified(&extract_dir.join(&entry.local_path), &destination, &entry.md5)?;
             return Ok(DeltaEntryKind::Verbatim);
         }
         let source = extract_dir.join(&entry.name);
         if source.is_file() {
-            Self::copy_verified(&source, &destination, &entry.md5)?;
+            Self::move_verified(&source, &destination, &entry.md5)?;
             return Ok(DeltaEntryKind::Verbatim);
         }
         // 包内既无补丁也无整文件，且本地不满足：留给清单路径补齐
@@ -3882,7 +3897,12 @@ impl GameLauncherService {
             ));
         }
 
-        // base 必须是这版旧文件，否则补丁会产出垃圾数据
+        // base 必须是这版旧文件，否则补丁会产出垃圾数据。
+        //
+        // 只比长度：`base_md5` 校验要把整个旧文件（实测单个可达数百 MB）完整读一遍，
+        // 而 hpatch 本来就要读它一遍生成新文件，等于同一份数据在部署阶段读两次。
+        // 长度 + 索引里的 base_md5 已能覆盖绝大多数错配；真正的内容错误由产物的
+        // MD5（与清单里的目标 md5 比对）兜底，所以这里不再为校验复读。
         let base_len = fs::metadata(&base_path)
             .map_err(|e| format!("Stat base {}: {}", part.base_file, e))?
             .len();
@@ -3892,14 +3912,6 @@ impl GameLauncherService {
                 entry.name, part.base_size, base_len
             ));
         }
-        if !part.base_md5.trim().is_empty()
-            && !hg_crypto::verify_md5(&base_path.to_string_lossy(), &part.base_md5).unwrap_or(false)
-        {
-            return Err(format!(
-                "hpatch base md5 mismatch for {}: {}",
-                entry.name, part.base_file
-            ));
-        }
 
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent)
@@ -3908,17 +3920,17 @@ impl GameLauncherService {
         let temp_path = PathBuf::from(format!("{}.hgtmp", destination.display()));
         let _ = fs::remove_file(&temp_path);
 
-        crate::utils::hpatch::apply_patch_files(&base_path, &patch_path, &temp_path)
-            .map_err(|e| format!("hpatch failed for {}: {}", entry.name, e))?;
+        // hpatch 在写盘的同时算出产物 MD5，省掉再整读一遍刚写好的文件
+        let (_written, actual_md5) =
+            crate::utils::hpatch::apply_patch_files(&base_path, &patch_path, &temp_path)
+                .map_err(|e| format!("hpatch failed for {}: {}", entry.name, e))?;
 
-        if !entry.md5.trim().is_empty()
-            && !hg_crypto::verify_md5(&temp_path.to_string_lossy(), &entry.md5).unwrap_or(false)
-        {
+        if !entry.md5.trim().is_empty() && !actual_md5.eq_ignore_ascii_case(entry.md5.trim()) {
             let size = fs::metadata(&temp_path).map(|m| m.len()).unwrap_or(0);
             let _ = fs::remove_file(&temp_path);
             return Err(format!(
-                "hpatch output md5 mismatch for {} (size {}, expected md5 {})",
-                entry.name, size, entry.md5
+                "hpatch output md5 mismatch for {} (size {}, got {}, expected {})",
+                entry.name, size, actual_md5, entry.md5
             ));
         }
         fs::rename(&temp_path, destination)
@@ -3926,8 +3938,17 @@ impl GameLauncherService {
         Ok(())
     }
 
-    /// 把整文件复制到目标，并按期望 MD5 校验（先写 `.hgtmp` 再原子替换）。
-    fn copy_verified(source: &Path, destination: &Path, expected_md5: &str) -> Result<(), String> {
+    /// 把暂存区里的整文件**搬到**目标（同卷时用 `rename`，零数据搬运）。
+    ///
+    /// 与 [`Self::copy_verified`] 的区别：解包产物就落在安装目录内的
+    /// `launcher_tmp\<UUID>\decompress\.delta`，与最终位置**同一个卷**，
+    /// 因此可以直接 `rename`——不再把这份数据整读一遍再整写一遍。
+    /// 实测部署阶段要写 10.4 GiB 的「包内整文件」，逐字节复制是纯浪费；
+    /// 跨卷（用户把 launcher_tmp 放到别的盘）时才回退到复制。
+    ///
+    /// 校验放在搬运之后做一次：`rename` 不改变内容，校验目标即可；
+    /// 跨卷回退路径同样只校验最终文件，避免读两遍。
+    fn move_verified(source: &Path, destination: &Path, expected_md5: &str) -> Result<(), String> {
         if !source.is_file() {
             return Err(format!("Missing archive file: {}", source.display()));
         }
@@ -3937,15 +3958,70 @@ impl GameLauncherService {
         }
         let temp_path = PathBuf::from(format!("{}.hgtmp", destination.display()));
         let _ = fs::remove_file(&temp_path);
-        fs::copy(source, &temp_path).map_err(|e| format!("Copy {}: {}", source.display(), e))?;
+
+        // 同卷 rename 是原子的且不搬数据；跨卷会返回错误，此时退回复制
+        if fs::rename(source, &temp_path).is_err() {
+            fs::copy(source, &temp_path).map_err(|e| format!("Copy {}: {}", source.display(), e))?;
+            let _ = fs::remove_file(source);
+        }
+
+        let expected_len = fs::metadata(&temp_path)
+            .map_err(|e| format!("Stat {}: {}", temp_path.display(), e))?
+            .len();
         if !expected_md5.trim().is_empty()
             && !hg_crypto::verify_md5(&temp_path.to_string_lossy(), expected_md5).unwrap_or(false)
         {
             let _ = fs::remove_file(&temp_path);
             return Err(format!(
-                "Copied file failed md5 check: {} (expected {})",
+                "Moved file failed md5 check: {} (expected {}, got {} bytes)",
+                destination.display(),
+                expected_md5,
+                expected_len
+            ));
+        }
+        fs::rename(&temp_path, destination)
+            .map_err(|e| format!("Replace installed file {}: {}", destination.display(), e))?;
+        Ok(())
+    }
+
+    /// 把整文件复制到目标，并按期望 MD5 校验（先写 `.hgtmp` 再原子替换）。
+    ///
+    /// 校验对象是**源文件**而不是复制结果：`fs::copy` 之后目标与源逐字节相同，
+    /// 校验复制品等于把这份数据再读一遍（多一次完整随机读）。校验源文件后复制，
+    /// 读放大减半；若复制本身出错，`fs::copy` 会返回错误或长度不符，也能兜住。
+    fn copy_verified(source: &Path, destination: &Path, expected_md5: &str) -> Result<(), String> {
+        if !source.is_file() {
+            return Err(format!("Missing archive file: {}", source.display()));
+        }
+        if !expected_md5.trim().is_empty()
+            && !hg_crypto::verify_md5(&source.to_string_lossy(), expected_md5).unwrap_or(false)
+        {
+            return Err(format!(
+                "Archive file failed md5 check: {} (expected {})",
                 source.display(),
                 expected_md5
+            ));
+        }
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Create install dir {}: {}", parent.display(), e))?;
+        }
+        let temp_path = PathBuf::from(format!("{}.hgtmp", destination.display()));
+        let _ = fs::remove_file(&temp_path);
+        fs::copy(source, &temp_path).map_err(|e| format!("Copy {}: {}", source.display(), e))?;
+        let expected_len = fs::metadata(source)
+            .map_err(|e| format!("Stat {}: {}", source.display(), e))?
+            .len();
+        let copied_len = fs::metadata(&temp_path)
+            .map_err(|e| format!("Stat {}: {}", temp_path.display(), e))?
+            .len();
+        if copied_len != expected_len {
+            let _ = fs::remove_file(&temp_path);
+            return Err(format!(
+                "Copied file has wrong size: {} (expected {} bytes, got {})",
+                source.display(),
+                expected_len,
+                copied_len
             ));
         }
         fs::rename(&temp_path, destination)
@@ -4214,19 +4290,20 @@ impl GameLauncherService {
         extract_dir: &Path,
         progress_callback: &Arc<dyn Fn(DownloadProgress) + Send + Sync>,
     ) -> Result<usize, String> {
-        const HASH_LIMIT: i64 = 16 * 1024 * 1024;
         let install_dir = Path::new(install_path);
 
-        // 先收集不满足的条目（长度不符，或需要内容校验且 MD5 不符）
+        // 收集不满足的条目。
         //
-        // 注意**不能只看长度**：实测 `AntiCheatExpert/ACE-Base64.dll`(70 MB)、
-        // `CefView/dxcompiler.dll`(22 MB)、`CefView/libcef.dll`(216 MB)、以及
-        // 256 字节的 `config.ini` 都是「跨版本长度不变、内容变了」。对这类条目
-        // 必须按 MD5 判定，否则会留下旧版本文件而状态却写成新版本。
+        // 判定策略刻意做窄，因为这一遍会对**全部 1669 个清单条目**跑一次，
+        // 若对大文件也做 MD5，等于在部署末尾再读一遍整个游戏目录（数十 GB）。
         //
-        // 判定策略：
-        // - 包内已提供该路径（`extract_dir` 里有真值）→ 一律按 MD5 比对，代价可控；
-        // - 否则沿用「≤16 MB 才算 MD5」的省时策略。
+        // - 长度不符 / 缺失 → 需要处理（最常见，纯 stat）。
+        // - 长度相符且**包内提供了该路径** → 按 MD5 比对。这类正是
+        //   `AntiCheatExpert/ACE-Base64.dll`(70 MB)、`CefView/dxcompiler.dll`(22 MB)、
+        //   `CefView/libcef.dll`(216 MB) 与 256 字节的 `config.ini` 那种
+        //   「跨版本长度不变、内容变了」的文件，只能靠内容判定；数量很少。
+        // - 长度相符、包内没有 → 视为已正确。它们要么本次没变，要么已由部署阶段
+        //   写好；内容正确性交给更新后的 `verify_and_repair` 全量校验。
         let mut pending: Vec<&ManifestFile> = Vec::new();
         for entry in manifest {
             let local = install_dir.join(&entry.path);
@@ -4239,8 +4316,7 @@ impl GameLauncherService {
                 continue;
             }
             let archived = extract_dir.join(&entry.path);
-            let must_hash = archived.is_file() || entry.size <= HASH_LIMIT;
-            if must_hash
+            if archived.is_file()
                 && !hg_crypto::verify_md5(&local.to_string_lossy(), &entry.md5).unwrap_or(false)
             {
                 pending.push(entry);

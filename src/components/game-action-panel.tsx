@@ -2547,6 +2547,56 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
                   </div>
                 </>
               )}
+              {isApplying && (
+                <>
+                  {(() => {
+                    // 部署阶段前端要兼容两种上报口径：
+                    //  - 解包（从加密分卷里取条目）：`file_count == 0`，按**字节**走；
+                    //  - 应用（打补丁/整文件铺盘）：按**条目数** `file_index/file_count`。
+                    const byFiles = progress.file_count > 0;
+                    const done = byFiles
+                      ? progress.file_index
+                      : progress.downloaded;
+                    const count = byFiles
+                      ? progress.file_count
+                      : progress.total;
+                    const pct =
+                      count > 0 ? Math.min(100, (done / count) * 100) : 0;
+                    return (
+                      <>
+                        <div className="flex items-center justify-between text-xs text-white/50 mb-1.5">
+                          <span>{t("launcher.applying")}</span>
+                          <span>{count > 0 ? `${Math.floor(pct)}%` : ""}</span>
+                        </div>
+                        <div className="w-full h-1.5 rounded-full bg-white/10 mb-2 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-primary transition-all duration-300"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between text-[10px] text-white/40">
+                          <span>
+                            {count > 0
+                              ? byFiles
+                                ? `${done} / ${count}`
+                                : `${formatBytes(done)} / ${formatBytes(count)}`
+                              : ""}
+                          </span>
+                          <span>{byFiles ? formatBytes(progress.downloaded) : ""}</span>
+                        </div>
+                        {progress.current_file && (
+                          <div
+                            className="mt-1.5 text-[10px] text-white/30 truncate"
+                            title={progress.current_file}
+                          >
+                            {progress.current_file.split("/").pop()}
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
+                </>
+              )}
               {isComparing && (
                 <div className="text-xs text-white/60 text-center py-1">
                   {t("launcher.checking")}

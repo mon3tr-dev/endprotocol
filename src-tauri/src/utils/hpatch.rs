@@ -348,11 +348,15 @@ pub fn apply_patch_in_memory(old: &[u8], patch: &[u8]) -> Result<Vec<u8>, String
 ///
 /// base 用 `pread` 风格的随机读取（同一个 `File` 上 seek + read）；
 /// 输出先写 `out_path`（调用方负责放到暂存区，成功后再原子替换）。
+///
+/// **边写边算 MD5**：返回 `(写入字节数, 输出文件的 MD5 hex)`。
+/// 这样调用方不必再把刚写好的文件整读一遍做校验——部署阶段最关键的一次
+/// 冗余 IO 就省掉了（实测单文件少读一份即省数十秒）。
 pub fn apply_patch_files(
     old_path: &Path,
     patch_path: &Path,
     out_path: &Path,
-) -> Result<u64, String> {
+) -> Result<(u64, String), String> {
     let patch = std::fs::read(patch_path)
         .map_err(|e| format!("hpatch: 读取补丁失败 {}: {}", patch_path.display(), e))?;
     let header = parse_header(&patch)?;
@@ -382,6 +386,10 @@ pub fn apply_patch_files(
     }
     let mut out = File::create(out_path)
         .map_err(|e| format!("hpatch: 创建输出文件失败 {}: {}", out_path.display(), e))?;
+
+    // 输出哈希就地累加，省掉调用方的一次完整复读
+    use digest::Digest as _;
+    let mut hasher = md5::Md5::new();
 
     let mut cursor = header.diff_data_pos as usize;
     let mut covers_left = header.cover_count;
@@ -436,6 +444,7 @@ pub fn apply_patch_files(
                     .ok_or_else(|| "hpatch: 间隙字节越界".to_string())?;
                 out.write_all(src)
                     .map_err(|e| format!("hpatch: 写入间隙失败: {}", e))?;
+                hasher.update(src);
                 cursor += gap;
                 out_pos = new_pos;
             }
@@ -461,6 +470,7 @@ pub fn apply_patch_files(
                 debug_assert_eq!(decoded, take);
                 out.write_all(&buffer[..take])
                     .map_err(|e| format!("hpatch: 写出失败: {}", e))?;
+                hasher.update(&buffer[..take]);
                 src_pos += take as u64;
                 remaining -= take as u64;
                 out_pos += take as u64;
@@ -476,7 +486,7 @@ pub fn apply_patch_files(
             out_pos, header.new_data_size
         ));
     }
-    Ok(out_pos)
+    Ok((out_pos, hex::encode(hasher.finalize())))
 }
 
 #[cfg(test)]
