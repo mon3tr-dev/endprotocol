@@ -7,6 +7,7 @@ pub mod error;
 pub mod game_icon;
 pub mod game_playtime;
 pub mod hg_crypto;
+pub mod hpatch;
 pub mod http_client;
 pub mod logger;
 pub mod official_launcher;
@@ -14,6 +15,7 @@ pub mod paths;
 pub mod process;
 pub mod proxy;
 pub mod redact;
+pub mod slice_download;
 pub mod steam;
 
 pub use error::{AppError, SESSION_INVALID_MARKER};

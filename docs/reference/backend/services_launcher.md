@@ -192,18 +192,33 @@
 
 ### 安装/更新（L1140-1621）
 1. `checking` 阶段 → 读取本地版本 → 带版本请求远端包。
-2. **补丁包优先**：`has_patch && patch_parts 非空 && !patch_is_delta && cd_key 存在` → `install_from_archive_parts`（加密分卷 → 解密解压 → 自检 → 应用）。
+2. **V2 差量补丁优先（「更新只下补丁」）**：`patch_is_delta && has_patch && cd_key 存在 && patch_parts 非空` → 拉 `patch.v2_patch_info_url` 的明文 `patch.json`（用 `patch.v2_patch_info_md5` 校验）→ `install_from_delta_archive`。
+   - 实测量级对比（终末地 1.6.4→1.7.2）：差量分卷 **6.89 GiB**；`pkg.packs` 整包 62.12 GiB；清单逐文件 **56.66 GiB**。差量路径**绝不回退**到清单/整包（回退即等于用户看到的「全量重下」），失败直接把错误抛给界面。
+   - 索引解析失败（MD5 不符/结构异常）才继续走后续档位。
+3. **补丁包（整文件形态）**：`has_patch && patch_parts 非空 && !patch_is_delta && cd_key 存在` → `install_from_archive_parts`（加密分卷 → 解密解压 → 自检 → 应用）。
    - 解压阶段仍会兜底检测 `_patch` / `vfs_files/vfs_patch` 条目（`ERR_DELTA_ARCHIVE`）→ 回退下一档；其它错误直接失败（暂存按 `resume` 保留）。
    - 没有密钥时只记警告并继续下一档（不静默失败）。
-3. **差量包兜底**：`patch_is_delta && patch_whole_url 非空` → `install_from_whole_patch_zip`（L2647）：下载**明文整补丁 zip** → `extract_plain_archive` → 自检 → 应用。失败再回退下一档。明日方舟的补丁都是这种 V2 差量包，靠这一档省掉按清单重下十几 GB。
-4. **清单路径**：`fetch_manifest` → `plan_updates`（先大小、再对 ≤16MB 文件算 MD5）→ 下载到固定暂存 `{install_path}.staging.resume`（带 `.staging.resume.version` 标记）→ 全部成功后 `apply_staged_files` 应用 → 保存状态。
-   - 这条路径与游戏无关：终末地清单 1688 条 / 63.6 GiB，明日方舟清单 14,020 条 / 24.27 GiB（实测官服 79.0.0），条目都是"游戏目录相对路径 + md5 + size"，`{file_path}/{path}` 直取。
-5. 预下载产物（加密分卷）**不**在清单路径里按 `manifest.path` 复用（官方产物也不是游戏文件）；它的复用发生在加密分卷路径。
-6. 失败/取消时：`resume` 为真且未要求清理 → 保留暂存与分片供下次续传。
+4. **差量包兜底**：`patch_is_delta && patch_whole_url 非空` → `install_from_whole_patch_zip`：下载**明文整补丁 zip** → `extract_plain_archive` → 自检 → 应用。失败再回退下一档。
+5. **清单路径**：`fetch_manifest` → `plan_updates`（先大小、再对 ≤16MB 文件算 MD5）→ 下载到固定暂存 `{install_path}.staging.resume`（带 `.staging.resume.version` 标记）→ 全部成功后 `apply_staged_files` 应用 → 保存状态。
+   - 这条路径与游戏无关：终末地清单 1669 条 / 67.9 GiB，明日方舟清单 14,020 条 / 24.27 GiB（实测官服 79.0.0），条目都是"游戏目录相对路径 + md5 + size"，`{file_path}/{path}` 直取。
+6. 预下载产物（加密分卷）**不**在清单路径里按 `manifest.path` 复用（官方产物也不是游戏文件）；它的复用发生在加密分卷路径。
+7. 失败/取消时：`resume` 为真且未要求清理 → 保留暂存与分片供下次续传。
 
-### 补丁/预下载归档应用（L2484-3450）
-- 暂存：加密分卷用 **`<InstallRoot>\launcher_tmp\<GameUUID>\decompress`**（分卷 + `.extracted`）；明文整包用同目录下 `wholepatch\`（`patch.zip` + `.extracted`）。
-- 分卷复用顺序：本暂存已完整 → 官方/旧预下载目录里同名且 MD5 一致（**同时试成品名与 `.tmp` 名**；`rename`，跨卷失败则 `copy` + 复验）→ 重新下载。
+### V2 差量补丁链路（`install_from_delta_archive` 及配套）
+- **索引三类条目**（`V2PatchIndex.files`）：`patch[]` 非空 → 本地 base + hpatch 生成；`local_path` 非空 → 包内 `vfs_files/files/…` 整文件铺盘；两者皆空 → 包内**同名**条目直接铺盘。
+- **必须同时收「清单独有条目」**：`patch.json` 是变更集而非完整清单。实测 434 个清单条目不在索引里；其中 `AntiCheatExpert/ACE-Base64.dll`(70 MB)、`CefView/dxcompiler.dll`(22 MB)、`CefView/libcef.dll`(216 MB)、`config.ini`(256 B) 都是**跨版本长度不变、内容变了**，只能靠包内同名条目补齐。`collect_wanted_entries` 因此额外接收 `manifest_only` 列表。
+- **MD5 判定不能用长度兜底**：对「包内已提供该路径」的条目一律按 MD5 比对（`reconcile_with_manifest`），否则上面那几个等长文件会被当成已满足而漏更新。
+- **前置探测**：先判断哪些条目本地已满足，结果集同时用于「不解包」与「不重复哈希」。
+- **只解需要的**：`extract_delta_entries` 只解收集到的条目（实测 532 条），而非整包全摊。
+- **并行**：解包与部署各用 `available_parallelism` 个线程（上限 16）；每个 worker 各自打开一份 `MultipartZipReader` + `ZipArchive`，无共享游标。部署并发安全依据：索引内目标路径唯一，且补丁 base 与目标集合交集为空（295 补丁 / 283 base 实测）。
+- **补丁生成**：`apply_one_delta` 校验 base 的 `base_size` + `base_md5` → `utils::hpatch::apply_patch_files` → 校验产物 MD5 → `rename` 覆盖。
+- **逐文件回收 base**（`release_base`，对齐官方 `RecordBaseRefCountDecrement`）：打完一个补丁立刻按引用计数释放其 base，计数归零即删。**不能等全部打完再删**——那样峰值占用是「旧版 + 新版」两份（实测约 140 GB），磁盘会爆。`reclaim_delta_bases_leftover` 只做收尾兜底。
+- **清单对账**：`reconcile_with_manifest` 在差量应用后按最终清单补齐残余（实测为 `devicehelper.dll` / `GameAssembly.dll` 等，共 509 MB）。
+- 实测：终末地 1.6.4→1.7.2 全流程成功（下载 6.89 GiB / 约 7 分钟），产物对 1.7.2 清单 **1669 条逐条 MD5 全部通过**，磁盘占用不升反降（base 回收生效）。
+
+### 补丁/预下载归档应用（分卷链路）
+- 暂存：加密分卷用 **`<InstallRoot>\launcher_tmp\<GameUUID>\decompress`**（分卷 + `.extracted`；差量路径用 `.delta`）；明文整包用同目录下 `wholepatch\`（`patch.zip` + `.extracted`）。
+- 分卷复用顺序：本暂存已完整 → 官方/旧预下载目录里同名且 MD5 一致（**同时试成品名与 `.tmp` 名**；`rename`，跨卷失败则 `copy` + 复验）→ 重新下载。**复用命中也必须把文件落到最终名**（否则后续 `MultipartZipReader` 找不到分卷）。
 - 解压：`MultipartZipReader` 顺序拼接分卷 → `ZipArchive::by_index_decrypt(cd_key)`；进度分母用实际条目解压总量；未加密条目会被自动按无密码读取（实测 `by_index_decrypt` 对明文条目忽略密码）。
 - **自检**：用包内 `package_files` 核对解压产物 MD5（只校验存在的条目），失败即拒绝应用。
 - 应用：跳过 `ARCHIVE_CONTROL_FILES`；每个文件先写 `<目标>.hgtmp`，长度校验通过后 `rename` 覆盖；最后按 `delete_files.txt` 删除旧文件。

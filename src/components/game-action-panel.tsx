@@ -743,14 +743,16 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
   }, [checkStatus]);
 
   // Poll game running status
+  // 传入 installPath：同一款游戏可能存在多份安装，进程名相同，
+  // 只有从当前所选目录启动的实例才算「游戏中」。
   const checkRunning = useCallback(async () => {
     try {
-      const running = await checkGameRunning(channel);
+      const running = await checkGameRunning(channel, installPath);
       setGameRunning(running);
     } catch {
       setGameRunning(false);
     }
-  }, [channel]);
+  }, [channel, installPath]);
 
   useEffect(() => {
     checkRunning();
@@ -983,6 +985,39 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
     }
   }, [game]);
 
+  const formatVerifyResult = useCallback(
+    (msg: string): { type: "info" | "warn"; body: string } => {
+      try {
+        const data = JSON.parse(msg);
+        const { ok, failed, repaired, files } = data as {
+          ok: number;
+          failed: number;
+          repaired: number;
+          files: string[];
+        };
+        if (failed > 0) {
+          const lines = [
+            t("launcher.verify_repair_summary", {
+              total: ok + failed,
+              ok,
+              failed,
+            }),
+            t("launcher.verify_repair_detail", { repaired, failed }),
+            ...files.map((f) => `  ${f}`),
+          ];
+          return { type: "warn", body: lines.join("\n") };
+        }
+        return {
+          type: "info",
+          body: t("launcher.verify_complete_body", { checked: ok, total: ok }),
+        };
+      } catch {
+        return { type: "info", body: msg };
+      }
+    },
+    [t],
+  );
+
   const startInstall = useCallback(
     async (cleanCache: boolean) => {
       if (!installPath) return;
@@ -999,21 +1034,44 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
           readDownloadThreads(game),
           readDownloadResume(game),
         );
-        // After successful install, run quick verify
+        // 更新前不校验：装完再统一校验一次（与 handleUpdate 使用同一套判定）
         if (result.success) {
-          await verifyAndRepair(
-            channel,
-            installPath,
-            4,
-            true,
-            readDownloadResume(game),
-          );
+          try {
+            const verification = await verifyAndRepair(
+              channel,
+              installPath,
+              readVerifyThreads(game),
+              true,
+              readDownloadResume(game),
+            );
+            const { type, body } = formatVerifyResult(verification.message);
+            addMessage({
+              type,
+              title: t("launcher.quick_verify_result_title"),
+              body,
+              tag: "verify-result",
+            });
+          } catch (error) {
+            addMessage({
+              type: "urgent",
+              title: t("launcher.verify_failed_title"),
+              body: `${t("launcher.verify_failed_body")} ${String(error)}`,
+              tag: "verify-error",
+            });
+          }
+        } else if (result.message) {
+          addMessage({
+            type: "urgent",
+            title: t("launcher.update_failed_title"),
+            body: formatDirLockError(result.message, t),
+            tag: "update-error",
+          });
         }
       } catch {
         // error handled by progress
       }
     },
-    [channel, installPath],
+    [channel, installPath, t, addMessage, formatDirLockError, formatVerifyResult, game],
   );
 
   const handleInstall = useCallback(async () => {
@@ -1100,14 +1158,9 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
         setDiskSpace(ds);
         setScanOpen(true);
       } catch {
-        // Scan failed, proceed directly
-        const hasCache = await hasDownloadCache(path);
-        if (hasCache) {
-          setConfirmAction("resume-install");
-          setConfirmCheckbox(false);
-        } else {
-          startInstall(false);
-        }
+        // 扫描失败不阻塞安装：后端更新时会自己算出缺哪些文件，
+        // 校验统一放到更新完成之后做。
+        startInstall(false);
       } finally {
         setScanning(false);
       }
@@ -1133,7 +1186,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
     // Arknights.exe），查当前渠道即可代表目标渠道。被占用时 Phase 4 会拿到
     // os error 32，这里提前拦住并给出可读提示。
     try {
-      const running = await checkGameRunning(detectedChannel);
+      const running = await checkGameRunning(detectedChannel, installPath);
       if (running) {
         addMessage({
           type: "warn",
@@ -1258,38 +1311,42 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
   }, [installPath, channel, t]);
 
   // 解析校验结果 JSON，构建本地化消息
-  const formatVerifyResult = useCallback(
-    (msg: string): { type: "info" | "warn"; body: string } => {
+  /**
+   * 更新完成后的完整性校验（唯一一处校验入口）。
+   *
+   * 用户明确要求「更新前不校验、直接更新，更新完成后再校验」：下载阶段后端已按
+   * 清单/差量索引算出缺失项，这里只剩「装完之后对不对」，所以放在最后跑一次。
+   * 校验失败不会回滚已安装的文件，只如实报告，交由用户决定是否修复。
+   */
+  const verifyAfterUpdate = useCallback(
+    async (targetChannel: GameChannel, targetPath: string) => {
       try {
-        const data = JSON.parse(msg);
-        const { ok, failed, repaired, files } = data as {
-          ok: number;
-          failed: number;
-          repaired: number;
-          files: string[];
-        };
-        if (failed > 0) {
-          const lines = [
-            t("launcher.verify_repair_summary", {
-              total: ok + failed,
-              ok,
-              failed,
-            }),
-            t("launcher.verify_repair_detail", { repaired, failed }),
-            ...files.map((f) => `  ${f}`),
-          ];
-          return { type: "warn", body: lines.join("\n") };
-        }
-        return {
-          type: "info",
-          body: t("launcher.verify_complete_body", { checked: ok, total: ok }),
-        };
-      } catch {
-        return { type: "info", body: msg };
+        const verification = await verifyAndRepair(
+          targetChannel,
+          targetPath,
+          readVerifyThreads(game),
+          true,
+          readDownloadResume(game),
+        );
+        const { type, body } = formatVerifyResult(verification.message);
+        addMessage({
+          type,
+          title: t("launcher.quick_verify_result_title"),
+          body,
+          tag: "verify-result",
+        });
+      } catch (error) {
+        addMessage({
+          type: "urgent",
+          title: t("launcher.verify_failed_title"),
+          body: `${t("launcher.verify_failed_body")} ${String(error)}`,
+          tag: "verify-error",
+        });
       }
     },
-    [t],
+    [game, formatVerifyResult, t, addMessage],
   );
+
 
   const handleUpdate = useCallback(async () => {
     if (!installPath) return;
@@ -1338,38 +1395,16 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
     }
 
     try {
-      const threads = readVerifyThreads(game);
-      const verification = await verifyAndRepair(
-        channel,
-        installPath,
-        threads,
-        true,
-        readDownloadResume(game),
-      );
-      const { type, body } = formatVerifyResult(verification.message);
-      addMessage({
-        type,
-        title: t("launcher.quick_verify_result_title"),
-        body,
-        tag: "verify-result",
-      });
-    } catch (error) {
-      addMessage({
-        type: "urgent",
-        title: t("launcher.verify_failed_title"),
-        body: `${t("launcher.verify_failed_body")} ${String(error)}`,
-        tag: "verify-error",
-      });
+      await verifyAfterUpdate(channel, installPath);
     } finally {
       refreshStatus();
     }
   }, [
     channel,
-    formatVerifyResult,
     gameStatus?.preload_installable,
     installPath,
     refreshStatus,
-    t,
+    verifyAfterUpdate,
   ]);
 
   const handleVerify = useCallback(async () => {

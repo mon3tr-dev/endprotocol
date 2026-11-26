@@ -74,8 +74,93 @@ fn running_pids(process_name: &str) -> bool {
         .any(|entry| has_top_level_window(entry.pid) || process_is_starting(entry.pid))
 }
 
-/// 同名进程是否仍然存在（单次快照判定，不轮询）。
+/// 查询指定进程名**正在运行的那个实例**的可执行文件完整路径。
 ///
+/// 为什么需要它：同一款游戏可能装在多份目录里（官方安装、测试副本、另一个盘），
+/// 而进程名完全相同。只按进程名判断「游戏在运行」，会把**别人目录里的那份**也算进来，
+/// 于是界面显示「游戏中」，甚至挡住另一个目录的更新。这里返回真实路径，交由调用方
+/// 比对所选安装目录，只有确实是所选目录里的那个才算数。
+///
+/// 返回 `None` 表示没有同名进程在运行、或取不到路径（权限不足等）。
+/// 多个同名实例同时存在时，优先返回「拥有顶层窗口或仍在启动宽限期」的那个
+/// （与 [`is_process_running`] 的判定一致），以免取到一个残留进程。
+pub async fn running_exe_path(process_name: &str) -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        let name = process_name.to_string();
+        tokio::task::spawn_blocking(move || running_exe_path_sync(&name))
+            .await
+            .ok()
+            .flatten()
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = process_name;
+        None
+    }
+}
+
+/// [`running_exe_path`] 的同步实现。
+#[cfg(target_os = "windows")]
+fn running_exe_path_sync(process_name: &str) -> Option<std::path::PathBuf> {
+    let entries: Vec<ProcEntry> = snapshot_processes()
+        .into_iter()
+        .filter(|entry| entry.name.eq_ignore_ascii_case(process_name))
+        .collect();
+    if entries.is_empty() {
+        return None;
+    }
+
+    // 先挑「真的在运行」的那个；都没有就退回第一个同名进程
+    let chosen = entries
+        .iter()
+        .find(|entry| has_top_level_window(entry.pid) || process_is_starting(entry.pid))
+        .or_else(|| entries.first())?;
+
+    exe_path_of_pid(chosen.pid)
+}
+
+/// 取某个 PID 的可执行文件完整路径（`QueryFullProcessImageNameW`）。
+///
+/// 只需 `PROCESS_QUERY_LIMITED_INFORMATION`：对提权/受保护进程也可能成功，
+/// 失败则返回 `None` 由调用方退化为「只按进程名判断」。
+#[cfg(target_os = "windows")]
+fn exe_path_of_pid(pid: u32) -> Option<std::path::PathBuf> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            tracing::debug!(
+                "[process] OpenProcess({pid}) failed: {}",
+                std::io::Error::last_os_error()
+            );
+            return None;
+        }
+
+        let mut buffer = [0u16; 1024];
+        let mut size = buffer.len() as u32;
+        let ok = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, buffer.as_mut_ptr(), &mut size);
+        CloseHandle(handle);
+        if ok == 0 {
+            tracing::debug!(
+                "[process] QueryFullProcessImageNameW({pid}) failed: {}",
+                std::io::Error::last_os_error()
+            );
+            return None;
+        }
+        Some(std::path::PathBuf::from(String::from_utf16_lossy(
+            &buffer[..size as usize],
+        )))
+    }
+}
+
+/// 同名进程是否仍然存在（单次快照判定，不轮询）。
 /// 与 [`is_process_running`] 不同，这里**不做**窗口/启动宽限过滤：结束流程要的是
 /// 「还有哪些同名进程活着」，包括那些已经失去窗口、界面判定为「未运行」的残留。
 pub fn exists_once(process_name: &str) -> bool {
@@ -181,9 +266,7 @@ enum TerminateOne {
 #[cfg(target_os = "windows")]
 fn terminate_one(pid: u32) -> TerminateOne {
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED};
-    use windows_sys::Win32::System::Threading::{
-        OpenProcess, TerminateProcess, PROCESS_TERMINATE,
-    };
+    use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
 
     let handle = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
     if handle.is_null() {
@@ -465,6 +548,9 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(50));
             }
         }
-        assert!(alive.is_empty(), "pids {alive:?} should have been terminated with their tree");
+        assert!(
+            alive.is_empty(),
+            "pids {alive:?} should have been terminated with their tree"
+        );
     }
 }

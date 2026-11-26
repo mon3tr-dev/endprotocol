@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use std::{collections::HashSet, fs::File, io};
+use std::collections::{HashMap, HashSet};
+use std::{fs::File, io};
 
 use futures_util::StreamExt;
 use reqwest::Client;
@@ -13,6 +14,7 @@ use tokio::sync::{Mutex, Semaphore};
 use walkdir::WalkDir;
 
 use crate::models::game::*;
+use crate::utils::slice_download::SliceOptions;
 use crate::utils::{capture, hg_crypto};
 
 /// å…¨å±€ä¸‹è½½å–æ¶ˆæ ‡å¿—
@@ -21,7 +23,7 @@ static SWITCH_CANCELLED: AtomicBool = AtomicBool::new(false);
 /// æœ¬æ¬¡å–æ¶ˆæ˜¯å¦åŒæ—¶åˆ é™¤ä¸‹è½½ç¼“å­˜ï¼ˆç”± launcher_cancel_download å¸¦ install_path æ—¶ç½®ä½ï¼‰
 static CANCEL_CLEANUP_REQUESTED: AtomicBool = AtomicBool::new(false);
 
-/// å®‰è£…æš‚å­˜ç›®å½•åŽç¼€ï¼šå›ºå®šåç§°ï¼Œä¿è¯å–æ¶ˆ/å¤±è´¥åŽä¸‹æ¬¡è¿è¡Œä»èƒ½ç»­ä¼ 
+/// å®‰è£…æš‚å­˜ç›®å½•åŽç¼€ï¼šå›ºå®šåç§°ï¼Œä¿è¯å–æ¶ˆ/å¤±è´¥åŽä¸‹æ¬¡è¿è¡Œä»èƒ½ç»­ä¼
 const INSTALL_STAGING_SUFFIX: &str = ".staging.resume";
 /// å®‰è£…æš‚å­˜ç›®å½•å¯¹åº”çš„ç‰ˆæœ¬æ ‡è®°æ–‡ä»¶åŽç¼€ï¼ˆä¸Žæš‚å­˜ç›®å½•åŒçº§ï¼Œé¿å…è¢«å½“ä½œæ¸¸æˆæ–‡ä»¶åº”ç”¨ï¼‰
 const INSTALL_STAGING_VERSION_SUFFIX: &str = ".staging.resume.version";
@@ -161,6 +163,11 @@ pub fn request_cancel_cleanup() {
 
 pub fn reset_download_cancel() {
     DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
+}
+
+/// 供分片下载器等外部模块查询「本次下载是否已被取消」。
+pub fn download_cancelled() -> bool {
+    DOWNLOAD_CANCELLED.load(Ordering::SeqCst)
 }
 
 pub fn cancel_switch() {
@@ -454,7 +461,10 @@ pub fn resolve_game_uuid(channel: &GameChannel, install_path: Option<&str>) -> S
         return found;
     }
     let derived = derive_game_uuid(channel);
-    tracing::info!("[uuid] Derived GameUUID (no official value found): {}", derived);
+    tracing::info!(
+        "[uuid] Derived GameUUID (no official value found): {}",
+        derived
+    );
     derived
 }
 
@@ -625,14 +635,36 @@ pub fn read_official_update_state(
             Some(state)
         }
         Err(e) => {
-            tracing::warn!(
-                "[update_state] Failed to parse {}: {}",
-                path.display(),
-                e
-            );
+            tracing::warn!("[update_state] Failed to parse {}: {}", path.display(), e);
             None
         }
     }
+}
+
+/// 差量部署的统计结果（仅用于日志与排障）
+#[derive(Default, Debug, Clone, Copy)]
+struct DeltaApplyStats {
+    /// 由 base + hpatch 生成的文件数
+    patched: usize,
+    /// 从包内整文件直接铺盘的文件数
+    verbatim: usize,
+    /// 本地已满足目标状态、跳过的文件数
+    unchanged: usize,
+    /// 包内既无补丁也无整文件、留给清单路径补齐的文件数
+    pending: usize,
+    /// 按 `delete_files.txt` 删除的旧文件数
+    deleted: usize,
+    /// 回收被替换掉的 base 旧文件字节数
+    reclaimed: u64,
+}
+
+/// 单个索引条目的处理结果（并行 worker 之间汇总用）。
+#[derive(Debug, Clone, Copy)]
+enum DeltaEntryKind {
+    Patched,
+    Verbatim,
+    Unchanged,
+    Pending,
 }
 
 struct MultipartZipReader {
@@ -784,6 +816,50 @@ fn rollback_switch_backups(backed_up_files: &[(PathBuf, PathBuf)]) {
     }
 }
 
+/// 并发上限：连接总数（文件批次 × 每文件分片）最多 64。
+///
+/// 实测：单个大文件（1 GiB 补丁分卷、上百 MB 的 VFS 数据）单连接跑不满带宽，
+/// 所以既要「多文件并发」也要「单文件字节级分片」，两者相乘不超过本上限。
+pub const MAX_CONCURRENCY: usize = 64;
+
+/// 大文件阈值：低于它的文件不分片（切了只多几次握手）。
+pub const SLICE_THRESHOLD: u64 = 16 * 1024 * 1024;
+
+/// 把「总连接预算」拆成 (同时下载的文件数, 每文件分片数)。
+///
+/// 实测（终末地 1.7.2 单个 950 MB 补丁分卷，CDN 为阿里云 Tengine）：
+///
+/// | 每文件分片 | 吞吐 |
+/// |---|---|
+/// | 1（顺序） | ~12 MiB/s |
+/// | 2 | ~12 MiB/s |
+/// | 8 | ~27 MiB/s |
+/// | 16 | **~33 MiB/s** |
+/// | 32 | ~27 MiB/s |
+///
+/// 也就是收益在 16 片附近见顶、再往上反而因连接管理开销回落。
+/// 所以分片数上限取 16，且要求每片至少 4 MiB（切太碎只会增加握手成本）。
+pub fn concurrency_plan(budget: usize, file_count: usize, total_bytes: u64) -> (usize, usize) {
+    const MAX_SLICES: usize = 16;
+    /// 每片至少这么大才值得切
+    const MIN_BYTES_PER_SLICE: u64 = 4 * 1024 * 1024;
+
+    let budget = budget.clamp(1, MAX_CONCURRENCY);
+    let file_count = file_count.max(1);
+    let avg_size = total_bytes / file_count as u64;
+    if avg_size < SLICE_THRESHOLD {
+        return (budget.min(file_count).max(1), 1);
+    }
+
+    // 文件数很少时把预算尽量摊给分片；文件多时优先保证文件并发
+    let files = budget.min(file_count).max(1);
+    let mut slices = (budget / files).clamp(1, MAX_SLICES);
+    // 受「每片至少 MIN_BYTES_PER_SLICE」约束
+    let affordable = (avg_size / MIN_BYTES_PER_SLICE).max(1) as usize;
+    slices = slices.min(affordable.max(1));
+    (files, slices.max(1))
+}
+
 pub struct GameLauncherService {
     http_client: Client,
     download_client: Client,
@@ -807,6 +883,11 @@ impl GameLauncherService {
             .connect_timeout(Duration::from_secs(30))
             // å•æ–‡ä»¶å¯èƒ½ä¸‹è½½æ•°ååˆ†é’Ÿï¼Œè¿™é‡Œåªé™åˆ¶è¯»è¶…æ—¶ï¼Œé¿å…å¤§æ–‡ä»¶è¢«æ€»è¶…æ—¶ä¸­æ–­
             .read_timeout(Duration::from_secs(120))
+            // 连接池必须放大到并发上限：reqwest 默认每主机只保留 2 条空闲连接，
+            // 而上限是 64（文件并发 × 分片）。池子太小时，新建/丢弃连接的开销会
+            // 吃掉分片带来的收益，分片越多反而越慢。
+            .pool_max_idle_per_host(MAX_CONCURRENCY)
+            .pool_idle_timeout(Duration::from_secs(90))
             .user_agent("EndProtocol/0.1.0")
             .build()
             .expect("Failed to create download HTTP client");
@@ -992,15 +1073,13 @@ impl GameLauncherService {
 
         // è§£å¯†å¯†é’¥ï¼šå®˜æ–¹çœŸå€¼åœ¨ patch.cd_keyï¼ˆ`pkg` é‡Œæ²¡æœ‰è¯¥é”®ï¼Œè§ Games.exe ParseLatestGameJsonï¼‰ã€‚
         // ä¿ç•™ pkg.cd_key ä½œä¸ºåŽ†å²å½¢æ€å…œåº•ã€‚
-        let cd_key = patch_info
-            .and_then(|p| p.normalized_cd_key())
-            .or_else(|| {
-                pkg.cd_key
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|key| !key.is_empty())
-                    .map(str::to_string)
-            });
+        let cd_key = patch_info.and_then(|p| p.normalized_cd_key()).or_else(|| {
+            pkg.cd_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|key| !key.is_empty())
+                .map(str::to_string)
+        });
 
         Ok((
             RemotePackage {
@@ -1014,15 +1093,19 @@ impl GameLauncherService {
                 has_patch: !patch_parts.is_empty(),
                 patch_parts,
                 patch_total_bytes: patch_info.map(|p| p.total_bytes()).unwrap_or(0),
-                has_patch_whole: patch_info
-                    .map(|p| !p.url.is_empty())
-                    .unwrap_or(false),
+                has_patch_whole: patch_info.map(|p| !p.url.is_empty()).unwrap_or(false),
                 patch_is_delta: patch_info.map(|p| p.is_delta()).unwrap_or(false),
                 patch_whole_url: patch_info.map(|p| p.url.clone()).unwrap_or_default(),
                 patch_whole_md5: patch_info.map(|p| p.md5.clone()).unwrap_or_default(),
                 patch_whole_bytes: patch_info
                     .map(|p| p.package_size.parse().unwrap_or(0))
                     .unwrap_or(0),
+                v2_patch_index_url: patch_info
+                    .map(|p| p.v2_patch_info_url.trim().to_string())
+                    .unwrap_or_default(),
+                v2_patch_index_md5: patch_info
+                    .map(|p| p.v2_patch_info_md5.trim().to_string())
+                    .unwrap_or_default(),
             },
             cd_key,
         ))
@@ -1436,7 +1519,7 @@ impl GameLauncherService {
             to_hash.len()
         );
 
-        let semaphore = Arc::new(Semaphore::new(max_concurrent.max(1).min(32)));
+        let semaphore = Arc::new(Semaphore::new(max_concurrent.max(1).min(MAX_CONCURRENCY)));
         let mut join_set = tokio::task::JoinSet::new();
         for &idx in &to_hash {
             let local_path = install_dir.join(&manifest[idx].path);
@@ -1648,7 +1731,7 @@ impl GameLauncherService {
         max_concurrent: usize,
         resume: bool,
     ) -> Result<String, String> {
-        let max_concurrent = max_concurrent.clamp(1, 32);
+        let max_concurrent = max_concurrent.clamp(1, MAX_CONCURRENCY);
         CANCEL_CLEANUP_REQUESTED.store(false, Ordering::SeqCst);
         if self.has_active_operation().await {
             return Err("Another operation is in progress".to_string());
@@ -1683,10 +1766,85 @@ impl GameLauncherService {
             patch_cd_key.is_some()
         );
 
-        if remote.patch_is_delta {
-            tracing::info!(
-                "[install] Server offered a V2 delta patch archive (hpatch); using the manifest file-by-file path instead"
-            );
+        // **V2 差量补丁：更新只下补丁**
+        //
+        // 服务端对「已安装 + 跨版本」的情形下发 `patch.v2_patch_info_url`（明文补丁索引）
+        // 与一批 WinZip AES 加密分卷。包内主体是
+        // `vfs_files/vfs_patch/diff_<new>_<old>/xxx_patch`（hpatch 补丁），必须结合本地
+        // 旧文件生成新文件——官方由 `Patch.exe` 完成，本项目由 `utils::hpatch` 在进程内完成。
+        //
+        // 实测（终末地 1.6.4 → 1.7.2）：
+        //   差量分卷合计  7,393,042,668 B（6.89 GiB）
+        //   整包容灾包    66,702,449,825 B（62.12 GiB，`pkg.packs`）
+        //   逐文件清单    60,832,851,099 B（56.66 GiB）
+        // 所以差量路径**绝不回退到清单/整包**，否则就是用户看到的"全量重下"。
+        if remote.patch_is_delta && remote.has_patch {
+            let key = patch_cd_key.as_deref();
+            if key.is_none() {
+                tracing::warn!(
+                    "[install] Server offered a V2 delta patch without cd_key; cannot decrypt volumes"
+                );
+            } else if remote.patch_parts.is_empty() {
+                tracing::warn!(
+                    "[install] Server offered a V2 delta patch but no volumes; nothing to apply"
+                );
+            } else if let Some(key) = key {
+                if let Some(index) = self
+                    .fetch_v2_patch_index(&remote.v2_patch_index_url, &remote.v2_patch_index_md5)
+                    .await
+                {
+                    let (estimate, files) =
+                        Self::estimate_delta_download_bytes(&index, install_path);
+                    tracing::info!(
+                        "[install] Using V2 delta patch archive: {} parts ({} bytes), {} file(s) to change (~{} bytes of new content)",
+                        remote.patch_parts.len(),
+                        remote.patch_total_bytes,
+                        files,
+                        estimate
+                    );
+                    progress_callback(DownloadProgress {
+                        downloaded: 0,
+                        total: remote.patch_total_bytes,
+                        stage: InstallStage::Downloading.as_str().to_string(),
+                        current_file: None,
+                        file_index: 0,
+                        file_count: remote.patch_parts.len(),
+                        verified_bytes: 0,
+                    });
+                    match self
+                        .install_from_delta_archive(
+                            channel,
+                            install_path,
+                            &remote,
+                            &index,
+                            key,
+                            progress_callback.clone(),
+                            max_concurrent,
+                            resume,
+                        )
+                        .await
+                    {
+                        Ok(version) => {
+                            progress_callback(DownloadProgress {
+                                stage: InstallStage::Completed.as_str().to_string(),
+                                ..Default::default()
+                            });
+                            return Ok(version);
+                        }
+                        Err(error) => {
+                            progress_callback(DownloadProgress {
+                                stage: InstallStage::Error.as_str().to_string(),
+                                ..Default::default()
+                            });
+                            tracing::error!(
+                                "[install] V2 delta update failed (not falling back to a full download): {}",
+                                error
+                            );
+                            return Err(error);
+                        }
+                    }
+                }
+            }
         }
 
         // 1.5 è¡¥ä¸åŒ…ä¼˜å…ˆï¼šå®˜æ–¹å¸¸è§„æ›´æ–°èµ°"ä¸‹è½½åŠ å¯†åˆ†å· â†’ 7zg è§£åŽ‹ â†’ è¦†ç›–/åˆ é™¤"ï¼Œæ¯”æŒ‰æ¸…å•é€æ–‡ä»¶
@@ -1926,7 +2084,16 @@ impl GameLauncherService {
             );
 
             let downloaded_bytes = Arc::new(AtomicU64::new(resumed_bytes));
-            let semaphore = Arc::new(Semaphore::new(max_concurrent));
+            // 把总连接预算拆成「文件并发 × 每文件分片」，大文件才切
+            let (file_workers, slices_per_file) =
+                concurrency_plan(max_concurrent, file_count, total_bytes);
+            tracing::info!(
+                "[install] concurrency plan: {} file(s) at a time × {} slice(s)/file = {} connection(s)",
+                file_workers,
+                slices_per_file,
+                file_workers * slices_per_file
+            );
+            let semaphore = Arc::new(Semaphore::new(file_workers));
             let mut join_set = tokio::task::JoinSet::new();
 
             // Background task: emit progress every 500ms
@@ -1983,7 +2150,7 @@ impl GameLauncherService {
                         Ok(p) => p,
                         Err(e) => return (Err(format!("Semaphore: {}", e)), file_name),
                     };
-                    let result = download_single_file(
+                    let result = download_single_file_with_slices(
                         &client,
                         &download_url,
                         &dest_str,
@@ -1991,6 +2158,10 @@ impl GameLauncherService {
                         dl_bytes.clone(),
                         file_size,
                         resume,
+                        SliceOptions {
+                            slices_per_file,
+                            resume,
+                        },
                     )
                     .await;
                     drop(permit);
@@ -2157,7 +2328,7 @@ impl GameLauncherService {
         quick: bool,
         resume: bool,
     ) -> Result<String, String> {
-        let max_concurrent = max_concurrent.max(1).min(32);
+        let max_concurrent = max_concurrent.max(1).min(MAX_CONCURRENCY);
         if self.has_active_operation().await {
             return Err("Another operation is in progress".to_string());
         }
@@ -2681,7 +2852,8 @@ impl GameLauncherService {
 
         // Official layout: <InstallRoot>\launcher_tmp\<GameUUID>\preload
         // Same version => reuse (keep downloaded parts for resume); changed => wipe + recreate.
-        let staging_path = Self::prepare_official_preload_dir(channel, install_path, &preload_version)?;
+        let staging_path =
+            Self::prepare_official_preload_dir(channel, install_path, &preload_version)?;
         tracing::info!(
             "[preload] Using official preload dir: {}",
             staging_path.display()
@@ -2689,7 +2861,7 @@ impl GameLauncherService {
         // 5. å¹¶å‘ä¸‹è½½æ‰€æœ‰åˆ†å·ï¼ˆdownload_single_file å†…éƒ¨å®Œæˆå•å· MD5 æ ¡éªŒä¸Žæ–­ç‚¹ç»­ä¼ ï¼‰
         let downloaded_bytes = Arc::new(AtomicU64::new(0));
         let finished_parts = Arc::new(AtomicUsize::new(0));
-        let semaphore = Arc::new(Semaphore::new(max_concurrent.clamp(1, 32)));
+        let semaphore = Arc::new(Semaphore::new(max_concurrent.clamp(1, MAX_CONCURRENCY)));
         let mut join_set = tokio::task::JoinSet::new();
 
         // åŽå°è¿›åº¦å‘å°„å™¨
@@ -2914,28 +3086,23 @@ impl GameLauncherService {
 
         // ä¼˜å…ˆç”¨ pre_patch åˆ†å·ï¼›æ­£å¼å‘ç‰ˆåŽ pre_patch ä¼šè¢«æ’¤ä¸‹ï¼Œæ­¤æ—¶é€€å›ž patch åˆ†å·
         // ï¼ˆä¸¤è€…åœ¨å®˜æ–¹å®¢æˆ·ç«¯é‡Œèµ°çš„æ˜¯åŒä¸€æ¡"ä¸‹è½½åˆ†å·â†’7zg è§£åŽ‹"é“¾è·¯ï¼‰ã€‚
-        let (parts, expanded_bytes, target_version) = if remote.has_preload
-            && !remote.preload_parts.is_empty()
-        {
-            let version = remote
-                .preload_version
-                .clone()
-                .filter(|version| !version.is_empty())
-                .ok_or_else(|| "No preload package available".to_string())?;
-            (
-                remote.preload_parts.clone(),
-                remote.preload_expanded_bytes,
-                version,
-            )
-        } else if remote.has_patch && !remote.patch_parts.is_empty() {
-            (
-                remote.patch_parts.clone(),
-                0u64,
-                remote.version.clone(),
-            )
-        } else {
-            return Err("No preload package available".to_string());
-        };
+        let (parts, expanded_bytes, target_version) =
+            if remote.has_preload && !remote.preload_parts.is_empty() {
+                let version = remote
+                    .preload_version
+                    .clone()
+                    .filter(|version| !version.is_empty())
+                    .ok_or_else(|| "No preload package available".to_string())?;
+                (
+                    remote.preload_parts.clone(),
+                    remote.preload_expanded_bytes,
+                    version,
+                )
+            } else if remote.has_patch && !remote.patch_parts.is_empty() {
+                (remote.patch_parts.clone(), 0u64, remote.version.clone())
+            } else {
+                return Err("No preload package available".to_string());
+            };
 
         if local_version.as_deref() == Some(target_version.as_str()) {
             return Err(format!(
@@ -3117,11 +3284,8 @@ impl GameLauncherService {
         }
 
         // åº”ç”¨ï¼ˆæŽ§åˆ¶æ–‡ä»¶ä¸è½ç›˜ + delete_files.txt + åŽŸå­æ›¿æ¢ï¼‰
-        let apply_result = self.apply_extracted_files(
-            &extracted_dir,
-            Path::new(install_path),
-            &progress_callback,
-        );
+        let apply_result =
+            self.apply_extracted_files(&extracted_dir, Path::new(install_path), &progress_callback);
         if let Err(error) = apply_result {
             let cleanup_requested = CANCEL_CLEANUP_REQUESTED.load(Ordering::SeqCst);
             if !resume || cleanup_requested {
@@ -3167,6 +3331,1008 @@ impl GameLauncherService {
         Ok(installed_package.version)
     }
 
+    /// 下载并解析 V2 补丁索引（`patch.json`）。
+    ///
+    /// 官方在 `patch.v2_patch_info_url` 下发这份**明文**索引，随补丁包一起使用。
+    /// 拿不到或不合法时返回 `None`，调用方回退到原有的包/清单路径。
+    async fn fetch_v2_patch_index(&self, url: &str, expected_md5: &str) -> Option<V2PatchIndex> {
+        if url.trim().is_empty() {
+            return None;
+        }
+        let resp = match capture::send(&self.http_client, self.http_client.get(url)).await {
+            Ok(resp) => resp,
+            Err(e) => {
+                tracing::warn!("[v2] patch.json download failed: {}", e);
+                return None;
+            }
+        };
+        if !resp.status().is_success() {
+            tracing::warn!("[v2] patch.json HTTP {}", resp.status());
+            return None;
+        }
+        let bytes = match resp.bytes().await {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                tracing::warn!("[v2] patch.json read failed: {}", e);
+                return None;
+            }
+        };
+        if !expected_md5.trim().is_empty() {
+            let got = hg_crypto::md5_hex(&bytes);
+            if !got.eq_ignore_ascii_case(expected_md5.trim()) {
+                tracing::warn!(
+                    "[v2] patch.json md5 mismatch (got {}, expected {})",
+                    got,
+                    expected_md5
+                );
+                return None;
+            }
+        }
+        match serde_json::from_slice::<V2PatchIndex>(&bytes) {
+            Ok(index) if !index.files.is_empty() => {
+                tracing::info!(
+                    "[v2] patch index: version={}, files={}, delta={}, verbatim={}",
+                    index.version,
+                    index.files.len(),
+                    index.files.iter().filter(|f| !f.patch.is_empty()).count(),
+                    index.files.iter().filter(|f| !f.local_path.is_empty()).count()
+                );
+                Some(index)
+            }
+            Ok(_) => {
+                tracing::warn!("[v2] patch index has no entries");
+                None
+            }
+            Err(e) => {
+                tracing::warn!("[v2] patch index parse failed: {}", e);
+                None
+            }
+        }
+    }
+
+    /// 本地文件是否已经是该索引条目的目标状态（长度一致；小文件再核 MD5）。
+    fn delta_entry_satisfied_locally(entry: &V2PatchEntry, install_dir: &Path) -> bool {
+        const HASH_LIMIT: i64 = 16 * 1024 * 1024;
+        let local = install_dir.join(&entry.name);
+        let Ok(meta) = fs::metadata(&local) else {
+            return false;
+        };
+        if meta.len() as i64 != entry.size {
+            return false;
+        }
+        if entry.size <= HASH_LIMIT {
+            return hg_crypto::verify_md5(&local.to_string_lossy(), &entry.md5).unwrap_or(false);
+        }
+        true
+    }
+
+    /// 用补丁索引估算**真正需要下载的字节数**，供进度条与界面展示使用。
+    ///
+    /// 只统计「本地确实缺、且本地生成不出来」的部分：能从 base + hpatch 生成的
+    /// 计数是补丁自身字节数，而不是整目标文件大小。
+    fn estimate_delta_download_bytes(index: &V2PatchIndex, install_path: &str) -> (u64, usize) {
+        let install_dir = Path::new(install_path);
+        let mut bytes = 0u64;
+        let mut files = 0usize;
+
+        for entry in &index.files {
+            if Self::delta_entry_satisfied_locally(entry, install_dir) {
+                continue;
+            }
+            files += 1;
+            if !entry.patch.is_empty() {
+                let patch_bytes: u64 = entry
+                    .patch
+                    .iter()
+                    .map(|p| p.patch_size.max(0) as u64)
+                    .sum();
+                bytes = bytes.saturating_add(patch_bytes);
+            } else if !entry.local_path.is_empty() {
+                bytes = bytes.saturating_add(entry.size.max(0) as u64);
+            } else {
+                bytes = bytes.saturating_add(entry.size.max(0) as u64);
+            }
+        }
+        (bytes, files)
+    }
+
+    /// 从索引里挑出解包时必须落盘的条目路径集合（跳过已满足的条目）。
+    ///
+    /// 三类都要收：
+    /// - `patch[]` → 只收包内补丁本体（`vfs_files/vfs_patch/…`）；
+    /// - `local_path` → 收包内整文件路径；
+    /// - 其余 → **收目标同名的包内条目**（`entry.name`）。
+    ///   这一类最容易漏：它对应 `patch.json` 未覆盖、但清单要求变更的文件
+    ///   （实测 75 个，如 `Endfield.exe` / `GameAssembly.dll` / `config.ini`），
+    ///   包内以最终路径平铺提供，解出来直接铺盘即可。
+    ///
+    /// 另外把 `manifest_only` 也收进来：清单里有、但 `patch.json` 完全没提到的
+    /// 条目（实测 434 个，其中 3 个是「长度不变但内容变了」的 DLL——它们不在索引里，
+    /// 只能靠包内同名条目；不收就永远补不上）。
+    fn collect_wanted_entries(
+        index: &V2PatchIndex,
+        satisfied: &HashSet<usize>,
+        manifest_only: &[String],
+    ) -> HashSet<String> {
+        let mut wanted = HashSet::new();
+        for (position, entry) in index.files.iter().enumerate() {
+            if satisfied.contains(&position) {
+                continue;
+            }
+            if !entry.patch.is_empty() {
+                for part in &entry.patch {
+                    // 包内补丁条目路径相对 `vfs_files/vfs_patch/`
+                    wanted.insert(format!("vfs_files/vfs_patch/{}", part.patch));
+                }
+            } else if !entry.local_path.is_empty() {
+                wanted.insert(entry.local_path.clone());
+            } else {
+                wanted.insert(entry.name.clone());
+            }
+        }
+        for path in manifest_only {
+            wanted.insert(path.clone());
+        }
+        wanted
+    }
+
+    /// 顺序拼接分卷、按需解密解出 `wanted` 里的条目（**并行**解压）。
+    ///
+    /// 只解出需要的条目，避免把整个包（实测 8 GiB）摊到磁盘。
+    /// 并行依据：zip 各条目压缩流彼此独立，每个 worker 各自打开一份
+    /// `MultipartZipReader`（`File::try_clone` 语义）+ `ZipArchive`，
+    /// 因此没有共享游标。条目数量级在 500 上下、单条目最大约 300 MB。
+    /// 返回 (条目数, 解出字节数)。
+    fn extract_delta_entries(
+        part_paths: &[PathBuf],
+        cd_key: &str,
+        output_dir: &Path,
+        wanted: &HashSet<String>,
+        progress_callback: Arc<dyn Fn(DownloadProgress) + Send + Sync>,
+    ) -> Result<(usize, u64), String> {
+        // 先建一次 archive，拿到索引与计划字节数
+        let (indices, planned) = {
+            let reader = MultipartZipReader::new(part_paths)
+                .map_err(|e| format!("Open archive parts: {}", e))?;
+            let mut archive =
+                zip::ZipArchive::new(reader).map_err(|e| format!("Open delta archive: {}", e))?;
+            let mut indices = Vec::new();
+            let mut planned = 0u64;
+            for i in 0..archive.len() {
+                let name = archive
+                    .name_for_index(i)
+                    .and_then(|r| r.ok())
+                    .map(|c| c.to_string())
+                    .unwrap_or_default();
+                if !wanted.contains(&name) {
+                    continue;
+                }
+                if let Ok(entry) = archive.by_index(i) {
+                    planned = planned.saturating_add(entry.size());
+                }
+                indices.push(i);
+            }
+            (indices, planned)
+        };
+
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .clamp(1, 16)
+            .min(indices.len().max(1));
+
+        let next = AtomicUsize::new(0);
+        let done = Arc::new(AtomicU64::new(0));
+        let count = AtomicUsize::new(0);
+        let first_error: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    let reader = match MultipartZipReader::new(part_paths) {
+                        Ok(reader) => reader,
+                        Err(e) => {
+                            if let Ok(mut slot) = first_error.lock() {
+                                if slot.is_none() {
+                                    *slot = Some(format!("Open archive parts: {}", e));
+                                }
+                            }
+                            return;
+                        }
+                    };
+                    let mut archive = match zip::ZipArchive::new(reader) {
+                        Ok(a) => a,
+                        Err(e) => {
+                            if let Ok(mut slot) = first_error.lock() {
+                                if slot.is_none() {
+                                    *slot = Some(format!("Open delta archive: {}", e));
+                                }
+                            }
+                            return;
+                        }
+                    };
+                    let mut buffer = vec![0u8; 1024 * 1024];
+
+                    loop {
+                        if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        if first_error.lock().map(|e| e.is_some()).unwrap_or(true) {
+                            return;
+                        }
+                        let slot = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(&index) = indices.get(slot) else {
+                            return;
+                        };
+                        let name = archive
+                            .name_for_index(index)
+                            .and_then(|r| r.ok())
+                            .map(|c| c.to_string())
+                            .unwrap_or_default();
+
+                        if let Err(error) = (|| -> Result<u64, String> {
+                            Self::validate_path(&name)?;
+                            let mut entry = archive
+                                .by_index_decrypt(index, cd_key.as_bytes())
+                                .map_err(|e| format!("Decrypt delta entry {}: {}", name, e))?;
+                            let relative = entry
+                                .enclosed_name()
+                                .ok_or_else(|| format!("Unsafe path in delta archive: {}", name))?
+                                .to_path_buf();
+                            let destination = output_dir.join(&relative);
+                            if let Some(parent) = destination.parent() {
+                                fs::create_dir_all(parent)
+                                    .map_err(|e| format!("Create delta output dir: {}", e))?;
+                            }
+                            let mut out = File::create(&destination).map_err(|e| {
+                                format!("Create delta output {}: {}", relative.display(), e)
+                            })?;
+                            let mut written = 0u64;
+                            loop {
+                                if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
+                                    return Err("Delta extraction cancelled".to_string());
+                                }
+                                let read = entry
+                                    .read(&mut buffer)
+                                    .map_err(|e| format!("Read delta entry {}: {}", name, e))?;
+                                if read == 0 {
+                                    break;
+                                }
+                                out.write_all(&buffer[..read]).map_err(|e| {
+                                    format!("Write delta output {}: {}", relative.display(), e)
+                                })?;
+                                written += read as u64;
+                                let total_now =
+                                    done.fetch_add(read as u64, Ordering::Relaxed) + read as u64;
+                                progress_callback(DownloadProgress {
+                                    downloaded: total_now,
+                                    total: planned,
+                                    stage: InstallStage::Applying.as_str().to_string(),
+                                    current_file: Some(name.clone()),
+                                    file_index: count.load(Ordering::Relaxed),
+                                    file_count: indices.len(),
+                                    verified_bytes: 0,
+                                });
+                            }
+                            Ok(written)
+                        })() {
+                            if let Ok(mut slot) = first_error.lock() {
+                                if slot.is_none() {
+                                    *slot = Some(error);
+                                }
+                            }
+                            return;
+                        }
+                        count.fetch_add(1, Ordering::Relaxed);
+                    }
+                });
+            }
+        });
+
+        if let Some(error) = first_error.into_inner().unwrap_or(None) {
+            return Err(error);
+        }
+        if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
+            return Err("Delta extraction cancelled".to_string());
+        }
+
+        Ok((
+            count.load(Ordering::Relaxed),
+            done.load(Ordering::Relaxed),
+        ))
+    }
+
+    /// 把解出的条目**并行**部署到安装目录。
+    ///
+    /// 并发安全性依据：
+    /// - 每个条目写自己的 `entry.name`，互不重叠（索引内路径唯一）；
+    /// - 补丁的 base 从不出现在目标集合里（实测 295 个补丁、283 个 base，
+    ///   与目标集合交集为空），所以不会出现「A 正在读的 base 正被 B 覆盖」；
+    /// - 每个文件先写 `<target>.hgtmp` 再 rename，天然原子。
+    ///
+    /// **逐文件回收 base**（对齐官方 `RecordBaseRefCountDecrement`）：
+    /// 打完一个补丁就把它对应的 base 删掉，而不是全部打完再统一删。
+    /// 否则峰值占用会到「旧版本 + 新版本」两份（实测约 140 GB），
+    /// 用户磁盘直接爆掉——官方就是这么按引用计数边打边删的。
+    fn apply_delta_entries(
+        index: &V2PatchIndex,
+        extract_dir: &Path,
+        install_dir: &Path,
+        satisfied: &HashSet<usize>,
+        progress_callback: &Arc<dyn Fn(DownloadProgress) + Send + Sync>,
+    ) -> Result<DeltaApplyStats, String> {
+        let total = index.files.len();
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .clamp(1, 16);
+
+        // base 引用计数：同一个 base 可能被多个目标复用，归零才能删
+        let targets: HashSet<&str> = index.files.iter().map(|e| e.name.as_str()).collect();
+        let mut ref_counts: HashMap<String, usize> = HashMap::new();
+        for entry in &index.files {
+            for part in &entry.patch {
+                if part.base_file.is_empty() || targets.contains(part.base_file.as_str()) {
+                    continue;
+                }
+                *ref_counts.entry(part.base_file.clone()).or_insert(0) += 1;
+            }
+        }
+        let ref_counts = std::sync::Mutex::new(ref_counts);
+
+        let next = AtomicUsize::new(0);
+        let done = AtomicUsize::new(0);
+        let stats = std::sync::Mutex::new(DeltaApplyStats {
+            unchanged: satisfied.len(),
+            ..Default::default()
+        });
+        let first_error: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+        /// 记录一次 base 使用；计数归零即删除，返回回收字节数。
+        fn release_base(
+            ref_counts: &std::sync::Mutex<HashMap<String, usize>>,
+            install_dir: &Path,
+            base_file: &str,
+        ) -> u64 {
+            let remaining = {
+                let mut map = match ref_counts.lock() {
+                    Ok(map) => map,
+                    Err(_) => return 0,
+                };
+                match map.get_mut(base_file) {
+                    Some(count) => {
+                        *count = count.saturating_sub(1);
+                        *count
+                    }
+                    None => return 0,
+                }
+            };
+            if remaining > 0 {
+                return 0;
+            }
+            let path = install_dir.join(base_file);
+            let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            if fs::remove_file(&path).is_ok() {
+                return size;
+            }
+            0
+        }
+
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| loop {
+                    if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    if first_error.lock().map(|e| e.is_some()).unwrap_or(true) {
+                        return;
+                    }
+                    let position = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(entry) = index.files.get(position) else {
+                        return;
+                    };
+                    // 探测阶段已确认满足，直接跳过（不再重复哈希大文件）
+                    if satisfied.contains(&position) {
+                        continue;
+                    }
+
+                    let outcome = Self::apply_delta_entry(entry, extract_dir, install_dir);
+                    match outcome {
+                        Ok(kind) => {
+                            // 补丁类条目的 base 用完即释放
+                            if matches!(kind, DeltaEntryKind::Patched) {
+                                for part in &entry.patch {
+                                    if part.base_file.is_empty() {
+                                        continue;
+                                    }
+                                    let reclaimed =
+                                        release_base(&ref_counts, install_dir, &part.base_file);
+                                    if reclaimed > 0 {
+                                        if let Ok(mut s) = stats.lock() {
+                                            s.reclaimed = s.reclaimed.saturating_add(reclaimed);
+                                        }
+                                    }
+                                }
+                            }
+                            if let Ok(mut s) = stats.lock() {
+                                match kind {
+                                    DeltaEntryKind::Patched => s.patched += 1,
+                                    DeltaEntryKind::Verbatim => s.verbatim += 1,
+                                    DeltaEntryKind::Unchanged => s.unchanged += 1,
+                                    DeltaEntryKind::Pending => s.pending += 1,
+                                }
+                            }
+                            let completed = done.fetch_add(1, Ordering::Relaxed) + 1;
+                            progress_callback(DownloadProgress {
+                                downloaded: completed as u64,
+                                total: total as u64,
+                                stage: InstallStage::Applying.as_str().to_string(),
+                                current_file: Some(entry.name.clone()),
+                                file_index: completed,
+                                file_count: total,
+                                verified_bytes: 0,
+                            });
+                        }
+                        Err(error) => {
+                            // 只保留第一个错误，其余 worker 立刻收工
+                            if let Ok(mut slot) = first_error.lock() {
+                                if slot.is_none() {
+                                    *slot = Some(error);
+                                }
+                            }
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+
+        if let Some(error) = first_error.into_inner().unwrap_or(None) {
+            return Err(error);
+        }
+        if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
+            return Err("Delta apply cancelled".to_string());
+        }
+
+        let mut stats = stats.into_inner().unwrap_or_default();
+        stats.deleted = Self::remove_delta_deleted_files(extract_dir, install_dir)?;
+        Ok(stats)
+    }
+
+    /// 兜底回收：清了 `delete_files.txt` 之外、仍然残留的可回收 base。
+    ///
+    /// 正常流程里 base 已在 `apply_delta_entries` 中按引用计数**逐个**释放；
+    /// 这里只负责收尾（例如某个 base 的目标条目本轮被判定为 unchanged 而未触发释放）。
+    fn reclaim_delta_bases_leftover(index: &V2PatchIndex, install_dir: &Path) -> u64 {
+        let targets: HashSet<&str> = index.files.iter().map(|e| e.name.as_str()).collect();
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut reclaimed = 0u64;
+        for entry in &index.files {
+            for part in &entry.patch {
+                if part.base_file.is_empty() || targets.contains(part.base_file.as_str()) {
+                    continue;
+                }
+                if !seen.insert(part.base_file.as_str()) {
+                    continue;
+                }
+                let path = install_dir.join(&part.base_file);
+                if let Ok(meta) = fs::metadata(&path) {
+                    if meta.is_file() && fs::remove_file(&path).is_ok() {
+                        reclaimed = reclaimed.saturating_add(meta.len());
+                    }
+                }
+            }
+        }
+        reclaimed
+    }
+
+    /// 处理单个索引条目（并行 worker 的最小工作单元）。
+    fn apply_delta_entry(
+        entry: &V2PatchEntry,
+        extract_dir: &Path,
+        install_dir: &Path,
+    ) -> Result<DeltaEntryKind, String> {
+        Self::validate_path(&entry.name)?;
+        let destination = install_dir.join(&entry.name);
+
+        // 已经是目标状态：不必动它
+        if Self::delta_entry_satisfied_locally(entry, install_dir) {
+            return Ok(DeltaEntryKind::Unchanged);
+        }
+
+        if let Some(part) = entry.patch.first() {
+            Self::apply_one_delta(entry, part, extract_dir, install_dir, &destination)?;
+            return Ok(DeltaEntryKind::Patched);
+        }
+        if !entry.local_path.is_empty() {
+            Self::copy_verified(&extract_dir.join(&entry.local_path), &destination, &entry.md5)?;
+            return Ok(DeltaEntryKind::Verbatim);
+        }
+        let source = extract_dir.join(&entry.name);
+        if source.is_file() {
+            Self::copy_verified(&source, &destination, &entry.md5)?;
+            return Ok(DeltaEntryKind::Verbatim);
+        }
+        // 包内既无补丁也无整文件，且本地不满足：留给清单路径补齐
+        tracing::debug!("[v2] no source for {}, left for manifest pass", entry.name);
+        Ok(DeltaEntryKind::Pending)
+    }
+
+    /// 对单个条目执行 base + hpatch → 目标文件。
+    fn apply_one_delta(
+        entry: &V2PatchEntry,
+        part: &V2PatchPart,
+        extract_dir: &Path,
+        install_dir: &Path,
+        destination: &Path,
+    ) -> Result<(), String> {
+        let base_path = install_dir.join(&part.base_file);
+        let patch_path = extract_dir.join("vfs_files/vfs_patch").join(&part.patch);
+
+        if !base_path.is_file() {
+            return Err(format!(
+                "hpatch base missing for {}: {}",
+                entry.name, part.base_file
+            ));
+        }
+        if !patch_path.is_file() {
+            return Err(format!(
+                "hpatch patch missing for {}: {}",
+                entry.name, part.patch
+            ));
+        }
+
+        // base 必须是这版旧文件，否则补丁会产出垃圾数据
+        let base_len = fs::metadata(&base_path)
+            .map_err(|e| format!("Stat base {}: {}", part.base_file, e))?
+            .len();
+        if part.base_size >= 0 && base_len != part.base_size as u64 {
+            return Err(format!(
+                "hpatch base size mismatch for {}: expected {}, got {}",
+                entry.name, part.base_size, base_len
+            ));
+        }
+        if !part.base_md5.trim().is_empty()
+            && !hg_crypto::verify_md5(&base_path.to_string_lossy(), &part.base_md5).unwrap_or(false)
+        {
+            return Err(format!(
+                "hpatch base md5 mismatch for {}: {}",
+                entry.name, part.base_file
+            ));
+        }
+
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Create install dir {}: {}", parent.display(), e))?;
+        }
+        let temp_path = PathBuf::from(format!("{}.hgtmp", destination.display()));
+        let _ = fs::remove_file(&temp_path);
+
+        crate::utils::hpatch::apply_patch_files(&base_path, &patch_path, &temp_path)
+            .map_err(|e| format!("hpatch failed for {}: {}", entry.name, e))?;
+
+        if !entry.md5.trim().is_empty()
+            && !hg_crypto::verify_md5(&temp_path.to_string_lossy(), &entry.md5).unwrap_or(false)
+        {
+            let size = fs::metadata(&temp_path).map(|m| m.len()).unwrap_or(0);
+            let _ = fs::remove_file(&temp_path);
+            return Err(format!(
+                "hpatch output md5 mismatch for {} (size {}, expected md5 {})",
+                entry.name, size, entry.md5
+            ));
+        }
+        fs::rename(&temp_path, destination)
+            .map_err(|e| format!("Replace patched file {}: {}", entry.name, e))?;
+        Ok(())
+    }
+
+    /// 把整文件复制到目标，并按期望 MD5 校验（先写 `.hgtmp` 再原子替换）。
+    fn copy_verified(source: &Path, destination: &Path, expected_md5: &str) -> Result<(), String> {
+        if !source.is_file() {
+            return Err(format!("Missing archive file: {}", source.display()));
+        }
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Create install dir {}: {}", parent.display(), e))?;
+        }
+        let temp_path = PathBuf::from(format!("{}.hgtmp", destination.display()));
+        let _ = fs::remove_file(&temp_path);
+        fs::copy(source, &temp_path).map_err(|e| format!("Copy {}: {}", source.display(), e))?;
+        if !expected_md5.trim().is_empty()
+            && !hg_crypto::verify_md5(&temp_path.to_string_lossy(), expected_md5).unwrap_or(false)
+        {
+            let _ = fs::remove_file(&temp_path);
+            return Err(format!(
+                "Copied file failed md5 check: {} (expected {})",
+                source.display(),
+                expected_md5
+            ));
+        }
+        fs::rename(&temp_path, destination)
+            .map_err(|e| format!("Replace installed file {}: {}", destination.display(), e))?;
+        Ok(())
+    }
+
+    /// 差量包内 `delete_files.txt` 的处理（与整包路径同源逻辑）。
+    fn remove_delta_deleted_files(extract_dir: &Path, install_dir: &Path) -> Result<usize, String> {
+        let list_path = extract_dir.join(ARCHIVE_DELETE_LIST);
+        if !list_path.is_file() {
+            return Ok(0);
+        }
+        let content = match hg_crypto::decrypt_file_to_string(&list_path.to_string_lossy()) {
+            Ok(text) => text,
+            Err(_) => {
+                fs::read_to_string(&list_path).map_err(|e| format!("Read {}: {}", ARCHIVE_DELETE_LIST, e))?
+            }
+        };
+        let mut removed = 0usize;
+        for relative in parse_delete_list(&content) {
+            let relative = relative.trim_start_matches("./");
+            if Self::validate_path(relative).is_err() {
+                continue;
+            }
+            // 绝不删除我们自己的工作区
+            if relative
+                .replace('\\', "/")
+                .split('/')
+                .next()
+                .map(|first| first.eq_ignore_ascii_case(LAUNCHER_TMP_DIR))
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            let target = install_dir.join(relative);
+            if target.is_file() && fs::remove_file(&target).is_ok() {
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    }
+
+    /// **V2 差量更新主路径**：加密分卷 zip → 解出 hpatch 补丁与整文件 → 就地生成目标文件。
+    ///
+    /// 这是「更新只下补丁」的关键实现。官方由 `Patch.exe` 逐文件打补丁，
+    /// 本项目在进程内用 [`crate::utils::hpatch`] 完成同样的事：
+    ///
+    /// 1. 分卷下载到 `launcher_tmp\<UUID>\decompress`，**优先复用预下载目录里的同名分卷**
+    ///    （等价官方 `bUsePreDownloadZip`），命中复用即零字节下载；
+    /// 2. 顺序拼接 + WinZip AES-256 解密，只解出需要的条目；
+    /// 3. 按 `patch.json` 三类条目分别处理（并行）：
+    ///    - `patch[]`：读本地 base → hpatch 生成 → 校验 MD5 → 原子替换；
+    ///    - `local_path`：把包内 `vfs_files/files/...` 整文件搬到目标路径；
+    ///    - 其余：包内同名条目直接铺盘；
+    /// 4. 按 `delete_files.txt` 删除旧文件，写 payload 状态，清理暂存。
+    #[allow(clippy::too_many_arguments)]
+    async fn install_from_delta_archive(
+        &self,
+        channel: &GameChannel,
+        install_path: &str,
+        remote: &RemotePackage,
+        index: &V2PatchIndex,
+        cd_key: &str,
+        progress_callback: Arc<dyn Fn(DownloadProgress) + Send + Sync>,
+        max_concurrent: usize,
+        resume: bool,
+    ) -> Result<String, String> {
+        CANCEL_CLEANUP_REQUESTED.store(false, Ordering::SeqCst);
+
+        let game_uuid = resolve_game_uuid(channel, Some(install_path));
+        ensure_official_layout(install_path, &game_uuid)?;
+        let staging_path = official_decompress_dir(install_path, &game_uuid);
+        fs::create_dir_all(&staging_path).map_err(|e| format!("Create patch staging: {}", e))?;
+        let reuse_dirs = self.preload_staging_dirs(install_path);
+        let install_dir = PathBuf::from(install_path);
+
+        // 1) 先判断本地已经满足的条目，避免重复下载/重复哈希
+        let install_probe = install_dir.clone();
+        let index_probe = index.clone();
+        let satisfied = tokio::task::spawn_blocking(move || {
+            let mut set = HashSet::new();
+            for (position, entry) in index_probe.files.iter().enumerate() {
+                if Self::delta_entry_satisfied_locally(entry, &install_probe) {
+                    set.insert(position);
+                }
+            }
+            set
+        })
+        .await
+        .map_err(|e| format!("Delta probe task failed: {}", e))?;
+        tracing::info!(
+            "[v2] {} of {} entries already at target state",
+            satisfied.len(),
+            index.files.len()
+        );
+
+        // 2) 分卷下载（预下载复用发生在这里）
+        self.download_parts_to_staging(
+            &remote.patch_parts,
+            &staging_path,
+            &reuse_dirs,
+            max_concurrent,
+            resume,
+            &progress_callback,
+        )
+        .await?;
+
+        let part_paths = remote
+            .patch_parts
+            .iter()
+            .enumerate()
+            .map(|(i, part)| staging_path.join(Self::preload_part_file_name(&part.url, i)))
+            .collect::<Vec<_>>();
+
+        // 3) 只解出需要的条目（跳过已满足的，省 IO）
+        let extract_dir = staging_path.join(".delta");
+        if extract_dir.exists() {
+            let _ = fs::remove_dir_all(&extract_dir);
+        }
+        fs::create_dir_all(&extract_dir).map_err(|e| format!("Create delta dir: {}", e))?;
+
+        // 清单里有、但 `patch.json` 完全没提到的条目：这些只能靠包内同名条目，
+        // 必须一并解出来，否则「长度不变但内容变了」的文件（ACE-Base64.dll、
+        // dxcompiler.dll、libcef.dll 实测就是这种）永远补不上。
+        let index_names: HashSet<&str> = index.files.iter().map(|e| e.name.as_str()).collect();
+        let installed_package_early = self.get_latest_package(channel, None).await?;
+        let (manifest_early, _) = match Self::read_archive_manifest(&extract_dir) {
+            Some(pair) => pair,
+            None => {
+                self.fetch_manifest(&installed_package_early.resource_base_url)
+                    .await?
+            }
+        };
+        let manifest_only: Vec<String> = manifest_early
+            .iter()
+            .filter(|m| !index_names.contains(m.path.as_str()))
+            .map(|m| m.path.clone())
+            .collect();
+        tracing::info!(
+            "[v2] {} manifest entries are not described by patch.json",
+            manifest_only.len()
+        );
+
+        let wanted = Self::collect_wanted_entries(index, &satisfied, &manifest_only);
+        let extract_dir_task = extract_dir.clone();
+        let key_task = cd_key.to_string();
+        let extract_progress = progress_callback.clone();
+        let extracted = tokio::task::spawn_blocking(move || {
+            Self::extract_delta_entries(
+                &part_paths,
+                &key_task,
+                &extract_dir_task,
+                &wanted,
+                extract_progress,
+            )
+        })
+        .await
+        .map_err(|e| format!("Delta extraction task failed: {}", e))??;
+
+        if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
+            let _ = fs::remove_dir_all(&staging_path);
+            return Err("Download cancelled".to_string());
+        }
+        tracing::info!(
+            "[v2] extracted {} entries ({} bytes)",
+            extracted.0,
+            extracted.1
+        );
+
+        // 4) 并行部署
+        let apply_progress = progress_callback.clone();
+        let install_for_task = install_dir.clone();
+        let extract_for_task = extract_dir.clone();
+        let index_for_task = index.clone();
+        let stats = tokio::task::spawn_blocking(move || {
+            Self::apply_delta_entries(
+                &index_for_task,
+                &extract_for_task,
+                &install_for_task,
+                &satisfied,
+                &apply_progress,
+            )
+        })
+        .await
+        .map_err(|e| format!("Delta apply task failed: {}", e))??;
+
+        tracing::info!(
+            "[v2] applied: patched={}, verbatim={}, unchanged={}, pending={}, deleted={}",
+            stats.patched,
+            stats.verbatim,
+            stats.unchanged,
+            stats.pending,
+            stats.deleted
+        );
+        if stats.reclaimed > 0 {
+            tracing::info!("[v2] freed {} bytes of replaced base files", stats.reclaimed);
+        }
+
+        // 4) 落状态（优先用包内 game_files，省一次清单下载）
+        let installed_package = self.get_latest_package(channel, None).await?;
+        let (manifest, manifest_sha256) = match Self::read_archive_manifest(&extract_dir) {
+            Some(pair) => pair,
+            None => {
+                self.fetch_manifest(&installed_package.resource_base_url)
+                    .await?
+            }
+        };
+
+        // 4.5) **清单对账**：差量索引只描述「变更集」，可能不含若干必需文件
+        //      （实测 `config.ini` 不在 `patch.json` 里，但清单要求它变——它承载
+        //      `version=` 字段，不补就会让本地版本号停在旧值，界面继续报「可更新」）。
+        //      这里按最终清单补齐所有不满足的条目，正常情况只需补个位数文件。
+        let reconcile = self
+            .reconcile_with_manifest(
+                &manifest,
+                &installed_package.resource_base_url,
+                install_path,
+                &extract_dir,
+                &progress_callback,
+            )
+            .await?;
+        if reconcile > 0 {
+            tracing::info!("[v2] reconciled {} file(s) from the final manifest", reconcile);
+        }
+
+        self.save_payload_state(
+            channel,
+            &installed_package.version,
+            &manifest_sha256,
+            &manifest,
+        )?;
+        let _ = self.save_preload_state(channel, &installed_package.version, false);
+
+        let leftover = Self::reclaim_delta_bases_leftover(index, &install_dir);
+        if leftover > 0 {
+            tracing::info!("[v2] reclaimed {} more bytes of unreferenced base files", leftover);
+        }
+
+        // 5) 清理：暂存与预下载分卷都已被消费
+        let _ = fs::remove_dir_all(&staging_path);
+        self.cleanup_preload_staging(install_path);
+
+        tracing::info!(
+            "[v2] Delta update complete: version={} ({} parts)",
+            installed_package.version,
+            remote.patch_parts.len()
+        );
+        Ok(installed_package.version)
+    }
+
+    /// 按**最终清单**补齐差量路径没覆盖到的文件。
+    ///
+    /// 为什么需要：`patch.json` 是「变更集」，不是完整清单。实测终末地 1.6.4→1.7.2
+    /// 有 434 个清单条目不在索引里，其中 75 个确实需要更新（`config.ini`、
+    /// `GameAssembly.dll`、`Endfield.exe` 等）。包内以同名条目平铺提供了大部分，
+    /// 但 `config.ini` 这类既不进索引、包内也不平铺提供的必须单独取。
+    ///
+    /// 这里复用原有的单文件下载器（带 Range 续传 + MD5 校验 + 重试），
+    /// 正常情况命中数是个位数，不会退化成"全量下载"。
+    async fn reconcile_with_manifest(
+        &self,
+        manifest: &[ManifestFile],
+        resource_base_url: &str,
+        install_path: &str,
+        extract_dir: &Path,
+        progress_callback: &Arc<dyn Fn(DownloadProgress) + Send + Sync>,
+    ) -> Result<usize, String> {
+        const HASH_LIMIT: i64 = 16 * 1024 * 1024;
+        let install_dir = Path::new(install_path);
+
+        // 先收集不满足的条目（长度不符，或需要内容校验且 MD5 不符）
+        //
+        // 注意**不能只看长度**：实测 `AntiCheatExpert/ACE-Base64.dll`(70 MB)、
+        // `CefView/dxcompiler.dll`(22 MB)、`CefView/libcef.dll`(216 MB)、以及
+        // 256 字节的 `config.ini` 都是「跨版本长度不变、内容变了」。对这类条目
+        // 必须按 MD5 判定，否则会留下旧版本文件而状态却写成新版本。
+        //
+        // 判定策略：
+        // - 包内已提供该路径（`extract_dir` 里有真值）→ 一律按 MD5 比对，代价可控；
+        // - 否则沿用「≤16 MB 才算 MD5」的省时策略。
+        let mut pending: Vec<&ManifestFile> = Vec::new();
+        for entry in manifest {
+            let local = install_dir.join(&entry.path);
+            let Ok(meta) = fs::metadata(&local) else {
+                pending.push(entry);
+                continue;
+            };
+            if meta.len() as i64 != entry.size {
+                pending.push(entry);
+                continue;
+            }
+            let archived = extract_dir.join(&entry.path);
+            let must_hash = archived.is_file() || entry.size <= HASH_LIMIT;
+            if must_hash
+                && !hg_crypto::verify_md5(&local.to_string_lossy(), &entry.md5).unwrap_or(false)
+            {
+                pending.push(entry);
+            }
+        }
+        if pending.is_empty() {
+            return Ok(0);
+        }
+        tracing::info!(
+            "[v2] manifest reconcile: {} file(s) still differ, {} bytes",
+            pending.len(),
+            pending.iter().map(|e| e.size.max(0) as u64).sum::<u64>()
+        );
+
+        let total_bytes: u64 = pending.iter().map(|e| e.size.max(0) as u64).sum();
+        let counter = Arc::new(AtomicU64::new(0));
+        let semaphore = Arc::new(Semaphore::new(8));
+        let mut join_set: tokio::task::JoinSet<Result<(), String>> =
+            tokio::task::JoinSet::new();
+        let mut from_archive = 0usize;
+
+        for entry in &pending {
+            // 先从已解出的包里拿（省流量），没有再去 CDN 取
+            let archived = extract_dir.join(&entry.path);
+            if archived.is_file()
+                && hg_crypto::verify_md5(&archived.to_string_lossy(), &entry.md5).unwrap_or(false)
+            {
+                Self::copy_verified(&archived, &install_dir.join(&entry.path), &entry.md5)?;
+                from_archive += 1;
+                continue;
+            }
+
+            let url = format!("{}/{}", resource_base_url, entry.path);
+            let destination = install_dir.join(&entry.path);
+            if let Some(parent) = destination.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Create install dir {}: {}", parent.display(), e))?;
+            }
+            let dest_str = destination.to_string_lossy().to_string();
+            let expected = entry.md5.clone();
+            let size = entry.size.max(0) as u64;
+            let client = self.download_client.clone();
+            let counter_task = counter.clone();
+            let sem = semaphore.clone();
+            let progress_cb = progress_callback.clone();
+            let name = entry.path.clone();
+
+            join_set.spawn(async move {
+                let _permit = sem
+                    .acquire()
+                    .await
+                    .map_err(|e| format!("Semaphore: {}", e))?;
+                download_single_file(&client, &url, &dest_str, &expected, counter_task, size, true)
+                    .await?;
+                progress_cb(DownloadProgress {
+                    downloaded: 0,
+                    total: total_bytes,
+                    stage: InstallStage::Downloading.as_str().to_string(),
+                    current_file: Some(name),
+                    file_index: 0,
+                    file_count: 0,
+                    verified_bytes: 0,
+                });
+                Ok(())
+            });
+        }
+
+        let mut failures = Vec::new();
+        while let Some(joined) = join_set.join_next().await {
+            match joined {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => failures.push(e),
+                Err(e) => failures.push(format!("Task failed: {}", e)),
+            }
+        }
+        if !failures.is_empty() {
+            return Err(format!(
+                "{} file(s) could not be reconciled from the final manifest: {}",
+                failures.len(),
+                failures.first().cloned().unwrap_or_default()
+            ));
+        }
+        if from_archive > 0 {
+            tracing::info!(
+                "[v2] {} of {} reconciled file(s) came from the archive",
+                from_archive,
+                pending.len()
+            );
+        }
+        Ok(pending.len())
+    }
+
     /// ç”¨**æœªåŠ å¯†æ•´è¡¥ä¸ zip**ï¼ˆ`patch.url`ï¼‰æ›´æ–°ï¼šå·®é‡åŒ…ï¼ˆV2ï¼‰èµ°ä¸é€šæ—¶çš„å®˜æ–¹å›žé€€å½¢æ€ã€‚
     ///
     /// å®žæµ‹ä¾æ®ï¼ˆæ˜Žæ—¥æ–¹èˆŸ 79.0.0ï¼Œ`patch.url` æŒ‡å‘ 3,518,344,483 B çš„ zipï¼‰ï¼š
@@ -3191,7 +4357,8 @@ impl GameLauncherService {
         let game_uuid = resolve_game_uuid(channel, Some(install_path));
         ensure_official_layout(install_path, &game_uuid)?;
         let staging_path = official_decompress_dir(install_path, &game_uuid).join("wholepatch");
-        fs::create_dir_all(&staging_path).map_err(|e| format!("Create whole-patch staging: {}", e))?;
+        fs::create_dir_all(&staging_path)
+            .map_err(|e| format!("Create whole-patch staging: {}", e))?;
         let archive_path = staging_path.join("patch.zip");
         let archive_str = archive_path.to_string_lossy().to_string();
 
@@ -3421,7 +4588,16 @@ impl GameLauncherService {
         let total_bytes: u64 = parts.iter().map(|part| part.size()).sum();
         let downloaded_bytes = Arc::new(AtomicU64::new(0));
         let finished_parts = Arc::new(AtomicUsize::new(0));
-        let semaphore = Arc::new(Semaphore::new(max_concurrent.clamp(1, 32)));
+        // 补丁分卷动辄 1 GiB：单连接跑不满，按总预算切分片
+        let (part_workers, slices_per_part) =
+            concurrency_plan(max_concurrent, parts.len(), total_bytes);
+        tracing::info!(
+            "[archive] concurrency plan: {} part(s) at a time × {} slice(s)/part = {} connection(s)",
+            part_workers,
+            slices_per_part,
+            part_workers * slices_per_part
+        );
+        let semaphore = Arc::new(Semaphore::new(part_workers));
         let mut join_set = tokio::task::JoinSet::new();
 
         let progress_cb_bg = progress_callback.clone();
@@ -3477,11 +4653,23 @@ impl GameLauncherService {
                     return Err("Download cancelled".to_string());
                 }
 
-                // 1) æœ¬æš‚å­˜ç›®å½•é‡Œå·²æœ‰ä¸”å®Œæ•´
-                if Path::new(&dest_str).exists()
+                // 1) 本暂存目录里已有且完整：同样要落到**最终名**才可用
+                if !final_path.exists()
+                    && Path::new(&dest_str).exists()
                     && hg_crypto::verify_md5(&dest_str, &part_md5).unwrap_or(false)
                 {
+                    if fs::rename(&dest_str, &final_str).is_err() {
+                        let _ = fs::copy(&dest_str, &final_str);
+                        let _ = fs::remove_file(&dest_str);
+                    }
                     tracing::info!("[archive] Reusing staged part: {}", file_name);
+                    db.fetch_add(part_size, Ordering::Relaxed);
+                    fp.fetch_add(1, Ordering::Relaxed);
+                    return Ok(());
+                }
+                if final_path.exists()
+                    && hg_crypto::verify_md5(&final_str, &part_md5).unwrap_or(false)
+                {
                     db.fetch_add(part_size, Ordering::Relaxed);
                     fp.fetch_add(1, Ordering::Relaxed);
                     return Ok(());
@@ -3491,9 +4679,10 @@ impl GameLauncherService {
                 //    Accept BOTH the finished name and the official `.tmp` name, because the
                 //    official launcher keeps pre-downloaded parts as `<name>.tmp`.
                 for dir in &reuse {
-                    for candidate_name in
-                        [file_name.clone(), format!("{}{}", file_name, PART_DOWNLOADING_SUFFIX)]
-                    {
+                    for candidate_name in [
+                        file_name.clone(),
+                        format!("{}{}", file_name, PART_DOWNLOADING_SUFFIX),
+                    ] {
                         let candidate = dir.join(&candidate_name);
                         if candidate == Path::new(&dest_str) || !candidate.is_file() {
                             continue;
@@ -3507,10 +4696,22 @@ impl GameLauncherService {
                         }
                         let moved = fs::rename(&candidate, &dest_str).is_ok()
                             || (fs::copy(&candidate, &dest_str).is_ok()
-                                && hg_crypto::verify_md5(&dest_str, &part_md5)
-                                    .unwrap_or(false));
+                                && hg_crypto::verify_md5(&dest_str, &part_md5).unwrap_or(false));
                         if moved {
                             let _ = fs::remove_file(&candidate);
+                            // 复用来的分卷同样要落到**最终名**：后续拼包用的是
+                            // `preload_part_file_name`，如果留在 `.tmp` 名下，
+                            // MultipartZipReader 会找不到文件（历史 bug）。
+                            if fs::rename(&dest_str, &final_str).is_err() {
+                                if fs::copy(&dest_str, &final_str).is_ok() {
+                                    let _ = fs::remove_file(&dest_str);
+                                } else {
+                                    return Err(format!(
+                                        "Promote reused part failed: {}",
+                                        file_name
+                                    ));
+                                }
+                            }
                             tracing::info!(
                                 "[archive] Reused pre-downloaded part {} from {}",
                                 candidate_name,
@@ -3523,9 +4724,19 @@ impl GameLauncherService {
                     }
                 }
 
-                // 3) Normal download
-                let result = download_single_file(
-                    &client, &part_url, &dest_str, &part_md5, db, part_size, resume,
+                // 3) Normal download（大分卷走字节级分片）
+                let result = download_single_file_with_slices(
+                    &client,
+                    &part_url,
+                    &dest_str,
+                    &part_md5,
+                    db,
+                    part_size,
+                    resume,
+                    SliceOptions {
+                        slices_per_file: slices_per_part,
+                        resume,
+                    },
                 )
                 .await;
 
@@ -3878,11 +5089,9 @@ impl GameLauncherService {
             if target.is_file() {
                 match fs::remove_file(&target) {
                     Ok(()) => removed += 1,
-                    Err(e) => tracing::warn!(
-                        "[apply] Failed to delete {}: {}",
-                        target.display(),
-                        e
-                    ),
+                    Err(e) => {
+                        tracing::warn!("[apply] Failed to delete {}: {}", target.display(), e)
+                    }
                 }
             } else if target.is_dir() {
                 skipped += 1;
@@ -4066,7 +5275,6 @@ impl GameLauncherService {
         fs::write(&marker, version).map_err(|e| format!("Write preload marker: {}", e))?;
         Ok(dir)
     }
-
 
     /// 读取预下载目录内记录的目标版本（`.preload_version` 标记）。
     ///
@@ -4285,12 +5493,16 @@ impl GameLauncherService {
                                         .map_or(0, |a| a.len());
                                     crate::safe_eprintln!(
                                         "[Launcher]     tab[{}] name={}, announcements={}",
-                                        ti, tab_name, ann_count
+                                        ti,
+                                        tab_name,
+                                        ann_count
                                     );
                                 }
                             }
                         } else {
-                            crate::safe_eprintln!("[Launcher]   no 'tabs' key in get_announcement_rsp");
+                            crate::safe_eprintln!(
+                                "[Launcher]   no 'tabs' key in get_announcement_rsp"
+                            );
                         }
                     }
                     if let Some(banner_rsp) = rsp.get("get_banner_rsp") {
@@ -4312,9 +5524,7 @@ impl GameLauncherService {
 
     /// èŽ·å– Banner åˆ—è¡¨
     pub async fn get_banners(&self, channel: &GameChannel) -> Result<Vec<BannerItem>, String> {
-        let mut parts = self
-            .fetch_notice_parts(channel, &["get_banner"])
-            .await?;
+        let mut parts = self.fetch_notice_parts(channel, &["get_banner"]).await?;
 
         // è¯¥æ¸ é“æ²¡æœ‰ Banner æ—¶ç”¨å›žè½æ¸ é“ï¼ˆå®˜æœ / å›½é™…æœï¼‰çš„è¡¥ä¸Šã€‚
         if parts.banners.is_empty() {
@@ -4340,7 +5550,10 @@ impl GameLauncherService {
         // è¯¥æ¸ é“æ²¡æœ‰å…¬å‘Šæ—¶ç”¨å›žè½æ¸ é“ï¼ˆå®˜æœ / å›½é™…æœï¼‰çš„è¡¥ä¸Šã€‚
         if parts.announcements.is_empty() {
             if let Some(fallback) = channel.notice_fallback_channel() {
-                if let Ok(fb) = self.fetch_notice_parts(&fallback, &["get_announcement"]).await {
+                if let Ok(fb) = self
+                    .fetch_notice_parts(&fallback, &["get_announcement"])
+                    .await
+                {
                     parts.announcements = fb.announcements;
                 }
             }
@@ -4391,9 +5604,8 @@ impl GameLauncherService {
             .await?;
 
         // è¯¥æ¸ é“ç¼ºå“ªä¸€é¡¹ï¼Œå°±ç”¨å›žè½æ¸ é“è¡¥å“ªä¸€é¡¹ã€‚
-        let needs_fallback = parts.banners.is_empty()
-            || parts.announcements.is_empty()
-            || parts.sidebars.is_empty();
+        let needs_fallback =
+            parts.banners.is_empty() || parts.announcements.is_empty() || parts.sidebars.is_empty();
 
         if needs_fallback {
             if let Some(fallback) = channel.notice_fallback_channel() {
@@ -4524,8 +5736,7 @@ impl GameLauncherService {
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("")
                                 .to_string();
-                            if let Some(items) =
-                                tab.get("announcements").and_then(|v| v.as_array())
+                            if let Some(items) = tab.get("announcements").and_then(|v| v.as_array())
                             {
                                 for a in items {
                                     let title = a
@@ -4562,9 +5773,8 @@ impl GameLauncherService {
                                             } else {
                                                 ts
                                             };
-                                            let dt =
-                                                chrono::DateTime::from_timestamp(secs, 0)
-                                                    .unwrap_or_default();
+                                            let dt = chrono::DateTime::from_timestamp(secs, 0)
+                                                .unwrap_or_default();
                                             dt.format("%m/%d").to_string()
                                         })
                                         .unwrap_or_default();
@@ -4638,8 +5848,7 @@ impl GameLauncherService {
                     }
                     _ => label.map(|l| l.content.clone()).unwrap_or_default(),
                 };
-                let need_token =
-                    item.need_token || label.map(|l| l.need_token).unwrap_or(false);
+                let need_token = item.need_token || label.map(|l| l.need_token).unwrap_or(false);
 
                 sidebars.push(SidebarItem {
                     media: item.media,
@@ -4703,7 +5912,8 @@ impl GameLauncherService {
 
                     crate::safe_eprintln!(
                         "[Launcher] Background media found: image={:?}, video={:?}",
-                        image_url, video_url
+                        image_url,
+                        video_url
                     );
                     return Ok(Some(BackgroundMedia {
                         image_url,
@@ -5017,15 +6227,17 @@ impl GameLauncherService {
         let occupancy = {
             let install_path = install_path.to_string();
             let channel = to_channel.clone();
-            tokio::task::spawn_blocking(move || check_install_dir_occupancy(&install_path, &channel))
-                .await
-                .unwrap_or_else(|error| {
-                    tracing::warn!("[switch] Occupancy re-check failed: {error}");
-                    crate::utils::dir_lock::DirOccupancy {
-                        locked: false,
-                        processes: Vec::new(),
-                    }
-                })
+            tokio::task::spawn_blocking(move || {
+                check_install_dir_occupancy(&install_path, &channel)
+            })
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!("[switch] Occupancy re-check failed: {error}");
+                crate::utils::dir_lock::DirOccupancy {
+                    locked: false,
+                    processes: Vec::new(),
+                }
+            })
         };
         if occupancy.locked {
             let message = crate::utils::dir_lock::locked_by_message(&occupancy.processes);
@@ -5043,10 +6255,8 @@ impl GameLauncherService {
         // å¤‡ä»½èŒƒå›´ = å°†è¢«åˆ é™¤çš„æ–‡ä»¶ + å°†è¢«è¦†ç›–ä¸”æœ¬åœ°å­˜åœ¨çš„ MD5 å·®å¼‚æ–‡ä»¶ã€‚
         // åŽè€…è®©åå‘åˆ‡æ¢èƒ½å‘½ä¸­ Phase 2 çš„ã€ŒReusing backupã€å¿«é€Ÿè·¯å¾„ï¼š
         // å®˜â†”B æ¥å›žåˆ‡æ—¶ï¼Œ520 MB çš„å…±æœ‰å·®å¼‚æ–‡ä»¶ä¸å†éœ€è¦é‡æ–°ä¸‹è½½ã€‚
-        let mut backup_source: Vec<(&ManifestFile, bool)> = files_to_remove
-            .iter()
-            .map(|f| (f, false))
-            .collect();
+        let mut backup_source: Vec<(&ManifestFile, bool)> =
+            files_to_remove.iter().map(|f| (f, false)).collect();
         backup_source.extend(
             files_to_download
                 .iter()
@@ -5252,6 +6462,37 @@ async fn download_single_file(
     file_size: u64,
     resume: bool,
 ) -> Result<(), String> {
+    download_single_file_with_slices(
+        client,
+        url,
+        dest_path,
+        expected_md5,
+        dl_bytes,
+        file_size,
+        resume,
+        SliceOptions {
+            slices_per_file: 1,
+            resume,
+        },
+    )
+    .await
+}
+
+/// 与 [`download_single_file`] 相同，但允许**字节级分片并行**。
+///
+/// `slice.slices_per_file > 1` 时先尝试分片下载；服务端不支持 Range、文件太小或
+/// 探测失败会自动回退到顺序单连接下载，调用方无需关心降级细节。
+#[allow(clippy::too_many_arguments)]
+async fn download_single_file_with_slices(
+    client: &Client,
+    url: &str,
+    dest_path: &str,
+    expected_md5: &str,
+    dl_bytes: Arc<AtomicU64>,
+    file_size: u64,
+    resume: bool,
+    slice: SliceOptions,
+) -> Result<(), String> {
     let download_path = format!("{}.download", dest_path);
     let download_file = Path::new(&download_path);
 
@@ -5279,6 +6520,58 @@ async fn download_single_file(
         // é•¿åº¦è¶…è¿‡é¢„æœŸè¯´æ˜Žæ˜¯æ—§æ•°æ®çš„æ®‹ç•™ï¼Œç›´æŽ¥ä¸¢å¼ƒ
         if file_size > 0 && existing_len >= file_size {
             let _ = fs::remove_file(download_file);
+        }
+    }
+
+    // 字节级分片：不具备条件时返回 None，退回下面的顺序下载
+    if slice.slices_per_file > 1 && !DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
+        match crate::utils::slice_download::download_sliced(
+            client,
+            url,
+            dest_path,
+            file_size,
+            dl_bytes.clone(),
+            &DOWNLOAD_CANCELLED,
+            slice,
+        )
+        .await
+        {
+            Ok(Some(bytes)) => {
+                // 分片已写盘并改名，仍需做最终 MD5 校验
+                let verified = expected_md5.is_empty()
+                    || hg_crypto::verify_md5(dest_path, expected_md5).unwrap_or(false);
+                if verified {
+                    tracing::info!("[slice] OK: {} ({} bytes)", dest_path, bytes);
+                    return Ok(());
+                }
+                let _ = fs::remove_file(dest_path);
+                return Err(format!(
+                    "MD5 mismatch after slice download for {}: expected {}",
+                    dest_path, expected_md5
+                ));
+            }
+            Ok(None) => {
+                tracing::debug!("[slice] {dest_path}: falling back to sequential download");
+            }
+            Err(error) => {
+                if error.contains("cancelled") {
+                    return Err(error);
+                }
+                // 分片失败：清掉分片残留后回退顺序下载（顺序路径自带续传与重试）
+                tracing::warn!(
+                    "[slice] {dest_path}: slice download failed ({error}), falling back to sequential"
+                );
+                let dl_path = Path::new(&download_path);
+                for index in 0..crate::utils::slice_download::MAX_PART_INDEX {
+                    let part = PathBuf::from(format!(
+                        "{}{}{}",
+                        dl_path.display(),
+                        crate::utils::slice_download::PART_SUFFIX,
+                        index
+                    ));
+                    let _ = fs::remove_file(part);
+                }
+            }
         }
     }
 
@@ -5581,10 +6874,7 @@ mod notice_fallback_tests {
             .await
             .expect("official banners");
 
-        assert!(
-            !bili_banners.is_empty(),
-            "B æœ Banner åº”å›žè½åˆ°å®˜æœ"
-        );
+        assert!(!bili_banners.is_empty(), "B æœ Banner åº”å›žè½åˆ°å®˜æœ");
         assert_eq!(bili_banners.len(), official_banners.len());
 
         let bili_ann = svc
@@ -5596,7 +6886,10 @@ mod notice_fallback_tests {
             .await
             .expect("official announcements");
 
-        assert!(!bili_ann.is_empty(), "ç»ˆæœ«åœ° B æœå…¬å‘Šåº”å›žè½åˆ°å®˜æœ");
+        assert!(
+            !bili_ann.is_empty(),
+            "ç»ˆæœ«åœ° B æœå…¬å‘Šåº”å›žè½åˆ°å®˜æœ"
+        );
         assert_eq!(bili_ann.len(), official_ann.len());
     }
 }
@@ -5640,7 +6933,11 @@ mod official_layout_tests {
             derived_or_known(&GameChannel::ArknightsBilibili),
         ];
         let unique: HashSet<&String> = uuids.iter().collect();
-        assert_eq!(unique.len(), uuids.len(), "each channel must map to its own dir");
+        assert_eq!(
+            unique.len(),
+            uuids.len(),
+            "each channel must map to its own dir"
+        );
     }
 
     fn derived_or_known(channel: &GameChannel) -> String {
@@ -5655,9 +6952,9 @@ mod official_layout_tests {
     #[test]
     fn hex32_validation() {
         assert!(is_hex32("24dab91fe61d1e55938b25b74963cbc5"));
-        assert!(!is_hex32("24dab91fe61d1e55938b25b74963cbc"));      // 31
-        assert!(!is_hex32("24dab91fe61d1e55938b25b74963cbc55"));     // 33
-        assert!(!is_hex32("zzdab91fe61d1e55938b25b74963cbc5"));      // non-hex
+        assert!(!is_hex32("24dab91fe61d1e55938b25b74963cbc")); // 31
+        assert!(!is_hex32("24dab91fe61d1e55938b25b74963cbc55")); // 33
+        assert!(!is_hex32("zzdab91fe61d1e55938b25b74963cbc5")); // non-hex
         assert!(!is_hex32("download"));
         assert!(!is_hex32(""));
     }
@@ -5673,11 +6970,15 @@ mod official_layout_tests {
         );
         assert_eq!(
             official_preload_dir(base, uuid),
-            PathBuf::from(r"E:\Endfield Game\launcher_tmp\24dab91fe61d1e55938b25b74963cbc5\preload")
+            PathBuf::from(
+                r"E:\Endfield Game\launcher_tmp\24dab91fe61d1e55938b25b74963cbc5\preload"
+            )
         );
         assert_eq!(
             official_decompress_dir(base, uuid),
-            PathBuf::from(r"E:\Endfield Game\launcher_tmp\24dab91fe61d1e55938b25b74963cbc5\decompress")
+            PathBuf::from(
+                r"E:\Endfield Game\launcher_tmp\24dab91fe61d1e55938b25b74963cbc5\decompress"
+            )
         );
     }
 
@@ -5697,16 +6998,12 @@ mod official_layout_fs_tests {
     use crate::models::game::GameChannel;
 
     fn temp_install(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "endprotocol-layout-{}-{}",
-            tag,
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("endprotocol-layout-{}-{}", tag, std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
     }
-
 
     /// Creating the layout must produce the exact official subdirectory set.
     #[test]
@@ -5756,16 +7053,23 @@ mod official_layout_fs_tests {
             .collect();
 
         assert!(
-            names.iter().any(|n| n.ends_with(&format!("/launcher_tmp/{}/preload", uuid))),
+            names
+                .iter()
+                .any(|n| n.ends_with(&format!("/launcher_tmp/{}/preload", uuid))),
             "official preload dir must be listed: {names:?}"
         );
         assert!(
-            names.iter().any(|n| n.ends_with(".staging.preload.deadbeef")),
+            names
+                .iter()
+                .any(|n| n.ends_with(".staging.preload.deadbeef")),
             "legacy preload dir must be listed for forward compatibility: {names:?}"
         );
 
         // has_download_cache must see payloads in the official layout
-        assert!(has_download_cache(&path), "official preload parts must count as cache");
+        assert!(
+            has_download_cache(&path),
+            "official preload parts must count as cache"
+        );
 
         let _ = fs::remove_dir_all(&install);
         let _ = fs::remove_dir_all(&legacy);
@@ -5799,7 +7103,6 @@ mod official_layout_fs_tests {
 
         let _ = fs::remove_dir_all(&install);
     }
-
 }
 
 #[cfg(test)]
@@ -5810,10 +7113,8 @@ mod work_area_guard_tests {
     /// or legacy archive could wipe in-progress downloads / a verified preload payload.
     #[test]
     fn delete_list_cannot_touch_work_area() {
-        let install = std::env::temp_dir().join(format!(
-            "endprotocol-guard-{}",
-            std::process::id()
-        ));
+        let install =
+            std::env::temp_dir().join(format!("endprotocol-guard-{}", std::process::id()));
         let _ = fs::remove_dir_all(&install);
         fs::create_dir_all(install.join(LAUNCHER_TMP_DIR).join("deadbeef")).unwrap();
         let victim = install
@@ -5941,10 +7242,8 @@ mod official_update_state_tests {
     /// A missing file must read as None (clean state), matching official behaviour.
     #[test]
     fn missing_file_is_clean_state() {
-        let install = std::env::temp_dir().join(format!(
-            "endprotocol-us-state-{}",
-            std::process::id()
-        ));
+        let install =
+            std::env::temp_dir().join(format!("endprotocol-us-state-{}", std::process::id()));
         let _ = fs::remove_dir_all(&install);
         fs::create_dir_all(&install).unwrap();
         let path = install.to_string_lossy().to_string();
@@ -6043,8 +7342,14 @@ mod preload_presence_tests {
         fs::write(preload.join(PRELOAD_VERSION_MARKER), "1.6.0").unwrap();
         fs::write(preload.join("game.zip.001"), b"payload").unwrap();
 
-        assert!(!svc.preload_payload_present(&path, "1.7.2"), "stale version must not count");
-        assert!(svc.preload_payload_present(&path, "1.6.0"), "matching version must count");
+        assert!(
+            !svc.preload_payload_present(&path, "1.7.2"),
+            "stale version must not count"
+        );
+        assert!(
+            svc.preload_payload_present(&path, "1.6.0"),
+            "matching version must count"
+        );
 
         let _ = fs::remove_dir_all(&install);
     }
@@ -6106,7 +7411,11 @@ mod real_machine_preload_probe {
         } else {
             0
         };
-        eprintln!("real non-empty parts in {}: {}", preload_dir.display(), real_parts);
+        eprintln!(
+            "real non-empty parts in {}: {}",
+            preload_dir.display(),
+            real_parts
+        );
         assert_eq!(
             present,
             real_parts > 0,

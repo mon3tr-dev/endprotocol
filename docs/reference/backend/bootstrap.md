@@ -18,7 +18,7 @@
 ---
 
 ## `src-tauri/src/lib.rs`
-**职责**：应用核心装配点。入口首先截获已有提权 helper，安装全局 panic hook，再由单实例插件处理后续启动请求。`--silent` 分支不创建 WebView、不注册完整应用插件和业务服务，只初始化配置、单实例和图标托盘；普通分支才初始化完整服务并动态创建主窗口/托盘面板。游戏启动继续复用 `launcher_start_game`。两种模式都在 setup 中保存 `AppHandle` 供崩溃广播，并调用 `utils::game_playtime::init()` 启动游戏在线时长统计，在 `RunEvent::Exit` 时 `utils::game_playtime::finalize()` 落盘。
+**职责**：应用核心装配点。入口首先截获已有提权 helper，安装全局 panic hook，再由单实例插件处理后续启动请求。`--silent` 分支不创建 WebView、不注册完整应用插件和业务服务，只初始化配置、单实例和图标托盘；普通分支才初始化完整服务并动态创建主窗口/托盘面板。桌面完整模式管理 PP-OCRv5 OCR 服务，但模型仅在 Gallery 首次请求时下载/初始化。游戏启动继续复用 `launcher_start_game`。两种模式都在 setup 中保存 `AppHandle` 供崩溃广播，并调用 `utils::game_playtime::init()` 启动游戏在线时长统计，在 `RunEvent::Exit` 时 `utils::game_playtime::finalize()` 落盘。
 **移动端（Android/iOS）分支**：桌面专属能力全部经 `cfg(desktop)` / `cfg(mobile)` 门控——单实例插件与 updater 插件不注册、devdeck 不注册（desktop+debug）、`create_full_windows`（动态建窗）跳过（主窗口由 `tauri.android.conf.json` 静态创建）、`game_playtime` 不启动；setup 最先注入 `utils::paths` 的数据目录覆盖值（Android 无 HOME/XDG，`dirs` 全返回 None），随后初始化日志（桌面在 `run()` 早期完成）。日志/托盘/单实例的桌面专属依赖见 Cargo.toml 的 target 段。
 **导出**：`pub fn run()`（唯一公开项）；其余为私有模块声明。
 **主要依赖**：`commands`、`models`、`services`、`tray`、`utils` 模块；`services::{account_service, avatar_cache_service, config_service, gacha_service, game_launcher_service, network_service, skland_service}`；`tauri`、`tokio::sync::Mutex`、`std::sync::Arc`。
@@ -26,6 +26,7 @@
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
 | `mod commands/models/services/tray/utils` | lib.rs:7-11 | 后端模块声明（全部私有） |
+| `mod ocr` | lib.rs:13 | 桌面专属 OCR 子系统模块 |
 | `use services::*` | lib.rs:14-21 | 导入 8 个服务类型（Account/AvatarCache/Config/Gacha/GameLauncher/Network/Skland/SystemResource） |
 | `run` | lib.rs:29 | 截获三类游戏 helper（`--endfield-launch-helper` / `--endfield-kill-helper` / `--endfield-session-keeper`，任一命中即以对应退出码退出、不做 Tauri 初始化），再解析 `--silent` / `--launch-game` / `--dx11`：仅 `--silent` → 直接返回（不做任何事）；`--silent --launch-game` → 不可见驻守实例（无托盘/无窗口/不计时/不注册单实例插件）；仅 `--launch-game` 或普通启动 → 完整模式（单实例）并在需要时启动游戏。完整模式在 `RunEvent::Exit` 调用 `utils::game_playtime::finalize()` |
 | `utils::crash::install_panic_hook()` | lib.rs:70 | 在 helper 截获与 `--silent` 空操作检查之后、业务初始化之前安装 panic hook；崩溃写入 `logs/crashes/crash-*.log` 并广播 `app:crash` |
@@ -96,7 +97,7 @@
 
 **静默/驻守模式初始化**（lib.rs:59-75）：仅 `--silent` 在进入 Tauri 之前直接返回（lib.rs:48-51），不做任何事；`--silent --launch-game` 创建不可见驻守实例：只初始化配置服务、记录/更新 `main_exe_path` 并启动游戏，不注册 IPC 命令与单实例插件，不创建窗口/托盘，不启动 logger、`game_playtime`、账户自动刷新、缓存、抽卡/系统资源服务；启动成功后由 `wait_for_game_session` 驻留等待游戏退出，再结束进程。
 
-### `.manage()` 的完整模式状态（5 个；驻守模式仅注册 config）
+### `.manage()` 的完整模式状态（桌面 6 个；驻守模式仅注册 config）
 | State 类型 | 注册处 | 说明 |
 | --- | --- | --- |
 | `Arc<std::sync::Mutex<ConfigService>>` | lib.rs:248 | 全局配置（JSON 文件 + 内存缓存），完整/驻守模式共用 |
@@ -104,16 +105,18 @@
 | `Arc<tokio::sync::Mutex<AccountService>>` | lib.rs:284 | 账户服务（异步方法，tokio 锁） |
 | `Arc<GameLauncherService>` | lib.rs:379 | 游戏启动器服务（仅完整模式）；内部 `active_operation` 自带 `Arc<Mutex<…>>`，无外层锁，写安装目录的长任务由内部 `write_gate`（容量 1 信号量）串行 |
 | `Arc<std::sync::Mutex<SystemResourceService>>` | lib.rs:293 | 系统资源采集服务（仅完整模式） |
+| `Arc<OcrService>` | lib.rs:400 | 桌面 OCR 服务（仅完整模式）；读取 `ocr_intra_op_threads` 配置，按需下载/验证模型，复用 ONNX Runtime Session |
 
 > 未 manage 的依赖服务：`SklandService`、`AvatarCacheService`、`NetworkService`，仅在 setup 内部传递。
 
 **备注**：`lib.rs` 本身**没有任何 `emit`/`listen`**，也**没有全局应用菜单**；完整模式右键托盘仍打开原有托盘面板。
 
-### 命令总表（完整模式 `.invoke_handler` 注册 144 个命令；驻守模式不注册 IPC 命令）
+### 命令总表（完整模式 `.invoke_handler` 注册 148 个命令；驻守模式不注册 IPC 命令）
 
 > 全仓共 147 个 `#[tauri::command]` 注解（其中 3 个未在完整模式注册），逐命令对照见 [ipc_index.md](../ipc_index.md)。
 > 《明日方舟》数据命令（`get_arknights_player_info` / `get_arknights_cultivate` / `get_arknights_attendance` / `do_arknights_attendance`）注册在 attendance 命令组之后。
 > 抽卡命令中，`get_arknights_gacha_categories` 注册在武器寻访命令组之后；其余 7 个抽卡命令**按角色所属游戏在运行时自动分流**（终末地 `GachaService` / 明日方舟 `ArknightsGachaService`），注册表本身不区分游戏。
+> 截图 OCR 命令（`initialize_ocr` / `get_ocr_status` / `get_ocr_model_info` / `recognize_endfield_screenshot`）注册在截图枚举/删除命令之后；只有被调用时才下载模型。
 
 完整命令清单与定义/调用关系见 [commands.md](commands.md) 和 [ipc_index.md](../ipc_index.md)；驻守分支为纯 `Builder::default().setup(...)`（lib.rs:59-75），不注册单实例插件，也无 `.invoke_handler`。
 
@@ -122,6 +125,7 @@
 | --- | --- | --- |
 | `tray-user-info-updated` | tray.rs:173（仅发给 tray-panel 窗口） | `TrayUserInfo` |
 | `launcher-progress` | commands/launcher.rs:74/117/168 | 启动器下载/校验进度 |
+| `ocr-model-download-progress` | ocr/engine.rs:89 | `{ asset, downloadedBytes, totalBytes }`，模型/字典下载进度 |
 | `accounts-refreshed` | services/account_service.rs:812 | 账户刷新结果 |
 | `download-progress` | commands/updater.rs:106 | 更新包下载进度 |
 | `gacha-sync-progress` | services/gacha_service.rs:746（常量 `GACHA_SYNC_PROGRESS_EVENT`，定义于 gacha_service.rs:22） | 抽卡同步进度 |
@@ -129,6 +133,33 @@
 | `launcher://progress` | services/game_launcher_service.rs:2472 | `ActiveOperation::Switching(progress)` |
 
 > 后端 Rust 侧没有任何 `listen(...)`；其余监听均在前端（如 `custom-titlebar.tsx` 监听 `tauri://resize`、`tauri://move`）。
+
+---
+
+## `src-tauri/src/ocr/`
+**职责**：桌面端 PP-OCRv5 Mobile Recognition 子系统；使用 `ort`/ONNX Runtime CPU 执行文本识别，不包含检测、方向分类或 Python/PaddlePaddle 运行时。服务按需下载并校验模型及字典，缓存到应用数据目录并复用 Session。
+**导出**：`OcrService`、`OcrStatus`、`ScreenshotOcrRecognition`、`OcrModelInfo`。
+**主要依赖**：`ort = 2.0.0-rc.15`（下载并复制 ONNX Runtime 1.22.0 动态库）、`image = 0.25.10`、`reqwest`、`sha2`。
+
+| 文件 | 职责 |
+| --- | --- |
+| `config.rs` | 输入形状、线程配置、版本/来源、HTTPS 资产 URL 与 SHA-256 |
+| `model.rs` | 模型/字典下载、重试、临时文件与原子替换、哈希/字典项校验、模型信息 |
+| `preprocess.rs` | 本地图像解码、透明像素合成、截图左下角裁剪、两行分割与 PP-OCR 输入张量预处理 |
+| `decoder.rs` | CTC 贪心解码、字符字典映射与置信度计算 |
+| `engine.rs` | `OcrService` 状态/Session 生命周期、后台识别、UID/昵称解析及本地 Benchmark |
+| `error.rs` | OCR 下载、图像、推理、张量与同步错误 |
+
+**模型记录**：官方 PP-OCRv5 mobile recognition inference 模型经 PaddleX 3.0.0 / PaddlePaddle 3.1.1 / Paddle2ONNX 2.0.2rc1 导出；ONNX opset 14，输入为 BGR/NCHW、`[1, 3, 48, 320]`，输出类别 18,385。转换前后 Paddle 与 ONNX 张量曾对真实 UI 图片做一致性核对；导出包的 `LICENSE` 为 Apache-2.0，发布模型资产时需一并保留许可文本。
+
+| 资产 | 来源 / 校验 |
+| --- | --- |
+| `ppocrv5_mobile_rec_v1.onnx` | 16,557,276 bytes；SHA-256 `c08a4ed3e44362f4bb9d8ac8f8aa2da5d9c40931898d5bd8bd6d763f327526ec` |
+| `ppocrv5_dict_v1.txt` | 官方 PP-OCRv5 字典；SHA-256 `d1979e9f794c464c0d2e0b70a7fe14dd978e9dc644c0e71f14158cdf8342af1b`；按行映射 CTC 类别（单行可能含多个 Unicode 码点），解码时追加 ASCII 空格 |
+
+模型资产目标为现有 R2 域名的 `models/ocr/ppocrv5_mobile_rec/v1/`，但目前尚未上传；因此新安装首次联网初始化会失败，直到资产发布。模型与字典不嵌入 Rust 源码或安装包，需作为独立 HTTPS 资产交付。忽略测试 `benchmark_local_model` 需要通过 `ENDPROTOCOL_OCR_TEST_MODEL`、`ENDPROTOCOL_OCR_TEST_DICTIONARY`、`ENDPROTOCOL_OCR_TEST_IMAGE` 指定本地文件。
+
+**Release Benchmark（Windows x64，真实截图 113 × 51）**：同一张截图预热 5 次后采样 30 次；结果为模型/字典校验与加载 25 ms、Session 初始化 207 ms、首次推理 61 ms、预热平均 29 ms、P50 29 ms、P95 30 ms。实测识别 UID `1113780450`、昵称 `Sciencekill`，置信度 `0.99715185`。设备为 AMD Ryzen 7 6800H（8 核 / 16 线程）、Windows 11 Pro for Workstations Insider Preview build 26300、15.2 GiB 可见内存。以上是单张截图的 Release 实测，不代表不同语言或图像条件的准确率；峰值内存、ONNX Runtime DLL 体积及 2×/3×缩放对比尚未测量，不作推测。
 
 ---
 

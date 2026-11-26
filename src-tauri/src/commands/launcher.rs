@@ -17,8 +17,12 @@ const DX11_CONFIG_KEY: &str = "launcher_dx11";
 /// Steam å¯åŠ¨æ¸¸æˆæ—¶å†™å…¥çš„çŽ¯å¢ƒå˜é‡ï¼ˆéž Steam å¿«æ·æ–¹å¼åŒæ ·é€‚ç”¨ï¼‰ã€‚
 /// ä»»ä¸€é¡¹å­˜åœ¨å³å¯è®¤ä¸ºå½“å‰è¿›ç¨‹ç”± Steam æ‹‰èµ·ã€‚
 #[cfg(target_os = "windows")]
-const STEAM_LAUNCH_MARKERS: [&str; 4] =
-    ["SteamClientLaunch", "SteamAppId", "SteamGameId", "SteamOverlayGameId"];
+const STEAM_LAUNCH_MARKERS: [&str; 4] = [
+    "SteamClientLaunch",
+    "SteamAppId",
+    "SteamGameId",
+    "SteamOverlayGameId",
+];
 
 #[cfg(target_os = "windows")]
 fn launched_by_steam() -> bool {
@@ -161,7 +165,7 @@ pub async fn launcher_install_or_update(
             &ch,
             &install_path,
             progress_cb,
-            max_concurrent.unwrap_or(8),
+            max_concurrent.unwrap_or(crate::services::game_launcher_service::MAX_CONCURRENCY),
             resume.unwrap_or(true),
         )
         .await
@@ -219,7 +223,7 @@ pub async fn launcher_verify_and_repair(
             &ch,
             &install_path,
             progress_cb,
-            max_concurrent.unwrap_or(12),
+            max_concurrent.unwrap_or(crate::services::game_launcher_service::MAX_CONCURRENCY),
             quick.unwrap_or(false),
             resume.unwrap_or(true),
         )
@@ -286,7 +290,7 @@ pub async fn launcher_preload_download(
             &ch,
             &install_path,
             progress_cb,
-            max_concurrent.unwrap_or(8),
+            max_concurrent.unwrap_or(crate::services::game_launcher_service::MAX_CONCURRENCY),
             resume.unwrap_or(true),
             None,
         )
@@ -333,7 +337,7 @@ pub async fn launcher_install_preload(
             &ch,
             &install_path,
             progress_cb,
-            max_concurrent.unwrap_or(8),
+            max_concurrent.unwrap_or(crate::services::game_launcher_service::MAX_CONCURRENCY),
             resume.unwrap_or(true),
         )
         .await
@@ -402,16 +406,9 @@ pub async fn launcher_read_official_update_state(
     channel: crate::models::game::GameChannel,
     install_path: String,
 ) -> Result<Option<crate::services::game_launcher_service::OfficialUpdateState>, String> {
-    let uuid = crate::services::game_launcher_service::resolve_game_uuid(
-        &channel,
-        Some(&install_path),
-    );
-    Ok(
-        crate::services::game_launcher_service::read_official_update_state(
-            &install_path,
-            &uuid,
-        ),
-    )
+    let uuid =
+        crate::services::game_launcher_service::resolve_game_uuid(&channel, Some(&install_path));
+    Ok(crate::services::game_launcher_service::read_official_update_state(&install_path, &uuid))
 }
 
 /// é‡ç½®ä¸‹è½½å–æ¶ˆæ ‡å¿—
@@ -526,7 +523,7 @@ fn direct_launch(
 /// æŒ‚èµ·ä¸”æ°¸ä¸è¿è¡Œçš„å®˜æ–¹å¯åŠ¨å™¨ï¼Œå†æŠŠå®ƒæŒ‡å®šä¸ºæ¸¸æˆçš„çˆ¶è¿›ç¨‹ã€‚æ‰¾ä¸åˆ°ç­¾åæœ‰æ•ˆçš„å®˜æ–¹å¯åŠ¨å™¨æ—¶
 /// å›žé€€åˆ°ç›´æŽ¥å¯åŠ¨ï¼ˆæ—§è¡Œä¸ºï¼‰ï¼Œå¹¶é€šè¿‡ `warning` è®©ç•Œé¢æç¤ºåŽŸå› ã€‚
 ///
-/// `dx11` ä¸º `None` æ—¶è¯»å–é…ç½®é”® `launcher_dx11`ï¼ˆé»˜è®¤ falseï¼‰ï¼›ä¸º true æ—¶ç»™æ¸¸æˆé™„åŠ 
+/// `dx11` ä¸º `None` æ—¶è¯»å–é…ç½®é”® `launcher_dx11`ï¼ˆé»˜è®¤ falseï¼‰ï¼›ä¸º true æ—¶ç»™æ¸¸æˆé™„åŠ
 /// `-force-d3d11`ã€‚é™é»˜å¯åŠ¨çš„ `--dx11` å‚æ•°åœ¨ `lib.rs` ä¸­è§£æžåŽé€šè¿‡å†…éƒ¨ `launch_game` ä¼ å…¥ã€‚
 #[tauri::command]
 pub async fn launcher_start_game(
@@ -869,8 +866,7 @@ pub async fn launcher_detect_channel(install_path: String) -> Result<Option<Stri
 
     // æ£€æŸ¥åŸºæœ¬æ¸¸æˆæ–‡ä»¶æ˜¯å¦å­˜åœ¨
     let has_endfield = path.join("Endfield.exe").exists() && path.join("Endfield_Data").is_dir();
-    let has_arknights =
-        path.join("Arknights.exe").exists() && path.join("Arknights_Data").is_dir();
+    let has_arknights = path.join("Arknights.exe").exists() && path.join("Arknights_Data").is_dir();
     let has_config = path.join("config.ini").exists();
 
     if (!has_endfield && !has_arknights) || !has_config {
@@ -928,7 +924,12 @@ pub async fn launcher_detect_channel(install_path: String) -> Result<Option<Stri
         let endfield_app_code = crate::models::game::GameChannel::Official.app_code();
         if app_code == endfield_app_code {
             return Ok(Some(
-                if channel == "2" { "bilibili" } else { "official" }.to_string(),
+                if channel == "2" {
+                    "bilibili"
+                } else {
+                    "official"
+                }
+                .to_string(),
             ));
         }
     }
@@ -947,9 +948,62 @@ pub fn launcher_check_executable(install_path: String, channel: String) -> Resul
 }
 
 #[tauri::command]
-pub async fn launcher_check_game_running(channel: String) -> Result<bool, String> {
+pub async fn launcher_check_game_running(
+    channel: String,
+    install_path: Option<String>,
+) -> Result<bool, String> {
     let ch = parse_channel(&channel)?;
-    Ok(crate::utils::process::is_process_running(ch.process_name()).await)
+    let process_name = ch.process_name();
+
+    // 没给安装目录时维持旧行为：只按进程名判断。
+    let Some(install_path) = install_path.filter(|path| !path.trim().is_empty()) else {
+        return Ok(crate::utils::process::is_process_running(process_name).await);
+    };
+
+    // 同一款游戏的进程名在所有目录里都一样。先按名字确认「有实例在跑」，
+    // 再取那个实例的真实 exe 路径，只有落在所选目录里才算「本目录的游戏在运行」。
+    // 取不到路径（权限受限等）时保守地回退到旧行为，避免误判成「没在运行」
+    // 而在更新时撞上文件占用。
+    if !crate::utils::process::is_process_running(process_name).await {
+        return Ok(false);
+    }
+
+    match crate::utils::process::running_exe_path(process_name).await {
+        Some(exe_path) => Ok(same_install_root(&exe_path, &install_path)),
+        None => Ok(true),
+    }
+}
+
+/// 判断正在运行的 exe 是否属于所选安装目录。
+///
+/// 比较的是**规范化后的祖先目录**（exe 可能在 `<install>\bin\` 之类的子目录里），
+/// 并且大小写不敏感——Windows 路径本身不区分大小写。
+fn same_install_root(exe_path: &std::path::Path, install_path: &str) -> bool {
+    let Some(exe_dir) = exe_path.parent() else {
+        return false;
+    };
+    let install_dir = std::path::Path::new(install_path);
+
+    let normalize = |path: &std::path::Path| -> String {
+        let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let text = canonical.to_string_lossy().replace('/', "\\");
+        text.trim_end_matches('\\').to_lowercase()
+    };
+
+    let install_norm = normalize(install_dir);
+    if install_norm.is_empty() {
+        return false;
+    }
+
+    // exe 自身或它的任一祖先等于安装目录，即视为同一份安装
+    let mut cursor = Some(exe_dir);
+    while let Some(dir) = cursor {
+        if normalize(dir) == install_norm {
+            return true;
+        }
+        cursor = dir.parent();
+    }
+    false
 }
 
 /// èŽ·å–æ¸¸æˆç´¯è®¡è¿è¡Œæ—¶é•¿å¿«ç…§ï¼ˆä»…ç»Ÿè®¡æœ¬è½¯ä»¶è¿è¡ŒæœŸé—´ï¼‰ã€‚

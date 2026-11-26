@@ -13,7 +13,7 @@ use tauri::{WebviewUrl, WebviewWindowBuilder};
 use tokio::sync::Mutex;
 
 mod commands;
-mod models;
+pub mod models;
 pub mod services;
 mod tray;
 pub mod utils;

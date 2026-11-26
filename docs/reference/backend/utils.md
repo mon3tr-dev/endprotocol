@@ -1,19 +1,45 @@
 # 后端工具层 — 文件功能参考
 
 > 逐文件精读源码生成。行号基于当前工作区版本，仅用于快速定位。
-> 本文件覆盖：`src-tauri/src/utils/` 下全部 15 个文件（mod / api_health / error / crash / diagnostics / game_icon / game_playtime / hg_crypto / http_client / logger / official_launcher / paths / proxy / capture / process / steam）。
+> 本文件覆盖：`src-tauri/src/utils/` 下全部 16 个文件（mod / api_health / error / crash / diagnostics / game_icon / game_playtime / hg_crypto / hpatch / http_client / logger / official_launcher / paths / proxy / capture / process / steam）。
 
 ## `src-tauri/src/utils/mod.rs`
-**职责**：工具层模块清单。声明 14 个子模块并统一再导出统一错误类型。
-**导出**：`pub mod api_health`、`pub mod capture`、`pub mod crash`、`pub mod diagnostics`、`pub mod error`、`pub mod game_icon`、`pub mod game_playtime`、`pub mod hg_crypto`、`pub mod http_client`、`pub mod logger`、`pub mod official_launcher`、`pub mod paths`、`pub mod process`、`pub mod proxy`、`pub mod steam`；`pub use error::AppError`。
+**职责**：工具层模块清单。声明 15 个子模块并统一再导出统一错误类型。
+**导出**：`pub mod api_health`、`pub mod capture`、`pub mod crash`、`pub mod diagnostics`、`pub mod error`、`pub mod game_icon`、`pub mod game_playtime`、`pub mod hg_crypto`、`pub mod hpatch`、`pub mod http_client`、`pub mod logger`、`pub mod official_launcher`、`pub mod paths`、`pub mod process`、`pub mod proxy`、`pub mod steam`；`pub use error::AppError`。
 **主要依赖**：`crate::utils::error`。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `pub mod api_health/capture/crash/diagnostics/error/game_icon/game_playtime/hg_crypto/http_client/logger/official_launcher/paths/process/proxy/steam` | mod.rs:1-14 | 14 个子模块声明，全部 `pub` |
-| `pub use error::AppError` | mod.rs:16 | 别名导出，使调用方写作 `crate::utils::AppError` |
+| `pub mod api_health/capture/crash/diagnostics/error/game_icon/game_playtime/hg_crypto/hpatch/http_client/logger/official_launcher/paths/process/proxy/steam` | mod.rs:1-15 | 15 个子模块声明，全部 `pub` |
+| `pub use error::AppError` | mod.rs:17 | 别名导出，使调用方写作 `crate::utils::AppError` |
 
 **备注**：全 crate 通过 `crate::utils::{capture, paths, http_client, AppError}` 这类分组导入使用（如 services/account_service.rs:20、services/avatar_cache_service.rs:6、services/config_service.rs:8）。
+
+---
+
+## `src-tauri/src/utils/hpatch.rs`
+**职责**：HDiffPatch `HDIFFSF20`（single-compressed diff）补丁解码器。鹰角启动器的版本更新走 V2 差量通道：`patch.json` 索引 + WinZip AES 加密分卷 zip，包内主体是 `vfs_files/vfs_patch/diff_<new>_<old>/xxx_patch` 形式的 hpatch 补丁。官方由 `Patch.exe`（`CPatchCotroller::DoPatch`）完成，本项目在进程内实现，从而支持「更新只下补丁」。**只实现未压缩变体**（头部 `compressType` 为空串）；遇到压缩变体返回明确错误，由调用方回退，绝不产出错误文件。
+**导出**：`SingleStreamDiffInfo`、`parse_header`、`apply_patch_in_memory`、`apply_patch_files`。
+**主要依赖**：`std::fs`、`std::io`（Seek/Read/Write）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `VERSION_TYPE: &str` | 文件头常量 | `"HDIFFSF20"`，唯一支持的版本类型串 |
+| `OLD_READ_CHUNK: usize` | 文件头常量 | 4 MiB，文件版按块读取 base 的粒度 |
+| `SingleStreamDiffInfo` | 结构体 | 解析后的头：`compress_type`、`new_data_size`、`old_data_size`、`cover_count`、`step_mem_size`、`uncompressed_size`、`compressed_size`、`diff_data_pos` |
+| `unpack_uint(buf, &mut pos, tag_bits) -> Result<(u64, u32), String>` | 私有 | 变长正整数解码（对齐 `hpatch_unpackUIntWithTag`）。tag 占最高 `tag_bits` 位（C 侧为 `highTag << (8-kTagBit)`），续位在 bit `7-tag_bits`，两者不重叠 |
+| `parse_header(data: &[u8]) -> Result<SingleStreamDiffInfo, String>` | — | 对齐 `getSingleCompressedDiffInfo`：`"HDIFFSF20"` + `'&'` + `compressType` + `'\0'` + 6 个变长整数；校验 `compressedSize <= uncompressedSize` |
+| `Rle0`（私有结构体） | — | 字节游程解码器，对齐 `rle0_decoder_t`。`len0` 段「保持 base 原样」，`lenv` 段「把补丁字节**加到** base 上（模 256）」——`addData` 是 `*dst++ += *src++` 而非覆盖 |
+| `Rle0::add(&mut self, out, out_pos, size)` | — | 就地施加游程；控制字节与数据字节共用同一游标，严格按 C 的 goto 顺序消费。`len0` 用尽后必须重置 `need_decode0=true` 再读 `lenv`（否则多 step 大补丁会错位） |
+| `apply_patch_in_memory(old: &[u8], patch: &[u8]) -> Result<Vec<u8>, String>` | — | 全内存合成，适合中小文件与单测 |
+| `apply_patch_files(old_path, patch_path, out_path) -> Result<u64, String>` | — | 文件版：按块 `seek+read` 取 base、流式写出目标，适用于 GB 级文件；调用方负责把它写进暂存区再原子替换 |
+
+**备注**：
+- 语义对齐 HDiffPatch `libHDiffPatch/HPatch/patch.c` 的 `getSingleCompressedDiffInfo` / `_patch_single_stream_loop` / `_rle0_decoder_add` / `addData`。
+- cover 采用**差分游程编码**：`oldPos` 带 1 bit 符号、`newPos`/`length` 相对上一段末尾；文案间隙是**原样字节**。
+- 调用方：`services/game_launcher_service.rs` 的 `apply_one_delta`（V2 差量更新路径）。
+- 实测校验：终末地 1.6.4→1.7.2 全部 295 个补丁逐字节还原目标 MD5，通过率 295/295。
+- 单测含多 step + rle + gap 的合成向量；`golden_patch_matches_expected_md5` 在设置 `ENDPROTOCOL_HPATCH_GOLDEN` / `ENDPROTOCOL_HPATCH_MD5` 时对真实线上补丁做端到端校验。
 
 ---
 

@@ -466,6 +466,82 @@ pub struct ManifestFile {
     pub size: i64,
 }
 
+// ===== V2 差量补丁索引（`patch.v2_patch_info_url` 指明的 `patch.json`）=====
+//
+// 官方在正式更新时下发这份明文索引（终末地 1.6.4→1.7.2 实测 322,746 B / 1235 条），
+// 与加密分卷包配合使用：分卷包里的 `vfs_files/vfs_patch/diff_<new>_<old>/xxx_patch`
+// 是 hpatch 补丁，必须结合本地旧文件才能生成新文件。
+//
+// 三种条目形态（实测分布）：
+// - `patch[]` 非空：本地有可用的 base，只需下载/解压补丁，由 hpatch 生成目标文件；
+// - `local_path` 非空：目标文件在包的 `vfs_files/files/...` 下原样提供，直接解压铺盘；
+// - 两者皆空：目标文件就是包内同名条目（或已在本地，无需变更）。
+
+/// V2 补丁索引根对象。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct V2PatchIndex {
+    /// 目标版本号（如 `1.7.2`）
+    #[serde(default)]
+    pub version: String,
+    /// 差量条目的公共前缀（终末地实测为空串）
+    #[serde(default)]
+    pub vfs_base_path: String,
+    #[serde(default)]
+    pub files: Vec<V2PatchEntry>,
+    #[serde(default)]
+    pub schema_version: i64,
+}
+
+/// 索引中的一个目标文件。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct V2PatchEntry {
+    /// 目标文件相对安装根目录的路径
+    #[serde(default)]
+    pub name: String,
+    /// 可达的中间路径；本实现不依赖它
+    #[serde(default)]
+    pub name_path: String,
+    /// 目标文件的 MD5
+    #[serde(default)]
+    pub md5: String,
+    /// 目标文件长度
+    #[serde(default)]
+    pub size: i64,
+    /// 1 = 常规条目，2 = 整文件覆盖条目（实测 1217 / 18）
+    #[serde(default, rename = "diffType", alias = "diff_type")]
+    pub diff_type: i64,
+    /// 可用的 hpatch 补丁链（通常 1 段）
+    #[serde(default)]
+    pub patch: Vec<V2PatchPart>,
+    /// 整文件在包内的路径（形如 `vfs_files/files/<name>`）
+    #[serde(default)]
+    pub local_path: String,
+}
+
+/// 一段 hpatch 补丁：用 `base_file` + `patch` 生成目标文件。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct V2PatchPart {
+    /// base（本地旧文件）相对安装根目录的路径
+    #[serde(default)]
+    pub base_file: String,
+    #[serde(default)]
+    pub base_file_path: String,
+    /// base 的 MD5（用于确认本地文件确实是这版旧文件）
+    #[serde(default)]
+    pub base_md5: String,
+    /// base 的长度
+    #[serde(default)]
+    pub base_size: i64,
+    /// 补丁在包内的相对路径（`diff_<new>_<old>/xxx_patch`）
+    #[serde(default)]
+    pub patch: String,
+    #[serde(default)]
+    pub patch_path: String,
+    /// 补丁本身的长度
+    #[serde(default)]
+    pub patch_size: i64,
+}
+
 /// 游戏包信息（含版本和资源地址）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RemotePackage {
@@ -506,6 +582,15 @@ pub struct RemotePackage {
     /// 只用于日志与粗略预估，进度以响应 `Content-Length` 为准。
     #[serde(default)]
     pub patch_whole_bytes: u64,
+    /// V2 补丁索引（`patch.v2_patch_info_url`，明文 `patch.json`）。
+    ///
+    /// 非空即表示这是**差量更新**：分卷包里是 hpatch 补丁，需要结合本地旧文件生成新文件。
+    /// 空串表示服务端没有提供差量索引。
+    #[serde(default)]
+    pub v2_patch_index_url: String,
+    /// V2 补丁索引的 MD5（`patch.v2_patch_info_md5`），用于校验索引完整性。
+    #[serde(default)]
+    pub v2_patch_index_md5: String,
 }
 
 /// 下载进度

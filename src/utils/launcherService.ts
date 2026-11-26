@@ -521,11 +521,22 @@ export async function checkExecutable(
   });
 }
 
+/**
+ * 查询游戏是否正在运行。
+ *
+ * 传入 `installPath` 时，后端会比对**正在运行的那个进程的真实 exe 路径**与所选目录：
+ * 同一款游戏装在多份目录时进程名完全相同，只有确实是从所选目录启动的那份才算
+ * 「游戏中」；落在别处的实例不影响当前目录的显示与更新。
+ *
+ * 不传 `installPath` 时退化为只按进程名判断（用于「有没有任何实例在跑」的场景）。
+ */
 export async function checkGameRunning(
   channel: GameChannel,
+  installPath?: string,
 ): Promise<boolean> {
   return invoke<boolean>("launcher_check_game_running", {
     channel,
+    installPath: installPath ?? null,
   });
 }
 
