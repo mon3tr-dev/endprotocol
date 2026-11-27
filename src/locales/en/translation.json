@@ -1081,7 +1081,8 @@
       "title": "Official Channels",
       "open_hint": "Click to open in browser",
       "scan_only": "Scan only"
-    }
+    },
+    "verifying_patch": "Verifying patch data..."
   },
   "todo_page": {
     "title": "To-Do",

@@ -1081,7 +1081,8 @@
       "title": "官方社媒",
       "open_hint": "点击打开网页",
       "scan_only": "仅支持扫码"
-    }
+    },
+    "verifying_patch": "正在校验补丁..."
   },
   "todo_page": {
     "title": "待办事项",

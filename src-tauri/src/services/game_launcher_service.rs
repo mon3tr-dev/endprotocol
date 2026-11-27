@@ -1156,8 +1156,19 @@ impl GameLauncherService {
             };
 
         // é¢„ä¸‹è½½å¯ç”¨æ¡ä»¶ï¼šå·²å®‰è£… + å®˜æ–¹æä¾›é¢„ä¸‹è½½è¡¥ä¸åŒ… + æœ¬åœ°ç‰ˆæœ¬ä¸æ˜¯é¢„ä¸‹è½½ç›®æ ‡ç‰ˆæœ¬
+        // 接口没给 `pre_patch`（已发版）时，退化为看本地是否已有目标版本分卷。
+        // 目标版本此时就是 `remote.version`（预下载的就是这个即将发布的版本）。
+        let disk_preloaded = is_installed
+            && local_version.as_deref() != Some(remote.version.as_str())
+            && self.preload_volumes_present(install_path, &remote.version);
+
         let has_preload = is_installed
-            && remote.has_preload
+            && (remote.has_preload
+                || disk_preloaded
+                || self.preload_volumes_present(
+                    install_path,
+                    remote.preload_version.as_deref().unwrap_or_default(),
+                ))
             && local_version.as_deref() != remote.preload_version.as_deref();
         let preload_installable = has_preload && preload_cd_key.is_some();
 
@@ -1187,7 +1198,11 @@ impl GameLauncherService {
                 }
                 present
             } else {
-                false
+                // 状态文件没记录（例如分卷是官方启动器下的、或本应用之外拷进来的）：
+                // 只要磁盘上确实有目标版本的分卷，就算「已预下载」。
+                // 发版后官方不再下发 `pre_patch`，这条是唯一还能如实反映
+                // 「用户手上已经有这份分卷」的依据。
+                disk_preloaded
             }
         } else {
             false
@@ -4134,14 +4149,43 @@ impl GameLauncherService {
             deploy_workers
         );
 
-        // 1) 先判断本地已经满足的条目，避免重复下载/重复哈希
+        // 1) 先判断本地已经满足的条目，避免重复下载/重复哈希。
+        //
+        // 这一段纯本地比对（stat + 少量 MD5），不触网、不下载。分卷已在
+        // `preload` 里时，用户看到的就应当是「正在校验补丁」而不是像卡住。
+        // 上报 `verifying` 阶段：前端已有该阶段的分支（进度环 + 文案），
+        // 且它天然表达「本地在校验、没在下东西」。
+        progress_callback(DownloadProgress {
+            downloaded: 0,
+            total: index.files.len() as u64,
+            stage: InstallStage::Verifying.as_str().to_string(),
+            current_file: None,
+            file_index: 0,
+            file_count: index.files.len(),
+            verified_bytes: 0,
+        });
+
         let install_probe = install_dir.clone();
         let index_probe = index.clone();
+        let probe_progress = progress_callback.clone();
+        let probe_total = index.files.len();
         let satisfied = tokio::task::spawn_blocking(move || {
             let mut set = HashSet::new();
             for (position, entry) in index_probe.files.iter().enumerate() {
                 if Self::delta_entry_satisfied_locally(entry, &install_probe) {
                     set.insert(position);
+                }
+                // 每 64 个报一次，别把事件通道灌满
+                if position % 64 == 0 {
+                    probe_progress(DownloadProgress {
+                        downloaded: 0,
+                        total: probe_total as u64,
+                        stage: InstallStage::Verifying.as_str().to_string(),
+                        current_file: None,
+                        file_index: position,
+                        file_count: probe_total,
+                        verified_bytes: position as u64,
+                    });
                 }
             }
             set
@@ -5387,6 +5431,49 @@ impl GameLauncherService {
         fs::create_dir_all(&dir).map_err(|e| format!("Create preload dir: {}", e))?;
         fs::write(&marker, version).map_err(|e| format!("Write preload marker: {}", e))?;
         Ok(dir)
+    }
+
+    /// 本地是否已经存在**目标版本**的补丁分卷（官方发版后 `pre_patch` 会消失）。
+    ///
+    /// 官方只在正式发版**之前**下发 `pre_patch`；发版之后接口只剩 `patch`，
+    /// 但用户此前预下载的分卷还安静躺在 `launcher_tmp\<UUID>\preload` 里。
+    /// 这是实打实的「已预下载、等发版」状态，界面应当如实显示，而不是因为
+    /// 接口字段消失了就当作没预下载过。
+    ///
+    /// 判定用分卷**文件名前缀**：官方分卷名形如
+    /// `<随机id>_<目标版本>_<起始版本>.zip.001`，例如
+    /// `tLdYeYsB1ZAqEgiD_1_7_2_1_6_4.zip.001`。只要目录里存在带
+    /// `_<target_version>_` 的非空分卷，就认为该版本已预下载。
+    ///
+    /// 这里**不校验 MD5**：这是状态查询，会在 `check_status` 里频繁调用；
+    /// 真正的完整性由复用阶段 `download_parts_to_staging` 的 MD5 比对负责，
+    /// 对不上会自动重新下载。状态显示只负责「有没有」。
+    fn preload_volumes_present(&self, install_path: &str, target_version: &str) -> bool {
+        if target_version.trim().is_empty() {
+            return false;
+        }
+        // 1.6.4 -> 1_6_4
+        let tagged = format!("_{}_", target_version.trim().replace('.', "_"));
+        for dir in self.preload_staging_dirs(install_path) {
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if !name.contains(&tagged) {
+                    continue;
+                }
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                // 0 字节视为未完成
+                if path.metadata().map(|m| m.len() > 0).unwrap_or(false) {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// 读取预下载目录内记录的目标版本（`.preload_version` 标记）。

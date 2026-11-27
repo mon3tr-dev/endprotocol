@@ -489,6 +489,8 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
   const [downloadSpeed, setDownloadSpeed] = useState(0);
   /** 部署（解包 + 应用）阶段的写盘/处理速度，字节/秒 */
   const [applySpeed, setApplySpeed] = useState(0);
+  /** 部署阶段起点（用于按平均速率外推剩余时间） */
+  const applyStartedAtRef = useRef<number | null>(null);
   const [channelSelectOpen, setChannelSelectOpen] = useState(false);
   const [pendingInstallPath, setPendingInstallPath] = useState<string | null>(
     null,
@@ -845,6 +847,10 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
         // 解包时 `downloaded` 是累计解出字节；应用时是累计写的字节。
         // 两种都单调递增，所以用同一个差分即可，平均窗口拉长到 2 秒
         // （写盘速度本身就比网络抖动大）。
+        if (applyStartedAtRef.current === null) {
+          applyStartedAtRef.current = Date.now();
+          applySpeedRef.current = { lastBytes: 0, lastTime: Date.now() };
+        }
         const now = Date.now();
         const ref = applySpeedRef.current;
         const dt = (now - ref.lastTime) / 1000;
@@ -877,6 +883,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
         setDownloadSpeed(0);
         setVerifySpeed(0);
         setApplySpeed(0);
+        applyStartedAtRef.current = null;
         speedRef.current = { lastBytes: 0, lastTime: Date.now() };
         applySpeedRef.current = { lastBytes: 0, lastTime: Date.now() };
         verifySpeedRef.current = {
@@ -891,6 +898,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
         setDownloadSpeed(0);
         setVerifySpeed(0);
         setApplySpeed(0);
+        applyStartedAtRef.current = null;
         setTimeout(() => {
           refreshStatus();
         }, 500);
@@ -1678,6 +1686,28 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
   /** 是否有后端操作正在占用下载/校验通道（预下载期间禁止再发起安装/校验/切服） */
   const busyWithDownload = isActionRunning || preloading;
 
+  /** 部署阶段进度：解包按字节（file_count==0），应用按条目。 */
+  const applyByFiles = (progress?.file_count ?? 0) > 0;
+  const applyDone = applyByFiles
+    ? (progress?.file_index ?? 0)
+    : (progress?.downloaded ?? 0);
+  const applyTotal = applyByFiles
+    ? (progress?.file_count ?? 0)
+    : (progress?.total ?? 0);
+  const applyPercent =
+    applyTotal > 0 ? Math.min(100, (applyDone / applyTotal) * 100) : 0;
+  /** 部署预计剩余（秒）：按当前阶段的平均速率外推，比瞬时速度稳。 */
+  const applyEta = (() => {
+    if (!isApplying || applyTotal <= 0 || applyDone <= 0) return null;
+    const elapsed = applyStartedAtRef.current
+      ? (Date.now() - applyStartedAtRef.current) / 1000
+      : 0;
+    if (elapsed <= 0) return null;
+    const rate = applyDone / elapsed;
+    if (rate <= 0) return null;
+    return Math.max(0, Math.round((applyTotal - applyDone) / rate));
+  })();
+
   /** 按钮上那几个数字每秒才换一次：进度事件的密度远高于人眼能读的频率，
    *  直接跟着事件走，速度与剩余时间会一直跳。这里在渲染期做一次 1 秒节流
    *  （只写 ref，不触发额外渲染）。 */
@@ -1687,20 +1717,28 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
     speed: 0,
     eta: null as number | null,
   });
-  if (isDownloading && Date.now() - buttonStatsRef.current.at >= 1000) {
-    buttonStatsRef.current = {
-      at: Date.now(),
-      percent: Math.floor(downloadPercent),
-      speed: downloadSpeed,
-      eta:
-        progress && downloadSpeed > 0 && progress.total > progress.downloaded
-          ? Math.round((progress.total - progress.downloaded) / downloadSpeed)
-          : null,
-    };
+  if ((isDownloading || isApplying) && Date.now() - buttonStatsRef.current.at >= 1000) {
+    // 下载按字节；部署解包按字节、应用按条目，各自取自己的分母与速度
+    buttonStatsRef.current = isDownloading
+      ? {
+          at: Date.now(),
+          percent: Math.floor(downloadPercent),
+          speed: downloadSpeed,
+          eta:
+            progress && downloadSpeed > 0 && progress.total > progress.downloaded
+              ? Math.round((progress.total - progress.downloaded) / downloadSpeed)
+              : null,
+        }
+      : {
+          at: Date.now(),
+          percent: Math.floor(applyPercent),
+          speed: applySpeed,
+          eta: applyEta,
+        };
   }
   const buttonStats = buttonStatsRef.current;
 
-  /** 下载中按钮轮播的三段文案：进度 / 速度 / 剩余时间（都取上面的每秒快照） */
+  /** 下载 / 部署中按钮轮播的三段文案：进度 / 速度 / 剩余时间（取每秒快照） */
   const downloadCarouselItems: string[] = [
     t("launcher.downloading_percent", { percent: buttonStats.percent }),
     buttonStats.speed > 0
@@ -1720,10 +1758,10 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
     t("launcher.cancel_download"),
   ];
 
-  // 下载中每 2.8 秒推进一段；悬停时停住（那时按钮显示「取消下载」），
-  // 下载结束后回到第一段，下次进入下载态从百分比起步
+  // 下载/部署中每 2.8 秒推进一段；悬停时停住（那时按钮显示「取消下载」），
+  // 结束后回到第一段，下次进入从百分比起步
   useEffect(() => {
-    if (!isDownloading) {
+    if (!isDownloading && !isApplying) {
       setCarouselIndex(0);
       return;
     }
@@ -1733,7 +1771,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
       2800,
     );
     return () => window.clearInterval(id);
-  }, [isDownloading, btnHovered]);
+  }, [isDownloading, isApplying, btnHovered]);
 
   // Recalculate progress flyout position when button content changes (label width shift)
   useLayoutEffect(() => {
@@ -2396,8 +2434,8 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
             )}
             {switching && <ButtonProgressRing progress={switchPercent} />}
             {getButtonIcon()}
-            {isDownloading ? (
-              /* 下载中：三段信息轮播（下载进度 / 速度 / 剩余时间）。
+            {isDownloading || isApplying ? (
+              /* 下载/部署中：三段信息轮播（进度 / 速度 / 剩余时间）。
                * 所有可能出现的文案都叠在同一个网格格子里，宽度取最宽的一条，
                * 所以切换段落、悬停换成「取消下载」时按钮尺寸都不变。 */
               <span className="relative z-10 grid place-items-center">
@@ -2542,7 +2580,14 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
               {isVerifying && (
                 <>
                   <div className="flex items-center justify-between text-xs text-white/50 mb-1.5">
-                    <span>{t("launcher.verifying")}</span>
+                    {/* 校验有两种场景，用 file_count 区分：
+                        - >0：更新前的「本地补丁校验」（按条目走，纯本地、不下载）
+                        - =0：更新后的完整文件校验（按字节走） */}
+                    <span>
+                      {progress.file_count > 0
+                        ? t("launcher.verifying_patch")
+                        : t("launcher.verifying")}
+                    </span>
                     <span>
                       {progress.total > 0
                         ? `${Math.round((progress.verified_bytes / progress.total) * 100)}%`
