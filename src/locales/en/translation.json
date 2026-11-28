@@ -1094,7 +1094,6 @@
       "ocr_index_partial": "{{count}} screenshots could not be scanned",
       "ocr_indexing_short": "Scanning progress",
       "ocr_summary": "{{users}} users detected across {{total}} screenshots",
-      "ocr_summary_paused": "Detection off — using {{users}} previously detected users",
       "ocr_disabled_hint": "Turn on “Detect screenshot owner” to filter screenshots by game account",
       "ocr_need_accounts": "No Skland account added yet, so detected names cannot be matched to an account",
       "user_count": "{{count}}"

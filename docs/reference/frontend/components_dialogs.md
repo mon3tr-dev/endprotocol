@@ -478,7 +478,7 @@
 | `EndfieldScreenshotGallery` | endfield-screenshot-gallery.tsx | 独立 portal 到 `document.body`；图库外壳用 `lg-scrim` 遮罩 + `lg-regular` 玻璃（与其他模态同一材质），不再用 `bg-black/90` 黑板；支持点击预览空白区或按 Escape 返回、方向键切换预览、预览缩放动画、确认删除。覆盖层 `z-[120]`，删除确认 `z-[300]` |
 | `loadGallery` | 组件内部 | 带请求序号保护的刷新逻辑；`enabled` 参数决定是否触发 OCR 索引（关闭时只回填本地缓存）；失败显示错误与重试入口，不把错误伪装成空列表 |
 | `handleToggleOcr` | 组件内部 | 切换并持久化 OCR 开关；开启→立即下载模型并开始识别；**关闭→只叫停后续分块（`cancelScreenshotOcrIndex`），保留已识别结果与内存索引**，不回读缓存、不删缓存 |
-| `OcrStatusLine` | endfield-screenshot-gallery.tsx | 独立的状态行组件：图标 + 一句短标题 + 百分比，下面一条 `GlassMeter`。替代原先塞着整句「正在下载识别模型（model.onnx）：3.2 MB / 16.5 MB」的长 `GlassChip`——那种长文案会把工具栏挤成两行，而且进度用文字表达并不直观。`paused` 时显示「识别已关闭，沿用已识别的 N 个用户」 |
+| `OcrStatusLine` | endfield-screenshot-gallery.tsx | 独立的状态行组件：图标 + 一句短标题 + 百分比，下面一条 `GlassMeter`。替代原先塞着整句「正在下载识别模型（model.onnx）：3.2 MB / 16.5 MB」的长 `GlassChip`——那种长文案会把工具栏挤成两行，而且进度用文字表达并不直观。**只在「正在下载模型 / 正在识别 / 出错」时渲染**（外层条件 `isOcrBusy \|\| ocrError`）；识别完成后的「已识别 N 个用户」摘要不在这里，而是上移到标题副标题 |
 | `loadApiUidNames` | 组件内部 | 把已添加账户的角色昵称映射到 `roleId` **与** `bindingUid` 两个键；终末地角色优先，避免被明日方舟的 `Name#1309` 抢先覆盖 |
 | `userOptions` / `filterOptions` | 组件内部 | 以 OCR UID 分组计数；API 角色昵称优先，否则取该 UID 的 OCR 昵称，都没有则显示「未识别用户」。`filterOptions` 把 `{昵称, UID, 张数}` 渲染成下拉行 |
 | `visibleScreenshots` | 组件内部 | 按当前筛选 UID 过滤；预览键盘切换遵循当前筛选结果 |
@@ -487,7 +487,7 @@
 - IPC：`get_endfield_screenshots` / `delete_endfield_screenshot` / `initialize_ocr` / `recognize_endfield_screenshot`，统一经 `screenshotGalleryService` 封装；监听 `ocr-model-download-progress` 显示模型/字典下载进度；本地图片使用现有 `Img` 缓存和懒加载路径。
 - **OCR 默认关闭**：开关持久化在 `ConfigService` 的 `screenshot_ocr_enabled`，缺省为 `false`。关闭时不调用 `initialize_ocr`、不下载模型、不跑推理，只读本地索引缓存。
 - **关闭识别不丢索引**：关闭只停止「继续扫」，已识别的条目留在 state 与 `localStorage` 里，筛选照常可用；重新开启时只补扫新增/变更的图。原先关闭会 `clearScreenshotOcrIndex()` + 清空 state，等于「关一下再开要整批重扫」。
-- **布局**：工具栏一行放开关与筛选——**筛选下拉在左、识别开关在右**，说明文字收进 `GlassTooltip`；识别状态另起一行用 `OcrStatusLine`（`GlassMeter` 进度条），不再用一个长 `GlassChip` 承载整句进度文案。筛选下拉用 `GlassSelect size="sm"`（触发器 32px）、工具栏 `py-2`，整体比标准设置项更紧凑。
+- **布局**：标题下方副标题显示「已识别 N 个用户，共 M 张截图」（`ocr_summary`）；筛选生效或尚无识别结果时退回「共 N 张」（`count`），避免「共 21 张」与实际显示的 5 张对不上。工具栏一行放开关与筛选——**筛选下拉在左、识别开关在右**，说明文字收进 `GlassTooltip`；筛选下拉用 `GlassSelect size="sm"`（触发器 32px）、工具栏 `py-2`，整体比标准设置项更紧凑。识别进度独立成行（`OcrStatusLine` + `GlassMeter`），**只在识别进行中或出错时出现**，空闲时不占高度。
 - 识别由 Rust `ort` + CPU ONNX Runtime 执行，**先只裁左下角页脚**（大部分截图一次命中），页脚取不到 UID 才回退整图；模型与字典首次下载后校验 SHA-256 并复用 Session。截图不上传。
 - 后端只从当前 Windows 用户 `%USERPROFILE%\Pictures\ENDFIELD` 枚举常见图片扩展名；删除只接受单个图片文件名，并校验目标仍在该目录内。不存在的目录表现为空图库。
 - 删除前会明确提示「永久删除、无法撤销」；目录打开由 `revealItemInDir` 执行。图库入口按钮仍是 `lg-media-chip`（压在游戏画面上），图库内部的头部按钮/缩略图卡片改用应用主界面的 `lg-control` / `lg-material` 语言。缩略图删除键用 `opacity-0 group-hover:opacity-100`，不再用 `visibility`（会连带影响 `backdrop-filter`）。文案位于 `launcher.screenshots.*`（中/英文）。

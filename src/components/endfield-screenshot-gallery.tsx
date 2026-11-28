@@ -7,7 +7,6 @@ import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
-  CirclePause,
   FolderOpen,
   Images,
   Loader,
@@ -15,7 +14,6 @@ import {
   ScanText,
   Trash2,
   TriangleAlert,
-  UserRound,
   X,
 } from "lucide";
 import {
@@ -77,27 +75,23 @@ interface OcrStatusLineProps {
   modelProgress: OcrModelDownloadProgress | null;
   preparing: boolean;
   error: string | null;
-  userCount: number;
-  screenshotCount: number;
-  /** 开关已关闭，展示的是先前识别的缓存结果。 */
-  paused: boolean;
 }
 
 /**
- * OCR 识别状态行。
+ * OCR 识别状态行——**只在进行中/出错时出现**。
  *
  * 原先这里是一个塞着整句「正在下载识别模型（model.onnx）：3.2 MB / 16.5 MB」的
- * Chip —— 长到会把工具栏挤成两行，而且「进度」用文字表达本就不直观。改成：
+ * Chip，长到会把工具栏挤成两行，而且「进度」用文字表达本就不直观。改成：
  * 左侧一枚状态图标 + 一句短标题，右侧一个百分比，下面一条 `GlassMeter`。
+ *
+ * 识别完成后的「已识别 N 个用户」摘要**不在这里**：它属于常态信息，已经上移到
+ * 标题下方的副标题位置，识别行只在真有事情在做时才占用高度。
  */
 function OcrStatusLine({
   progress,
   modelProgress,
   preparing,
   error,
-  userCount,
-  screenshotCount,
-  paused,
 }: OcrStatusLineProps) {
   const { t } = useTranslation();
 
@@ -151,54 +145,33 @@ function OcrStatusLine({
     );
   }
 
-  if (progress) {
-    const percent =
-      progress.total > 0
-        ? Math.min(100, Math.round((progress.completed / progress.total) * 100))
-        : 0;
-    return (
-      <div className="flex min-w-0 flex-col gap-1">
-        <div className="flex items-center gap-2 text-xs text-muted">
-          <MorphIcon icon={ScanText} size={13} className="shrink-0" aria-hidden />
-          <span className="min-w-0 truncate">
-            {t("launcher.screenshots.ocr_indexing", {
-              completed: progress.completed,
-              total: progress.total,
-            })}
-          </span>
-          <span className="ml-auto shrink-0 tabular-nums">{percent}%</span>
-        </div>
-        <GlassMeter
-          aria-label={t("launcher.screenshots.ocr_indexing_short")}
-          value={percent}
-          className="w-full"
-        >
-          <GlassMeter.Output />
-          <GlassMeter.Track className="lg-inset h-1 rounded-full">
-            <GlassMeter.Fill className="bg-gradient-to-r from-primary/70 to-primary" />
-          </GlassMeter.Track>
-        </GlassMeter>
-      </div>
-    );
-  }
-
-  // 空闲态：只说清「扫了几张、认出几个用户」，不再占一整句。
+  // 到这里只剩「正在识别」一种状态；空闲态已上移到标题副标题，不再占这一行。
+  const percent =
+    progress && progress.total > 0
+      ? Math.min(100, Math.round((progress.completed / progress.total) * 100))
+      : 0;
   return (
-    <div className="flex items-center gap-2 text-xs text-muted">
-      <MorphIcon
-        icon={paused ? CirclePause : UserRound}
-        size={13}
-        className="shrink-0"
-        aria-hidden
-      />
-      <span className="truncate">
-        {t(paused
-          ? "launcher.screenshots.ocr_summary_paused"
-          : "launcher.screenshots.ocr_summary", {
-          users: userCount,
-          total: screenshotCount,
-        })}
-      </span>
+    <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex items-center gap-2 text-xs text-muted">
+        <MorphIcon icon={ScanText} size={13} className="shrink-0" aria-hidden />
+        <span className="min-w-0 truncate">
+          {t("launcher.screenshots.ocr_indexing", {
+            completed: progress?.completed ?? 0,
+            total: progress?.total ?? 0,
+          })}
+        </span>
+        <span className="ml-auto shrink-0 tabular-nums">{percent}%</span>
+      </div>
+      <GlassMeter
+        aria-label={t("launcher.screenshots.ocr_indexing_short")}
+        value={percent}
+        className="w-full"
+      >
+        <GlassMeter.Output />
+        <GlassMeter.Track className="lg-inset h-1 rounded-full">
+          <GlassMeter.Fill className="bg-gradient-to-r from-primary/70 to-primary" />
+        </GlassMeter.Track>
+      </GlassMeter>
     </div>
   );
 }
@@ -633,10 +606,18 @@ export function EndfieldScreenshotGallery() {
                       {selected?.name ?? t("launcher.screenshots.title")}
                     </h2>
                     {!selected && (
-                      <p className="text-xs text-muted">
-                        {t("launcher.screenshots.count", {
-                          count: visibleScreenshots.length,
-                        })}
+                      <p className="truncate text-xs text-muted">
+                        {/* 副标题：识别出用户后改为「已识别 N 个用户，共 M 张截图」，
+                            这是图库最需要知道的信息；筛选生效时退回当前筛选张数，
+                            否则「共 21 张」会和实际显示的 5 张对不上。 */}
+                        {selectedUid || userOptions.length === 0
+                          ? t("launcher.screenshots.count", {
+                              count: visibleScreenshots.length,
+                            })
+                          : t("launcher.screenshots.ocr_summary", {
+                              users: userOptions.length,
+                              total: gallery?.screenshots.length ?? 0,
+                            })}
                       </p>
                     )}
                   </div>
@@ -756,19 +737,15 @@ export function EndfieldScreenshotGallery() {
                     </div>
                   </div>
 
-                  {/* 识别状态单独一行：进度条比长句子紧凑得多，也不再挤压工具栏。
-                      关闭识别但已有缓存结果时同样显示——那时筛选仍可用，用户需要
-                      知道自己看的这份结果是哪来的。 */}
-                  {(isOcrBusy || ocrError || userOptions.length > 0) && (
+                  {/* 识别状态行：只在「正在下载模型 / 正在识别 / 出错」时出现。
+                      识别完成后的摘要已上移到标题副标题，这一行平时不占高度。 */}
+                  {(isOcrBusy || ocrError) && (
                     <div className="border-t border-separator/40 px-4 py-1.5 sm:px-6">
                       <OcrStatusLine
                         progress={ocrProgress}
                         modelProgress={ocrModelProgress}
                         preparing={ocrPreparing}
                         error={ocrError}
-                        userCount={userOptions.length}
-                        screenshotCount={gallery?.screenshots.length ?? 0}
-                        paused={!ocrEnabled}
                       />
                     </div>
                   )}

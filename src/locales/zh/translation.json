@@ -1094,7 +1094,6 @@
       "ocr_index_partial": "有 {{count}} 张截图未能识别",
       "ocr_indexing_short": "识别进度",
       "ocr_summary": "已识别 {{users}} 个用户，共 {{total}} 张截图",
-      "ocr_summary_paused": "识别已关闭，沿用已识别的 {{users}} 个用户",
       "ocr_disabled_hint": "开启「识别截图用户」后可按游戏账号筛选截图",
       "ocr_need_accounts": "尚未添加森空岛账户，识别出的用户名无法与账户对应",
       "user_count": "{{count}} 张"
