@@ -174,16 +174,44 @@
 **备注**：无 Tauri 命令直调、无 HTTP 端点（全部委托给 `cacheManager`）；无缓存目录与日志写入。占位样式：默认 `bg-default-200 animate-pulse`，`transparentPlaceholder` 时 `bg-transparent`（:76–79）。
 
 ## `src/utils/screenshotGalleryService.ts`
-**职责**：终末地截图图库的 IPC 封装与返回类型。读取/删除失败会记录到前端日志并继续向调用方抛错，由图库显示错误态。
-**导出**：类型 `EndfieldScreenshot`、`EndfieldScreenshotGallery`；函数 `getEndfieldScreenshots`、`deleteEndfieldScreenshot`。
-**主要依赖**：`@tauri-apps/api/core`（`invoke`）、`./logger`（`logError`）。
+**职责**：终末地截图图库与 Rust OCR 子系统的 IPC 封装及返回类型。失败会记录到前端日志并继续向调用方抛错，由图库显示错误态。
+**导出**：类型 `EndfieldScreenshot`、`EndfieldScreenshotGallery`、`ScreenshotOcrSource`、`ScreenshotOcrRecognition`、`BatchOcrItem`、`OcrModelInfo`、`OcrModelDownloadProgress`、`OcrStatus`；函数 `getEndfieldScreenshots`、`initializeScreenshotOcr`、`getScreenshotOcrModelInfo`、`getScreenshotOcrStatus`、`listenScreenshotOcrProgress`、`recognizeEndfieldScreenshot`、`recognizeEndfieldScreenshots`、`deleteEndfieldScreenshot`。
+**主要依赖**：`@tauri-apps/api/core`（`invoke`）、`@tauri-apps/api/event`（`listen`）、`./logger`（`logError`）。
 
 | 符号 | 说明 |
 | --- | --- |
 | `EndfieldScreenshot` | `{ name, path, sizeBytes, modifiedAt }`；`modifiedAt` 为 Unix 秒时间戳或 null |
 | `EndfieldScreenshotGallery` | `{ directory, directoryExists, screenshots }` |
+| `ScreenshotOcrSource` | `"footer"`（左下角页脚命中）或 `"full"`（整图回退） |
 | `getEndfieldScreenshots` | `invoke("get_endfield_screenshots")`；失败记录日志后 rethrow |
+| `initializeScreenshotOcr` | `invoke("initialize_ocr")`；**用户开启 OCR 后才调用**，由后端下载并校验模型/字典、创建可复用 ONNX Session |
+| `getScreenshotOcrModelInfo` | `invoke("get_ocr_model_info")`；只读查询模型缓存状态，**不触发下载** |
+| `getScreenshotOcrStatus` | `invoke("get_ocr_status")`；读取引擎状态（notInitialized/downloading/initializing/ready/failed） |
+| `listenScreenshotOcrProgress` | 监听 `ocr-model-download-progress`，返回 `UnlistenFn`；图库显示模型/字典下载字节进度 |
+| `recognizeEndfieldScreenshot` | `invoke("recognize_endfield_screenshot", { fileName })`；仅传文件名，不传图片字节或 Base64；返回 `{ uid, nickname, confidence, source }` |
+| `BatchOcrItem` | `{ fileName, uid, nickname, confidence, source, error }`；单张失败时 `error` 非空而其余字段为空 |
+| `recognizeEndfieldScreenshots` | `invoke("recognize_endfield_screenshots", { fileNames })`；**批量识别**，后端会话池并行（实测约 2.9x）。图库索引用它，而不是循环调用单张版 |
 | `deleteEndfieldScreenshot` | `invoke("delete_endfield_screenshot", { fileName })`；只传文件名，不传任意路径；失败记录日志后 rethrow |
+
+## `src/utils/screenshotGalleryOcr.ts`
+**职责**：终末地截图 OCR 开关与索引适配层。通过 `screenshotGalleryService` 调用 Rust PP-OCRv5 Mobile Recognition；以文件名、修改时间和大小缓存识别结果，刷新时只处理新建或变更截图。OCR 默认关闭，开关状态持久化在 `ConfigService`。
+**导出**：常量 `OCR_ENABLED_CONFIG_KEY`；类型 `ScreenshotOcrEntry`、`ScreenshotOcrIndex`；函数 `indexEndfieldScreenshots`、`readScreenshotOcrIndex`、`clearScreenshotOcrIndex`、`getScreenshotOcrEnabled`、`setScreenshotOcrEnabled`。
+**主要依赖**：`screenshotGalleryService`（初始化/识别 IPC）、`configService`（开关持久化）、`logger`、`localStorage`（版本化索引缓存）。
+
+| 符号 | 说明 |
+| --- | --- |
+| `OCR_ENABLED_CONFIG_KEY` | `"screenshot_ocr_enabled"`；缺省视为 `false`（默认关闭） |
+| `ScreenshotOcrEntry` | `{ modifiedAt, sizeBytes, uid, nickname, source? }`；无法识别的字段为 `null` |
+| `ScreenshotOcrIndex` | `{ entries, failedCount }` |
+| `indexEndfieldScreenshots` | 复用 PP-OCRv5 版本缓存，对新/变更截图**按 `BATCH_SIZE`（8）分块调用批量识别**并回报进度；块内并行、块间顺序，每块结束增量回填索引。整块失败只把该块计为失败并继续下一块。识别索引写入 `localStorage` |
+| `readScreenshotOcrIndex` | 同步读取本地缓存，供 OCR 关闭时展示已有结果（不发请求、不跑推理） |
+| `cancelScreenshotOcrIndex` | **关闭开关时调用**：递增轮次号让当前一轮尽快收尾并落盘，但**保留**已识别结果。不删缓存 |
+| `resetScreenshotOcrIndex` | 彻底丢弃缓存（`localStorage.removeItem`）。只在用户明确要重扫时用，关闭开关**不走**这里 |
+| `getScreenshotOcrEnabled` / `setScreenshotOcrEnabled` | 读写开关；读取侧把「缺失」规范化为 `false` |
+
+**备注**：图片像素与识别均在本机处理，不上传截图；Rust 后端按需从配置的 HTTPS 模型源下载模型与字典并校验 SHA-256。缓存键版本号跟着识别结果语义走——v3 起改为「UID + 最近昵称」的新解析规则，v2 缓存（大量 `uid` 为 null）因此整体作废重算。
+
+**关闭开关不丢索引**：早期实现关闭时 `clearScreenshotOcrIndex()` 删缓存并清空 state，导致「关一下再开」要整批重扫。现在取消只表示「别再扫新的」，已经认出来的条目会由当前一轮在退出前落盘，内存中的 `screenshotIndex` 也保留，因此**关闭期间筛选照常可用**，重新打开时只补扫新增/变更的图。只有 `resetScreenshotOcrIndex` 会真正删除缓存。
 
 ## `src/utils/skillDescParser.tsx`
 **职责**：技能描述标记语言解析器（共 187 行）。把游戏内 `{param:format}` 占位符与 `<@ba.xxx>`/`<#ba.xxx>`/`<@tips.xxx>` 颜色标记转换为带内联样式的 HTML，并提供直接渲染的 React 组件。

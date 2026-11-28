@@ -450,7 +450,7 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
 | `GlassSelectOption` | select.tsx:6 | `{ value, label }`。`label` 类型为 **`ReactNode`**（原为 `string`；字符串本身即合法 `ReactNode`，因此是向后兼容的类型放宽）。放标识时传 `<AccountNameLine game={...}>{nickname}</AccountNameLine>` |
-| `GlassSelectProps` | select.tsx:18 | `value`（可 null）、`options`、`onChange(value)`、`className`、`placeholder`、`maxMenuHeight`（默认 288）、`highlightSelected`（默认 false，选中项加粗） |
+| `GlassSelectProps` | select.tsx:18 | `value`（可 null）、`options`、`onChange(value)`、`className`、`placeholder`、`maxMenuHeight`（默认 288）、`highlightSelected`（默认 false，选中项加粗）、`size`（`"sm"` / `"md"`，默认 `md`）。`size` 只影响触发器高度与内边距：`md` 沿用全站标准 `h-10 sm:h-9 pl-3 pr-2.5`，`sm` 为 `h-8 pl-2.5 pr-2` —— 给工具栏里的紧凑筛选器用，避免整条栏被标准高度的控件撑高 |
 | `GlassSelect` | select.tsx:28 | 触发按钮 + fixed 定位菜单（`z-[9999]`，按下拉框底部 `top = rect.bottom + 4`）；菜单宽度 `max(150, 触发器宽度)`。触发器文案用 `min-w-0 flex-1 text-left`（由 `label` 内部自行 `truncate`）。**窄屏**：触发器高度 40px（`h-10 sm:h-9`）、选项行最小 44px（`min-h-[44px] sm:min-h-0`）；打开后按实际尺寸把菜单**夹进视口**（宽度收到 `100vw - 16px`、位置靠边对齐、底部越界时改为向上弹出）—— 触发器在屏幕右侧时菜单会横向溢出（手机上尤其明显：打开后一半在屏幕外，选不到） |
 | `SelectProps` / `Select` | select.tsx:179 / 190 | 薄封装：回调取 `onValueChange ?? onChange`；**两者都不传时直接返回 null（不渲染）** |
 

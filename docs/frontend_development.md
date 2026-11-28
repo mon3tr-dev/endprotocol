@@ -11,7 +11,7 @@
 | `src/components/` | 弹窗、面板、侧栏、图表等大组件（约 29 个 tsx，含 `network-settings.tsx`） | [components_dialogs.md](reference/frontend/components_dialogs.md)、[components_settings_panels.md](reference/frontend/components_settings_panels.md)、[components_sidebar_charts.md](reference/frontend/components_sidebar_charts.md)、[components_game_action_panel.md](reference/frontend/components_game_action_panel.md) |
 | `src/components/ui/` | 37 个通用 UI 组件 + `glass/` | [ui_components.md](reference/frontend/ui_components.md) |
 | `src/components/cards/` | 卡片系统：`registry/`、`base/`、`card-container.tsx`、`_template/` 与 11 张卡片（含 system-resource、todo） | [cards_core.md](reference/frontend/cards_core.md) 及各 `cards_*.md` |
-| `src/utils/` | 19 个 IPC 封装与工具（account/config/**proxy**/cardConfig/dashboard/role/launcher/update/image/logger…） | [utils_services_a.md](reference/frontend/utils_services_a.md)、[utils_services_b.md](reference/frontend/utils_services_b.md) |
+| `src/utils/` | 20 个 IPC 封装与工具（account/config/**proxy**/cardConfig/dashboard/role/launcher/update/image/logger/screenshotGalleryOcr…） | [utils_services_a.md](reference/frontend/utils_services_a.md)、[utils_services_b.md](reference/frontend/utils_services_b.md) |
 | `src/types/` | TypeScript 类型 | [types_locales_styles.md](reference/frontend/types_locales_styles.md) |
 | `src/locales/{zh,en}/` | 国际化资源 | 同上 |
 | `src/styles/globals.css` | 全局样式、主题变量、玻璃拟态类 | 同上 |

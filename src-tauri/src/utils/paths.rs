@@ -45,6 +45,11 @@ pub fn image_cache_dir() -> Result<PathBuf, &'static str> {
     app_data_dir().map(|d| d.join("image_cache"))
 }
 
+/// OCR model and dictionary cache directory.
+pub fn ocr_models_dir() -> Result<PathBuf, &'static str> {
+    app_data_dir().map(|d| d.join("ocr_models"))
+}
+
 /// 背景图片目录
 pub fn backgrounds_dir() -> Result<PathBuf, &'static str> {
     app_data_dir().map(|d| d.join("backgrounds"))

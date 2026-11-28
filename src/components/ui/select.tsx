@@ -23,7 +23,21 @@ export interface GlassSelectProps {
   placeholder?: string;
   maxMenuHeight?: number;
   highlightSelected?: boolean;
+  /**
+   * 触发器高度档位。
+   *
+   * `md`（默认）沿用既有的 `h-10 sm:h-9`：触屏 40px、桌面 36px，是全站
+   * 设置项与表单的标准高度。`sm` 给「工具栏里的紧凑筛选器」用——这类控件
+   * 旁边通常还有开关/图标按钮，用标准高度会把整条栏撑得偏高。
+   */
+  size?: "sm" | "md";
 }
+
+/** 触发器的高度与左右内边距，按档位分开写，避免覆盖式改类。 */
+const TRIGGER_SIZE: Record<NonNullable<GlassSelectProps["size"]>, string> = {
+  md: "h-10 sm:h-9 pl-3 pr-2.5",
+  sm: "h-8 pl-2.5 pr-2",
+};
 
 function GlassSelect({
   value,
@@ -33,6 +47,7 @@ function GlassSelect({
   placeholder,
   maxMenuHeight = 288,
   highlightSelected = false,
+  size = "md",
 }: GlassSelectProps) {
   const [open, setOpen] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -129,7 +144,8 @@ function GlassSelect({
         onClick={handleToggle}
         className={cn(
           // 触屏：高度提到 40px（9→10），下拉更容易点中。
-          "lg-field flex items-center gap-2 h-10 sm:h-9 pl-3 pr-2.5 rounded-xl text-sm cursor-pointer",
+          "lg-field flex items-center gap-2 rounded-xl text-sm cursor-pointer",
+          TRIGGER_SIZE[size],
           "[transition:transform_var(--lg-dur-press)_var(--lg-ease-spring),translate_var(--lg-dur-press)_var(--lg-ease-spring),scale_var(--lg-dur-press)_var(--lg-ease-spring),box-shadow_var(--lg-dur-fast)_var(--lg-ease-standard)]",
           "active:translate-y-0",
           open && "ring-2 ring-primary/40",
@@ -209,6 +225,7 @@ interface SelectProps {
   className?: string;
   placeholder?: string;
   maxMenuHeight?: number;
+  size?: "sm" | "md";
 }
 
 function Select({
@@ -219,6 +236,7 @@ function Select({
   className,
   placeholder,
   maxMenuHeight = 288,
+  size = "md",
 }: SelectProps) {
   const handleChange = onValueChange ?? onChange;
   if (!handleChange) return null;
@@ -230,6 +248,7 @@ function Select({
       className={className}
       placeholder={placeholder}
       maxMenuHeight={maxMenuHeight}
+      size={size}
     />
   );
 }

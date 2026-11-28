@@ -84,9 +84,12 @@ import {
   setActiveGame,
   subscribeActiveGame,
 } from "@/stores/launcherGame";
+import { openScreenshotGallery } from "@/stores/screenshotGallery";
 import { SettingsDivider } from "@/components/ui/settings-row";
 import { ElapsedTime } from "@/components/ui/elapsed-time";
 import { useIsTouchPrimary } from "@/hooks/useMediaQuery";
+import { MorphIcon } from "morphicons/react";
+import { Images } from "lucide";
 
 /** 渠道键按游戏分区：终末地 `launcher_channel`，明日方舟 `launcher_channel_arknights`。
  *  安装路径的分区键由 `launcherService.persistInstallPath` / `persistDetectedInstall` 统一处理。 */
@@ -969,7 +972,10 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
       // Update localActiveOp so UI renders immediately during switch
       // 与主进度同理：值没变就返回原引用，跳过这次重渲染（切换会逐文件发事件）
       setLocalActiveOp((prev) => {
-        const next = {
+        // `type` 必须收窄成字面量 "switching"，否则对象被推断成
+        // `{ type: string; ... }`，不是 `ActiveOperation` 的成员——切换进度
+        // 事件的回调用的是 `any`，类型不会被上下文推回去。
+        const next: ActiveOperation = {
           type: "switching",
           phase: p.phase,
           downloaded: p.downloaded,
@@ -2291,8 +2297,11 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
 
   return (
     <>
-      {/* 右上角状态栏：服务器/渠道指示 */}
-      {installPath && (isInstalled || (detecting && !detectedChannel)) && (
+      {/* 右上角状态栏：服务器/渠道指示 + 截图图库入口
+          截图入口在终末地下**始终可见**（它不依赖游戏是否安装），渠道指示仍按
+          安装状态显隐；两个条件取并集决定这一列要不要渲染。 */}
+      {((installPath && (isInstalled || (detecting && !detectedChannel))) ||
+        game === "endfield") && (
         <div className="absolute right-4 top-4 z-20 lg:right-8 lg:top-8 flex flex-col items-end gap-2">
           {/* 服务器/渠道指示：终末地可点击切换渠道；明日方舟没有换服入口，只作指示 */}
           {isInstalled && detectedChannel && CHANNEL_GAME[detectedChannel] === "endfield" && (
@@ -2331,6 +2340,21 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
               <div className="w-1.5 h-1.5 rounded-full bg-yellow-400/60 animate-pulse" />
               <span>{t("launcher.detecting_channel")}</span>
             </div>
+          )}
+
+          {/* 截图图库入口：紧跟在渠道指示下方，与它同一条右对齐线。
+              图库本体挂在 game-page，这里只负责把按钮摆进这一列。 */}
+          {game === "endfield" && (
+            <button
+              type="button"
+              onClick={openScreenshotGallery}
+              aria-label={t("launcher.screenshots.open_gallery")}
+              title={t("launcher.screenshots.open_gallery")}
+              className={`${PILL_BASE} ${PILL_INTERACTIVE} ${PILL_TEXT} gap-1.5 px-4`}
+            >
+              <MorphIcon icon={Images} size={15} aria-hidden />
+              <span>{t("launcher.screenshots.open_gallery")}</span>
+            </button>
           )}
         </div>
       )}

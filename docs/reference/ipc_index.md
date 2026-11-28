@@ -74,6 +74,8 @@
 | `get_endfield_screenshots` | [src-tauri/src/commands/image.rs:71](backend/commands.md) | [src/utils/screenshotGalleryService.ts](../../src/utils/screenshotGalleryService.ts) |
 | `get_image_cache_dir` | [src-tauri/src/commands/image.rs:185](backend/commands.md) | [src/components/cards/character-list/char-select-modal.tsx](../../src/components/cards/character-list/char-select-modal.tsx)<br>[src/utils/imageCacheManager.ts](../../src/utils/imageCacheManager.ts) |
 | `get_log_dir` | [src-tauri/src/commands/diagnostics.rs:6](backend/commands.md) | [src/utils/diagnostics.ts](../../src/utils/diagnostics.ts) |
+| `get_ocr_model_info` | [src-tauri/src/commands/ocr.rs:37](backend/commands.md) | [src/utils/screenshotGalleryService.ts](../../src/utils/screenshotGalleryService.ts) |
+| `get_ocr_status` | [src-tauri/src/commands/ocr.rs:26](backend/commands.md) | [src/utils/screenshotGalleryService.ts](../../src/utils/screenshotGalleryService.ts) |
 | `get_pending_crash_reports` | [src-tauri/src/commands/diagnostics.rs:24](backend/commands.md) | [src/utils/diagnostics.ts](../../src/utils/diagnostics.ts) |
 | `get_proxy_config` | [src-tauri/src/commands/config.rs:17](backend/commands.md) | — |
 | `get_proxy_settings` | [src-tauri/src/commands/proxy.rs:61](backend/commands.md) | [src/utils/proxyService.ts](../../src/utils/proxyService.ts) |
@@ -90,6 +92,7 @@
 | `get_temp_dir` | [src-tauri/src/commands/updater.rs:166](backend/commands.md) | — |
 | `get_tray_user_info` | [src-tauri/src/commands/tray.rs:8](backend/commands.md) | [src/components/tray-panel.tsx](../../src/components/tray-panel.tsx) |
 | `hide_tray_panel` | [src-tauri/src/commands/tray.rs:72](backend/commands.md) | — |
+| `initialize_ocr` | [src-tauri/src/commands/ocr.rs:10](backend/commands.md) | [src/utils/screenshotGalleryService.ts](../../src/utils/screenshotGalleryService.ts) |
 | `install_update_endpoint` | [src-tauri/src/commands/updater.rs:78](backend/commands.md) | [src/utils/updateService.ts](../../src/utils/updateService.ts) |
 | `is_lazy_load_enabled` | [src-tauri/src/commands/account.rs:362](backend/commands.md) | [src/utils/roleDetailService.ts](../../src/utils/roleDetailService.ts) |
 | `launcher_browse_folder` | [src-tauri/src/commands/launcher.rs:728](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
@@ -128,6 +131,8 @@
 | `pick_steam_icon_source` | [src-tauri/src/commands/startup.rs:384](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `query_role_data` | [src-tauri/src/commands/account.rs:393](backend/commands.md) | [src/utils/roleDataService.ts](../../src/utils/roleDataService.ts)<br>[src/utils/roleDetailService.ts](../../src/utils/roleDetailService.ts) |
 | `read_image_file` | [src-tauri/src/commands/image.rs:177](backend/commands.md) | [src/components/appearance-settings.tsx](../../src/components/appearance-settings.tsx)<br>[src/components/game-launch-settings.tsx](../../src/components/game-launch-settings.tsx)<br>[src/utils/backgroundSettings.ts](../../src/utils/backgroundSettings.ts)<br>[src/utils/imageCacheManager.ts](../../src/utils/imageCacheManager.ts) |
+| `recognize_endfield_screenshot` | [src-tauri/src/commands/ocr.rs:48](backend/commands.md) | [src/utils/screenshotGalleryService.ts](../../src/utils/screenshotGalleryService.ts) |
+| `recognize_endfield_screenshots` | [src-tauri/src/commands/ocr.rs](backend/commands.md) | [src/utils/screenshotGalleryService.ts](../../src/utils/screenshotGalleryService.ts) |
 | `read_system_proxy` | [src-tauri/src/commands/proxy.rs:13](backend/commands.md) | [src/utils/proxyService.ts](../../src/utils/proxyService.ts) |
 | `refresh_accounts` | [src-tauri/src/commands/account.rs:193](backend/commands.md) | [src/utils/accountService.ts](../../src/utils/accountService.ts) |
 | `remove_card_settings` | [src-tauri/src/commands/card_config.rs:66](backend/commands.md) | [src/utils/cardConfigService.ts](../../src/utils/cardConfigService.ts) |

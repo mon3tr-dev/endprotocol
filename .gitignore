@@ -1,4 +1,4 @@
-# Logs
+﻿# Logs
 logs
 *.log
 npm-debug.log*
@@ -54,3 +54,7 @@ pnpm-workspace.yaml
 .dsh/
 
 endprotocol-release.jks
+
+_probe
+
+_tools

@@ -694,10 +694,15 @@
 - 位置：image.rs:138（同步）；参数：`file_name: String`；返回：`Result<(), String>`。只接受不含路径分隔符的支持图片文件名；通过符号链接元数据与规范化父目录校验后删除 `Pictures/ENDFIELD` 中的单个常规文件，不接受任意路径。
 
 ### 截图 OCR 命令（`commands/ocr.rs`）
-- `initialize_ocr`：首次调用时从配置的 HTTPS 源下载 PP-OCRv5 Mobile Recognition ONNX 模型和匹配字典，校验 SHA-256 后缓存至应用数据目录并创建可复用的 CPU Session；不随应用启动强制联网。
+- `initialize_ocr`：从配置的 HTTPS 源下载 PP-OCRv5 Mobile Recognition ONNX 模型和匹配字典，校验 SHA-256 后缓存至应用数据目录并创建可复用的 CPU Session。**只在用户显式开启图库 OCR 后由前端调用**，不随应用启动、也不随图库打开自动联网。
 - `get_ocr_status` / `get_ocr_model_info`：读取初始化进度与模型元数据，不触发下载。
-- `recognize_endfield_screenshot`：仅接收截图文件名，后端重新校验其位于 `Pictures/ENDFIELD`，通过 `spawn_blocking` 进行本地识别，返回 `{ uid, nickname, confidence }`；图片不经 IPC 传输，也不上传。
-- 当前配置的模型对象尚未发布到 R2；在模型资产交付前，未缓存模型的新安装无法完成首次初始化。
+- `recognize_endfield_screenshot`：仅接收截图文件名，后端重新校验其位于 `Pictures/ENDFIELD`，通过 `spawn_blocking` 进行本地识别，返回 `{ uid, nickname, confidence, source }`；`source` 为 `footer`（左下角页脚命中）或 `full`（整图回退）。图片不经 IPC 传输，也不上传。
+- `recognize_endfield_screenshots`：**批量版**，入参 `file_names: String[]`，返回逐张的 `{ fileName, uid, nickname, confidence, source, error }`。单张失败只体现在该条的 `error` 里，不影响其余图片。图库索引用这一个命令，而不是前端循环调用单张版——单张命令任一时刻只能占用一个 session，几十张图等于串行。
+- 识别策略（`src-tauri/src/ocr/`）：**先只裁左下角页脚**（`preprocess.rs`：宽度取左半幅、高度按底部平板底色自适应检测，异常时回退固定 16% 高度），页脚取不到 UID 才回退整图。页脚路径通常 1–2 次推理即可命中，整图回退按墨迹量取前 8 行。
+- 并行（`engine.rs`）：`Session::run` 要求 `&mut self`（ORT 内部状态非线程安全），所以用**会话池**而非共享加锁 session。池大小 = `min(可用并行度 / intra_op_threads, 8)`，各 session 通过 `PrepackedWeights` 共享算子权重；`recognize_batch` 在文件层面用 `std::thread::scope` 并行，取 session 用原子轮转让行级请求也能摊到不同 session。实测 21 张：串行 1817ms → 并行 635ms（2.86x）。
+- 精度（不换模型）：唯一有效的旋钮是**对比度增强**（`PreprocessOptions::contrast`，默认 1.4，以中灰为轴拉伸）。注意 `scale`/`pad` 都是**负收益的几何空操作**：页脚昵称约 104×17px、宽高比 6.1，缩到 48 高后宽 293，仍小于模型 320 宽上限、并未被截断，先放大再缩回来只是多一次重采样。实测对比度 1.3–2.0 都能把 19/19 打满（关闭时 18/19）。
+- `benchmark_preprocess_variants` / `benchmark_parallel_batch` / `benchmark_screenshot_directory` 是三个 `#[ignore]` 基准，靠 `ENDPROTOCOL_OCR_TEST_MODEL`、`_DICTIONARY`、`_DIR` 三个环境变量运行；换模型或游戏改版式后可据此重新标定。
+- 当前配置的模型对象已发布在 R2（模型 16,557,276 字节 / 字典 74,012 字节，与代码内 SHA-256 一致）。
 
 ### 私有工具 `extract_filename_from_url`（image.rs:379-387）
 去 `?` 查询串后取最后一个 `/` 之后的片段，空则 `None`。

@@ -253,6 +253,7 @@ pub fn run() {
             commands::ocr::get_ocr_status,
             commands::ocr::get_ocr_model_info,
             commands::ocr::recognize_endfield_screenshot,
+            commands::ocr::recognize_endfield_screenshots,
             // Window commands
             commands::window::minimize_window,
             commands::window::toggle_maximize_window,

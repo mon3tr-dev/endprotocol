@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -7,24 +7,50 @@ import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
+  CirclePause,
   FolderOpen,
   Images,
+  Loader,
   RefreshCw,
+  ScanText,
   Trash2,
+  TriangleAlert,
+  UserRound,
   X,
 } from "lucide";
 import {
   GlassAlertDialogCompound as GlassAlertDialog,
   GlassButton,
+  GlassChip,
+  GlassMeter,
+  GlassSelect,
+  GlassSwitch,
+  GlassTooltip,
+  type GlassSelectOption,
 } from "@/components/ui/glass";
 import { Img } from "@/utils/imageLoader";
 import { logError } from "@/utils/logger";
 import {
   deleteEndfieldScreenshot,
   getEndfieldScreenshots,
+  listenScreenshotOcrProgress,
   type EndfieldScreenshot,
   type EndfieldScreenshotGallery as GalleryData,
+  type OcrModelDownloadProgress,
 } from "@/utils/screenshotGalleryService";
+import { getSklandAccountRoles, getSklandAccounts } from "@/utils/accountService";
+import {
+  closeScreenshotGallery as closeScreenshotGalleryInStore,
+  subscribeScreenshotGallery,
+} from "@/stores/screenshotGallery";
+import {
+  cancelScreenshotOcrIndex,
+  getScreenshotOcrEnabled,
+  indexEndfieldScreenshots,
+  readScreenshotOcrIndex,
+  setScreenshotOcrEnabled,
+  type ScreenshotOcrEntry,
+} from "@/utils/screenshotGalleryOcr";
 
 function readableError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -33,6 +59,148 @@ function readableError(error: unknown): string {
 function formatFileSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** 筛选下拉里「全部用户」的哨兵值（GlassSelect 用字符串值）。 */
+const ALL_USERS = "__all__";
+
+interface GalleryUser {
+  uid: string;
+  nickname: string;
+  screenshotCount: number;
+  /** 是否来自本地已添加账户（API）。 */
+  fromAccount: boolean;
+}
+
+interface OcrStatusLineProps {
+  progress: { completed: number; total: number } | null;
+  modelProgress: OcrModelDownloadProgress | null;
+  preparing: boolean;
+  error: string | null;
+  userCount: number;
+  screenshotCount: number;
+  /** 开关已关闭，展示的是先前识别的缓存结果。 */
+  paused: boolean;
+}
+
+/**
+ * OCR 识别状态行。
+ *
+ * 原先这里是一个塞着整句「正在下载识别模型（model.onnx）：3.2 MB / 16.5 MB」的
+ * Chip —— 长到会把工具栏挤成两行，而且「进度」用文字表达本就不直观。改成：
+ * 左侧一枚状态图标 + 一句短标题，右侧一个百分比，下面一条 `GlassMeter`。
+ */
+function OcrStatusLine({
+  progress,
+  modelProgress,
+  preparing,
+  error,
+  userCount,
+  screenshotCount,
+  paused,
+}: OcrStatusLineProps) {
+  const { t } = useTranslation();
+
+  if (error) {
+    return (
+      <div className="flex items-center gap-2 text-xs text-warning-dark">
+        <MorphIcon icon={TriangleAlert} size={14} className="shrink-0" aria-hidden />
+        <span className="truncate">
+          {t("launcher.screenshots.ocr_index_failed", { error })}
+        </span>
+      </div>
+    );
+  }
+
+  // 下载/初始化阶段：进度按字节算，未知总量时走不定量态。
+  if (preparing || modelProgress) {
+    const downloaded = modelProgress?.downloadedBytes ?? 0;
+    const totalBytes = modelProgress?.totalBytes ?? null;
+    const percent =
+      totalBytes && totalBytes > 0
+        ? Math.min(100, Math.round((downloaded / totalBytes) * 100))
+        : null;
+    return (
+      <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex items-center gap-2 text-xs text-muted">
+          <MorphIcon icon={Loader} size={13} className="shrink-0 animate-spin" aria-hidden />
+          <span className="min-w-0 truncate">
+            {t("launcher.screenshots.ocr_model_preparing")}
+          </span>
+          <span className="ml-auto shrink-0 tabular-nums">
+            {percent === null ? formatFileSize(downloaded) : `${percent}%`}
+          </span>
+        </div>
+        <GlassMeter
+          aria-label={t("launcher.screenshots.ocr_toggle")}
+          value={percent ?? 0}
+          className="w-full"
+        >
+          <GlassMeter.Output />
+          <GlassMeter.Track className="lg-inset h-1 rounded-full">
+            <GlassMeter.Fill
+              className={
+                percent === null
+                  ? "animate-pulse bg-primary/60"
+                  : "bg-gradient-to-r from-primary/70 to-primary"
+              }
+            />
+          </GlassMeter.Track>
+        </GlassMeter>
+      </div>
+    );
+  }
+
+  if (progress) {
+    const percent =
+      progress.total > 0
+        ? Math.min(100, Math.round((progress.completed / progress.total) * 100))
+        : 0;
+    return (
+      <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex items-center gap-2 text-xs text-muted">
+          <MorphIcon icon={ScanText} size={13} className="shrink-0" aria-hidden />
+          <span className="min-w-0 truncate">
+            {t("launcher.screenshots.ocr_indexing", {
+              completed: progress.completed,
+              total: progress.total,
+            })}
+          </span>
+          <span className="ml-auto shrink-0 tabular-nums">{percent}%</span>
+        </div>
+        <GlassMeter
+          aria-label={t("launcher.screenshots.ocr_indexing_short")}
+          value={percent}
+          className="w-full"
+        >
+          <GlassMeter.Output />
+          <GlassMeter.Track className="lg-inset h-1 rounded-full">
+            <GlassMeter.Fill className="bg-gradient-to-r from-primary/70 to-primary" />
+          </GlassMeter.Track>
+        </GlassMeter>
+      </div>
+    );
+  }
+
+  // 空闲态：只说清「扫了几张、认出几个用户」，不再占一整句。
+  return (
+    <div className="flex items-center gap-2 text-xs text-muted">
+      <MorphIcon
+        icon={paused ? CirclePause : UserRound}
+        size={13}
+        className="shrink-0"
+        aria-hidden
+      />
+      <span className="truncate">
+        {t(paused
+          ? "launcher.screenshots.ocr_summary_paused"
+          : "launcher.screenshots.ocr_summary", {
+          users: userCount,
+          total: screenshotCount,
+        })}
+      </span>
+    </div>
+  );
 }
 
 export function EndfieldScreenshotGallery() {
@@ -46,33 +214,279 @@ export function EndfieldScreenshotGallery() {
   const [deleteTarget, setDeleteTarget] = useState<EndfieldScreenshot | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
-  const loadRequestRef = useRef(0);
 
-  const loadGallery = useCallback(async () => {
-    const requestId = ++loadRequestRef.current;
-    setIsLoading(true);
-    setLoadError(null);
+  const [screenshotIndex, setScreenshotIndex] = useState<
+    Record<string, ScreenshotOcrEntry>
+  >({});
+  /** OCR 识别出的 UID → 昵称。 */
+  const [apiUidNames, setApiUidNames] = useState<Map<string, string>>(new Map());
+  const [hasAccounts, setHasAccounts] = useState(false);
+  const [selectedUid, setSelectedUid] = useState("");
+
+  const [ocrEnabled, setOcrEnabled] = useState(false);
+  const [ocrConfigLoaded, setOcrConfigLoaded] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState<{ completed: number; total: number } | null>(
+    null,
+  );
+  const [ocrModelProgress, setOcrModelProgress] =
+    useState<OcrModelDownloadProgress | null>(null);
+  const [ocrPreparing, setOcrPreparing] = useState(false);
+  const [ocrError, setOcrError] = useState<string | null>(null);
+  const [ocrFailedCount, setOcrFailedCount] = useState(0);
+
+  const loadRequestRef = useRef(0);
+  const ocrRequestRef = useRef(0);
+  /**
+   * OCR 开关的最新值。
+   *
+   * 开关是异步读配置的，而 `loadGallery` 在拿到截图列表之后才决定要不要索引。
+   * 用户完全可能在列表还没回来时就把开关打开 —— 那时闭包里捕获的还是旧值，
+   * 于是「开了开关却一张都没扫」。用 ref 在结算那一刻取最新值即可。
+   */
+  const ocrEnabledRef = useRef(false);
+
+  /**
+   * 建立 UID → 账户昵称的映射。
+   *
+   * 需求：**本地已添加的账户优先用 API 返回的名字**，绝不采信 OCR 认出来的
+   * 结果。OCR 会把形近字认错（`SciencekilI`、`1ll3780450`），而账户名是权威值。
+   *
+   * 注意截图页脚印的是**角色 roleId**，不是渠道绑定 uid：终末地账户
+   * `roleId=1113780450` / `bindingUid=549798447`，截图里出现的是前者。
+   * 两个键都写进映射，任一种命中都能拿到 API 名字。
+   */
+  const loadApiUidNames = useCallback(async () => {
     try {
-      const data = await getEndfieldScreenshots();
-      if (requestId === loadRequestRef.current) setGallery(data);
-    } catch (error) {
-      if (requestId === loadRequestRef.current) {
-        setLoadError(
-          t("launcher.screenshots.load_failed", {
-            error: readableError(error),
-          }),
-        );
+      const accounts = await getSklandAccounts();
+      setHasAccounts(accounts.length > 0);
+      const results = await Promise.all(
+        accounts.map(async (account) => ({
+          userId: account.userId,
+          result: await getSklandAccountRoles(account.userId),
+        })),
+      );
+
+      const names = new Map<string, string>();
+      // 终末地角色优先：本图库只收终末地截图。同名 UID 下若先写入明日方舟
+      // 的 `Sciencekill#1309`，页脚那个 `Sciencekill` 就被盖掉了。
+      const roles = results.flatMap(({ result }) =>
+        result.success ? (result.availableRoles ?? []) : [],
+      );
+      const ordered = [
+        ...roles.filter((role) => role.game === "endfield"),
+        ...roles.filter((role) => role.game !== "endfield"),
+      ];
+      for (const role of ordered) {
+        const nickname = role.nickname.trim();
+        if (!nickname) continue;
+        for (const uid of [role.roleId, role.bindingUid]) {
+          const normalized = uid?.trim();
+          if (normalized && !names.has(normalized)) names.set(normalized, nickname);
+        }
       }
-    } finally {
-      if (requestId === loadRequestRef.current) setIsLoading(false);
+      setApiUidNames(names);
+    } catch (error) {
+      logError("Failed to load screenshot user names", error, "ScreenshotGallery");
     }
-  }, [t]);
+  }, []);
+
+  const indexScreenshots = useCallback(async (screenshots: EndfieldScreenshot[]) => {
+    const requestId = ++ocrRequestRef.current;
+    setOcrProgress({ completed: 0, total: screenshots.length });
+    setOcrError(null);
+    setOcrFailedCount(0);
+    setOcrModelProgress(null);
+    setOcrPreparing(false);
+    let unlisten: (() => void) | undefined;
+    try {
+      unlisten = await listenScreenshotOcrProgress((progress) => {
+        if (requestId === ocrRequestRef.current) {
+          setOcrModelProgress(progress);
+          // 首个下载进度到达即说明模型正在获取，此时不再显示「正在加载」。
+          setOcrPreparing(false);
+        }
+      });
+      setOcrPreparing(true);
+      const result = await indexEndfieldScreenshots(
+        screenshots,
+        (completed, total) => {
+          if (requestId === ocrRequestRef.current) {
+            setOcrPreparing(false);
+            setOcrProgress({ completed, total });
+          }
+        },
+        // 增量回填：下拉框随识别推进逐条出现，不用等整批跑完。
+        (entries) => {
+          if (requestId === ocrRequestRef.current) {
+            setOcrPreparing(false);
+            setScreenshotIndex(entries);
+          }
+        },
+      );
+      if (requestId === ocrRequestRef.current) {
+        setScreenshotIndex(result.entries);
+        setOcrFailedCount(result.failedCount);
+      }
+    } catch (error) {
+      if (requestId === ocrRequestRef.current) setOcrError(readableError(error));
+    } finally {
+      unlisten?.();
+      if (requestId === ocrRequestRef.current) {
+        setOcrProgress(null);
+        setOcrModelProgress(null);
+        setOcrPreparing(false);
+      }
+    }
+  }, []);
+
+  const loadGallery = useCallback(
+    async () => {
+      const requestId = ++loadRequestRef.current;
+      setIsLoading(true);
+      setLoadError(null);
+      try {
+        const data = await getEndfieldScreenshots();
+        if (requestId !== loadRequestRef.current) return;
+        setGallery(data);
+        // 以结算那一刻的最新开关值为准，而不是调用时的闭包快照。
+        // OCR 关闭时不下载模型、不跑推理，只回填已有缓存（若有）。
+        if (ocrEnabledRef.current) void indexScreenshots(data.screenshots);
+        else setScreenshotIndex(readScreenshotOcrIndex());
+      } catch (error) {
+        if (requestId === loadRequestRef.current) {
+          setLoadError(
+            t("launcher.screenshots.load_failed", {
+              error: readableError(error),
+            }),
+          );
+        }
+      } finally {
+        if (requestId === loadRequestRef.current) setIsLoading(false);
+      }
+    },
+    [indexScreenshots, t],
+  );
+
+  /** 切换 OCR 总开关；开启时立即下载模型并开始识别。 */
+  const handleToggleOcr = async (next: boolean) => {
+    setOcrEnabled(next);
+    ocrEnabledRef.current = next;
+    setOcrError(null);
+    try {
+      await setScreenshotOcrEnabled(next);
+    } catch (error) {
+      logError("Failed to persist screenshot OCR setting", error, "ScreenshotGallery");
+    }
+
+    if (next) {
+      const screenshots = gallery?.screenshots ?? [];
+      if (screenshots.length > 0) void indexScreenshots(screenshots);
+      return;
+    }
+
+    // 关闭：只叫停「继续扫」，**不清索引、也不回读缓存**。
+    // 内存里的 screenshotIndex 已经含本轮增量识别出的条目，是当前最新的；
+    // 用 localStorage 覆盖反而会退回上一次落盘的旧快照。正在跑的那一轮
+    // 收到取消后会把自己已有的结果落盘，两边最终一致。
+    ocrRequestRef.current += 1;
+    cancelScreenshotOcrIndex();
+    setOcrProgress(null);
+    setOcrModelProgress(null);
+    setOcrPreparing(false);
+  };
+
+  const userOptions = useMemo<GalleryUser[]>(() => {
+    const counts = new Map<string, { count: number; recognized: string | null }>();
+    for (const screenshot of gallery?.screenshots ?? []) {
+      const entry = screenshotIndex[screenshot.name];
+      const uid = entry?.uid?.trim();
+      if (!uid) continue;
+      const existing = counts.get(uid);
+      if (existing) {
+        existing.count += 1;
+        if (!existing.recognized) existing.recognized = entry.nickname?.trim() ?? null;
+      } else {
+        counts.set(uid, { count: 1, recognized: entry.nickname?.trim() ?? null });
+      }
+    }
+
+    return Array.from(counts, ([uid, { count, recognized }]) => ({
+      uid,
+      // 有本地账户一律用 API 名字，OCR 只作为没有账户时的兜底。
+      nickname:
+        apiUidNames.get(uid) ||
+        recognized ||
+        t("launcher.screenshots.unknown_user"),
+      screenshotCount: count,
+      fromAccount: apiUidNames.has(uid),
+    })).sort((left, right) => {
+      // 已登录账户排在前面，其余再按名字排。
+      if (left.fromAccount !== right.fromAccount) return left.fromAccount ? -1 : 1;
+      return left.nickname.localeCompare(right.nickname, i18n.language);
+    });
+  }, [apiUidNames, gallery, i18n.language, screenshotIndex, t]);
+
+  const filterOptions = useMemo<GlassSelectOption[]>(
+    () => [
+      {
+        value: ALL_USERS,
+        label: t("launcher.screenshots.all_users"),
+      },
+      ...userOptions.map((user) => ({
+        value: user.uid,
+        label: (
+          <span className="flex w-full items-center justify-between gap-3">
+            <span className="min-w-0 truncate">
+              {user.nickname}
+              <span className="ml-1.5 text-xs text-muted">{user.uid}</span>
+            </span>
+            <span className="shrink-0 text-xs tabular-nums text-muted">
+              {user.screenshotCount}
+            </span>
+          </span>
+        ),
+      })),
+    ],
+    [t, userOptions],
+  );
+
+  const visibleScreenshots = useMemo(
+    () =>
+      (gallery?.screenshots ?? []).filter(
+        (screenshot) =>
+          !selectedUid || screenshotIndex[screenshot.name]?.uid === selectedUid,
+      ),
+    [gallery, screenshotIndex, selectedUid],
+  );
+
+  useEffect(() => {
+    if (selectedUid && !userOptions.some((user) => user.uid === selectedUid)) {
+      setSelectedUid("");
+    }
+  }, [selectedUid, userOptions]);
+
+  // 读取持久化的开关（默认关闭）。
+  useEffect(() => {
+    let cancelled = false;
+    void getScreenshotOcrEnabled().then((enabled) => {
+      if (cancelled) return;
+      setOcrEnabled(enabled);
+      ocrEnabledRef.current = enabled;
+      setOcrConfigLoaded(true);
+      if (!enabled) setScreenshotIndex(readScreenshotOcrIndex());
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const closeGallery = useCallback(() => {
     setIsOpen(false);
     setSelected(null);
     setIsPreviewClosing(false);
     setDeleteTarget(null);
+    // 同步 store：入口按钮在另一棵子树里，关闭时也要把它的「已打开」标记复位。
+    closeScreenshotGalleryInStore();
   }, []);
 
   const closePreview = useCallback(() => {
@@ -93,19 +507,18 @@ export function EndfieldScreenshotGallery() {
       }
 
       if (!selected || !gallery || isPreviewClosing) return;
-      const currentIndex = gallery.screenshots.findIndex(
+      const currentIndex = visibleScreenshots.findIndex(
         (screenshot) => screenshot.name === selected.name,
       );
-      if (currentIndex < 0 || gallery.screenshots.length < 2) return;
+      if (currentIndex < 0 || visibleScreenshots.length < 2) return;
       if (event.key === "ArrowLeft") {
         setSelected(
-          gallery.screenshots[
-            (currentIndex - 1 + gallery.screenshots.length) %
-              gallery.screenshots.length
+          visibleScreenshots[
+            (currentIndex - 1 + visibleScreenshots.length) % visibleScreenshots.length
           ],
         );
       } else if (event.key === "ArrowRight") {
-        setSelected(gallery.screenshots[(currentIndex + 1) % gallery.screenshots.length]);
+        setSelected(visibleScreenshots[(currentIndex + 1) % visibleScreenshots.length]);
       }
     };
 
@@ -114,13 +527,27 @@ export function EndfieldScreenshotGallery() {
       document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [closeGallery, closePreview, deleteTarget, gallery, isOpen, isPreviewClosing, selected]);
+  }, [
+    closeGallery,
+    closePreview,
+    deleteTarget,
+    gallery,
+    isOpen,
+    isPreviewClosing,
+    selected,
+    visibleScreenshots,
+  ]);
 
-  const openGallery = () => {
+  /** 打开图库并拉取列表 + 账户名。重复调用是安全的（幂等）。 */
+  const openGallery = useCallback(() => {
     setIsOpen(true);
     setSelected(null);
     void loadGallery();
-  };
+    void loadApiUidNames();
+  }, [loadApiUidNames, loadGallery]);
+
+  // 入口按钮在 game-action-panel 那一列（渠道指示下方），通过 store 通知这里打开。
+  useEffect(() => subscribeScreenshotGallery(openGallery), [openGallery]);
 
   const handleOpenFolder = async () => {
     if (!gallery?.directoryExists) return;
@@ -153,15 +580,14 @@ export function EndfieldScreenshotGallery() {
   };
 
   const moveSelection = (direction: -1 | 1) => {
-    if (!gallery || !selected || gallery.screenshots.length < 2) return;
-    const currentIndex = gallery.screenshots.findIndex(
+    if (!gallery || !selected || visibleScreenshots.length < 2) return;
+    const currentIndex = visibleScreenshots.findIndex(
       (screenshot) => screenshot.name === selected.name,
     );
     if (currentIndex < 0) return;
     const nextIndex =
-      (currentIndex + direction + gallery.screenshots.length) %
-      gallery.screenshots.length;
-    setSelected(gallery.screenshots[nextIndex]);
+      (currentIndex + direction + visibleScreenshots.length) % visibleScreenshots.length;
+    setSelected(visibleScreenshots[nextIndex]);
   };
 
   const formatModifiedAt = (timestamp: number | null) =>
@@ -169,342 +595,481 @@ export function EndfieldScreenshotGallery() {
       ? ""
       : new Date(timestamp * 1000).toLocaleString(i18n.language);
 
+  const isOcrBusy = ocrProgress !== null || ocrPreparing;
+  // 筛选的可用性只取决于「有没有识别结果」，不取决于开关：
+  // 关闭识别只是不再扫新图，已识别出的用户仍应可筛选。
+  const showFilter = userOptions.length > 0;
+
   return (
     <>
-      {createPortal(
-        <button
-          type="button"
-          onClick={openGallery}
-          aria-label={t("launcher.screenshots.open_gallery")}
-          title={t("launcher.screenshots.open_gallery")}
-          className="lg-media-chip lg-media-chip-interactive lg-glass-interactive fixed left-4 top-14 z-30 flex min-h-11 items-center gap-2 rounded-full px-3 text-sm font-medium text-white/90 transition-colors hover:text-white"
-        >
-          <MorphIcon icon={Images} size={17} aria-hidden />
-          <span>{t("launcher.screenshots.open_gallery")}</span>
-        </button>,
-        document.body,
-      )}
+      {/* 入口按钮不在这里：它渲染在右上角「渠道指示」下方（game-action-panel），
+          通过 @/stores/screenshotGallery 这个轻量 store 请求打开图库。 */}
 
       {isOpen &&
         createPortal(
-          <div className="fixed inset-0 z-[120] flex flex-col bg-black/90 text-white">
-            <header className="flex min-h-16 shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-black/25 px-4 sm:px-7">
-              <div className="flex min-w-0 items-center gap-3">
-                {selected && (
-                  <button
-                    type="button"
-                    aria-label={t("launcher.screenshots.back_to_gallery")}
-                    onClick={closePreview}
-                    className="lg-media-chip lg-media-chip-interactive lg-glass-interactive flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white/80 hover:text-white"
-                  >
-                    <MorphIcon icon={ArrowLeft} size={18} aria-hidden />
-                  </button>
-                )}
-                <div className="min-w-0">
-                  <h2 className="truncate text-base font-semibold sm:text-lg">
-                    {selected?.name ?? t("launcher.screenshots.title")}
-                  </h2>
-                  {!selected && (
-                    <p className="text-xs text-white/55">
-                      {t("launcher.screenshots.count", {
-                        count: gallery?.screenshots.length ?? 0,
-                      })}
-                    </p>
+          // 全屏图库：与模态使用同一套 lg-scrim 遮罩 + lg-regular 玻璃，
+          // 不再用 bg-black/90 那种「纯黑板」——它和应用其它浮层不是同一语言。
+          <div
+            className="lg-scrim fixed inset-0 z-[120] flex flex-col items-center p-0 sm:p-6"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) closeGallery();
+            }}
+          >
+            <div className="lg-regular flex h-full w-full max-w-[1600px] flex-col overflow-hidden rounded-none border border-separator/60 text-foreground sm:h-[calc(100vh-3rem)] sm:rounded-2xl">
+              <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-separator/60 px-4 py-3 sm:px-6">
+                <div className="flex min-w-0 items-center gap-3">
+                  {selected && (
+                    <button
+                      type="button"
+                      aria-label={t("launcher.screenshots.back_to_gallery")}
+                      onClick={closePreview}
+                      className="lg-control lg-glass-interactive flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-muted hover:text-foreground"
+                    >
+                      <MorphIcon icon={ArrowLeft} size={18} aria-hidden />
+                    </button>
                   )}
-                </div>
-              </div>
-
-              <div className="flex shrink-0 items-center gap-2">
-                {!selected && (
-                  <>
-                    <button
-                      type="button"
-                      aria-label={t("launcher.screenshots.refresh")}
-                      title={t("launcher.screenshots.refresh")}
-                      onClick={() => void loadGallery()}
-                      disabled={isLoading}
-                      className="lg-media-chip lg-media-chip-interactive lg-glass-interactive flex h-10 w-10 items-center justify-center rounded-full text-white/80 hover:text-white disabled:cursor-not-allowed disabled:text-white/40"
-                    >
-                      <MorphIcon
-                        icon={RefreshCw}
-                        size={17}
-                        className={isLoading ? "animate-spin" : ""}
-                        aria-hidden
-                      />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={t("launcher.screenshots.open_folder")}
-                      title={t("launcher.screenshots.open_folder")}
-                      onClick={() => void handleOpenFolder()}
-                      disabled={!gallery?.directoryExists}
-                      className="lg-media-chip lg-media-chip-interactive lg-glass-interactive hidden h-10 items-center gap-2 rounded-full px-3 text-sm text-white/80 hover:text-white disabled:cursor-not-allowed disabled:text-white/40 sm:flex"
-                    >
-                      <MorphIcon icon={FolderOpen} size={17} aria-hidden />
-                      <span>{t("launcher.screenshots.open_folder")}</span>
-                    </button>
-                  </>
-                )}
-                {selected && (
-                  <button
-                    type="button"
-                    aria-label={t("launcher.screenshots.delete")}
-                    title={t("launcher.screenshots.delete")}
-                    onClick={() => {
-                      setDeleteError(null);
-                      setDeleteTarget(selected);
-                    }}
-                    disabled={isPreviewClosing}
-                    className="lg-media-chip lg-media-chip-interactive lg-glass-interactive flex h-10 w-10 items-center justify-center rounded-full text-red-200 hover:text-red-100"
-                  >
-                    <MorphIcon icon={Trash2} size={17} aria-hidden />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  aria-label={t("launcher.screenshots.close")}
-                  title={t("launcher.screenshots.close")}
-                  onClick={closeGallery}
-                  className="lg-media-chip lg-media-chip-interactive lg-glass-interactive flex h-10 w-10 items-center justify-center rounded-full text-white/80 hover:text-white"
-                >
-                  <MorphIcon icon={X} size={18} aria-hidden />
-                </button>
-              </div>
-            </header>
-
-            {selected ? (
-              <main
-                className="flex min-h-0 flex-1 items-center justify-center gap-2 p-3 sm:gap-5 sm:p-6"
-                onClick={(event) => {
-                  if (event.target === event.currentTarget) closePreview();
-                }}
-              >
-                <button
-                  type="button"
-                  aria-label={t("launcher.screenshots.previous")}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    moveSelection(-1);
-                  }}
-                  disabled={isPreviewClosing || (gallery?.screenshots.length ?? 0) < 2}
-                  className="lg-media-chip lg-media-chip-interactive lg-glass-interactive flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white/80 hover:text-white disabled:invisible sm:h-12 sm:w-12"
-                >
-                  <MorphIcon icon={ChevronLeft} size={20} aria-hidden />
-                </button>
-                <div
-                  className={`flex h-full min-h-0 min-w-0 flex-1 flex-col items-center justify-center ${
-                    isPreviewClosing
-                      ? "animate-screenshot-preview-zoom-out"
-                      : "animate-screenshot-preview-zoom-in"
-                  }`}
-                  onAnimationEnd={(event) => {
-                    if (event.target !== event.currentTarget || !isPreviewClosing) return;
-                    setSelected(null);
-                    setIsPreviewClosing(false);
-                  }}
-                  onClick={(event) => {
-                    if (
-                      event.target instanceof Element &&
-                      event.target.closest("img, [role='img']")
-                    ) {
-                      return;
-                    }
-                    closePreview();
-                  }}
-                >
-                  <Img
-                    src={selected.path}
-                    alt={selected.name}
-                    className="max-h-full max-w-full object-contain"
-                    transparentPlaceholder
-                  />
-                  <div
-                    className="mt-3 flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs text-white/55"
-                    onClick={(event) => event.stopPropagation()}
-                  >
-                    <span>{formatFileSize(selected.sizeBytes)}</span>
-                    {selected.modifiedAt !== null && (
-                      <time dateTime={new Date(selected.modifiedAt * 1000).toISOString()}>
-                        {formatModifiedAt(selected.modifiedAt)}
-                      </time>
+                  <div className="min-w-0">
+                    <h2 className="truncate text-base font-semibold sm:text-lg">
+                      {selected?.name ?? t("launcher.screenshots.title")}
+                    </h2>
+                    {!selected && (
+                      <p className="text-xs text-muted">
+                        {t("launcher.screenshots.count", {
+                          count: visibleScreenshots.length,
+                        })}
+                      </p>
                     )}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  aria-label={t("launcher.screenshots.next")}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    moveSelection(1);
-                  }}
-                  disabled={isPreviewClosing || (gallery?.screenshots.length ?? 0) < 2}
-                  className="lg-media-chip lg-media-chip-interactive lg-glass-interactive flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white/80 hover:text-white disabled:invisible sm:h-12 sm:w-12"
-                >
-                  <MorphIcon icon={ChevronRight} size={20} aria-hidden />
-                </button>
-              </main>
-            ) : (
-              <main className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-7">
-                {gallery?.directory && (
-                  <p
-                    className="mb-4 truncate text-xs text-white/45"
-                    title={gallery.directory}
+
+                <div className="flex shrink-0 items-center gap-2">
+                  {!selected && (
+                    <>
+                      <button
+                        type="button"
+                        aria-label={t("launcher.screenshots.refresh")}
+                        title={t("launcher.screenshots.refresh")}
+                        onClick={() => void loadGallery()}
+                        disabled={isLoading || isOcrBusy}
+                        className="lg-control lg-glass-interactive flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <MorphIcon
+                          icon={RefreshCw}
+                          size={17}
+                          className={isLoading ? "animate-spin" : ""}
+                          aria-hidden
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={t("launcher.screenshots.open_folder")}
+                        title={t("launcher.screenshots.open_folder")}
+                        onClick={() => void handleOpenFolder()}
+                        disabled={!gallery?.directoryExists}
+                        className="lg-control lg-glass-interactive hidden h-10 items-center gap-2 rounded-xl px-3 text-sm text-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40 sm:flex"
+                      >
+                        <MorphIcon icon={FolderOpen} size={17} aria-hidden />
+                        <span>{t("launcher.screenshots.open_folder")}</span>
+                      </button>
+                    </>
+                  )}
+                  {selected && (
+                    <button
+                      type="button"
+                      aria-label={t("launcher.screenshots.delete")}
+                      title={t("launcher.screenshots.delete")}
+                      onClick={() => {
+                        setDeleteError(null);
+                        setDeleteTarget(selected);
+                      }}
+                      disabled={isPreviewClosing}
+                      className="lg-control lg-glass-interactive flex h-10 w-10 items-center justify-center rounded-xl text-danger-text hover:text-danger"
+                    >
+                      <MorphIcon icon={Trash2} size={17} aria-hidden />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label={t("launcher.screenshots.close")}
+                    title={t("launcher.screenshots.close")}
+                    onClick={closeGallery}
+                    className="lg-control lg-glass-interactive flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:text-foreground"
                   >
-                    {t("launcher.screenshots.directory")}: {gallery.directory}
+                    <MorphIcon icon={X} size={18} aria-hidden />
+                  </button>
+                </div>
+              </header>
+
+              {!selected && (
+                <div className="shrink-0 border-b border-separator/60">
+                  {/* 工具栏：左侧筛选、右侧开关，单行紧凑。
+                      筛选在左是因为它是高频操作，且宽度可变（用户数多时占满左侧）；
+                      开关是低频设置项，放右端不挡视线。 */}
+                  <div className="flex items-center gap-3 px-4 py-2 sm:px-6">
+                    <div className="flex min-w-0 flex-1 items-center">
+                      {showFilter && (
+                        <GlassSelect
+                          size="sm"
+                          value={selectedUid || ALL_USERS}
+                          options={filterOptions}
+                          onChange={(value) =>
+                            setSelectedUid(value === ALL_USERS ? "" : value)
+                          }
+                          className="max-w-[20rem] min-w-[9rem]"
+                        />
+                      )}
+                    </div>
+
+                    {/* 不用 <label htmlFor> 包住开关：Radix Switch 本身就是 button，
+                        外面再套 label 会让点一下触发两次（label 激活 + button 自身），
+                        开关看起来「点了没反应」。这里用普通容器 + 独立点击区。 */}
+                    <div className="flex shrink-0 items-center gap-2">
+                      <GlassTooltip>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (ocrConfigLoaded) void handleToggleOcr(!ocrEnabled);
+                          }}
+                          disabled={!ocrConfigLoaded}
+                          className="flex min-w-0 cursor-pointer items-center gap-1.5 text-xs font-medium text-muted transition-colors hover:text-foreground disabled:cursor-not-allowed"
+                        >
+                          <MorphIcon icon={ScanText} size={14} aria-hidden />
+                          <span className="hidden truncate sm:inline">
+                            {t("launcher.screenshots.ocr_toggle")}
+                          </span>
+                        </button>
+                        <GlassTooltip.Content>
+                          {t("launcher.screenshots.ocr_toggle_hint")}
+                        </GlassTooltip.Content>
+                      </GlassTooltip>
+                      <GlassSwitch
+                        id="screenshot-ocr-toggle"
+                        aria-label={t("launcher.screenshots.ocr_toggle")}
+                        isSelected={ocrEnabled}
+                        onValueChange={(value) => void handleToggleOcr(value)}
+                        isDisabled={!ocrConfigLoaded}
+                      >
+                        <GlassSwitch.Control>
+                          <GlassSwitch.Thumb />
+                        </GlassSwitch.Control>
+                      </GlassSwitch>
+                    </div>
+                  </div>
+
+                  {/* 识别状态单独一行：进度条比长句子紧凑得多，也不再挤压工具栏。
+                      关闭识别但已有缓存结果时同样显示——那时筛选仍可用，用户需要
+                      知道自己看的这份结果是哪来的。 */}
+                  {(isOcrBusy || ocrError || userOptions.length > 0) && (
+                    <div className="border-t border-separator/40 px-4 py-1.5 sm:px-6">
+                      <OcrStatusLine
+                        progress={ocrProgress}
+                        modelProgress={ocrModelProgress}
+                        preparing={ocrPreparing}
+                        error={ocrError}
+                        userCount={userOptions.length}
+                        screenshotCount={gallery?.screenshots.length ?? 0}
+                        paused={!ocrEnabled}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {!selected && ocrEnabled && !hasAccounts && (
+                <p className="shrink-0 border-b border-separator/60 bg-warning/10 px-4 py-2 text-xs text-warning-dark sm:px-6">
+                  {t("launcher.screenshots.ocr_need_accounts")}
+                </p>
+              )}
+              {/* 只有在「开关关着、且确实还没有任何结果」时才提示去开启；
+                  已经有缓存结果时筛选本来就能用，再提示反而误导。 */}
+              {!selected &&
+                !ocrEnabled &&
+                ocrConfigLoaded &&
+                userOptions.length === 0 && (
+                  <p className="shrink-0 border-b border-separator/60 px-4 py-2 text-xs text-muted sm:px-6">
+                    {t("launcher.screenshots.ocr_disabled_hint")}
                   </p>
                 )}
 
-                {loadError && (
-                  <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-red-950/60 px-4 py-3 text-sm text-red-100">
-                    <span>{loadError}</span>
-                    <button
-                      type="button"
-                      onClick={() => void loadGallery()}
-                      className="underline underline-offset-2"
+              {selected ? (
+                <main
+                  className="flex min-h-0 flex-1 items-center justify-center gap-2 p-3 sm:gap-5 sm:p-6"
+                  onClick={(event) => {
+                    if (event.target === event.currentTarget) closePreview();
+                  }}
+                >
+                  <button
+                    type="button"
+                    aria-label={t("launcher.screenshots.previous")}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      moveSelection(-1);
+                    }}
+                    disabled={isPreviewClosing || visibleScreenshots.length < 2}
+                    className="lg-control lg-glass-interactive flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted hover:text-foreground disabled:invisible sm:h-12 sm:w-12"
+                  >
+                    <MorphIcon icon={ChevronLeft} size={20} aria-hidden />
+                  </button>
+                  <div
+                    className={`flex h-full min-h-0 min-w-0 flex-1 flex-col items-center justify-center ${
+                      isPreviewClosing
+                        ? "animate-screenshot-preview-zoom-out"
+                        : "animate-screenshot-preview-zoom-in"
+                    }`}
+                    onAnimationEnd={(event) => {
+                      if (event.target !== event.currentTarget || !isPreviewClosing) return;
+                      setSelected(null);
+                      setIsPreviewClosing(false);
+                    }}
+                    onClick={(event) => {
+                      if (
+                        event.target instanceof Element &&
+                        event.target.closest("img, [role='img']")
+                      ) {
+                        return;
+                      }
+                      closePreview();
+                    }}
+                  >
+                    <Img
+                      src={selected.path}
+                      alt={selected.name}
+                      className="max-h-full max-w-full rounded-lg object-contain"
+                      transparentPlaceholder
+                    />
+                    <div
+                      className="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-muted"
+                      onClick={(event) => event.stopPropagation()}
                     >
-                      {t("launcher.screenshots.retry")}
-                    </button>
-                  </div>
-                )}
-
-                {!loadError && !isLoading && gallery?.screenshots.length === 0 && (
-                  <div className="flex min-h-[50vh] flex-col items-center justify-center text-center">
-                    <span className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-white/10 text-white/65">
-                      <MorphIcon icon={Images} size={30} aria-hidden />
-                    </span>
-                    <h3 className="text-base font-medium text-white/90">
-                      {t("launcher.screenshots.empty_title")}
-                    </h3>
-                    <p className="mt-2 max-w-md text-sm text-white/55">
-                      {t("launcher.screenshots.empty_desc")}
-                    </p>
-                  </div>
-                )}
-
-                {isLoading && !gallery && (
-                  <div className="flex min-h-[50vh] items-center justify-center">
-                    <MorphIcon icon={RefreshCw} size={24} className="animate-spin text-white/60" aria-hidden />
-                  </div>
-                )}
-
-                {gallery && gallery.screenshots.length > 0 && (
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
-                    {gallery.screenshots.map((screenshot) => (
-                      <article
-                        key={screenshot.name}
-                        className="group relative min-w-0 overflow-hidden rounded-xl bg-white/[0.06] transition-colors hover:bg-white/[0.1]"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsPreviewClosing(false);
-                            setSelected(screenshot);
-                          }}
-                          aria-label={t("launcher.screenshots.preview", {
-                            name: screenshot.name,
-                          })}
-                          className="block w-full text-left"
-                        >
-                          <span className="relative block aspect-[16/10] overflow-hidden bg-black/30">
-                            <Img
-                              src={screenshot.path}
-                              alt={screenshot.name}
-                              className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                            />
-                          </span>
-                          <span className="block min-w-0 px-3 pb-3 pt-2.5">
-                            <span className="block truncate text-sm font-medium text-white/90">
-                              {screenshot.name}
-                            </span>
-                            <span className="mt-1 flex items-center justify-between gap-2 text-[11px] text-white/50">
-                              <span className="truncate">
-                                {formatModifiedAt(screenshot.modifiedAt)}
-                              </span>
-                              <span className="shrink-0">{formatFileSize(screenshot.sizeBytes)}</span>
-                            </span>
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={t("launcher.screenshots.delete_named", {
-                            name: screenshot.name,
-                          })}
-                          title={t("launcher.screenshots.delete")}
-                          onClick={() => {
-                            setDeleteError(null);
-                            setDeleteTarget(screenshot);
-                          }}
-                          className="lg-media-chip lg-media-chip-interactive lg-glass-interactive absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-full text-red-100 sm:invisible sm:group-hover:visible"
-                        >
-                          <MorphIcon icon={Trash2} size={16} aria-hidden />
-                        </button>
-                      </article>
-                    ))}
-                  </div>
-                )}
-              </main>
-            )}
-
-            <GlassAlertDialog
-              isOpen={deleteTarget !== null}
-              onOpenChange={(open) => {
-                if (!open && !isDeleting) {
-                  setDeleteTarget(null);
-                  setDeleteError(null);
-                }
-              }}
-            >
-              <GlassAlertDialog.Backdrop className="z-[300]">
-                <GlassAlertDialog.Container size="sm">
-                  <GlassAlertDialog.Dialog>
-                    <GlassAlertDialog.CloseTrigger />
-                    <GlassAlertDialog.Header>
-                      <GlassAlertDialog.Icon status="warning" />
-                      <GlassAlertDialog.Heading>
-                        {t("launcher.screenshots.delete_title")}
-                      </GlassAlertDialog.Heading>
-                    </GlassAlertDialog.Header>
-                    <GlassAlertDialog.Body>
-                      <p>
-                        {t("launcher.screenshots.delete_body", {
-                          name: deleteTarget?.name ?? "",
-                        })}
-                      </p>
-                      {deleteError && (
-                        <p className="mt-3 text-sm text-danger">
-                          {t("launcher.screenshots.delete_failed", {
-                            error: deleteError,
-                          })}
-                        </p>
+                      <span>{formatFileSize(selected.sizeBytes)}</span>
+                      {selected.modifiedAt !== null && (
+                        <time dateTime={new Date(selected.modifiedAt * 1000).toISOString()}>
+                          {formatModifiedAt(selected.modifiedAt)}
+                        </time>
                       )}
-                    </GlassAlertDialog.Body>
-                    <GlassAlertDialog.Footer>
-                      <div className="flex justify-end gap-2">
-                        <GlassButton
-                          variant="tertiary"
-                          onPress={() => setDeleteTarget(null)}
-                          isDisabled={isDeleting}
-                        >
-                          {t("common.cancel")}
-                        </GlassButton>
-                        <GlassButton
-                          variant="danger"
-                          onPress={() => void handleDelete()}
-                          isDisabled={isDeleting}
-                        >
-                          {isDeleting
-                            ? t("launcher.screenshots.deleting")
-                            : t("launcher.screenshots.delete_confirm")}
-                        </GlassButton>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={t("launcher.screenshots.next")}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      moveSelection(1);
+                    }}
+                    disabled={isPreviewClosing || visibleScreenshots.length < 2}
+                    className="lg-control lg-glass-interactive flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted hover:text-foreground disabled:invisible sm:h-12 sm:w-12"
+                  >
+                    <MorphIcon icon={ChevronRight} size={20} aria-hidden />
+                  </button>
+                </main>
+              ) : (
+                <main className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+                  {gallery?.directory && (
+                    <p className="mb-4 truncate text-xs text-muted" title={gallery.directory}>
+                      {t("launcher.screenshots.directory")}: {gallery.directory}
+                    </p>
+                  )}
+
+                  {loadError && (
+                    <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-danger/10 px-4 py-3 text-sm text-danger-text">
+                      <span>{loadError}</span>
+                      <GlassButton
+                        size="sm"
+                        variant="tertiary"
+                        onPress={() => void loadGallery()}
+                      >
+                        {t("launcher.screenshots.retry")}
+                      </GlassButton>
+                    </div>
+                  )}
+
+                  {ocrFailedCount > 0 && (
+                    <p className="mb-4 rounded-xl bg-warning/10 px-4 py-3 text-sm text-warning-dark">
+                      {t("launcher.screenshots.ocr_index_partial", {
+                        count: ocrFailedCount,
+                      })}
+                    </p>
+                  )}
+
+                  {!loadError && !isLoading && gallery?.screenshots.length === 0 && (
+                    <div className="flex min-h-[50vh] flex-col items-center justify-center text-center">
+                      <span className="lg-inset mb-4 flex h-16 w-16 items-center justify-center rounded-2xl text-muted">
+                        <MorphIcon icon={Images} size={30} aria-hidden />
+                      </span>
+                      <h3 className="text-base font-medium text-foreground">
+                        {t("launcher.screenshots.empty_title")}
+                      </h3>
+                      <p className="mt-2 max-w-md text-sm text-muted">
+                        {t("launcher.screenshots.empty_desc")}
+                      </p>
+                    </div>
+                  )}
+
+                  {isLoading && !gallery && (
+                    <div className="flex min-h-[50vh] items-center justify-center">
+                      <MorphIcon
+                        icon={RefreshCw}
+                        size={24}
+                        className="animate-spin text-muted"
+                        aria-hidden
+                      />
+                    </div>
+                  )}
+
+                  {gallery &&
+                    gallery.screenshots.length > 0 &&
+                    visibleScreenshots.length === 0 && (
+                      <div className="flex min-h-[35vh] items-center justify-center text-sm text-muted">
+                        {t("launcher.screenshots.no_user_screenshots")}
                       </div>
-                    </GlassAlertDialog.Footer>
-                  </GlassAlertDialog.Dialog>
-                </GlassAlertDialog.Container>
-              </GlassAlertDialog.Backdrop>
-            </GlassAlertDialog>
+                    )}
+
+                  {gallery && visibleScreenshots.length > 0 && (
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
+                      {visibleScreenshots.map((screenshot) => {
+                        const entry = screenshotIndex[screenshot.name];
+                        const owner = entry?.uid
+                          ? {
+                              uid: entry.uid,
+                              nickname:
+                                apiUidNames.get(entry.uid) ||
+                                entry.nickname ||
+                                t("launcher.screenshots.unknown_user"),
+                            }
+                          : null;
+                        return (
+                          <article
+                            key={screenshot.name}
+                            className="lg-material group relative min-w-0 overflow-hidden rounded-xl border border-separator/60 transition-colors"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsPreviewClosing(false);
+                                setSelected(screenshot);
+                              }}
+                              aria-label={t("launcher.screenshots.preview", {
+                                name: screenshot.name,
+                              })}
+                              className="block w-full text-left"
+                            >
+                              <span className="relative block aspect-[16/10] overflow-hidden bg-black/40">
+                                <Img
+                                  src={screenshot.path}
+                                  alt={screenshot.name}
+                                  className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                                />
+                              </span>
+                              <span className="block min-w-0 px-3 pb-3 pt-2.5">
+                                <span className="block truncate text-sm font-medium text-foreground">
+                                  {screenshot.name}
+                                </span>
+                                <span className="mt-1 flex items-center justify-between gap-2 text-[11px] text-muted">
+                                  <span className="truncate">
+                                    {formatModifiedAt(screenshot.modifiedAt)}
+                                  </span>
+                                  <span className="shrink-0">
+                                    {formatFileSize(screenshot.sizeBytes)}
+                                  </span>
+                                </span>
+                                {owner && (
+                                  <span className="mt-1.5 flex min-w-0 items-center gap-1.5">
+                                    <GlassChip
+                                      size="sm"
+                                      color={owner.nickname && apiUidNames.has(owner.uid)
+                                        ? "primary"
+                                        : "default"}
+                                      className="max-w-full"
+                                    >
+                                      <span className="truncate">{owner.nickname}</span>
+                                    </GlassChip>
+                                  </span>
+                                )}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={t("launcher.screenshots.delete_named", {
+                                name: screenshot.name,
+                              })}
+                              title={t("launcher.screenshots.delete")}
+                              onClick={() => {
+                                setDeleteError(null);
+                                setDeleteTarget(screenshot);
+                              }}
+                              className="lg-control lg-glass-interactive absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-xl text-danger-text opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
+                            >
+                              <MorphIcon icon={Trash2} size={16} aria-hidden />
+                            </button>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </main>
+              )}
+            </div>
           </div>,
           document.body,
         )}
+
+      <GlassAlertDialog
+        isOpen={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !isDeleting) {
+            setDeleteTarget(null);
+            setDeleteError(null);
+          }
+        }}
+      >
+        <GlassAlertDialog.Backdrop className="z-[300]">
+          <GlassAlertDialog.Container>
+            <GlassAlertDialog.Dialog>
+              <GlassAlertDialog.CloseTrigger />
+              <GlassAlertDialog.Header>
+                <GlassAlertDialog.Icon status="warning" />
+                <GlassAlertDialog.Heading>
+                  {t("launcher.screenshots.delete_title")}
+                </GlassAlertDialog.Heading>
+              </GlassAlertDialog.Header>
+              <GlassAlertDialog.Body>
+                <p>
+                  {t("launcher.screenshots.delete_body", {
+                    name: deleteTarget?.name ?? "",
+                  })}
+                </p>
+                {deleteError && (
+                  <p className="mt-3 text-sm text-danger">
+                    {t("launcher.screenshots.delete_failed", {
+                      error: deleteError,
+                    })}
+                  </p>
+                )}
+              </GlassAlertDialog.Body>
+              <GlassAlertDialog.Footer>
+                <div className="flex justify-end gap-2">
+                  <GlassButton
+                    variant="tertiary"
+                    onPress={() => setDeleteTarget(null)}
+                    isDisabled={isDeleting}
+                  >
+                    {t("common.cancel")}
+                  </GlassButton>
+                  <GlassButton
+                    variant="danger"
+                    onPress={() => void handleDelete()}
+                    isDisabled={isDeleting}
+                  >
+                    {isDeleting
+                      ? t("launcher.screenshots.deleting")
+                      : t("launcher.screenshots.delete_confirm")}
+                  </GlassButton>
+                </div>
+              </GlassAlertDialog.Footer>
+            </GlassAlertDialog.Dialog>
+          </GlassAlertDialog.Container>
+        </GlassAlertDialog.Backdrop>
+      </GlassAlertDialog>
     </>
   );
 }
