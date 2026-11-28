@@ -23,8 +23,7 @@ use std::collections::BTreeMap;
 /// 地图标一律按 `resourceId` 拼固定地址：
 /// `https://web.hycdn.cn/arknights/game/assets/item/{resourceId}.png`
 /// （已实测 `2003` / `4001` / `3302` / `31033` 均返回 200，不存在的 id 返回 404）。
-pub const ARKNIGHTS_ITEM_ICON_BASE: &str =
-    "https://web.hycdn.cn/arknights/game/assets/item/";
+pub const ARKNIGHTS_ITEM_ICON_BASE: &str = "https://web.hycdn.cn/arknights/game/assets/item/";
 
 /// 按 `resourceId` 拼出《明日方舟》物品图标地址。
 pub fn arknights_item_icon_url(resource_id: &str) -> String {
@@ -97,9 +96,9 @@ where
         serde_json::Value::Number(number) => number
             .as_i64()
             .ok_or_else(|| Error::custom("expected an integer")),
-        serde_json::Value::String(text) => text
-            .parse::<i64>()
-            .map_err(|error| Error::custom(format!("failed to parse '{}' as i64: {}", text, error))),
+        serde_json::Value::String(text) => text.parse::<i64>().map_err(|error| {
+            Error::custom(format!("failed to parse '{}' as i64: {}", text, error))
+        }),
         other => Err(Error::custom(format!(
             "expected a number or numeric string, got {}",
             other
@@ -226,7 +225,6 @@ pub struct ArknightsPlayerInfo {
     // ⚠️ 非 Value 值的映射必须用 BTreeMap：serde_json 1.0.151 起 Map<String, V>
     // 只对 V = Value 实现了 Serialize/Deserialize/Clone/Debug/Default。
     // 用 BTreeMap 还能让缓存文件键序稳定（按键排序）。
-
     /// 主线关卡展示信息表：只包含 `status.mainStageProgress` 指向的那一关。
     ///
     /// 实测它**不是全关卡表** —— 键最多只有 1 个（B 服账号甚至整个为空），
@@ -740,7 +738,6 @@ pub struct ArknightsRoomSegment {
     pub comfort: i32,
 
     // ---- 以下字段只有个别设施才有（缺省即空值）----
-
     /// 贸易站当前库存订单（`tradings[]` 才有）
     #[serde(default)]
     pub stock: Vec<ArknightsTradingOrder>,
@@ -1203,7 +1200,10 @@ mod tests {
         // 夹具取自 **B 服** 账号（等级 85），刻意覆盖官服没出现的浮点场景
         assert_eq!(info.status.level, 85);
         assert!(info.status.ap.max > 0, "ap.max 没解析到");
-        assert!(info.status.ap.last_ap_add_time > 0, "ap.lastApAddTime 没解析到");
+        assert!(
+            info.status.ap.last_ap_add_time > 0,
+            "ap.lastApAddTime 没解析到"
+        );
         assert!(
             info.status.ap.complete_recovery_time > 0,
             "ap.completeRecoveryTime 没解析到"
@@ -1256,11 +1256,7 @@ mod tests {
 
         // ---- charInfoMap ----
         assert!(!info.char_info_map.is_empty(), "charInfoMap 没解析到");
-        let (char_id, entry) = info
-            .char_info_map
-            .iter()
-            .next()
-            .expect("charInfoMap 为空");
+        let (char_id, entry) = info.char_info_map.iter().next().expect("charInfoMap 为空");
         assert!(!char_id.is_empty());
         assert!(
             entry.get("name").and_then(|v| v.as_str()).is_some(),
@@ -1273,8 +1269,14 @@ mod tests {
 
         // ---- routine / campaign / tower（只验证结构读到、上限为正）----
         assert!(info.routine.daily.total > 0, "routine.daily.total 没解析到");
-        assert!(info.routine.weekly.total > 0, "routine.weekly.total 没解析到");
-        assert!(info.campaign.reward.total > 0, "campaign.reward.total 没解析到");
+        assert!(
+            info.routine.weekly.total > 0,
+            "routine.weekly.total 没解析到"
+        );
+        assert!(
+            info.campaign.reward.total > 0,
+            "campaign.reward.total 没解析到"
+        );
         assert!(
             info.tower.reward.higher_item.total > 0,
             "tower.reward.higherItem.total 没解析到"
@@ -1288,12 +1290,18 @@ mod tests {
         // ---- recruit（只验证结构：4 个栏位，state 取值合法）----
         assert_eq!(info.recruit.len(), 4, "recruit 栏位数量");
         assert!(
-            info.recruit.iter().all(|slot| slot.state >= 0 && slot.state <= 3),
+            info.recruit
+                .iter()
+                .all(|slot| slot.state >= 0 && slot.state <= 3),
             "recruit[].state 取值异常"
         );
 
         // ---- building ----
-        let labor = info.building.labor.as_ref().expect("building.labor 没解析到");
+        let labor = info
+            .building
+            .labor
+            .as_ref()
+            .expect("building.labor 没解析到");
         assert!(labor.max_value > 0, "labor.maxValue 没解析到");
         assert!(labor.value >= 0, "labor.value 没解析到");
         assert!(labor.last_update_time > 0);
@@ -1306,7 +1314,11 @@ mod tests {
         assert!(hire.level > 0, "hire.level 没解析到");
         assert!(hire.slot_id.starts_with("slot_"), "hire.slotId");
 
-        let training = info.building.training.as_ref().expect("building.training 没解析到");
+        let training = info
+            .building
+            .training
+            .as_ref()
+            .expect("building.training 没解析到");
         assert!(
             (training.speed - 1.35).abs() < 1e-9,
             "training.speed 应为浮点 1.35，实际 {}",
@@ -1318,19 +1330,25 @@ mod tests {
             training.remain_point
         );
         // trainee 存在但 targetSkill = -1（空位）也要能读出
-        let trainee = training.trainee.as_ref().expect("training.trainee 没解析到");
+        let trainee = training
+            .trainee
+            .as_ref()
+            .expect("training.trainee 没解析到");
         assert_eq!(trainee.target_skill, -1);
-        assert!(
-            training.trainer.is_some(),
-            "training.trainer 没解析到"
-        );
+        assert!(training.trainer.is_some(), "training.trainer 没解析到");
         // ★ 回归：训练室等级/槽位必须在模型里（缺失时页面显示「等级 」无数字）
         assert_eq!(training.level, 3, "training.level 没解析到");
         assert!(training.slot_id.starts_with("slot_"), "training.slotId");
-        assert!(training.last_update_time > 0, "training.lastUpdateTime 没解析到");
+        assert!(
+            training.last_update_time > 0,
+            "training.lastUpdateTime 没解析到"
+        );
 
         // 设施排班能解析
-        assert!(!info.building.control.is_empty(), "building.control 没解析到");
+        assert!(
+            !info.building.control.is_empty(),
+            "building.control 没解析到"
+        );
         assert!(
             !info.building.control[0].chars.is_empty(),
             "building.control[].chars 没解析到"
@@ -1366,10 +1384,16 @@ mod tests {
         assert_eq!(replica.act_replica_id, "act13d2");
 
         // 信息表（名称 / 类别 / 排序 / 封面）
-        let act_info = info.activity_info_map.get("act55side").expect("activityInfoMap");
+        let act_info = info
+            .activity_info_map
+            .get("act55side")
+            .expect("activityInfoMap");
         assert_eq!(act_info.name, "时间啊，向前！");
         assert_eq!(act_info.kind, "", "新活动 type 可为空串");
-        assert!(act_info.pic_url.is_empty(), "act55side 实测无封面（picUrl 覆盖率约 57%，必须能容忍空串）");
+        assert!(
+            act_info.pic_url.is_empty(),
+            "act55side 实测无封面（picUrl 覆盖率约 57%，必须能容忍空串）"
+        );
         let replica_info = info.activity_info_map.get("1stact").expect("1stact");
         assert_eq!(replica_info.kind, "SIDESTORY");
         assert!(
@@ -1377,15 +1401,24 @@ mod tests {
             "1stact 实测带章节封面 picUrl"
         );
         assert_eq!(
-            info.campaign_info_map.get("camp_01").expect("campaignInfoMap").name,
+            info.campaign_info_map
+                .get("camp_01")
+                .expect("campaignInfoMap")
+                .name,
             "切尔诺伯格"
         );
         assert_eq!(
-            info.rogue_info_map.get("rogue_5").expect("rogueInfoMap").sort,
+            info.rogue_info_map
+                .get("rogue_5")
+                .expect("rogueInfoMap")
+                .sort,
             5
         );
         assert_eq!(
-            info.tower_info_map.get("tower_tr_01").expect("towerInfoMap").sub_name,
+            info.tower_info_map
+                .get("tower_tr_01")
+                .expect("towerInfoMap")
+                .sub_name,
             "罗德岛制药"
         );
 
@@ -1452,7 +1485,11 @@ mod tests {
 
         let training = info.building.training.expect("training 应被解析");
         // ⚠️ speed / remain_point 是 f64（实测接口会给 1.35 / 0.45 这类小数）
-        assert!((training.speed - 25.0).abs() < 1e-9, "speed={}", training.speed);
+        assert!(
+            (training.speed - 25.0).abs() < 1e-9,
+            "speed={}",
+            training.speed
+        );
         assert!(
             (training.remain_point - 12345.0).abs() < 1e-9,
             "remainPoint={}",
@@ -1481,13 +1518,15 @@ mod tests {
     #[test]
     fn player_info_round_trips_without_losing_fields() {
         // 缓存是「解析后再序列化落盘」的，必须能原样读回来
-        let info: ArknightsPlayerInfo =
-            serde_json::from_value(data_of(PLAYER_INFO)).expect("解析");
+        let info: ArknightsPlayerInfo = serde_json::from_value(data_of(PLAYER_INFO)).expect("解析");
         let json = serde_json::to_value(&info).expect("序列化");
         let again: ArknightsPlayerInfo = serde_json::from_value(json).expect("二次解析");
         assert_eq!(again.status.name, info.status.name);
         assert_eq!(again.chars.len(), info.chars.len());
-        assert_eq!(again.status.avatar.map(|a| a.url), info.status.avatar.map(|a| a.url));
+        assert_eq!(
+            again.status.avatar.map(|a| a.url),
+            info.status.avatar.map(|a| a.url)
+        );
     }
 
     #[test]
@@ -1609,7 +1648,11 @@ mod tests {
         assert!(after.has_today, "签到后 hasToday 必须为 true");
         assert!(after.signed_today());
         // 今天 = 最近领到的那格（下标 1）
-        assert_eq!(after.today_index, Some(1), "已签时 todayIndex = 最近领到的格");
+        assert_eq!(
+            after.today_index,
+            Some(1),
+            "已签时 todayIndex = 最近领到的格"
+        );
         assert_eq!(after.tomorrow_index, Some(2));
 
         // ★ 反例：11 号 ≠ 下标 10。若按「日号 - 1」去读，会读到 done=false 的格子
@@ -1778,7 +1821,11 @@ mod tests {
             serde_json::from_value(data).expect("浮点 speed/remainPoint 必须能解析");
 
         let training = info.building.training.expect("training 应被解析");
-        assert!((training.speed - 1.35).abs() < 1e-9, "speed={}", training.speed);
+        assert!(
+            (training.speed - 1.35).abs() < 1e-9,
+            "speed={}",
+            training.speed
+        );
         assert!(
             (training.remain_point - 0.45).abs() < 1e-9,
             "remainPoint={}",
@@ -1811,7 +1858,11 @@ mod tests {
         let info: ArknightsPlayerInfo =
             serde_json::from_value(data).expect("设施 speed 为浮点时必须能解析");
         let manufact = &info.building.manufactures[0];
-        assert!((manufact.speed - 1.53).abs() < 1e-9, "speed={}", manufact.speed);
+        assert!(
+            (manufact.speed - 1.53).abs() < 1e-9,
+            "speed={}",
+            manufact.speed
+        );
     }
 
     #[test]

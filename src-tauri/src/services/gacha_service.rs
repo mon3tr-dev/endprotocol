@@ -781,7 +781,10 @@ impl GachaService {
             urlencoding::encode(EF_RECORD_SERVER_ID),
         );
         let client = http_client::create_client();
-        log_debug!("gacha: GET {}", crate::utils::redact::redact_url(url.as_str()));
+        log_debug!(
+            "gacha: GET {}",
+            crate::utils::redact::redact_url(url.as_str())
+        );
         let response = capture::send(
             &client,
             client

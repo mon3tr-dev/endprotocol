@@ -231,8 +231,7 @@ pub fn acknowledge(paths: &[String]) -> Result<(), String> {
         if parent != dir {
             continue;
         }
-        fs::write(ack_path(path), Local::now().to_rfc3339())
-            .map_err(|error| error.to_string())?;
+        fs::write(ack_path(path), Local::now().to_rfc3339()).map_err(|error| error.to_string())?;
     }
     Ok(())
 }

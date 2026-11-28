@@ -521,14 +521,13 @@ pub async fn add_steam_shortcut(
 
     #[cfg(target_os = "windows")]
     {
-        let shortcuts_path = crate::utils::steam::add_shortcut(
-            &crate::utils::steam::SteamShortcut {
+        let shortcuts_path =
+            crate::utils::steam::add_shortcut(&crate::utils::steam::SteamShortcut {
                 name,
                 exe_path: &exe_path,
                 launch_options: &build_launch_args(game, use_dx11),
                 icon_path: icon.as_deref(),
-            },
-        )?;
+            })?;
 
         // 记住弹窗里的选择，下次打开时作为默认值。
         {

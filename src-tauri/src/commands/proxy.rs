@@ -2,9 +2,9 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use tauri::State;
 
+use crate::log_info;
 use crate::services::config_service::ConfigService;
 use crate::utils::proxy::{self, ProxyConfigValue, SystemProxyInfo, TestConnectionResult};
-use crate::log_info;
 
 /// 代理连通性测试使用的默认探测地址。
 const DEFAULT_PROBE_URL: &str = "https://www.gstatic.com/generate_204";

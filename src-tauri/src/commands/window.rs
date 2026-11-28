@@ -234,11 +234,7 @@ fn save_tab_snapshot_sync(
         //    PW_CLIENTONLY = 1；PW_RENDERFULLCONTENT = 2（windows-sys 0.61 未导出该常量，
         //    WebView2/DirectComposition 内容必须带这个标志才不会被截成空白）。
         const PW_RENDERFULLCONTENT: u32 = 2;
-        let printed = PrintWindow(
-            hwnd,
-            hdc_mem,
-            PW_CLIENTONLY | PW_RENDERFULLCONTENT,
-        );
+        let printed = PrintWindow(hwnd, hdc_mem, PW_CLIENTONLY | PW_RENDERFULLCONTENT);
         if printed == 0 {
             SelectObject(hdc_mem, old);
             DeleteObject(hbitmap as *mut core::ffi::c_void);

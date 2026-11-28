@@ -212,11 +212,7 @@ fn load_icon_bytes(exe_path: &Path) -> Result<Vec<u8>, String> {
 
     // ICONDIR + ICONDIRENTRY（16 字节/条）+ 各图像数据 = 标准 .ico 文件。
     let mut out = Vec::with_capacity(
-        6 + entries.len() * 16
-            + entries
-                .iter()
-                .map(|entry| entry.bytes.len())
-                .sum::<usize>(),
+        6 + entries.len() * 16 + entries.iter().map(|entry| entry.bytes.len()).sum::<usize>(),
     );
     out.extend_from_slice(&[0, 0, 1, 0]);
     out.extend_from_slice(&(entries.len() as u16).to_le_bytes());

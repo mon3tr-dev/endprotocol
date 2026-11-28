@@ -111,7 +111,11 @@ fn update(running: bool) {
 
     // 会话开始：首次探测到运行（软件启动时游戏已在运行）从软件启动时刻算起，否则从此刻算起
     if running && !inner.running {
-        inner.session_start = Some(if inner.first_poll { inner.app_start } else { now });
+        inner.session_start = Some(if inner.first_poll {
+            inner.app_start
+        } else {
+            now
+        });
         inner.running = true;
         inner.first_poll = false;
         tracing::info!("[playtime] game session started");
@@ -121,7 +125,9 @@ fn update(running: bool) {
     // 会话结束：累加本段时长并落盘
     if !running && inner.running {
         if let Some(start) = inner.session_start.take() {
-            inner.total_seconds = inner.total_seconds.saturating_add(now.saturating_sub(start));
+            inner.total_seconds = inner
+                .total_seconds
+                .saturating_add(now.saturating_sub(start));
         }
         inner.running = false;
         inner.first_poll = false;
@@ -173,7 +179,9 @@ pub fn finalize() {
     let mut inner = state().lock().unwrap();
     if inner.running {
         if let Some(start) = inner.session_start.take() {
-            inner.total_seconds = inner.total_seconds.saturating_add(now.saturating_sub(start));
+            inner.total_seconds = inner
+                .total_seconds
+                .saturating_add(now.saturating_sub(start));
         }
         inner.running = false;
     }

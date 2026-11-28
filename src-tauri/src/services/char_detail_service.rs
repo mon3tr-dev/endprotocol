@@ -1,10 +1,8 @@
-﻿use std::collections::HashMap;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use crate::models::char_detail::CharDetailData;
-use crate::services::avatar_cache_service::{
-    register_url_subdir, ImageCacheService, ImageType,
-};
+use crate::services::avatar_cache_service::{register_url_subdir, ImageCacheService, ImageType};
 use crate::services::skland_service::SklandService;
 use crate::utils::{capture, AppError};
 use crate::{log_debug, log_error, log_info, log_warn};

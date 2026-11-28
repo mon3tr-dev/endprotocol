@@ -96,12 +96,8 @@ async fn every_arknights_uid_parses_through_real_service() {
     eprintln!("共 {} 个明日方舟角色待验证", ak_roles.len());
 
     let avatar = Arc::new(AvatarCacheService::new().expect("avatar cache"));
-    let cache_dir = env::temp_dir().join(format!(
-        "endprotocol-ak-diag-{}",
-        std::process::id()
-    ));
-    let service =
-        ArknightsService::with_cache_dir(skland.clone(), avatar, cache_dir.clone());
+    let cache_dir = env::temp_dir().join(format!("endprotocol-ak-diag-{}", std::process::id()));
+    let service = ArknightsService::with_cache_dir(skland.clone(), avatar, cache_dir.clone());
 
     for role in ak_roles {
         let uid = &role.binding_uid;
@@ -134,7 +130,10 @@ async fn every_arknights_uid_parses_through_real_service() {
             "  接口原始: name={:?} level={} chars={}",
             raw["data"]["status"]["name"],
             raw_level,
-            raw["data"]["chars"].as_array().map(|a| a.len()).unwrap_or(0)
+            raw["data"]["chars"]
+                .as_array()
+                .map(|a| a.len())
+                .unwrap_or(0)
         );
         assert!(raw_level > 0, "uid={} 接口本身就返回 level=0", uid);
 
@@ -171,24 +170,24 @@ async fn every_arknights_uid_parses_through_real_service() {
             "uid={} 头像解析为空（明日方舟头像只能在 status.avatar）",
             uid
         );
-        assert!(
-            !info.chars.is_empty(),
-            "uid={} 干员列表解析为空",
-            uid
-        );
+        assert!(!info.chars.is_empty(), "uid={} 干员列表解析为空", uid);
 
         // 基建：hire / training 有空/非空两种形态，两种都必须能解析
         eprintln!(
             "  基建: labor={} hire={} training={} (training.speed/trainee 常有浮点)",
             info.building.labor.is_some(),
             info.building.hire.is_some(),
-            info.building.training.as_ref().map(|t| format!(
-                "speed={} remainPoint={} remainSecs={} trainee={}",
-                t.speed,
-                t.remain_point,
-                t.remain_secs,
-                t.trainee.is_some()
-            )).unwrap_or_else(|| "null".to_string())
+            info.building
+                .training
+                .as_ref()
+                .map(|t| format!(
+                    "speed={} remainPoint={} remainSecs={} trainee={}",
+                    t.speed,
+                    t.remain_point,
+                    t.remain_secs,
+                    t.trainee.is_some()
+                ))
+                .unwrap_or_else(|| "null".to_string())
         );
     }
 

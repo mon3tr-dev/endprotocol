@@ -260,17 +260,15 @@ impl ArknightsGachaService {
 
     /// 读取本地记录；不存在时返回空结构
     pub fn load_records_or_empty(&self, uid: &str) -> Result<SavedGachaData, AppError> {
-        Ok(self
-            .load_records(uid)?
-            .unwrap_or_else(|| SavedGachaData {
-                user_id: uid.to_string(),
-                // 明日方舟接口不吃 server_id，本地也用 uid 做唯一标识；
-                // 保持 "1" 只是为了与终末地存档结构兼容（前端不区分）
-                server_id: "1".to_string(),
-                last_sync_time: None,
-                pools: HashMap::new(),
-                records: Vec::new(),
-            }))
+        Ok(self.load_records(uid)?.unwrap_or_else(|| SavedGachaData {
+            user_id: uid.to_string(),
+            // 明日方舟接口不吃 server_id，本地也用 uid 做唯一标识；
+            // 保持 "1" 只是为了与终末地存档结构兼容（前端不区分）
+            server_id: "1".to_string(),
+            last_sync_time: None,
+            pools: HashMap::new(),
+            records: Vec::new(),
+        }))
     }
 
     /// 保存寻访记录到本地文件
@@ -290,7 +288,11 @@ impl ArknightsGachaService {
     /// 1. `cate` 拿到全部分类（**空列表直接报鉴权失败**）
     /// 2. 每个分类从最新向前翻页，用 `(gachaTs, pos)` 游标，直到遇到本地已存的 seqId
     /// 3. 按合成 seqId 去重合并（全局从新到旧），重建卡池信息表并落盘
-    pub async fn sync_records(&self, uid: &str, u8token: &str) -> Result<GachaSyncResult, AppError> {
+    pub async fn sync_records(
+        &self,
+        uid: &str,
+        u8token: &str,
+    ) -> Result<GachaSyncResult, AppError> {
         log_info!(
             "arknights gacha: sync START uid={} u8token_len={}",
             uid,
@@ -610,9 +612,6 @@ mod tests {
         let pools = ArknightsGachaService::build_pools_map(&categories, &records);
         assert_eq!(pools.len(), 1);
         assert_eq!(pools["LIMITED_79_0_1"].pool_name, "将雪投火");
-        assert_eq!(
-            pools["LIMITED_79_0_1"].pool_type,
-            AK_POOL_TYPE_SPECIAL
-        );
+        assert_eq!(pools["LIMITED_79_0_1"].pool_type, AK_POOL_TYPE_SPECIAL);
     }
 }

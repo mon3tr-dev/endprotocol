@@ -12,7 +12,11 @@ use serde_json::{json, Value};
 
 /// 测试用的凭据 service 名（与生产环境的 `cn.msk-network.endprotocol` 隔离）。
 fn test_service_name(tag: &str) -> String {
-    format!("cn.msk-network.endprotocol.test-{}-{}", tag, std::process::id())
+    format!(
+        "cn.msk-network.endprotocol.test-{}-{}",
+        tag,
+        std::process::id()
+    )
 }
 
 /// 构造一个指向临时目录的配置服务。
@@ -68,7 +72,10 @@ fn secrets_never_touch_the_config_file() {
 
     // 非机密内容保留
     assert!(raw.contains("r1"), "roles should stay in config file");
-    assert!(raw.contains("nickname"), "user_info should stay in config file");
+    assert!(
+        raw.contains("nickname"),
+        "user_info should stay in config file"
+    );
 
     // 内存视图仍是完整明文
     let cached: Value = svc.get(&key).expect("get");
@@ -79,8 +86,14 @@ fn secrets_never_touch_the_config_file() {
     let public = svc.get_all_public();
     let entry = public.get(&key).expect("entry");
     assert!(entry.get("cred").is_none(), "cred leaked via public view");
-    assert!(entry.get("u8token").is_none(), "u8token leaked via public view");
-    assert!(entry.get("roles").is_some(), "roles should remain in public view");
+    assert!(
+        entry.get("u8token").is_none(),
+        "u8token leaked via public view"
+    );
+    assert!(
+        entry.get("roles").is_some(),
+        "roles should remain in public view"
+    );
 
     cleanup(&dir, tag, &key);
 }
@@ -110,7 +123,10 @@ fn migration_from_plaintext_config() {
 
     let raw = std::fs::read_to_string(&config_path).unwrap();
     assert!(!raw.contains("MIG_IT_CRED"), "cred leaked after migration");
-    assert!(!raw.contains("MIG_IT_U8TOKEN"), "u8token leaked after migration");
+    assert!(
+        !raw.contains("MIG_IT_U8TOKEN"),
+        "u8token leaked after migration"
+    );
     assert!(raw.contains("r9"), "roles lost during migration");
     assert!(raw.contains("dark"), "other settings lost during migration");
 

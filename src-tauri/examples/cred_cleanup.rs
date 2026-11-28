@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 
-use keyring_core::{Entry, Result, set_default_store};
+use keyring_core::{set_default_store, Entry, Result};
 use windows_native_keyring_store::Store;
 
 /// 本应用的 service 名前缀。

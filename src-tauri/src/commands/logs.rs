@@ -9,8 +9,7 @@ pub fn get_backend_logs() -> Vec<LogEntry> {
 /// 运行时调整后端日志级别（"debug" | "info" | "warn" | "error"）
 #[tauri::command]
 pub fn set_log_level(level: String) -> Result<(), String> {
-    let parsed =
-        LogLevel::parse(&level).ok_or_else(|| format!("Unknown log level: {}", level))?;
+    let parsed = LogLevel::parse(&level).ok_or_else(|| format!("Unknown log level: {}", level))?;
     logger::set_log_level(parsed);
     Ok(())
 }

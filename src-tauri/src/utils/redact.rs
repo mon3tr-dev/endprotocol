@@ -215,7 +215,8 @@ mod tests {
 
     #[test]
     fn redacts_token_query_param() {
-        let out = redact_url("https://a.dev/api/record/char?lang=zh-cn&token=SECRETVALUE123&server_id=1");
+        let out =
+            redact_url("https://a.dev/api/record/char?lang=zh-cn&token=SECRETVALUE123&server_id=1");
         assert!(!out.contains("SECRETVALUE123"));
         assert!(out.contains("token=SECR***E123"));
         assert!(out.contains("server_id=1"));

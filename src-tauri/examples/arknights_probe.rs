@@ -97,10 +97,8 @@ async fn fetch_did() -> Result<String, Box<dyn std::error::Error>> {
         ("appId", "uy7mzc4h", "xx"),
         ("organization", "78moqjfc", "dp"),
     ];
-    let rules: std::collections::HashMap<&str, (&str, &str)> = des_rules
-        .into_iter()
-        .map(|(f, k, o)| (f, (k, o)))
-        .collect();
+    let rules: std::collections::HashMap<&str, (&str, &str)> =
+        des_rules.into_iter().map(|(f, k, o)| (f, (k, o))).collect();
 
     let target = json!({
         "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36 Edg/129.0.0.0",
@@ -289,12 +287,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // ---- 阶段 1：拿 hytoken ----
     if cred.is_none() || token.is_none() {
-        let (p, pw) = match (phone.as_ref(), password.as_ref()) {
-            (Some(p), Some(pw)) => (p.clone(), pw.clone()),
-            _ => {
-                return Err("需要 (--cred + --token) 或 (--phone + --password)，或设 AK_PHONE/AK_PASSWORD".into())
-            }
-        };
+        let (p, pw) =
+            match (phone.as_ref(), password.as_ref()) {
+                (Some(p), Some(pw)) => (p.clone(), pw.clone()),
+                _ => return Err(
+                    "需要 (--cred + --token) 或 (--phone + --password)，或设 AK_PHONE/AK_PASSWORD"
+                        .into(),
+                ),
+            };
         eprintln!("[1/5] 密码登录 ...");
         let v: Value = client
             .post("https://as.hypergryph.com/user/auth/v1/token_by_phone_password")
@@ -387,7 +387,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ⚠️ 明日方舟与终末地的结构不一样：它的 `bindingList[].roles` 是**空数组**，
     // 角色信息（uid/nickName）只存在于 bindingList 这一层。终末地才把角色放进 roles[]。
     let mut ak_uids: Vec<(String, String, String, String)> = Vec::new(); // (uid, serverId, roleId, nickname)
-    if let Some(list) = binding.get("data").and_then(|d| d.get("list")).and_then(|l| l.as_array()) {
+    if let Some(list) = binding
+        .get("data")
+        .and_then(|d| d.get("list"))
+        .and_then(|l| l.as_array())
+    {
         for game in list {
             let app_code = game.get("appCode").and_then(|c| c.as_str()).unwrap_or("");
             let app_name = game.get("appName").and_then(|c| c.as_str()).unwrap_or("");
@@ -397,7 +401,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             if let Some(bl) = game.get("bindingList").and_then(|b| b.as_array()) {
                 for b in bl {
-                    let uid = b.get("uid").and_then(|u| u.as_str()).unwrap_or("").to_string();
+                    let uid = b
+                        .get("uid")
+                        .and_then(|u| u.as_str())
+                        .unwrap_or("")
+                        .to_string();
                     let deleted = b.get("isDelete").and_then(|d| d.as_bool()).unwrap_or(false);
                     if deleted || uid.is_empty() {
                         continue;
@@ -415,7 +423,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         uid,
                         channel_id,
                         nick,
-                        b.get("roles").and_then(|r| r.as_array()).map(|r| r.len()).unwrap_or(0)
+                        b.get("roles")
+                            .and_then(|r| r.as_array())
+                            .map(|r| r.len())
+                            .unwrap_or(0)
                     );
                     // 明日方舟：一个 uid = 一个角色，roles[] 为空，用 binding 层信息
                     ak_uids.push((uid.clone(), channel_id, String::new(), nick.to_string()));
@@ -454,7 +465,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let msg = info.get("message").and_then(|m| m.as_str()).unwrap_or("");
         eprintln!("  player/info: code={} message={}", code, msg);
         if code != 0 {
-            eprintln!("  !! player/info failed, raw head: {}", &info.to_string()[..info.to_string().len().min(300)]);
+            eprintln!(
+                "  !! player/info failed, raw head: {}",
+                &info.to_string()[..info.to_string().len().min(300)]
+            );
         }
 
         let cult = skland_get(

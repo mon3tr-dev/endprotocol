@@ -153,23 +153,25 @@ pub async fn get_gacha_pool_meta(
     let account = account_state.lock().await;
     let config_service = account.get_config_service().clone();
 
-    let owner = lookup_role_owner(&config_service, &role_id)
-        .map_err(|e| {
-            log_error!("get_gacha_pool_meta: prepare failed: {}", e);
-            e.to_string()
-        })?;
+    let owner = lookup_role_owner(&config_service, &role_id).map_err(|e| {
+        log_error!("get_gacha_pool_meta: prepare failed: {}", e);
+        e.to_string()
+    })?;
 
     if owner.is_arknights() {
         // 明日方舟走 /api/gacha/cate，返回结构与 GachaMetaData 完全不同
         return Err(
-            "This role belongs to Arknights. Use get_arknights_gacha_categories instead.".to_string(),
+            "This role belongs to Arknights. Use get_arknights_gacha_categories instead."
+                .to_string(),
         );
     }
 
-    let u8token = fresh_u8token(&account, &owner, &role_id).await.map_err(|e| {
-        log_error!("get_gacha_pool_meta: prepare failed: {}", e);
-        e.to_string()
-    })?;
+    let u8token = fresh_u8token(&account, &owner, &role_id)
+        .await
+        .map_err(|e| {
+            log_error!("get_gacha_pool_meta: prepare failed: {}", e);
+            e.to_string()
+        })?;
 
     let meta = gacha_state
         .get_pool_meta(&u8token, &owner.server_id)
@@ -207,10 +209,12 @@ pub async fn sync_gacha_records(
     })?;
 
     let is_arknights = owner.is_arknights();
-    let u8token = fresh_u8token(&account, &owner, &role_id).await.map_err(|e| {
-        log_error!("sync_gacha_records: prepare failed: {}", e);
-        e.to_string()
-    })?;
+    let u8token = fresh_u8token(&account, &owner, &role_id)
+        .await
+        .map_err(|e| {
+            log_error!("sync_gacha_records: prepare failed: {}", e);
+            e.to_string()
+        })?;
 
     let result = if is_arknights {
         // 明日方舟按**渠道绑定 uid** 存盘（接口不吃 server_id，同一 uid 就是一条流水）
@@ -306,10 +310,12 @@ pub async fn sync_weapon_gacha_records(
         return serde_json::to_value(empty).map_err(|e| e.to_string());
     }
 
-    let u8token = fresh_u8token(&account, &owner, &role_id).await.map_err(|e| {
-        log_error!("sync_weapon_gacha_records: prepare failed: {}", e);
-        e.to_string()
-    })?;
+    let u8token = fresh_u8token(&account, &owner, &role_id)
+        .await
+        .map_err(|e| {
+            log_error!("sync_weapon_gacha_records: prepare failed: {}", e);
+            e.to_string()
+        })?;
 
     let result = gacha_state
         .sync_weapon_records(&owner.user_id, &owner.server_id, &u8token)
@@ -410,15 +416,15 @@ pub async fn get_arknights_gacha_categories(
     })?;
 
     if !owner.is_arknights() {
-        return Err(
-            "This role belongs to Endfield. Use get_gacha_pool_meta instead.".to_string(),
-        );
+        return Err("This role belongs to Endfield. Use get_gacha_pool_meta instead.".to_string());
     }
 
-    let u8token = fresh_u8token(&account, &owner, &role_id).await.map_err(|e| {
-        log_error!("get_arknights_gacha_categories: prepare failed: {}", e);
-        e.to_string()
-    })?;
+    let u8token = fresh_u8token(&account, &owner, &role_id)
+        .await
+        .map_err(|e| {
+            log_error!("get_arknights_gacha_categories: prepare failed: {}", e);
+            e.to_string()
+        })?;
 
     let categories = arknights_gacha_state
         .get_categories(&u8token)

@@ -12,9 +12,7 @@ use crate::models::account::{
 use crate::models::login::{
     CodeLoginRequest, LoginRequest, ScanLoginInfo, ScanStatus, SendCodeRequest,
 };
-use crate::models::role::{
-    GameRoleBinding, RoleDisplayInfo, GAME_ARKNIGHTS, GAME_ENDFIELD,
-};
+use crate::models::role::{GameRoleBinding, RoleDisplayInfo, GAME_ARKNIGHTS, GAME_ENDFIELD};
 use crate::services::arknights_service::ArknightsService;
 use crate::services::avatar_cache_service::AvatarCacheService;
 use crate::services::config_service::ConfigService;
@@ -411,20 +409,18 @@ impl AccountService {
             "cred_recovery: refreshing credential for user {} after session-invalid",
             user_id
         );
-        let (new_cred, new_token, _) = match skland_service
-            .refresh_cred_by_hytoken(&hytoken, None)
-            .await
-        {
-            Ok(pair) => pair,
-            Err(error) => {
-                log_error!(
-                    "cred_recovery: refresh_cred_by_hytoken failed for user {}: {}",
-                    user_id,
-                    error
-                );
-                return None;
-            }
-        };
+        let (new_cred, new_token, _) =
+            match skland_service.refresh_cred_by_hytoken(&hytoken, None).await {
+                Ok(pair) => pair,
+                Err(error) => {
+                    log_error!(
+                        "cred_recovery: refresh_cred_by_hytoken failed for user {}: {}",
+                        user_id,
+                        error
+                    );
+                    return None;
+                }
+            };
 
         // 写回配置：只动 cred / token（hytoken、roles、user_info、device_token 全部保留）
         if let Ok(mut config) = config_service.lock() {
@@ -872,7 +868,10 @@ impl AccountService {
     ///
     /// 官服与 B 服走同一条链路、同一个 hytoken，差异只在渠道绑定 uid，
     /// 因此**不再需要设备令牌，也没有「渠道服不支持」这回事**。
-    pub async fn authorize_role_u8token(&self, role_id: &str) -> Result<RoleU8AuthResult, AppError> {
+    pub async fn authorize_role_u8token(
+        &self,
+        role_id: &str,
+    ) -> Result<RoleU8AuthResult, AppError> {
         log_info!("authorize_role_u8token: START for role_id={}", role_id);
 
         let owner = self.find_role_owner(role_id)?;
@@ -908,21 +907,18 @@ impl AccountService {
     pub fn revoke_role_u8token(&self, role_id: &str) -> bool {
         let mut config = self.config_service.lock().unwrap();
 
-        let target = config
-            .get_all()
-            .into_iter()
-            .find_map(|(key, value)| {
-                let user_id = key.strip_prefix("account_token_")?.to_string();
-                value
-                    .get("roles")
-                    .and_then(|v| v.as_array())
-                    .is_some_and(|roles| {
-                        roles.iter().any(|role| {
-                            role.get("roleId").and_then(|v| v.as_str()) == Some(role_id)
-                        })
-                    })
-                    .then_some(user_id)
-            });
+        let target = config.get_all().into_iter().find_map(|(key, value)| {
+            let user_id = key.strip_prefix("account_token_")?.to_string();
+            value
+                .get("roles")
+                .and_then(|v| v.as_array())
+                .is_some_and(|roles| {
+                    roles
+                        .iter()
+                        .any(|role| role.get("roleId").and_then(|v| v.as_str()) == Some(role_id))
+                })
+                .then_some(user_id)
+        });
         let Some(user_id) = target else {
             return false;
         };
@@ -980,10 +976,15 @@ impl AccountService {
     /// 为某个角色现换一个 u8token（**不落盘**，交给调用方即时使用）。
     ///
     /// 抽卡同步前调用；调用方必须已通过 [`Self::is_role_u8_authorized`] 检查授权。
-    pub async fn fetch_role_u8token(&self, user_id: &str, binding_uid: &str) -> Result<String, AppError> {
+    pub async fn fetch_role_u8token(
+        &self,
+        user_id: &str,
+        binding_uid: &str,
+    ) -> Result<String, AppError> {
         if binding_uid.is_empty() {
             return Err(AppError::AuthError {
-                message: "binding uid is unknown for this role; please re-bind the account".to_string(),
+                message: "binding uid is unknown for this role; please re-bind the account"
+                    .to_string(),
             });
         }
 
@@ -1094,10 +1095,7 @@ impl AccountService {
     }
 
     /// 取一个明日方舟角色的 cred/token（必要时自动刷新 cred）
-    async fn arknights_credentials(
-        &self,
-        user_id: &str,
-    ) -> Result<(String, String), AppError> {
+    async fn arknights_credentials(&self, user_id: &str) -> Result<(String, String), AppError> {
         let (cred, token) = self.read_skland_credentials(user_id)?;
         match self.check_and_refresh_user_cred(user_id).await {
             Ok(Some((new_cred, new_token))) => Ok((new_cred, new_token)),
@@ -1131,10 +1129,8 @@ impl AccountService {
                     role_id,
                     uid
                 );
-                return serde_json::to_value(&cached).map_err(|error| {
-                    AppError::ConfigError {
-                        message: format!("Failed to serialize cached arknights info: {}", error),
-                    }
+                return serde_json::to_value(&cached).map_err(|error| AppError::ConfigError {
+                    message: format!("Failed to serialize cached arknights info: {}", error),
                 });
             }
         }
@@ -1217,7 +1213,8 @@ impl AccountService {
     }
 
     /// 按 roleId 找到它所属的账号、渠道绑定 uid 与渠道信息
-    fn find_role_owner(&self, role_id: &str) -> Result<RoleOwner, AppError> {        let config = self.config_service.lock().unwrap();
+    fn find_role_owner(&self, role_id: &str) -> Result<RoleOwner, AppError> {
+        let config = self.config_service.lock().unwrap();
         for (key, value) in config.get_all() {
             if !key.starts_with("account_token_") {
                 continue;
@@ -1254,9 +1251,7 @@ impl AccountService {
     /// 旧版本曾把令牌存在 `account_token_*.u8token`（账号级）与 `role_u8token_*`（按角色），
     /// 现在两个都不再用：令牌不落盘，授权只是 `roles[].u8Authorized` 开关。
     /// 这里把遗留字段与凭据库条目一并删除，避免旧令牌继续躺在凭据库里。
-    fn migrate_legacy_u8token(
-        config_service: &Arc<Mutex<ConfigService>>,
-    ) -> Result<(), AppError> {
+    fn migrate_legacy_u8token(config_service: &Arc<Mutex<ConfigService>>) -> Result<(), AppError> {
         let mut config = config_service.lock().unwrap();
 
         // 1) 按角色存放的旧令牌：直接删键（ConfigService::remove 会清理凭据库）
@@ -1268,7 +1263,10 @@ impl AccountService {
             .collect();
         for key in legacy_role_keys {
             config.remove(&key);
-            log_info!("migrate_legacy_u8token: removed legacy role token key {}", key);
+            log_info!(
+                "migrate_legacy_u8token: removed legacy role token key {}",
+                key
+            );
         }
 
         // 2) 账号级的旧 u8token 字段
@@ -1332,13 +1330,19 @@ impl AccountService {
                 .is_none_or(|s| s.is_empty());
             if needs_uid {
                 obj.insert("bindingUid".to_string(), json!(bound.binding_uid));
-                obj.insert("channelMasterId".to_string(), json!(bound.channel_master_id));
+                obj.insert(
+                    "channelMasterId".to_string(),
+                    json!(bound.channel_master_id),
+                );
                 obj.insert("channelName".to_string(), json!(bound.channel_name));
                 changed = true;
             }
 
             // 旧数据没有 app 字段：按绑定列表里的游戏补上
-            let needs_app = obj.get("app").and_then(|v| v.as_str()).is_none_or(str::is_empty);
+            let needs_app = obj
+                .get("app")
+                .and_then(|v| v.as_str())
+                .is_none_or(str::is_empty);
             if needs_app {
                 obj.insert("app".to_string(), json!(bound.game));
                 changed = true;
@@ -1708,9 +1712,7 @@ impl AccountService {
         // 昵称/等级/头像优先取 player/info 缓存（绑定或上次刷新时落的），
         // 缓存缺失才回退到 roles[] 里的绑定快照。明日方舟没有终末地那套详情接口，
         // 这几项只能来自 player/info。
-        let cached = self
-            .arknights_service
-            .get_cached_player_info(binding_uid);
+        let cached = self.arknights_service.get_cached_player_info(binding_uid);
         let (nickname, level, avatar) = match cached {
             Some(info) => (
                 if info.status.name.is_empty() {
@@ -1815,10 +1817,7 @@ impl AccountService {
                         // 「一个账号的所有角色轮流失败、各触发一次刷新」的来源。
                         match self.read_skland_credentials(&user_id) {
                             Ok((current_cred, current_token)) => {
-                                log_debug!(
-                                    "get_accounts: Cred still valid for user {}",
-                                    user_id
-                                );
+                                log_debug!("get_accounts: Cred still valid for user {}", user_id);
                                 (current_cred, current_token)
                             }
                             Err(_) => (cred, token),
@@ -2222,9 +2221,7 @@ impl AccountService {
                                 continue;
                             }
                             if role.get("app").and_then(|v| v.as_str()) == Some(GAME_ARKNIGHTS) {
-                                if let Some(uid) =
-                                    role.get("bindingUid").and_then(|v| v.as_str())
-                                {
+                                if let Some(uid) = role.get("bindingUid").and_then(|v| v.as_str()) {
                                     if !uid.is_empty() {
                                         arknights_uids_to_clear.push(uid.to_string());
                                     }
@@ -2334,9 +2331,7 @@ impl AccountService {
             .map(|roles| {
                 roles
                     .iter()
-                    .filter(|role| {
-                        role.get("app").and_then(|v| v.as_str()) == Some(GAME_ARKNIGHTS)
-                    })
+                    .filter(|role| role.get("app").and_then(|v| v.as_str()) == Some(GAME_ARKNIGHTS))
                     .filter_map(|role| {
                         role.get("bindingUid")
                             .and_then(|v| v.as_str())
@@ -3198,10 +3193,7 @@ impl AccountService {
                 );
                 return Ok(AccountLoginResult {
                     success: false,
-                    error_message: Some(format!(
-                        "ACCOUNT_MISMATCH:{}",
-                        user_id
-                    )),
+                    error_message: Some(format!("ACCOUNT_MISMATCH:{}", user_id)),
                     account: None,
                     available_roles: None,
                     cred: None,
@@ -3384,11 +3376,7 @@ impl AccountService {
                     });
                 }
                 Err(error) => {
-                    log_error!(
-                        "Failed to get role detail for {}: {}",
-                        bound.role_id,
-                        error
-                    );
+                    log_error!("Failed to get role detail for {}: {}", bound.role_id, error);
                 }
             }
         }

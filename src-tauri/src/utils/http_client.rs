@@ -19,7 +19,11 @@ pub fn set_global_proxy_config(config: Option<Value>) {
 
     // 同步 no_proxy 环境变量：逗号分隔的主机名，匹配这些主机直连。
     let exclude = config
-        .and_then(|c| c.get("exclude").and_then(Value::as_str).map(|s| s.to_string()))
+        .and_then(|c| {
+            c.get("exclude")
+                .and_then(Value::as_str)
+                .map(|s| s.to_string())
+        })
         .unwrap_or_default();
     let exclude = exclude.trim();
     if exclude.is_empty() {
@@ -81,7 +85,10 @@ fn android_tls_config() -> rustls::ClientConfig {
 /// rustls-platform-verifier 未初始化的崩溃。
 pub fn default_client() -> Client {
     client_builder().build().unwrap_or_else(|error| {
-        crate::log_warn!("[http_client] default client build failed, falling back: {}", error);
+        crate::log_warn!(
+            "[http_client] default client build failed, falling back: {}",
+            error
+        );
         Client::new()
     })
 }

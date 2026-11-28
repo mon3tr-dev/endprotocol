@@ -129,11 +129,7 @@ fn upsert_shortcut(file: &mut ShortcutsFile, shortcut: &SteamShortcut<'_>) {
         set_string(fields, "Exe", exe);
         set_string(fields, "StartDir", start_dir);
         set_string(fields, "icon", icon);
-        set_string(
-            fields,
-            "LaunchOptions",
-            shortcut.launch_options.to_string(),
-        );
+        set_string(fields, "LaunchOptions", shortcut.launch_options.to_string());
         set_i32(fields, "appid", app_id);
         return;
     }
@@ -921,10 +917,7 @@ mod tests {
         };
         assert_eq!(
             app_id,
-            steam_app_id(
-                "\"C:\\Apps\\EndProtocol.exe\"",
-                "明日方舟：终末地"
-            ) as i32
+            steam_app_id("\"C:\\Apps\\EndProtocol.exe\"", "明日方舟：终末地") as i32
         );
     }
 

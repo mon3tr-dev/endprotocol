@@ -67,6 +67,33 @@ fn is_valid_screenshot_file_name(file_name: &str) -> bool {
         && is_supported_screenshot(path)
 }
 
+pub(crate) fn resolve_endfield_screenshot_path(file_name: &str) -> Result<PathBuf, String> {
+    if !is_valid_screenshot_file_name(file_name) {
+        return Err("Invalid Endfield screenshot file name".to_string());
+    }
+
+    let directory = endfield_screenshot_dir()?
+        .canonicalize()
+        .map_err(|error| format!("Failed to resolve Endfield screenshot directory: {error}"))?;
+    let candidate = directory.join(file_name);
+    let metadata = fs::symlink_metadata(&candidate)
+        .map_err(|error| format!("Failed to inspect screenshot '{file_name}': {error}"))?;
+    if !metadata.file_type().is_file() {
+        return Err("The selected screenshot is not a regular file".to_string());
+    }
+
+    let canonical_file = candidate
+        .canonicalize()
+        .map_err(|error| format!("Failed to resolve screenshot '{file_name}': {error}"))?;
+    if canonical_file.parent() != Some(directory.as_path()) {
+        return Err(
+            "The selected screenshot is outside the Endfield screenshot directory".to_string(),
+        );
+    }
+
+    Ok(canonical_file)
+}
+
 #[tauri::command]
 pub fn get_endfield_screenshots() -> Result<EndfieldScreenshotGallery, String> {
     let directory = endfield_screenshot_dir()?;
@@ -142,29 +169,7 @@ pub fn get_endfield_screenshots() -> Result<EndfieldScreenshotGallery, String> {
 
 #[tauri::command]
 pub fn delete_endfield_screenshot(file_name: String) -> Result<(), String> {
-    let directory = endfield_screenshot_dir()?
-        .canonicalize()
-        .map_err(|error| format!("Failed to resolve Endfield screenshot directory: {}", error))?;
-    if !is_valid_screenshot_file_name(&file_name) {
-        return Err("Invalid Endfield screenshot file name".to_string());
-    }
-
-    let file_name_path = std::path::Path::new(&file_name);
-    let candidate = directory.join(file_name_path);
-    let metadata = fs::symlink_metadata(&candidate)
-        .map_err(|error| format!("Failed to inspect screenshot '{}': {}", file_name, error))?;
-    if !metadata.file_type().is_file() {
-        return Err("The selected screenshot is not a regular file".to_string());
-    }
-
-    let canonical_file = candidate
-        .canonicalize()
-        .map_err(|error| format!("Failed to resolve screenshot '{}': {}", file_name, error))?;
-    if canonical_file.parent() != Some(directory.as_path()) {
-        return Err(
-            "The selected screenshot is outside the Endfield screenshot directory".to_string(),
-        );
-    }
+    let canonical_file = resolve_endfield_screenshot_path(&file_name)?;
 
     fs::remove_file(&canonical_file)
         .map_err(|error| format!("Failed to delete screenshot '{}': {}", file_name, error))?;

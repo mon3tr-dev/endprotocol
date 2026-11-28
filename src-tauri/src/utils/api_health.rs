@@ -199,10 +199,7 @@ pub fn record_failure(kind: ApiFailureKind, message: &str, clock_skew_seconds: O
         if should_block {
             state.blocked = true;
             BLOCKED.store(true, Ordering::SeqCst);
-            BLOCKED_UNTIL_MS.store(
-                now_millis() + BLOCK_COOLDOWN_SECS * 1000,
-                Ordering::SeqCst,
-            );
+            BLOCKED_UNTIL_MS.store(now_millis() + BLOCK_COOLDOWN_SECS * 1000, Ordering::SeqCst);
         }
         (should_block, state.clone())
     };
@@ -229,10 +226,7 @@ pub fn record_failure(kind: ApiFailureKind, message: &str, clock_skew_seconds: O
             "api_health",
             &format!(
                 "API failure {} (kind={:?}, skew={:?}): {}",
-                snapshot.consecutive_failures,
-                snapshot.kind,
-                snapshot.clock_skew_seconds,
-                message
+                snapshot.consecutive_failures, snapshot.kind, snapshot.clock_skew_seconds, message
             ),
         );
     }
@@ -291,11 +285,7 @@ pub fn is_session_invalid(code: i64, message: &str) -> bool {
         || message.to_lowercase().contains("unauthorized")
 }
 
-pub fn classify_error(
-    code: i64,
-    message: &str,
-    clock_skew_seconds: Option<i64>,
-) -> ApiFailureKind {
+pub fn classify_error(code: i64, message: &str, clock_skew_seconds: Option<i64>) -> ApiFailureKind {
     let lower = message.to_lowercase();
     let confirmed_clock_skew = clock_skew_seconds
         .map(|skew| skew.abs() >= CLOCK_SKEW_THRESHOLD_SECONDS)

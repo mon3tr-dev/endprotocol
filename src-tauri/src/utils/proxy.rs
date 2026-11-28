@@ -75,11 +75,7 @@ fn proxy_server(config: &Value) -> Option<String> {
 /// SOCKS5 可选「远程 DNS 解析」（`remote_dns`），此时用 `socks5h://`，
 /// 域名交给代理解析，避免 DNS 污染导致的连接失败。
 fn scheme_for(config: &Value) -> &'static str {
-    let is_socks = config
-        .get("type")
-        .and_then(Value::as_str)
-        .unwrap_or("http")
-        == "socks5";
+    let is_socks = config.get("type").and_then(Value::as_str).unwrap_or("http") == "socks5";
     if !is_socks {
         return "http";
     }
@@ -125,8 +121,9 @@ pub fn from_config(config: &Value) -> Option<reqwest::Proxy> {
     let exclude = exclude_list(config);
 
     let proxy = match (username, password) {
-        (Some(username), Some(password)) => reqwest::Proxy::all(&server)
-            .map(|proxy| proxy.basic_auth(&username, &password)),
+        (Some(username), Some(password)) => {
+            reqwest::Proxy::all(&server).map(|proxy| proxy.basic_auth(&username, &password))
+        }
         _ => reqwest::Proxy::all(&server),
     };
 
@@ -170,11 +167,13 @@ pub async fn test_connection(
         })?;
 
     let started = std::time::Instant::now();
-    let response = client.get(url).send().await.map_err(|error| {
-        AppError::NetworkError {
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|error| AppError::NetworkError {
             message: format!("Proxy connection failed: {}", error),
-        }
-    })?;
+        })?;
 
     Ok(TestConnectionResult {
         status: response.status().as_u16(),
@@ -261,7 +260,10 @@ pub async fn auto_detect_proxy() -> Result<ProxyConfigValue, AppError> {
             Ok(c) => c,
             Err(e) => {
                 last_err = Some(AppError::NetworkError {
-                    message: format!("Failed to build client for {}://{}:{}: {}", scheme, host, port, e),
+                    message: format!(
+                        "Failed to build client for {}://{}:{}: {}",
+                        scheme, host, port, e
+                    ),
                 });
                 continue;
             }
@@ -270,7 +272,13 @@ pub async fn auto_detect_proxy() -> Result<ProxyConfigValue, AppError> {
         for url in candidate.urls.iter().copied() {
             match timeout(Duration::from_secs(3), client.get(url).send()).await {
                 Ok(Ok(resp)) if resp.status().is_success() => {
-                    log_debug!("[proxy] auto-detect: {}://{}:{} available via {}", scheme, host, port, url);
+                    log_debug!(
+                        "[proxy] auto-detect: {}://{}:{} available via {}",
+                        scheme,
+                        host,
+                        port,
+                        url
+                    );
                     return Ok(ProxyConfigValue {
                         enabled: true,
                         proxy_type: scheme.to_string(),
@@ -283,16 +291,34 @@ pub async fn auto_detect_proxy() -> Result<ProxyConfigValue, AppError> {
                     });
                 }
                 Ok(Ok(resp)) => {
-                    log_debug!("[proxy] auto-detect: {}://{}:{} returned {} via {}", scheme, host, port, resp.status(), url);
+                    log_debug!(
+                        "[proxy] auto-detect: {}://{}:{} returned {} via {}",
+                        scheme,
+                        host,
+                        port,
+                        resp.status(),
+                        url
+                    );
                 }
                 Ok(Err(e)) => {
-                    log_debug!("[proxy] auto-detect: {}://{}:{} failed: {}", scheme, host, port, e);
+                    log_debug!(
+                        "[proxy] auto-detect: {}://{}:{} failed: {}",
+                        scheme,
+                        host,
+                        port,
+                        e
+                    );
                     last_err = Some(AppError::NetworkError {
                         message: format!("{}://{}:{} connection failed: {}", scheme, host, port, e),
                     });
                 }
                 Err(_) => {
-                    log_debug!("[proxy] auto-detect: {}://{}:{} timeout", scheme, host, port);
+                    log_debug!(
+                        "[proxy] auto-detect: {}://{}:{} timeout",
+                        scheme,
+                        host,
+                        port
+                    );
                 }
             }
         }
@@ -472,8 +498,15 @@ fn windows_registry_proxy() -> Option<SystemProxyInfo> {
 
     let path = wide(SETTINGS_PATH);
     let mut key = std::ptr::null_mut();
-    let status =
-        unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, path.as_ptr(), 0, KEY_QUERY_VALUE, &mut key) };
+    let status = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            path.as_ptr(),
+            0,
+            KEY_QUERY_VALUE,
+            &mut key,
+        )
+    };
     if status != ERROR_SUCCESS {
         return None;
     }
@@ -633,7 +666,10 @@ mod tests {
             "host": "127.0.0.1",
             "port": 7890
         });
-        assert_eq!(proxy_server(&config).as_deref(), Some("http://127.0.0.1:7890"));
+        assert_eq!(
+            proxy_server(&config).as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
     }
 
     #[test]

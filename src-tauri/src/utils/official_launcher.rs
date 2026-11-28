@@ -454,12 +454,9 @@ mod win {
 
     use windows_sys::core::{GUID, PCWSTR, PWSTR};
     use windows_sys::Win32::Foundation::{
-        CloseHandle, GetLastError, LocalFree, ERROR_CANCELLED, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS,
-        HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation, WAIT_OBJECT_0,
-        WAIT_TIMEOUT,
-    };
-    use windows_sys::Win32::Security::{
-        GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+        CloseHandle, GetLastError, LocalFree, SetHandleInformation, ERROR_CANCELLED,
+        ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
+        WAIT_OBJECT_0, WAIT_TIMEOUT,
     };
     use windows_sys::Win32::Security::Cryptography::{
         szOID_ORGANIZATION_NAME, CertGetNameStringW, CERT_NAME_ATTR_TYPE,
@@ -469,6 +466,9 @@ mod win {
         CRYPT_PROVIDER_SGNR, WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_FILE_INFO,
         WTD_CACHE_ONLY_URL_RETRIEVAL, WTD_CHOICE_FILE, WTD_REVOCATION_CHECK_NONE, WTD_REVOKE_NONE,
         WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE,
+    };
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
     };
     use windows_sys::Win32::System::Console::GetConsoleWindow;
     use windows_sys::Win32::System::Diagnostics::Debug::{
@@ -493,8 +493,8 @@ mod win {
         GetProcessId, InitializeProcThreadAttributeList, OpenProcessToken, TerminateProcess,
         UpdateProcThreadAttribute, WaitForSingleObject, CREATE_NO_WINDOW, CREATE_SUSPENDED,
         DETACHED_PROCESS, EXTENDED_STARTUPINFO_PRESENT, INFINITE, LPPROC_THREAD_ATTRIBUTE_LIST,
-        PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS,
-        STARTF_USESHOWWINDOW, STARTUPINFOEXW, STARTUPINFOW,
+        PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+        PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, STARTF_USESHOWWINDOW, STARTUPINFOEXW, STARTUPINFOW,
     };
     use windows_sys::Win32::UI::Shell::{
         CommandLineToArgvW, ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC,
@@ -1258,8 +1258,7 @@ mod win {
             if handle.is_null() {
                 return Err(windows_error("Create launcher cleanup job", last_error()));
             }
-            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION =
-                unsafe { std::mem::zeroed() };
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
             info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
             let configured = unsafe {
                 SetInformationJobObject(
@@ -1279,7 +1278,10 @@ mod win {
 
         fn assign(&self, process: HANDLE) -> Result<(), String> {
             if unsafe { AssignProcessToJobObject(self.0.get(), process) } == 0 {
-                return Err(windows_error("Assign launcher to cleanup job", last_error()));
+                return Err(windows_error(
+                    "Assign launcher to cleanup job",
+                    last_error(),
+                ));
             }
             Ok(())
         }
@@ -1467,7 +1469,10 @@ mod win {
             if unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) }
                 == 0
             {
-                return Err(windows_error("Prepare session keeper handles", last_error()));
+                return Err(windows_error(
+                    "Prepare session keeper handles",
+                    last_error(),
+                ));
             }
         }
 
@@ -1475,13 +1480,19 @@ mod win {
         let mut size = 0usize;
         unsafe { InitializeProcThreadAttributeList(ptr::null_mut(), 1, 0, &mut size) };
         if size == 0 {
-            return Err(windows_error("Prepare session keeper attributes", last_error()));
+            return Err(windows_error(
+                "Prepare session keeper attributes",
+                last_error(),
+            ));
         }
         let mut storage = vec![0usize; size.div_ceil(std::mem::size_of::<usize>())];
         let list = storage.as_mut_ptr() as LPPROC_THREAD_ATTRIBUTE_LIST;
         let mut actual = size;
         if unsafe { InitializeProcThreadAttributeList(list, 1, 0, &mut actual) } == 0 {
-            return Err(windows_error("Initialize session keeper attributes", last_error()));
+            return Err(windows_error(
+                "Initialize session keeper attributes",
+                last_error(),
+            ));
         }
         // 无论从哪条路径返回都会删除属性列表。
         struct KeeperAttributeList(LPPROC_THREAD_ATTRIBUTE_LIST);
@@ -1503,7 +1514,10 @@ mod win {
             )
         } == 0
         {
-            return Err(windows_error("Set session keeper handle list", last_error()));
+            return Err(windows_error(
+                "Set session keeper handle list",
+                last_error(),
+            ));
         }
 
         let mut parts: Vec<String> = vec![
@@ -1996,9 +2010,8 @@ mod win {
         quote_argument("--name", &mut line);
         line.push(b' ' as u16);
         quote_argument(process_name, &mut line);
-        String::from_utf16(&line).unwrap_or_else(|_| {
-            format!("{KILL_HELPER_FLAG} --name {process_name}")
-        })
+        String::from_utf16(&line)
+            .unwrap_or_else(|_| format!("{KILL_HELPER_FLAG} --name {process_name}"))
     }
 
     /// 直接以 `ShellExecuteW` 启动游戏（回退路径，与旧实现一致：靠 shell 自动提权）。

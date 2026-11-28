@@ -95,5 +95,8 @@ pub async fn browser_current_url<R: Runtime>(
     webview_label: String,
 ) -> Result<String, String> {
     let webview = get_webview(&app, &webview_label)?;
-    webview.url().map(|url| url.to_string()).map_err(|error| error.to_string())
+    webview
+        .url()
+        .map(|url| url.to_string())
+        .map_err(|error| error.to_string())
 }

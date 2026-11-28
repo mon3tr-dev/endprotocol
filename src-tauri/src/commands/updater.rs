@@ -1,4 +1,4 @@
-﻿use std::fs;
+use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -114,8 +114,13 @@ pub async fn install_update_endpoint(
     let total = resp.content_length().unwrap_or(0);
     let temp_path = std::env::temp_dir().join(format!("endprotocol-update-{version}"));
 
-    let mut file = fs::File::create(&temp_path)
-        .map_err(|e| format!("Failed to create temp file '{}': {}", temp_path.display(), e))?;
+    let mut file = fs::File::create(&temp_path).map_err(|e| {
+        format!(
+            "Failed to create temp file '{}': {}",
+            temp_path.display(),
+            e
+        )
+    })?;
 
     let mut stream = resp.bytes_stream();
     use futures_util::StreamExt;
@@ -152,13 +157,11 @@ pub async fn install_update_endpoint(
         .map_err(|e| format!("Failed to flush file: {}", e))?;
     drop(file);
 
-    let bytes = fs::read(&temp_path)
-        .map_err(|e| format!("Failed to read downloaded update: {}", e))?;
+    let bytes =
+        fs::read(&temp_path).map_err(|e| format!("Failed to read downloaded update: {}", e))?;
     let _ = fs::remove_file(&temp_path);
 
-    update
-        .install(bytes)
-        .map_err(|error| error.to_string())
+    update.install(bytes).map_err(|error| error.to_string())
 }
 
 /// ç§»åŠ¨ç«¯ stubï¼šè‡ªæ›´æ–°ä¸å¯ç”¨ï¼Œè¿”å›žæ˜Žç¡®é”™è¯¯ï¼ˆå‰ç«¯åœ¨ç§»åŠ¨ç«¯ä¸ä¼šå±•ç¤ºæ›´æ–°å…¥å£ï¼‰ã€‚
@@ -346,8 +349,8 @@ fn is_allowed_apk_url(url: &reqwest::Url) -> bool {
 #[cfg(target_os = "android")]
 #[tauri::command]
 pub async fn download_android_apk(app: tauri::AppHandle, url: String) -> Result<String, String> {
-    let parsed_url = reqwest::Url::parse(&url)
-        .map_err(|error| format!("Invalid APK download URL: {error}"))?;
+    let parsed_url =
+        reqwest::Url::parse(&url).map_err(|error| format!("Invalid APK download URL: {error}"))?;
     if !is_allowed_apk_url(&parsed_url) {
         return Err("Unsupported APK download URL".to_string());
     }
@@ -369,7 +372,10 @@ pub async fn download_android_apk(app: tauri::AppHandle, url: String) -> Result<
         .await
         .map_err(|error| format!("Failed to start APK download: {error}"))?;
     if !response.status().is_success() {
-        return Err(format!("APK download failed with HTTP {}", response.status()));
+        return Err(format!(
+            "APK download failed with HTTP {}",
+            response.status()
+        ));
     }
 
     let total = response.content_length().unwrap_or(0);
@@ -434,10 +440,7 @@ pub async fn download_android_apk(app: tauri::AppHandle, url: String) -> Result<
 
 #[cfg(not(target_os = "android"))]
 #[tauri::command]
-pub async fn download_android_apk(
-    _app: tauri::AppHandle,
-    _url: String,
-) -> Result<String, String> {
+pub async fn download_android_apk(_app: tauri::AppHandle, _url: String) -> Result<String, String> {
     Err("APK updates are only available on Android".to_string())
 }
 

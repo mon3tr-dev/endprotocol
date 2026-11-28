@@ -132,7 +132,10 @@ pub async fn do_batch_attendance(
 
         match outcome {
             Ok(()) => {
-                log_info!("do_batch_attendance: role {} signed (or already signed)", role_id);
+                log_info!(
+                    "do_batch_attendance: role {} signed (or already signed)",
+                    role_id
+                );
                 results.push(BatchAttendanceItem {
                     role_id,
                     ok: true,

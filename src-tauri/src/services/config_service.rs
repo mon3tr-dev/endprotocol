@@ -99,7 +99,9 @@ impl ConfigService {
                         corrupt_path
                     );
                     if let Err(copy_error) = fs::copy(&config_path, &corrupt_path) {
-                        crate::log_error!("[config] failed to preserve corrupt config: {copy_error}");
+                        crate::log_error!(
+                            "[config] failed to preserve corrupt config: {copy_error}"
+                        );
                     }
 
                     // 坏文件已经留证，立刻把主文件删掉。
@@ -115,9 +117,9 @@ impl ConfigService {
 
                     // 尝试从滚动备份恢复（save() 每次落盘前都会写一份 .json.bak）
                     let backup_path = config_path.with_extension("json.bak");
-                    let recovered = fs::read_to_string(&backup_path)
-                        .ok()
-                        .and_then(|text| serde_json::from_str::<HashMap<String, Value>>(&text).ok());
+                    let recovered = fs::read_to_string(&backup_path).ok().and_then(|text| {
+                        serde_json::from_str::<HashMap<String, Value>>(&text).ok()
+                    });
                     match recovered {
                         Some(values) => {
                             crate::log_warn!(
@@ -225,7 +227,12 @@ impl ConfigService {
         let cache = self.cache.lock().unwrap();
         cache
             .iter()
-            .map(|(key, value)| (key.clone(), secret_registry::strip_secret_fields(key, value)))
+            .map(|(key, value)| {
+                (
+                    key.clone(),
+                    secret_registry::strip_secret_fields(key, value),
+                )
+            })
             .collect()
     }
 
@@ -366,12 +373,15 @@ impl ConfigService {
                 .iter()
                 .filter(|(k, _)| secret_registry::has_secret_fields(k))
                 .map(|(k, v)| {
-                    let fields: Vec<(String, Value)> = secret_registry::secret_fields_of(k.as_str())
-                        .into_iter()
-                        .filter_map(|f| {
-                            v.get(f).filter(|val| !val.is_null()).map(|val| (f.to_string(), val.clone()))
-                        })
-                        .collect();
+                    let fields: Vec<(String, Value)> =
+                        secret_registry::secret_fields_of(k.as_str())
+                            .into_iter()
+                            .filter_map(|f| {
+                                v.get(f)
+                                    .filter(|val| !val.is_null())
+                                    .map(|val| (f.to_string(), val.clone()))
+                            })
+                            .collect();
                     (k.clone(), fields)
                 })
                 .filter(|(_, fields)| !fields.is_empty())
@@ -424,10 +434,7 @@ impl ConfigService {
                 .collect();
 
             // schema 版本标记
-            plain.insert(
-                "schema_version".to_string(),
-                Value::from(SCHEMA_VERSION),
-            );
+            plain.insert("schema_version".to_string(), Value::from(SCHEMA_VERSION));
 
             serde_json::to_string_pretty(&plain)?
         };
@@ -569,7 +576,10 @@ mod tests {
         let public = svc.get_all_public();
         let entry = public.get(&key).expect("entry");
         assert!(entry.get("cred").is_none(), "cred leaked in public view");
-        assert!(entry.get("roles").is_some(), "roles should stay in public view");
+        assert!(
+            entry.get("roles").is_some(),
+            "roles should stay in public view"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -599,7 +609,8 @@ mod tests {
         let _ = fs::create_dir_all(&dir);
 
         let mut svc = test_service(&dir, "ver");
-        svc.set("theme_mode".to_string(), json!("dark")).expect("set");
+        svc.set("theme_mode".to_string(), json!("dark"))
+            .expect("set");
 
         let raw = fs::read_to_string(dir.join("app_config.json")).expect("read");
         let parsed: Value = serde_json::from_str(&raw).expect("parse");
@@ -629,15 +640,20 @@ mod tests {
 
         // 构造服务并触发迁移
         let mut svc = test_service(&dir, "mig");
-        svc.cache = Mutex::new(
-            serde_json::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap(),
-        );
+        svc.cache =
+            Mutex::new(serde_json::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap());
         svc.migrate_to_v2().expect("migrate");
 
         // 1. 配置文件里不再有机密值
         let raw = fs::read_to_string(&config_path).expect("read");
-        assert!(!raw.contains("MIG_SECRET_CRED"), "cred leaked after migration");
-        assert!(!raw.contains("MIG_SECRET_U8"), "u8token leaked after migration");
+        assert!(
+            !raw.contains("MIG_SECRET_CRED"),
+            "cred leaked after migration"
+        );
+        assert!(
+            !raw.contains("MIG_SECRET_U8"),
+            "u8token leaked after migration"
+        );
         // 非机密内容保留
         assert!(raw.contains("r1"));
         assert!(raw.contains("dark"));
@@ -668,9 +684,8 @@ mod tests {
         fs::write(&config_path, serde_json::to_string_pretty(&v1).unwrap()).expect("write v1");
 
         let mut svc = test_service(&dir, "idem");
-        svc.cache = Mutex::new(
-            serde_json::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap(),
-        );
+        svc.cache =
+            Mutex::new(serde_json::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap());
         svc.migrate_to_v2().expect("migrate 1");
         // 第二次：schema_version 已就位，应直接返回
         svc.migrate_to_v2().expect("migrate 2");
@@ -704,7 +719,11 @@ mod tests {
         .expect("write backup");
 
         // 被截断的主配置（模拟写入途中进程被杀）
-        fs::write(&config_path, "{\"schema_version\":2,\"app.language\":\"zh\"").expect("write corrupt");
+        fs::write(
+            &config_path,
+            "{\"schema_version\":2,\"app.language\":\"zh\"",
+        )
+        .expect("write corrupt");
 
         let svc = ConfigService::new_with_paths(config_path.clone(), SecretStore::in_memory())
             .expect("open with corrupt config");
@@ -789,7 +808,8 @@ mod tests {
         let backup_json: Value = serde_json::from_str(&backup_text)
             .expect("backup must remain valid JSON after recovery");
         assert_eq!(
-            backup_json["app.language"], json!("zh"),
+            backup_json["app.language"],
+            json!("zh"),
             "good backup must not be overwritten by the corrupt file"
         );
 

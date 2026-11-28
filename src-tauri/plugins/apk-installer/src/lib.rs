@@ -3,12 +3,12 @@ use tauri::{
     AppHandle, Runtime,
 };
 
+use serde::Serialize;
 #[cfg(target_os = "android")]
 use tauri::{
     plugin::{PluginApi, PluginHandle},
     Manager,
 };
-use serde::Serialize;
 
 #[cfg(target_os = "android")]
 struct ApkInstaller<R: Runtime>(PluginHandle<R>);

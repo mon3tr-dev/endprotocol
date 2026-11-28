@@ -3,12 +3,12 @@ use tauri::{
     AppHandle, Runtime,
 };
 
+use serde::{Deserialize, Serialize};
 #[cfg(target_os = "android")]
 use tauri::{
     plugin::{PluginApi, PluginHandle},
     Manager,
 };
-use serde::{Deserialize, Serialize};
 
 #[cfg(target_os = "android")]
 struct SafeArea<R: Runtime>(PluginHandle<R>);
@@ -56,9 +56,7 @@ pub struct SafeAreaInsets {
 /// Returns zeroes on every non-Android platform: there the `env()` fallback in
 /// the frontend already reports the real insets.
 #[tauri::command]
-async fn get_safe_area_insets<R: Runtime>(
-    app: AppHandle<R>,
-) -> Result<SafeAreaInsets, String> {
+async fn get_safe_area_insets<R: Runtime>(app: AppHandle<R>) -> Result<SafeAreaInsets, String> {
     #[cfg(target_os = "android")]
     {
         let plugin = app.state::<SafeArea<R>>();
@@ -98,7 +96,6 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 fn init_android<R: Runtime, C: serde::de::DeserializeOwned>(
     api: PluginApi<R, C>,
 ) -> tauri::Result<SafeArea<R>> {
-    let handle =
-        api.register_android_plugin("com.endprotocol.safe_area", "SafeAreaPlugin")?;
+    let handle = api.register_android_plugin("com.endprotocol.safe_area", "SafeAreaPlugin")?;
     Ok(SafeArea(handle))
 }

@@ -132,8 +132,8 @@ impl SecretStore {
     ///
     /// ⚠️ 仅供测试使用 —— 不同 service 名在 OS 凭据库中是独立的命名空间。
     pub fn with_service(service: String) -> Result<Self, SecretError> {
-        let file_path = paths::secret_file_path()
-            .map_err(|e| SecretError::StoreUnavailable(e.to_string()))?;
+        let file_path =
+            paths::secret_file_path().map_err(|e| SecretError::StoreUnavailable(e.to_string()))?;
 
         // 1. 尝试 OS 凭据库
         if keyring::v1::Entry::store_status().is_ok() {
@@ -147,8 +147,8 @@ impl SecretStore {
         }
 
         // 2. 降级：加密文件
-        let (key, cache) = file_backend::load_or_init(&file_path)
-            .map_err(|e| SecretError::StoreUnavailable(e))?;
+        let (key, cache) =
+            file_backend::load_or_init(&file_path).map_err(|e| SecretError::StoreUnavailable(e))?;
 
         // 3. 若连加密文件都建不起来（例如目录不可写），退到明文。
         //    注意：此时机密字段仍不进 app_config.json，而是留在内存里，
@@ -202,9 +202,10 @@ impl SecretStore {
                     .map_err(|e| SecretError::Failed(e.to_string()))
             }
             Backend::EncryptedFile => {
-                let mut cache = self.file_cache.lock().map_err(|e| {
-                    SecretError::Failed(format!("file cache lock failed: {e}"))
-                })?;
+                let mut cache = self
+                    .file_cache
+                    .lock()
+                    .map_err(|e| SecretError::Failed(format!("file cache lock failed: {e}")))?;
                 cache.insert(entry_name(key, field), value.to_vec());
                 file_backend::persist(&self.file_path, self.file_key.as_ref(), &cache)
                     .map_err(SecretError::Failed)
@@ -229,17 +230,16 @@ impl SecretStore {
             Backend::CredentialStore => {
                 let entry = keyring::v1::Entry::new(&self.service, &entry_name(key, field))
                     .map_err(|e| SecretError::StoreUnavailable(e.to_string()))?;
-                entry
-                    .get_secret()
-                    .map_err(|e| match e {
-                        keyring::v1::Error::NoEntry => SecretError::NotFound,
-                        other => SecretError::Failed(other.to_string()),
-                    })
+                entry.get_secret().map_err(|e| match e {
+                    keyring::v1::Error::NoEntry => SecretError::NotFound,
+                    other => SecretError::Failed(other.to_string()),
+                })
             }
             Backend::EncryptedFile => {
-                let cache = self.file_cache.lock().map_err(|e| {
-                    SecretError::Failed(format!("file cache lock failed: {e}"))
-                })?;
+                let cache = self
+                    .file_cache
+                    .lock()
+                    .map_err(|e| SecretError::Failed(format!("file cache lock failed: {e}")))?;
                 cache
                     .get(&entry_name(key, field))
                     .cloned()
@@ -273,9 +273,10 @@ impl SecretStore {
                 }
             }
             Backend::EncryptedFile => {
-                let mut cache = self.file_cache.lock().map_err(|e| {
-                    SecretError::Failed(format!("file cache lock failed: {e}"))
-                })?;
+                let mut cache = self
+                    .file_cache
+                    .lock()
+                    .map_err(|e| SecretError::Failed(format!("file cache lock failed: {e}")))?;
                 if cache.remove(&entry_name(key, field)).is_some() {
                     file_backend::persist(&self.file_path, self.file_key.as_ref(), &cache)
                         .map_err(SecretError::Failed)?;
@@ -326,9 +327,9 @@ fn entry_name(key: &str, field: &str) -> String {
 pub mod file_backend {
     use super::*;
 
+    use aes::cipher::consts::U12;
     use aes_gcm::aead::{Aead, KeyInit};
     use aes_gcm::{Aes256Gcm, Nonce};
-    use aes::cipher::consts::U12;
 
     /// 密钥文件路径。
     fn key_path(file_path: &PathBuf) -> PathBuf {
@@ -338,7 +339,9 @@ pub mod file_backend {
     }
 
     /// 载入或初始化密钥与密文条目。
-    pub fn load_or_init(file_path: &PathBuf) -> Result<([u8; 32], HashMap<String, Vec<u8>>), String> {
+    pub fn load_or_init(
+        file_path: &PathBuf,
+    ) -> Result<([u8; 32], HashMap<String, Vec<u8>>), String> {
         if let Some(dir) = file_path.parent() {
             fs::create_dir_all(dir).map_err(|e| format!("create dir failed: {e}"))?;
         }
@@ -418,9 +421,9 @@ pub mod file_backend {
         let mut nonce_arr = [0u8; 12];
         nonce_arr.copy_from_slice(&blob[..12]);
         let nonce: Nonce<U12> = nonce_arr.into();
-        let plain = cipher
-            .decrypt(&nonce, &blob[12..])
-            .map_err(|_| "secret file failed integrity check (wrong key or corrupted)".to_string())?;
+        let plain = cipher.decrypt(&nonce, &blob[12..]).map_err(|_| {
+            "secret file failed integrity check (wrong key or corrupted)".to_string()
+        })?;
         serde_json::from_slice(&plain).map_err(|e| format!("deserialize failed: {e}"))
     }
 
@@ -467,7 +470,10 @@ mod tests {
 
         let (key, cache) = file_backend::load_or_init(&path).expect("init");
         let mut cache = cache;
-        cache.insert("account_token_1::cred".to_string(), b"secret-value".to_vec());
+        cache.insert(
+            "account_token_1::cred".to_string(),
+            b"secret-value".to_vec(),
+        );
 
         file_backend::persist(&path, Some(&key), &cache).expect("persist");
 

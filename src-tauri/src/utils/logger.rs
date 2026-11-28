@@ -307,19 +307,17 @@ static GLOBAL_LOGGER: std::sync::OnceLock<Logger> = std::sync::OnceLock::new();
 static FALLBACK_LOGGER: std::sync::OnceLock<Logger> = std::sync::OnceLock::new();
 
 fn fallback_logger() -> &'static Logger {
-    FALLBACK_LOGGER.get_or_init(|| {
-        Logger {
-            config: LoggerConfig {
-                log_to_console: false,
-                log_to_file: false,
-                log_level: LogLevel::Info,
-                log_dir: PathBuf::new(),
-                max_memory_entries: 0,
-            },
-            level: AtomicU8::new(LogLevel::Info as u8),
-            log_file: Mutex::new(None),
-            memory_buffer: Mutex::new(VecDeque::new()),
-        }
+    FALLBACK_LOGGER.get_or_init(|| Logger {
+        config: LoggerConfig {
+            log_to_console: false,
+            log_to_file: false,
+            log_level: LogLevel::Info,
+            log_dir: PathBuf::new(),
+            max_memory_entries: 0,
+        },
+        level: AtomicU8::new(LogLevel::Info as u8),
+        log_file: Mutex::new(None),
+        memory_buffer: Mutex::new(VecDeque::new()),
     })
 }
 
@@ -443,15 +441,12 @@ where
         // tauri_plugin_updater）没有 module_path，其真实来源在 `log.target=...`
         // 字段里，取它作为模块名，避免整类日志都显示成 `[unknown]` / `[log]`。
         let metadata = event.metadata();
-        let module_path = metadata
-            .module_path()
-            .map(str::to_string)
-            .or_else(|| {
-                visitor
-                    .0
-                    .split_whitespace()
-                    .find_map(|part| part.strip_prefix("log.target=").map(str::to_string))
-            });
+        let module_path = metadata.module_path().map(str::to_string).or_else(|| {
+            visitor
+                .0
+                .split_whitespace()
+                .find_map(|part| part.strip_prefix("log.target=").map(str::to_string))
+        });
         let module = module_path
             .as_deref()
             .unwrap_or(metadata.target())

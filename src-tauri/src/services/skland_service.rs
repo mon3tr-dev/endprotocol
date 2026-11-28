@@ -1,4 +1,4 @@
-﻿use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use chrono::Utc;
 use digest::Digest;
@@ -328,8 +328,7 @@ impl SklandService {
                 block[i] ^= prev_block[i];
             }
 
-            let mut encrypted: aes::cipher::array::Array<u8, _> =
-                block.into();
+            let mut encrypted: aes::cipher::array::Array<u8, _> = block.into();
             cipher.encrypt_block(&mut encrypted);
 
             result.extend_from_slice(&encrypted);
@@ -507,16 +506,22 @@ impl SklandService {
     /// ç»“æžœæ˜¯ä¸€æ¬¡ 401 ä¹‹åŽ**æ¯æ¬¡è¯·æ±‚éƒ½è¦å¤šä»˜ä¸€æ¬¡æŒ‡çº¹ç”³è¯·**ï¼Œä¸” dId æ°¸ä¸ç¨³å®šã€‚
     async fn rotate_did(&self) -> Result<String, AppError> {
         {
-            let mut config = self.config_service.lock().map_err(|e| AppError::ConfigError {
-                message: format!("Lock failed: {}", e),
-            })?;
+            let mut config = self
+                .config_service
+                .lock()
+                .map_err(|e| AppError::ConfigError {
+                    message: format!("Lock failed: {}", e),
+                })?;
             config.remove("did_cache");
         }
         let new_did = self.fetch_new_did().await?;
         {
-            let mut config = self.config_service.lock().map_err(|e| AppError::ConfigError {
-                message: format!("Lock failed: {}", e),
-            })?;
+            let mut config = self
+                .config_service
+                .lock()
+                .map_err(|e| AppError::ConfigError {
+                    message: format!("Lock failed: {}", e),
+                })?;
             config.set("did_cache".to_string(), json!(new_did))?;
         }
         Ok(new_did)
@@ -637,8 +642,7 @@ impl SklandService {
                 crate::utils::redact::redact_url(&url)
             );
 
-            let mut req =
-                self.build_skland_request(&client, method, &url, &cred, &did, &sign, &ts);
+            let mut req = self.build_skland_request(&client, method, &url, &cred, &did, &sign, &ts);
             if let Some(ref b) = body {
                 req = req.json(b);
             }
@@ -657,11 +661,7 @@ impl SklandService {
                 Ok(r) => r,
                 Err(e) => {
                     let message = format!("HTTP request failed: {}", e);
-                    api_health::record_failure(
-                        api_health::ApiFailureKind::Network,
-                        &message,
-                        None,
-                    );
+                    api_health::record_failure(api_health::ApiFailureKind::Network, &message, None);
                     last_err = Some(AppError::AuthError { message });
                     continue;
                 }
@@ -723,11 +723,7 @@ impl SklandService {
                         return Ok(json);
                     }
                     let message = format!("API error: code={}, message={}", code, api_message);
-                    let kind = api_health::classify_error(
-                        code,
-                        api_message,
-                        clock_skew_seconds,
-                    );
+                    let kind = api_health::classify_error(code, api_message, clock_skew_seconds);
 
                     // ç­¾å/æ—¶é—´ç±»å¤±è´¥æ‰å€¼å¾—æ¢ dIdï¼šdId å‚ä¸Žç­¾åçš„ header JSONï¼Œ
                     // ä¸€æ—¦è¢«æœåŠ¡å™¨åˆ¤ä¸ºæ— æ•ˆï¼Œæ¢æ–° dId æ˜¯å”¯ä¸€å¯èƒ½çš„ä¿®å¤åŠ¨ä½œã€‚
@@ -765,7 +761,9 @@ impl SklandService {
                                 cred = new_cred;
                                 token = new_token;
                                 // ä¿®å¤æˆåŠŸï¼šè§£é™¤ç†”æ–­ï¼Œå¦åˆ™ä¸‹ä¸€è½®ä¼šè¢« ensure_available ç›´æŽ¥æ‹’æŽ‰
-                                api_health::clear_after_repair("credential rotated after session-invalid");
+                                api_health::clear_after_repair(
+                                    "credential rotated after session-invalid",
+                                );
                                 last_err = Some(AppError::AuthError { message });
                                 continue;
                             }
@@ -793,8 +791,7 @@ impl SklandService {
                     continue;
                 }
                 Err(e) => {
-                    let message =
-                        format!("Failed to parse JSON: {}. Response: {}", e, resp_text);
+                    let message = format!("Failed to parse JSON: {}. Response: {}", e, resp_text);
                     api_health::record_failure(
                         api_health::ApiFailureKind::Parse,
                         &message,
@@ -1246,10 +1243,7 @@ impl SklandService {
                 }
             })?;
 
-        log_debug!(
-            "u8_token_by_uid: SUCCESS (token_len={})",
-            token.len()
-        );
+        log_debug!("u8_token_by_uid: SUCCESS (token_len={})", token.len());
         Ok(token.to_string())
     }
 
@@ -1758,7 +1752,12 @@ mod tests {
 
         // ---- æ˜Žæ—¥æ–¹èˆŸï¼šroles ä¸ºç©ºï¼Œè§’è‰²æ ‡è¯†å°±æ˜¯ uid ----
         let ak_roles: Vec<_> = roles.iter().filter(|r| r.game == GAME_ARKNIGHTS).collect();
-        assert_eq!(ak_roles.len(), 2, "æ˜Žæ—¥æ–¹èˆŸè§’è‰²æ²¡è¢«è¯†åˆ«å‡ºæ¥: {:?}", ak_roles);
+        assert_eq!(
+            ak_roles.len(),
+            2,
+            "æ˜Žæ—¥æ–¹èˆŸè§’è‰²æ²¡è¢«è¯†åˆ«å‡ºæ¥: {:?}",
+            ak_roles
+        );
 
         let official = ak_roles
             .iter()

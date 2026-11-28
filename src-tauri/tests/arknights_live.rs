@@ -135,19 +135,12 @@ async fn first_arknights_uid(
 
     // ★ 端到端：走真实的抽取函数，而不是在这里手写一份平行逻辑
     let extracted = SklandService::extract_game_roles(&bindings);
-    let ak_roles: Vec<_> = extracted
-        .iter()
-        .filter(|r| r.game == "arknights")
-        .collect();
+    let ak_roles: Vec<_> = extracted.iter().filter(|r| r.game == "arknights").collect();
 
     for role in &ak_roles {
         eprintln!(
             "    [{}] uid={} roleId={} nickName={:?} serverId={}",
-            role.channel_name,
-            role.binding_uid,
-            role.role_id,
-            role.nickname,
-            role.server_id
+            role.channel_name, role.binding_uid, role.role_id, role.nickname, role.server_id
         );
     }
 
@@ -159,10 +152,7 @@ async fn first_arknights_uid(
 
     // 明日方舟没有 roleId，我们用 uid 当角色标识（已由 status.uid 断言背书）
     for role in &ak_roles {
-        assert_eq!(
-            role.role_id, role.binding_uid,
-            "明日方舟角色标识应当是 uid"
-        );
+        assert_eq!(role.role_id, role.binding_uid, "明日方舟角色标识应当是 uid");
         assert!(
             !role.nickname.is_empty(),
             "明日方舟角色昵称（bindingList[].nickName）为空"
@@ -214,7 +204,14 @@ async fn arknights_player_info_fields_match_models() {
 
     // ---- data 顶层字段 ----
     for key in [
-        "status", "chars", "charInfoMap", "recruit", "routine", "campaign", "tower", "building",
+        "status",
+        "chars",
+        "charInfoMap",
+        "recruit",
+        "routine",
+        "campaign",
+        "tower",
+        "building",
     ] {
         assert!(
             data.get(key).is_some(),
@@ -301,7 +298,9 @@ async fn arknights_player_info_fields_match_models() {
     }
 
     // ---- charInfoMap：charId → 静态信息 ----
-    let char_info_map = data["charInfoMap"].as_object().expect("charInfoMap 应为对象");
+    let char_info_map = data["charInfoMap"]
+        .as_object()
+        .expect("charInfoMap 应为对象");
     if let Some((id, value)) = char_info_map.iter().next() {
         assert!(value.get("name").is_some(), "charInfoMap[].name 缺失");
         assert!(value.get("rarity").is_some(), "charInfoMap[].rarity 缺失");
@@ -356,9 +355,21 @@ async fn arknights_player_info_fields_match_models() {
     let building = &data["building"];
     eprintln!(
         "    基建: 无人机={} 办公室={} 训练室={} 疲劳干员={}",
-        if building["labor"].is_null() { "null" } else { "ok" },
-        if building["hire"].is_null() { "null" } else { "ok" },
-        if building["training"].is_null() { "null" } else { "ok" },
+        if building["labor"].is_null() {
+            "null"
+        } else {
+            "ok"
+        },
+        if building["hire"].is_null() {
+            "null"
+        } else {
+            "ok"
+        },
+        if building["training"].is_null() {
+            "null"
+        } else {
+            "ok"
+        },
         building["tiredChars"]
             .as_array()
             .map(|a| a.len())
@@ -384,7 +395,10 @@ async fn arknights_player_info_fields_match_models() {
             training.get("remainPoint").is_some(),
             "training.remainPoint 缺失"
         );
-        assert!(training.get("remainSecs").is_some(), "training.remainSecs 缺失");
+        assert!(
+            training.get("remainSecs").is_some(),
+            "training.remainSecs 缺失"
+        );
     } else {
         eprintln!("      → training 为 null（无进行中专精），我们的模型用 Option 接住了");
     }
@@ -444,7 +458,10 @@ async fn arknights_cultivate_and_attendance_fields_match_models() {
         json
     );
     let data = &json["data"];
-    assert!(data["characters"].is_array(), "cultivate.characters 应为数组");
+    assert!(
+        data["characters"].is_array(),
+        "cultivate.characters 应为数组"
+    );
     let items = data["items"].as_array().expect("cultivate.items 应为数组");
 
     if let Some(item) = items.first() {

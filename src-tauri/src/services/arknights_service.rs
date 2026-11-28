@@ -73,8 +73,8 @@ fn now_unix_secs() -> i64 {
 
 impl ArknightsService {
     pub fn new(skland: Arc<SklandService>, avatar_cache_service: Arc<AvatarCacheService>) -> Self {
-        let cache_dir = paths::arknights_cache_dir()
-            .unwrap_or_else(|_| std::path::PathBuf::from("arknights"));
+        let cache_dir =
+            paths::arknights_cache_dir().unwrap_or_else(|_| std::path::PathBuf::from("arknights"));
         Self::with_cache_dir(skland, avatar_cache_service, cache_dir)
     }
 
@@ -114,7 +114,11 @@ impl ArknightsService {
         let content = match std::fs::read_to_string(&path) {
             Ok(content) => content,
             Err(error) => {
-                log_warn!("arknights cache read failed ({}): {}", path.display(), error);
+                log_warn!(
+                    "arknights cache read failed ({}): {}",
+                    path.display(),
+                    error
+                );
                 return None;
             }
         };
@@ -144,22 +148,17 @@ impl ArknightsService {
     }
 
     /// 只写磁盘缓存（不碰内存、不下载头像）
-    pub fn write_cache_file(
-        &self,
-        uid: &str,
-        info: &ArknightsPlayerInfo,
-    ) -> Result<(), AppError> {
+    pub fn write_cache_file(&self, uid: &str, info: &ArknightsPlayerInfo) -> Result<(), AppError> {
         std::fs::create_dir_all(self.cache_dir.as_ref())?;
         let entry = ArknightsCacheEntry {
             cached_at: now_unix_secs(),
             store_ts: info.status.store_ts,
             data: info.clone(),
         };
-        let content = serde_json::to_string_pretty(&entry).map_err(|error| {
-            AppError::ConfigError {
+        let content =
+            serde_json::to_string_pretty(&entry).map_err(|error| AppError::ConfigError {
                 message: format!("Failed to serialize arknights player info: {}", error),
-            }
-        })?;
+            })?;
         std::fs::write(self.player_info_path(uid), content)?;
         Ok(())
     }
@@ -207,7 +206,11 @@ impl ArknightsService {
                         avatar.base64 = Some(base64);
                     }
                     Err(error) => {
-                        log_warn!("arknights avatar download failed for uid={}: {}", uid, error);
+                        log_warn!(
+                            "arknights avatar download failed for uid={}: {}",
+                            uid,
+                            error
+                        );
                     }
                 }
             }
@@ -582,10 +585,7 @@ mod tests {
         // 关键回归点也要能穿过文件层：夹具取自 B 服账号，
         // hire/training 是对象且含浮点（speed=1.35 / remainPoint=0.45）。
         // 浮点字段如果被声明成整型，这里就会读成 None。
-        assert!(
-            from_disk.building.hire.is_some(),
-            "hire 在文件往返后丢了"
-        );
+        assert!(from_disk.building.hire.is_some(), "hire 在文件往返后丢了");
         let training = from_disk
             .building
             .training
@@ -658,7 +658,8 @@ mod tests {
     }
 
     #[test]
-    fn raw_dump_is_written_next_to_cache() {        let (service, dir) = temp_service();
+    fn raw_dump_is_written_next_to_cache() {
+        let (service, dir) = temp_service();
         service.cache_raw("555", "player_info", &serde_json::json!({"code": 0}));
 
         let path = dir.join("raw_player_info_555.json");

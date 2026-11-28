@@ -134,10 +134,8 @@ mod imp {
             // 3. 取列表：先按 MAX_PROCESSES 要，不够就按返回值放大再要一次
             let mut needed: u32 = MAX_PROCESSES;
             loop {
-                let mut buffer = vec![
-                    unsafe { std::mem::zeroed::<RM_PROCESS_INFO>() };
-                    needed as usize
-                ];
+                let mut buffer =
+                    vec![unsafe { std::mem::zeroed::<RM_PROCESS_INFO>() }; needed as usize];
                 let mut count = needed;
                 let mut reboot_reasons: u32 = 0;
                 let status = unsafe {
@@ -161,8 +159,7 @@ mod imp {
                     .iter()
                     .map(|info| {
                         let name = wide_string(&info.strAppName);
-                        let path = image_path_of(info.Process.dwProcessId)
-                            .unwrap_or_default();
+                        let path = image_path_of(info.Process.dwProcessId).unwrap_or_default();
                         LockingProcess {
                             pid: info.Process.dwProcessId,
                             name,
@@ -192,10 +189,10 @@ mod imp {
 
     /// QueryFullProcessImageNameW：PID → exe 完整路径。失败（权限/已退出）返回 None。
     fn image_path_of(pid: u32) -> Option<String> {
+        use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::System::Threading::{
             OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
         };
-        use windows_sys::Win32::Foundation::CloseHandle;
 
         let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
         if handle.is_null() {
@@ -260,8 +257,7 @@ mod imp {
                 error
             ));
         }
-        let handle =
-            core::ptr::NonNull::new(handle).expect("CreateFileW returned non-null handle");
+        let handle = core::ptr::NonNull::new(handle).expect("CreateFileW returned non-null handle");
         Ok(DirLock {
             handles: vec![handle],
         })
@@ -312,7 +308,9 @@ mod imp {
     impl DirLock {
         /// 无句柄的空锁（目录还没装出关键文件时占位用，drop 无操作）。
         pub fn acquire_empty() -> Self {
-            DirLock { handles: Vec::new() }
+            DirLock {
+                handles: Vec::new(),
+            }
         }
     }
 
@@ -370,7 +368,11 @@ pub use imp_nonwin::{acquire_lock, check_files, is_locked, DirLock};
 ///
 /// 写任务会覆盖目录里**几百上千**个文件，逐个检测不现实；游戏运行/杀软扫描锁住的
 /// 几乎总是主程序或核心运行时，抽这几个命中率足够高。返回存在的文件路径。
-pub fn sample_critical_files(install_path: &str, exe_name: &str, data_dir_name: &str) -> Vec<std::path::PathBuf> {
+pub fn sample_critical_files(
+    install_path: &str,
+    exe_name: &str,
+    data_dir_name: &str,
+) -> Vec<std::path::PathBuf> {
     let root = std::path::Path::new(install_path);
     let mut candidates = vec![root.join(exe_name)];
 
@@ -387,10 +389,7 @@ pub fn sample_critical_files(install_path: &str, exe_name: &str, data_dir_name: 
         candidates.push(root.join(name));
     }
 
-    candidates
-        .into_iter()
-        .filter(|p| p.exists())
-        .collect()
+    candidates.into_iter().filter(|p| p.exists()).collect()
 }
 
 #[cfg(all(test, target_os = "windows"))]
@@ -401,13 +400,16 @@ mod tests {
     fn detects_a_locking_process_by_name() {
         // 端到端：启动一个长跑进程并让它独占打开一个临时文件，
         // Restart Manager 应当能报出这个进程的名字。
-        use std::os::windows::process::CommandExt;
         use std::io::Write;
+        use std::os::windows::process::CommandExt;
 
         let dir = std::env::temp_dir().join(format!("eptest_dirlock_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let target = dir.join("locked.dat");
-        std::fs::File::create(&target).unwrap().write_all(b"x").unwrap();
+        std::fs::File::create(&target)
+            .unwrap()
+            .write_all(b"x")
+            .unwrap();
 
         // PowerShell 打开独占句柄并持有 20 秒
         let script = format!(
@@ -478,7 +480,8 @@ mod tests {
 
     #[test]
     fn missing_install_dir_yields_empty_lock() {
-        let dir = std::env::temp_dir().join(format!("eptest_oplock_missing_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("eptest_oplock_missing_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
 
         let lock = acquire_lock(&dir).expect("missing install dir must not fail");

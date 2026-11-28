@@ -187,7 +187,14 @@ mod tests {
 
     #[test]
     fn credential_subfields_are_secret() {
-        for f in ["cred", "token", "hytoken", "u8token", "device_token", "phone"] {
+        for f in [
+            "cred",
+            "token",
+            "hytoken",
+            "u8token",
+            "device_token",
+            "phone",
+        ] {
             assert!(
                 is_secret_field("account_token_4718764", f),
                 "expected {f} to be secret"
@@ -209,7 +216,10 @@ mod tests {
     #[test]
     fn proxy_subfields_are_secret() {
         for f in ["username", "password", "host", "port"] {
-            assert!(is_secret_field("proxy_config", f), "expected {f} to be secret");
+            assert!(
+                is_secret_field("proxy_config", f),
+                "expected {f} to be secret"
+            );
         }
         // 代理的非凭据字段保持明文
         assert!(!is_secret_field("proxy_config", "enabled"));
