@@ -151,7 +151,7 @@
 | `fn apply_staged_files`（私有） | L1623 | 将清单暂存内容逐文件复制到目标目录 |
 | `pub async fn verify_and_repair` | L1648 | 并发检查文件并重新下载损坏文件；`resume` 控制修复下载的分片保留；返回校验结果 JSON |
 | `pub async fn preload_download` | L2112 | 只下载 `pre_patch` 分卷到 **官方目录 `<InstallRoot>\launcher_tmp\<GameUUID>\preload`** 并逐卷校验 MD5（**不解压、不应用**，与官方预下载阶段一致）；分卷先写 `<名>.tmp`，校验通过才转正；官方留下的 `.tmp` 同名同 MD5 分卷会被直接收养 |
-| `pub async fn install_preload` | L2370 | 取 `patch.cd_key` 后进入归档应用；`pre_patch` 缺失时退回 `patch` 分卷（正式发版后的兜底）；遇到差量包时把 `ERR_DELTA_ARCHIVE` 转成可读提示（不泄漏内部前缀） |
+| `pub async fn install_preload` | L2370 | 取 `patch.cd_key` 后进入归档应用；`pre_patch` 缺失时退回 `patch` 分卷（正式发版后的兜底）。**`patch_is_delta` 为真时改走 `install_from_delta_archive`（hpatch 链路）**，不再按整文件包铺盘——预下载分卷与正式 `patch.patches` 是同一批文件，差量形态下包里是 `vfs_files/vfs_patch/*_patch`，必须结合本地 base 生成；分卷此时已在 `preload` 目录，V2 路径按「同名 + MD5」复用，不重新下载。`ERR_DELTA_ARCHIVE` 的兜底提示仅用于「服务端没标差量、包内却是 `_patch`」的元数据不一致场景 |
 | `async fn install_from_archive_parts`（私有） | L2484 | **加密分卷链路**：分卷下载（含预下载复用）→ 解密解压 → 包内清单自检 → 控制文件过滤/delete 清单/原子替换 → 落状态 → 清理暂存 |
 | `async fn install_from_whole_patch_zip`（私有） | L2647 | **差量包兜底链路**：下载明文整补丁 zip（`patch.url`，可断点续传 + MD5）→ 解压 → 自检 → 应用 → 落状态；暂存 `{install_path}.staging.wholepatch` |
 | `fn extract_plain_archive`（私有关联 fn） | L2760 | 解压明文整补丁 zip（不需要密码）；仍拒绝 `_patch` / `vfs_files/vfs_patch` 条目 |
@@ -208,12 +208,119 @@
 - **索引三类条目**（`V2PatchIndex.files`）：`patch[]` 非空 → 本地 base + hpatch 生成；`local_path` 非空 → 包内 `vfs_files/files/…` 整文件铺盘；两者皆空 → 包内**同名**条目直接铺盘。
 - **必须同时收「清单独有条目」**：`patch.json` 是变更集而非完整清单。实测 434 个清单条目不在索引里；其中 `AntiCheatExpert/ACE-Base64.dll`(70 MB)、`CefView/dxcompiler.dll`(22 MB)、`CefView/libcef.dll`(216 MB)、`config.ini`(256 B) 都是**跨版本长度不变、内容变了**，只能靠包内同名条目补齐。`collect_wanted_entries` 因此额外接收 `manifest_only` 列表。
 - **MD5 判定不能用长度兜底**：对「包内已提供该路径」的条目一律按 MD5 比对（`reconcile_with_manifest`），否则上面那几个等长文件会被当成已满足而漏更新。
-- **前置探测**：先判断哪些条目本地已满足，结果集同时用于「不解包」与「不重复哈希」。
+- **前置探测**：先判断哪些条目本地已满足，结果集同时用于「不解包」与「不重复哈希」。**下载量估算复用同一个结果集**（`estimate_delta_download_bytes(..., Some(&satisfied))`）：早前实现先独立重扫一遍索引，其中对「长度一致 + 带 md5」的条目要逐个算 MD5——等于把同一批大文件重复读一遍。实测该函数纯属统计用途，重扫省掉后结果**逐字节一致**（有单测锁定）。
+- **部署热循环不加锁**：worker 每次取条目都要查「是否已出错」，该判断用无锁的 `AtomicBool`（`has_error`）而非每次都去 lock `first_error`；具体错误串仍然由 Mutex 保护，只在真正失败时写一次。
+- **整文件搬运不再重算 MD5**：`move_verified` 原实现 rename/复制之后把目标整读一遍算 MD5。该数据刚由解包器写出，且解包侧对每个产物路径做了唯一性检查（`seen_paths` 遇重复直接报错），本次部署内不可能被他人改写；调用方 `apply_delta_entry` 也已用 `size`+`md5` 判定过条目。实测（本机 NVMe，13.6 GiB 样本）这次重复整读耗时 **24.5 秒**，现已去掉，只保留一次 `stat` 长度校验（挡住复制被截断这类真 IO 故障）。内容正确性仍由部署末尾的 `reconcile_with_manifest` 与用户发起的「校验完整性」兜底。
 - **只解需要的**：`extract_delta_entries` 只解收集到的条目（实测 532 条），而非整包全摊。
 - **并行**：解包与部署各用 `available_parallelism` 个线程（上限 16）；每个 worker 各自打开一份 `MultipartZipReader` + `ZipArchive`，无共享游标。部署并发安全依据：索引内目标路径唯一，且补丁 base 与目标集合交集为空（295 补丁 / 283 base 实测）。
+
+#### 部署第二阶段（apply）的进度口径与性能
+`apply_delta_entries` 把「探测阶段判定不满足」的条目并行应用。两个曾影响观感与耗时的点：
+
+1. **进度分母按大小加权**（不是按文件数）。454 个要处理的条目里绝大多数是几百 KB 的小文件，而 VFS 分块单条可达 **1536 MB**。按「1 个文件 = 1 份」算的话，前 450 个小文件几秒钟就推完 99%，最后几个大文件却要几分钟——用户看到的就是「最后一点点怎么都走不完」。现在 `work_bytes = Σ size`（只统计未满足条目），`downloaded/total` 都报字节；`file_index/file_count` 仍报条目数，供「N / M」文字显示。
+   - 文件大小全部来自索引/清单里已有的 `size` 字段，**不需要额外磁盘查询**。
+   - 若索引里 size 全为 0（异常数据），自动退回按条目计数（`by_bytes` 判定），避免分母为 0 导致进度条不动。
+2. **大文件内部也上报进度**：`hpatch::apply_patch_files_with_progress` 在每个 4 MiB 写块边界回调 `(written, total)`，`apply_delta_entries` 用「本 worker 增量」累加进全局 `reported_bytes`（`AtomicU64`，单调递增），因此一个 1536 MB 的分块内部进度条也会平滑推进，而不是最后几秒纹丝不动。
+3. **进度分母必须是待处理条目数**，不是索引总长度。探测阶段已判定 `satisfied.len()` 条达标并直接跳过（实测 781/1235），若分母仍用 `index.files.len()`，进度条到 `(1235-781)/1235 = 36.8%` 就跳到下一阶段——用户看到的「36%」正是这个。
+4. **不重复做本地判定**：`apply_delta_entry` 内部原本还会调一次 `delta_entry_satisfied_locally`，而该函数对「有 `local_path` 且带 md5」的条目会把本地文件**整读一遍算 MD5**。能进入 apply 的条目已经被探测阶段判为不满足，结论必然一致，这一遍是纯浪费。现在由调用方传 `known_unsatisfied = true` 跳过。
+
+**hpatch 热循环 IO（实测最大单点开销）**：`apply_patch_files_with_cancel` 原来每个 4 MiB 分块都无条件 `seek(SeekFrom::Start(..))`，即使相邻块在文件里连续；这会让内核把顺序预读重置掉。改为跟踪 `old_cursor`、**仅在目标位置与游标不符时才 seek**，顺序段退化为纯 `read`。输出侧同时改用 `BufWriter`。
+
+实测（本机 NVMe，真实游戏文件）：
+
+| 文件 | 每块 seek | 跳转才 seek | 提速 |
+| --- | --- | --- | --- |
+| `GameAssembly.dll` (280 MiB) | 102.1 ms / 2741 MiB/s | 48.8 ms / 5735 MiB/s | **2.09x** |
+| `Qt5WebEngineCore.dll` (108.7 MiB) | 41.2 ms / 2622 MiB/s | 18.8 ms / 5755 MiB/s | **2.20x** |
+
+两次读取的字节数完全一致（`golden_patch_matches_expected_md5` 等 9 个 hpatch 测试全过，产物 MD5 不变）。
+
+#### 去掉冗余 IO：解压自检与整文件应用（把 4 倍 IO 降到 1 倍）
+一次 8.6 GB 的部署曾经产生 **34.4 GB 读写**，冗余 4 倍：
+
+| 环节 | 原成本 | 现处理 |
+| --- | --- | --- |
+| 解包写 `.delta` | 8.6 GB 写 | 不变（必要） |
+| `package_files` 全量自检 | **8.6 GB 纯读**（逐文件 MD5） | 换成 `check_extracted_sizes`：只 `stat` 比长度，O(条目数)、不读内容 |
+| apply 读 `.delta` + 写游戏目录 | **8.6 GB 读 + 8.6 GB 写**（流复制） | 同卷 `rename`，**零数据搬运** |
+| **合计** | **34.4 GB** | **8.6 GB** |
+
+- **自检为什么可以降级**：`verify_archive_package_files` 能发现的问题（解压产物损坏 / 坏包）在部署收尾的 `reconcile_with_manifest` 与用户主动的「校验完整性」里本来就会按**最终清单**再校验一次；中途全量重读一遍属于重复劳动。原函数保留（标 `#[allow(dead_code)]`）供诊断用。
+- **应用为什么能 rename**：解压产物落在 `<InstallRoot>\launcher_tmp\<UUID>\decompress\.extracted`，与最终位置**同一个卷**（`launcher_tmp` 就在安装目录内）。跨卷场景（用户把 `launcher_tmp` 指到别的盘）自动回退 `fs::copy`。
+- **应用改为并行**：原来 `apply_extracted_files` 是单线程顺序流复制，128 核机器上只用一个核。现在按 `MAX_DEPLOY_WORKERS` 并行，每个 worker 只碰自己的 (源, 目标) 对；目标路径在包内唯一（解压器 `seen_paths` 已拒绝重复）。
+
+#### 并行化清单（所有能并行的地方）
+部署链路上凡是「条目之间彼此独立」的循环都已改成 `std::thread::scope` 线程池 + 无锁工作队列（`AtomicUsize` 取号、`AtomicBool` 出错标志、`Atomic*` 计数），并发度统一受 `MAX_DEPLOY_WORKERS`（128）约束，且不超过条目数：
+
+| 阶段 | 函数 | 原状态 | 现状态 |
+| --- | --- | --- | --- |
+| 前置探测（逐条比 size/MD5） | `install_from_delta_archive` 内的 probe | 单个 `spawn_blocking` **串行**遍历整份索引 | 并行；这是「第一阶段后期速度骤降」的主因（大文件 MD5 串行读盘） |
+| 解包 | `extract_delta_entries` | 已并行 | 不变 |
+| 应用（打补丁/搬运） | `apply_delta_entries` | 已并行 | 统计改原子，去掉逐条 lock |
+| 整文件铺盘 | `apply_extracted_files` | **单线程流复制** | 并行 + 同卷 `rename` 零拷贝 |
+| 清单安装暂存应用 | `apply_staged_files` | **单线程 `fs::copy` 循环** | 并行 |
+| 清单对账判定 | `reconcile_with_manifest` 的前置扫描 | **串行**逐条 MD5 | 并行（结果写定长槽位，无需加锁） |
+| 清单对账执行 | 同上 | 10 并发 `JoinSet` | 不变 |
+| 按 `delete_files.txt` 删除 | `remove_deleted_files` / `remove_delta_deleted_files` | **串行 `remove_file`** | 并行 |
+
+**为什么探测并行收益最大**：`delta_entry_satisfied_locally` 对「长度一致 + 带 md5」的条目会把本地文件整读一遍算 MD5（`GameAssembly.dll` 单文件 280 MiB）。串行跑 1235 条索引时，这一遍是纯单线程读盘，正是用户看到的「第一阶段后期变慢」。
+
+**一致性保证**：并行只改变执行方式，不改变判定结果——`parallel_probe_matches_sequential_verdict` 单测用同一批条目分别跑串行与并行，断言两者得到的满足集合完全相同。
+
+#### 大文件不做 MD5 预判（「SSD 持续 300 MB/s 却不知数据从哪来」的根因）
+
+`delta_entry_satisfied_locally` 对「带 `local_path` + 带 md5」的条目会整读本地文件算 MD5，原注释假设「这类文件通常很小（几百字节~几十 KB）」。**这个假设对 VFS 分块完全不成立**：
+
+| 实测（终末地 1.7.2） | 数值 |
+| --- | --- |
+| VFS 分块数量 | 1292 个 |
+| VFS 目录合计 | **69 GB** |
+| 最大单块 | **1536 MB** |
+
+于是探测阶段（`probe`）与清单对账的判定阶段（`reconcile` verdict）各自会把整个目录读一遍——**两遍合计最多约 138 GB 的纯读**，这就是那 300 MB/s 持续读的来源，而原始 payload 只有 8.6 GB。
+
+现在引入 `LOCAL_MD5_PROBE_MAX = 64 MiB`：超过阈值的本地文件**跳过 MD5 预判**，直接判为「需要处理」，交给 apply 阶段正常重写。
+
+- **正确性不受影响**：这些文件本来就要被重新搬入；内容正确性由补丁产物/搬运后的长度校验、以及收尾的统一校验兜底。
+- **阈值取 64 MiB**：足以覆盖真正属于「长度不变但内容变了」的那类坑（`*.blc` 等实测几百 KB），同时把大分块排除在预判之外。
+- 两处判定（`delta_entry_satisfied_locally` 与 `reconcile_with_manifest` 内的 verdict 扫描）都套用同一上限。
+
+**另外两处对账冗余**：
+
+| 位置 | 原实现 | 现实现 |
+| --- | --- | --- |
+| 对账搬运 | `copy_verified` 流式**读+写**复制 | `move_verified` 同卷 `rename`，**零数据搬运**（跨卷自动回退复制） |
+
+#### 128 线程与锁竞争
+
+`MAX_DEPLOY_WORKERS` 由 64 提升到 **128**（前端 `MAX_DEPLOY_THREADS` 同步）。为了让它不被锁拖垮，`apply_delta_entries` 的统计从 `Mutex<DeltaApplyStats>` 改成一组 `AtomicUsize/AtomicU64` 计数器——否则每个条目都要 lock 一次，条目很小、处理极快时会退化成串行。错误标志早已是无锁 `AtomicBool`。
+
+**解包热循环的隐藏锁（「第二阶段第 400 个文件开始变慢」的真因之一）**：`extract_delta_entries` 的 worker 循环里曾写成
+
+```rust
+if first_error.lock().map(|e| e.is_some()).unwrap_or(true) { return; }
+```
+
+即**每取一个条目都要 lock 一次 `Mutex`**。128 个 worker 全部在同一把锁上排队，实测表现为「CPU 只占 101%（单核）、128 线程形同虚设」。现在改用无锁 `AtomicBool has_error`：worker 每轮只做一次 relaxed load，只有真正出错时才去 lock 写错误串。
+
+> 排查方法：`deploy workers=128` 却只有单核 CPU 占用，几乎必然是热循环里残留了 Mutex。用 `Select-String 'first_error.lock'` 通检一遍即可。
 - **补丁生成**：`apply_one_delta` 校验 base 的 `base_size` + `base_md5` → `utils::hpatch::apply_patch_files` → 校验产物 MD5 → `rename` 覆盖。
 - **逐文件回收 base**（`release_base`，对齐官方 `RecordBaseRefCountDecrement`）：打完一个补丁立刻按引用计数释放其 base，计数归零即删。**不能等全部打完再删**——那样峰值占用是「旧版 + 新版」两份（实测约 140 GB），磁盘会爆。`reclaim_delta_bases_leftover` 只做收尾兜底。
 - **清单对账**：`reconcile_with_manifest` 在差量应用后按最终清单补齐残余（实测为 `devicehelper.dll` / `GameAssembly.dll` 等，共 509 MB）。
+
+#### 清单对账的阶段标签与进度（曾经误报「下载中」）
+`reconcile_with_manifest` 的 `pending` 里**绝大多数文件包内已经提供**，直接从 `.delta` 解包目录搬过去即可，一个字节都不联网；只有极少数真正缺的才去 CDN 取。早期实现只在「真下载」的条目上发 `downloading`，而搬运分支完全不发进度，于是用户看到「下载中…」/「校验中…」却零网络请求、硬盘狂转——正是把本地搬运误报成了下载。
+
+现在的约定：
+
+| 分支 | 阶段 | 进度口径 |
+| --- | --- | --- |
+| 分派前（先声明阶段） | `verifying_local` | `0 / local_bytes_total`（只统计包内可提供的字节） |
+| 从 `.delta` 本地搬运 | `verifying_local` | 累加**字节**（`downloaded / total`），`file_index/file_count` 同步 |
+| 真正联网补取 | `downloading` | `downloaded` 恒 0、`total` = 待下载字节（按字节进度跟 `counter`） |
+| 收尾 | `verifying_local` | 推到 100%，避免停在半格 |
+
+同时去掉了同一份数据的**二次哈希**：判定循环里已经对「长度一致 + 包内有该路径」的本地文件做过 MD5，搬运时把结果记进 `verified_ok`，`copy_verified` 传空 md5 跳过对源文件的再次整读（大文件尤其明显）。`copy_verified` 的长度校验仍然保留。
 - 实测：终末地 1.6.4→1.7.2 全流程成功（下载 6.89 GiB / 约 7 分钟），产物对 1.7.2 清单 **1669 条逐条 MD5 全部通过**，磁盘占用不升反降（base 回收生效）。
 
 ### 补丁/预下载归档应用（分卷链路）
@@ -229,11 +336,53 @@
 - 扫描安装清单中的缺失、大小不符及 MD5 不符文件，并并发下载修复；`quick=false` 时执行完整 MD5 校验。
 - 修复下载同样使用 `download_single_file`，`resume` 决定取消后是否保留 `.download` 分片。
 
+#### 取消必须立刻生效（曾经「打断校验很迟钝」）
+`verify_and_repair` 会为**每个清单条目**各 spawn 一个任务（终末地 1600+、明日方舟 14000+），并发度由 `launcher_verify_threads` 限制。旧实现里任务的第一行是 `sem.acquire().await`，**抢到 permit 之后**才检查 `DOWNLOAD_CANCELLED`：
+
+- 点取消时只有正在跑的那几个任务能立刻看到标志；
+- 其余上千个任务仍在信号量队列里排队，要**逐个被放行**才会发现「已经取消了」，期间硬盘继续全速读；
+- 清单越大，迟钝越明显——这正是用户感受到的「打断校验要等很久」。
+
+现在的约定（检查与修复两个阶段一致）：
+
+| 环节 | 行为 |
+| --- | --- |
+| 任务入口 | **先查 `DOWNLOAD_CANCELLED`**，命中直接 return，不碰 permit、不产生任何 IO |
+| 抢到 permit 后 | **再查一次**（排队时间可能很长），命中则 `drop(permit)` 后退出 |
+| MD5 计算 | `verify_md5_with_cancel` 每读满 4 MiB 检查一次，正在算的文件最迟下一块退出 |
+| 收尾 | 取消时 `JoinSet::abort_all()` 再排空，`JoinError::is_cancelled()` 视为正常，不打 error 日志 |
+| 进度推进 | 被取消的任务仍补记 `entry_size` / 计数，进度条不会倒退或卡格 |
+
+`cancel_download()` 本身只写一个 `AtomicBool`（`SeqCst`），不做清理、不阻塞；带路径的清理由 `launcher_cancel_download` 在置位后另行调用 `cleanup_staging_files`。
+
 ### 预下载（L2048-2304）
 - `preload_download`：读取本地版本 → 取/复用 `pre_patch` 分卷信息 → 版本标记暂存目录 → 并发下载并逐卷 MD5 校验 → 写 `save_preload_state(completed=true)`；**不做解压**。
 - 阶段取值：进行中 `stage = "preloading"`（`InstallStage::Preloading`），终态 `completed` / `error`；前端按 `stage === "preloading"` 把进度画在预下载按钮上。
+
+#### 本地已有预下载分卷时显示「正在校验本地文件」（`verifying_local`）
+`download_parts_to_staging`（正式更新的分卷链路，L4758）优先复用本地分卷：本暂存目录成品名 / `.tmp` 名、官方 `preload` 目录、旧 `.staging.preload.*`。命中时**一个字节都不联网**，但历史上统一报 `stage = "downloading"`，界面于是显示「下载中…」，用户以为在走全量下载而反复取消。
+
+现在按「本地有无可复用分卷 + 是否已发起联网请求」决定阶段：
+
+| 条件 | 阶段 | 前端文案 |
+| --- | --- | --- |
+| 本地有分卷（`has_reusable_parts` 为真）且 `network_started == 0` | `verifying_local` | 「正在校验本地文件…」+ 副标「正在核对本地已有的预下载文件，不会重新下载」 |
+| 任一任务真正走到 `download_single_file_with_slices`（`network_started > 0`） | `downloading` | 「安装中…」/进度轮播 |
+| 本地无任何分卷 | `downloading`（首条进度就是下载） | 同上 |
+
+- `has_reusable_parts(parts, staging_path, reuse_dirs)`：只做 `metadata().len() > 0`，**不做 MD5** —— 哈希 1 GiB 要好几秒，而那几秒恰恰正是需要如实显示「校验中」的时候。它只是给用户看的阶段标签，真正的可用性仍由逐卷 MD5 判定。
+- 进度口径：`verifying_local` 的分子是 `downloaded`（已核对/已搬移的字节），不是 `verified_bytes`。
+- `install_from_archive_parts` 的首条进度也用同一判定（`initial_stage`），避免开头先闪一下「下载中」。
 - 可安装条件：`has_preload && cd_key 非空`（即正式发版、`patch` 下发后）；后端 `install_preload` 会再次校验密钥，缺失即拒绝。
 - 预下载分卷是 WinZip AES 加密的官方补丁分卷（`.zip.001`…），与应用阶段消费的是同一批文件。
+- **两种包形态走两条链路**（`install_preload` 按 `patch_is_delta` 分流）：
+
+  | 包形态 | 链路 | 说明 |
+  | --- | --- | --- |
+  | 整文件包（`v2_patch_info_url` 为空） | `install_from_archive_parts` | 解密解压后条目即最终文件，直接铺盘 |
+  | **差量包（`patch_is_delta`）** | **`install_from_delta_archive`** | 包内是 hpatch `_patch` 数据，必须结合本地 base 生成，并按 `patch.json` 三类条目并行处理 |
+
+  早期实现缺这条分流，导致「预下载完成后点安装」必定失败，并给出「改用 Update」的提示——而 Update 走的正是同一条 hpatch 路径，等于把人绕回原地。
 
 ### 公告与侧边栏（L3668-3972）
 - `get_notice_content` 一次 `batch_proxy_web_raw` 请求带上 `get_banner` / `get_announcement` / `get_sidebar`，分别解析为 `banners` / `announcements` / `sidebars`（解析集中在 `parse_notice_parts`，右侧栏由 `parse_sidebars` 解析）。

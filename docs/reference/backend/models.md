@@ -872,7 +872,7 @@ derive 均为 `Serialize, Deserialize, Clone, Debug` + 容器 `rename_all = "cam
 
 **备注**：`impl PatchInfo` — game.rs:327；方法 `normalized_cd_key(&self) -> Option<String>`（game.rs:329，去空白、空串视为不可用）、`total_bytes(&self) -> u64`（game.rs:339，累加分卷 `size()`，无分卷时回退 `package_size`）与 `is_delta(&self) -> bool`（game.rs:355，`v2_patch_info_url` 非空即为差量包）。
 
-`is_delta` 是"能不能直接铺"的分水岭（线上实测）：终末地 1.6.3→1.6.4 的 `v2_patch_info_url` 为空，包内条目就是最终文件，解压即可用；明日方舟 78.0.0→79.0.0 该字段指向 `patch.json`，包内是 `vfs_files/vfs_patch/diff_<old>_<new>/xxx.ab_patch`，必须由 Patch.exe（hpatch）结合本地 base 文件生成新文件，本实现不含 hpatch，因此改走 `patch.url` 那份**明文整补丁 zip**（条目同样是最终文件）。
+`is_delta` 是"能不能直接铺"的分水岭（线上实测）：终末地 1.6.3→1.6.4 的 `v2_patch_info_url` 为空，包内条目就是最终文件，解压即可用；明日方舟 78.0.0→79.0.0 该字段指向 `patch.json`，包内是 `vfs_files/vfs_patch/diff_<old>_<new>/xxx.ab_patch`，必须由 hpatch 结合本地 base 文件生成新文件。**本实现已内置 hpatch**（`utils/hpatch.rs`，`apply_patch_files_with_cancel`），差量包走 `install_from_delta_archive`；`patch.url` 那份明文整补丁 zip 保留为兜底（条目同样是最终文件）。
 
 ### `struct PrePatch`
 - 位置：game.rs:362
@@ -970,6 +970,7 @@ derive 均为 `Serialize, Deserialize, Clone, Debug` + 容器 `rename_all = "cam
 | `Comparing` | `comparing` | 比对清单 |
 | `Downloading` | `downloading` | 下载 |
 | `Verifying` | `verifying` | 校验 |
+| `VerifyingLocal` | `verifying_local` | 校验**本地已有**的预下载分卷（逐卷 MD5 + 搬进暂存，**不触网**）。与 `Verifying` 分开是为了让前端显示「正在校验本地文件」而不是「下载中」——否则明明没下载却报下载，用户会以为在走全量下载而反复取消 |
 | `Repairing` | `repairing` | 修复 |
 | `Preloading` | `preloading` | 预下载（官方预发布补丁分卷，仅 `preload_download` 使用） |
 | `Applying` | `applying` | 应用/落盘 |

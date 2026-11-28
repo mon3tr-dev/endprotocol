@@ -57,8 +57,9 @@ const DEFAULT_DOWNLOAD_THREADS = 16;
  * 同时下载的文件数 × 每文件分片数，不超过该值。
  */
 export const MAX_DOWNLOAD_THREADS = 64;
-/** 部署（解包 + 打补丁）worker 数上限，对齐 `MAX_DEPLOY_WORKERS`。 */
-export const MAX_DEPLOY_THREADS = 64;
+/** 部署（解包 + 打补丁）worker 数上限，对齐 `MAX_DEPLOY_WORKERS`。
+ *  128 是为了让高端机型（16~32 线程）在 IO 阻塞期间仍有足够线程填满磁盘队列。 */
+export const MAX_DEPLOY_THREADS = 128;
 /** 部署默认值：比下载低，因为部署吃 CPU 与磁盘，堆线程收益有限。 */
 const DEFAULT_DEPLOY_THREADS = 16;
 

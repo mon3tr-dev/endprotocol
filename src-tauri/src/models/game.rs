@@ -631,6 +631,14 @@ pub enum InstallStage {
     Downloading,
     #[serde(rename = "verifying")]
     Verifying,
+    /// 校验本地已有的**预下载分卷**（命中本地缓存、不触网）。
+    ///
+    /// 与 `Verifying` 区分开：`Verifying` 是「校验游戏文件/补丁条目」，这里专指
+    /// 「本地已经有预下载产物，正在逐卷核对 MD5 并搬到暂存区」。前端据此显示
+    /// 「正在校验本地文件」而不是「下载中」——否则明明不下载却报下载，用户会以为
+    /// 在走全量下载而反复取消。
+    #[serde(rename = "verifying_local")]
+    VerifyingLocal,
     #[serde(rename = "repairing")]
     Repairing,
     /// 预下载（官方预发布补丁分卷下载）
@@ -651,6 +659,7 @@ impl InstallStage {
             InstallStage::Comparing => "comparing",
             InstallStage::Downloading => "downloading",
             InstallStage::Verifying => "verifying",
+            InstallStage::VerifyingLocal => "verifying_local",
             InstallStage::Repairing => "repairing",
             InstallStage::Preloading => "preloading",
             InstallStage::Applying => "applying",

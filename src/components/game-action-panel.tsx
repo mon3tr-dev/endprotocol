@@ -487,7 +487,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
     null,
   );
   const [downloadSpeed, setDownloadSpeed] = useState(0);
-  /** 部署（解包 + 应用）阶段的写盘/处理速度，字节/秒 */
+  /** 部署速度：单位随子阶段变化 —— 解包是「字节/秒」、应用是「文件/秒」 */
   const [applySpeed, setApplySpeed] = useState(0);
   /** 部署阶段起点（用于按平均速率外推剩余时间） */
   const applyStartedAtRef = useRef<number | null>(null);
@@ -526,6 +526,8 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
     initialized: false,
   });
   const cancellingRef = useRef(false);
+  /** 取消已发出、后端尚未停下：显示「正在取消」而不是把界面清空。 */
+  const [cancelPending, setCancelPending] = useState(false);
   /** 本次任务是否由用户主动取消：取消后后端会返回失败（`Install cancelled`）
    *  并 emit 一条 error 终态，前端据此跳过「更新失败」这类误报。每次发起新任务复位。 */
   const userCancelledRef = useRef(false);
@@ -745,9 +747,17 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
     }
   }, [channel, installPath]);
 
+  // 状态查询：等渠道识别落定后再查。
+  //
+  // 换目录时 `installPath` 先变、`channel` 要等 `detectChannel` 回来才更新，
+  // 中间存在「新路径 + 旧渠道」的过渡帧。此时若去查状态，后端会拿错渠道拼 exe 名
+  // （`Endfield.exe` / `Arknights.exe`），`is_installed` 判成 false，界面就闪一下
+  // 「安装游戏」。所以探测进行中先跳过，探测结束后 effect 会因 `detecting`
+  // 变化再跑一次，那时路径与渠道已经是同一个游戏。
   useEffect(() => {
+    if (detecting) return;
     checkStatus();
-  }, [checkStatus]);
+  }, [checkStatus, detecting]);
 
   // Poll game running status
   // 传入 installPath：同一款游戏可能存在多份安装，进程名相同，
@@ -812,19 +822,51 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
       // 按钮上的下载态清干净并复位 `cancellingRef`，否则取消一次之后（例如后端在
       // 某个检查点之前就退出、没等到前端主动清状态）所有后续进度事件都会被永久吞掉。
       const terminal = p.stage === "completed" || p.stage === "error";
-      if (cancellingRef.current && !terminal) return;
+      if (cancellingRef.current && !terminal) {
+        // 取消已发出但后端还在收尾（打补丁/校验中的大文件要跑到下一个检查点）。
+        // 完全丢弃事件会让界面看起来「已经停了」，而后台仍在占 CPU —— 用户会
+        // 以为取消失效。保留「正在取消」的可见状态：只刷新已取消标记，不再
+        // 推进百分比，让用户知道任务仍在响应。
+        setCancelPending(true);
+        return;
+      }
 
       // Update localActiveOp so UI renders immediately
-      const opType = p.stage === "verifying" ? "verifying" : "installing";
-      setLocalActiveOp({
-        type: opType as any,
-        stage: p.stage,
-        downloaded: p.downloaded,
-        total: p.total,
-        current_file: p.current_file,
-        file_index: p.file_index,
-        file_count: p.file_count,
-        verified_bytes: p.verified_bytes,
+      // `verifying_local`（本地预下载分卷校验）同样归到 verifying 操作：
+      // 它既不联网也不写游戏文件，速度和「剩余时间」口径都应按本地读取来算。
+      const opType =
+        p.stage === "verifying" || p.stage === "verifying_local"
+          ? "verifying"
+          : "installing";
+      // 只在「真正有变化」时写 state：这个面板有 30+ 个 useState，每次 setState 都会
+      // 重渲染整棵树（进度环、文案探针、25 个对话框分支）。后端现在已按 120ms 节流，
+      // 但同一帧内的重复值（file_index/current_file 不变、字节没动）仍会白渲染一次。
+      setLocalActiveOp((prev) => {
+        const next = {
+          type: opType as any,
+          stage: p.stage,
+          downloaded: p.downloaded,
+          total: p.total,
+          current_file: p.current_file,
+          file_index: p.file_index,
+          file_count: p.file_count,
+          verified_bytes: p.verified_bytes,
+        };
+        if (
+          prev &&
+          prev.type === next.type &&
+          prev.stage === next.stage &&
+          prev.downloaded === next.downloaded &&
+          prev.total === next.total &&
+          prev.current_file === next.current_file &&
+          prev.file_index === next.file_index &&
+          prev.file_count === next.file_count &&
+          prev.verified_bytes === next.verified_bytes
+        ) {
+          // 返回同一个引用，React 会跳过这次渲染
+          return prev;
+        }
+        return next;
       });
 
       if (p.stage === "downloading" || p.stage === "repairing") {
@@ -843,26 +885,33 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
           ref.lastTime = now;
         }
       } else if (p.stage === "applying") {
-        // 部署阶段单独统计速度：口径有两种——
-        // 解包时 `downloaded` 是累计解出字节；应用时是累计写的字节。
-        // 两种都单调递增，所以用同一个差分即可，平均窗口拉长到 2 秒
-        // （写盘速度本身就比网络抖动大）。
+        // 部署阶段现在统一按**字节**推进（后端 `downloaded` 是累计处理字节数）：
+        //  - 解包：`file_count === 0`，累计解出字节；
+        //  - 应用：`file_count > 0`，累计**按大小加权**的已处理字节。
+        // 之所以从「按文件数」改成「按字节」：454 个条目里绝大多数是几百 KB 的小文件，
+        // 而 VFS 分块单条可达 1536 MB。按文件数均分时，前 450 个几秒钟推完 99%，
+        // 最后几个大文件却要几分钟——用户看到的就是「最后一点点怎么都走不完」。
         if (applyStartedAtRef.current === null) {
           applyStartedAtRef.current = Date.now();
           applySpeedRef.current = { lastBytes: 0, lastTime: Date.now() };
         }
+        const unit = p.downloaded;
         const now = Date.now();
         const ref = applySpeedRef.current;
         const dt = (now - ref.lastTime) / 1000;
-        if (dt >= 2 && p.downloaded >= ref.lastBytes) {
-          const instant = (p.downloaded - ref.lastBytes) / dt;
+        // 防回退护栏：并行 worker 的上报可能乱序到达，回退时重置基准
+        if (unit < ref.lastBytes) {
+          ref.lastBytes = unit;
+          ref.lastTime = now;
+        } else if (dt >= 1) {
+          const instant = (unit - ref.lastBytes) / dt;
           setApplySpeed((prev) =>
             prev > 0 ? prev * 0.6 + instant * 0.4 : instant,
           );
-          ref.lastBytes = p.downloaded;
+          ref.lastBytes = unit;
           ref.lastTime = now;
         }
-      } else if (p.stage === "verifying") {
+      } else if (p.stage === "verifying" || p.stage === "verifying_local") {
         void getProcessReadBytes()
           .then((readBytes) => {
             const now = Date.now();
@@ -872,8 +921,14 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
               ref.lastReadBytes = readBytes;
               ref.lastTime = now;
               ref.initialized = true;
-            } else if (dt > 0.3 && readBytes >= ref.lastReadBytes) {
-              setVerifySpeed((readBytes - ref.lastReadBytes) / dt);
+            } else if (dt >= 1 && readBytes >= ref.lastReadBytes) {
+              // 与其他阶段保持一致：1 秒窗口 + 指数平滑。
+              // 这里的速度现在会直接显示在按钮轮播上，原来的 0.3 秒瞬时差分
+              // 会让数字一直乱跳；校验读盘本身的抖动也比下载大。
+              const instant = (readBytes - ref.lastReadBytes) / dt;
+              setVerifySpeed((prev) =>
+                prev > 0 ? prev * 0.6 + instant * 0.4 : instant,
+              );
               ref.lastReadBytes = readBytes;
               ref.lastTime = now;
             }
@@ -894,6 +949,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
       }
       if (p.stage === "completed" || p.stage === "error") {
         cancellingRef.current = false;
+        setCancelPending(false);
         setLocalActiveOp(null);
         setDownloadSpeed(0);
         setVerifySpeed(0);
@@ -911,16 +967,34 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
       if (cancellingRef.current && !terminal) return;
 
       // Update localActiveOp so UI renders immediately during switch
-      setLocalActiveOp({
-        type: "switching",
-        phase: p.phase,
-        downloaded: p.downloaded,
-        total: p.total,
-        current_file: p.current_file,
-        file_index: p.file_index,
-        file_count: p.file_count,
-        from_channel: p.from_channel,
-        to_channel: p.to_channel,
+      // 与主进度同理：值没变就返回原引用，跳过这次重渲染（切换会逐文件发事件）
+      setLocalActiveOp((prev) => {
+        const next = {
+          type: "switching",
+          phase: p.phase,
+          downloaded: p.downloaded,
+          total: p.total,
+          current_file: p.current_file,
+          file_index: p.file_index,
+          file_count: p.file_count,
+          from_channel: p.from_channel,
+          to_channel: p.to_channel,
+        };
+        if (
+          prev &&
+          prev.type === next.type &&
+          prev.phase === next.phase &&
+          prev.downloaded === next.downloaded &&
+          prev.total === next.total &&
+          prev.current_file === next.current_file &&
+          prev.file_index === next.file_index &&
+          prev.file_count === next.file_count &&
+          prev.from_channel === next.from_channel &&
+          prev.to_channel === next.to_channel
+        ) {
+          return prev;
+        }
+        return next;
       });
 
       if (p.phase === "downloading") {
@@ -1521,7 +1595,11 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
   const markDownloadCancelled = useCallback(() => {
     cancellingRef.current = true;
     userCancelledRef.current = true;
-    setLocalActiveOp(null);
+    // 不要立刻清空状态：后端可能还要跑一段（打补丁的大文件要到下一个检查点）。
+    // 清空会让按钮回到「更新游戏」、进度消失，而后台仍在满负荷——看上去就像
+    // 取消失败了。保留 activeOp 并置 cancelPending，界面显示「正在取消…」，
+    // 等后端真正 emit completed/error 时再清。
+    setCancelPending(true);
     setDownloadSpeed(0);
     speedRef.current = { lastBytes: 0, lastTime: Date.now() };
   }, []);
@@ -1657,6 +1735,11 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
    *  - verifying / repairing：进度在 `verified_bytes`（`downloaded` 恒为 0）；
    *  - downloading / applying（解压+应用）：`downloaded/total`；
    *  - checking / comparing：`total` 为 0 → 无可见弧线（快速阶段，只有淡轨道）。 */
+  /** 安装/校验/修复通用的按钮边缘进度环。分子按阶段取：
+   *  - verifying / repairing：进度在 `verified_bytes`（`downloaded` 恒为 0）；
+   *  - verifying_local：后端把「已核对/已搬移的字节」报在 `downloaded`；
+   *  - downloading / applying（解压+应用）：`downloaded/total`；
+   *  - checking / comparing：`total` 为 0 → 无可见弧线（快速阶段，只有淡轨道）。 */
   const stagePercent =
     progress && progress.total > 0
       ? Math.min(
@@ -1670,6 +1753,8 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
       : 0;
   const isDownloading = progress?.stage === "downloading";
   const isVerifying = progress?.stage === "verifying";
+  /** 本地已有预下载分卷、正在逐卷核对并搬进暂存：**不联网**，所以不能显示「下载中」。 */
+  const isVerifyingLocal = progress?.stage === "verifying_local";
   const isChecking = progress?.stage === "checking";
   const isComparing = progress?.stage === "comparing";
   const isRepairing = progress?.stage === "repairing";
@@ -1679,6 +1764,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
     isDownloading ||
     isApplying ||
     isVerifying ||
+    isVerifyingLocal ||
     isChecking ||
     isComparing ||
     isRepairing ||
@@ -1686,14 +1772,9 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
   /** 是否有后端操作正在占用下载/校验通道（预下载期间禁止再发起安装/校验/切服） */
   const busyWithDownload = isActionRunning || preloading;
 
-  /** 部署阶段进度：解包按字节（file_count==0），应用按条目。 */
-  const applyByFiles = (progress?.file_count ?? 0) > 0;
-  const applyDone = applyByFiles
-    ? (progress?.file_index ?? 0)
-    : (progress?.downloaded ?? 0);
-  const applyTotal = applyByFiles
-    ? (progress?.file_count ?? 0)
-    : (progress?.total ?? 0);
+  /** 部署阶段进度：**统一按字节**（后端已按文件大小加权上报 downloaded/total）。 */
+  const applyDone = progress?.downloaded ?? 0;
+  const applyTotal = progress?.total ?? 0;
   const applyPercent =
     applyTotal > 0 ? Math.min(100, (applyDone / applyTotal) * 100) : 0;
   /** 部署预计剩余（秒）：按当前阶段的平均速率外推，比瞬时速度稳。 */
@@ -1717,51 +1798,138 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
     speed: 0,
     eta: null as number | null,
   });
-  if ((isDownloading || isApplying) && Date.now() - buttonStatsRef.current.at >= 1000) {
-    // 下载按字节；部署解包按字节、应用按条目，各自取自己的分母与速度
-    buttonStatsRef.current = isDownloading
+  if (
+    (isDownloading || isApplying || isVerifying) &&
+    Date.now() - buttonStatsRef.current.at >= 1000
+  ) {
+    // 各阶段的分母与速度来源不同，分开取：
+    //  - 下载：字节 / downloadSpeed
+    //  - 部署：解包按字节、应用按条目 / applySpeed
+    //  - 校验：字节（verified_bytes）/ verifySpeed
+    buttonStatsRef.current = isVerifying
       ? {
           at: Date.now(),
-          percent: Math.floor(downloadPercent),
-          speed: downloadSpeed,
+          percent:
+            progress && progress.total > 0
+              ? Math.floor(
+                  Math.min(
+                    100,
+                    (progress.verified_bytes / progress.total) * 100,
+                  ),
+                )
+              : 0,
+          speed: verifySpeed,
           eta:
-            progress && downloadSpeed > 0 && progress.total > progress.downloaded
-              ? Math.round((progress.total - progress.downloaded) / downloadSpeed)
+            progress &&
+            verifySpeed > 0 &&
+            progress.total > progress.verified_bytes
+              ? Math.round(
+                  (progress.total - progress.verified_bytes) / verifySpeed,
+                )
               : null,
         }
-      : {
-          at: Date.now(),
-          percent: Math.floor(applyPercent),
-          speed: applySpeed,
-          eta: applyEta,
-        };
+      : isDownloading
+        ? {
+            at: Date.now(),
+            percent: Math.floor(downloadPercent),
+            speed: downloadSpeed,
+            eta:
+              progress && downloadSpeed > 0 && progress.total > progress.downloaded
+                ? Math.round((progress.total - progress.downloaded) / downloadSpeed)
+                : null,
+          }
+        : {
+            at: Date.now(),
+            percent: Math.floor(applyPercent),
+            speed: applySpeed,
+            eta: applyEta,
+          };
   }
   const buttonStats = buttonStatsRef.current;
 
-  /** 下载 / 部署中按钮轮播的三段文案：进度 / 速度 / 剩余时间（取每秒快照） */
-  const downloadCarouselItems: string[] = [
-    t("launcher.downloading_percent", { percent: buttonStats.percent }),
+  /** 下载 / 部署中按钮轮播的三段文案：进度 / 速度 / 剩余时间（取每秒快照）。
+   *
+   * 第一段的动词必须跟着阶段走：解包/应用阶段（`applying`）根本没有网络流量，
+   * 进度条与浮层标题都已经是「部署中…」，按钮却还写「下载中 N%」——同一个任务
+   * 在两处说法不一致，用户会以为自己在白等下载。 */
+  /** 第一段动词：只有 downloading / applying 会用到；其它阶段走 `carouselHeadline`。 */
+  const progressVerb =
+    progress?.stage === "applying"
+      ? t("launcher.applying_percent", { percent: buttonStats.percent })
+      : t("launcher.downloading_percent", { percent: buttonStats.percent });
+  /** 第二段速度：所有阶段统一按**字节/秒**（部署阶段也已改成按大小加权推进）。 */
+  const speedVerb =
     buttonStats.speed > 0
       ? `${formatBytes(Math.round(buttonStats.speed))}/s`
-      : "—",
+      : "—";
+  /** 第一段文案（进度）：动词跟着阶段走，避免「校验中」却显示「下载中 N%」。
+   *  - downloading / applying / repairing → 各自的百分比文案
+   *  - 其余（verifying / verifying_local）→ 「校验中 N%」，分子取 `verified_bytes`
+   */
+  const verifyingPct =
+    progress && progress.total > 0
+      ? Math.floor(Math.min(100, (progress.verified_bytes / progress.total) * 100))
+      : null;
+  const carouselHeadline =
+    progress?.stage === "applying" ||
+    progress?.stage === "downloading" ||
+    progress?.stage === "repairing"
+      ? progressVerb
+      : t("launcher.verifying_percent", {
+          percent: verifyingPct ?? buttonStats.percent,
+        });
+  const downloadCarouselItems: string[] = [
+    carouselHeadline,
+    speedVerb,
     buttonStats.eta !== null
       ? t("launcher.remaining_time", { time: formatEta(buttonStats.eta) })
       : "—",
   ];
 
   /** 宽度探针：把轮播期间可能出现的每条文案都按「最长形态」量一遍，
-   * 按钮的宽度就锁在这些文案里最宽的一条上，三段来回切换时不再左右跳。 */
+   * 按钮的宽度就锁在这些文案里最宽的一条上，三段来回切换时不再左右跳。
+   * 下载中 / 部署中 / 校验中三个动词、两种速度单位、三种悬停文案都放进来，
+   * 阶段切换与悬停时宽度同样不变。 */
   const downloadCarouselProbes = [
     t("launcher.downloading_percent", { percent: 100 }),
+    t("launcher.applying_percent", { percent: 100 }),
+    t("launcher.verifying_percent", { percent: 100 }),
     `${formatBytes(999.99 * 1024 * 1024)}/s`,
     t("launcher.remaining_time", { time: "99:59:59" }),
     t("launcher.cancel_download"),
+    t("launcher.cancel_deploy"),
+    t("launcher.cancel_verify"),
   ];
 
-  // 下载/部署中每 2.8 秒推进一段；悬停时停住（那时按钮显示「取消下载」），
-  // 结束后回到第一段，下次进入从百分比起步
+  /** 非轮播阶段的宽度探针：`getButtonLabel` 在这几个阶段之间会来回切换，
+   * 文案长度差别很大（「校验中…」vs「取消校验」vs「更新游戏」）。把它们全叠进
+   * 同一个网格格子，按钮宽度就锁在最宽的一条上，切文案时不再左右跳。 */
+  const staticLabelProbes = [
+    t("launcher.checking"),
+    t("launcher.preparing"),
+    t("launcher.verifying"),
+    t("launcher.repairing"),
+    t("launcher.installing"),
+    t("launcher.applying"),
+    t("launcher.cancel_verify"),
+    t("launcher.cancel_download"),
+    t("launcher.cancel_deploy"),
+    t("launcher.cancel_switch"),
+    t("launcher.switching"),
+    t("launcher.cancelling"),
+    t("launcher.running"),
+    t("launcher.stop"),
+    t("launcher.locate_game"),
+    t("launcher.install_game"),
+    t("launcher.update_game"),
+    t("launcher.start_game"),
+  ];
+
+  // 下载/部署/校验中每 2.8 秒推进一段；悬停时停住（那时按钮显示「取消…」），
+  // 结束后回到第一段，下次进入从百分比起步。
+  // 校验也走轮播：它同样是能持续很久的长任务，用户需要看到速度与剩余时间。
   useEffect(() => {
-    if (!isDownloading && !isApplying) {
+    if (!isDownloading && !isApplying && !isVerifying) {
       setCarouselIndex(0);
       return;
     }
@@ -1771,7 +1939,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
       2800,
     );
     return () => window.clearInterval(id);
-  }, [isDownloading, isApplying, btnHovered]);
+  }, [isDownloading, isApplying, isVerifying, btnHovered]);
 
   // Recalculate progress flyout position when button content changes (label width shift)
   useLayoutEffect(() => {
@@ -1816,6 +1984,8 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
   }, [flyoutOpen, menuFlyoutPos]);
 
   const getButtonLabel = (): string => {
+    // 取消已发出、后端还在收尾：明确告诉用户「在处理」，而不是把界面清空
+    if (cancelPending) return t("launcher.cancelling");
     if (switching)
       return btnHovered ? t("launcher.cancel_switch") : t("launcher.switching");
     if (gameRunning)
@@ -1829,6 +1999,13 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
       return btnHovered ? t("launcher.cancel_verify") : t("launcher.preparing");
     if (isChecking) return t("launcher.checking");
     if (isComparing) return t("launcher.checking");
+    // 本地已有预下载分卷时先报「校验中」（与「下载中」同宽，按钮不会突然变宽），
+    // 而不是「正在校验本地文件」——后者比轮播那几条文案长得多，一出现就把按钮撑开。
+    // 完整说明留在悬停浮层里（那里有充足宽度写「正在校验本地文件」+ 提示行）。
+    if (isVerifyingLocal)
+      return btnHovered
+        ? t("launcher.cancel_verify")
+        : t("launcher.verifying");
     if (isVerifying)
       return btnHovered ? t("launcher.cancel_verify") : t("launcher.verifying");
     if (isRepairing)
@@ -1839,8 +2016,8 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
         : t("launcher.installing");
     if (isApplying)
       return btnHovered
-        ? t("launcher.cancel_download")
-        : t("launcher.installing");
+        ? t("launcher.cancel_deploy")
+        : t("launcher.applying");
     if (!isInstalled) return t("launcher.install_game");
     if (hasUpdate) return t("launcher.update_game");
     return t("launcher.start_game");
@@ -2046,6 +2223,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
     } else if (
       preparing ||
       isVerifying ||
+      isVerifyingLocal ||
       isChecking ||
       isComparing ||
       isRepairing
@@ -2414,6 +2592,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
                   isDownloading ||
                   isApplying ||
                   isVerifying ||
+                  isVerifyingLocal ||
                   isComparing ||
                   isRepairing) &&
                 btnHovered
@@ -2427,6 +2606,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
             {(isDownloading ||
               isApplying ||
               isVerifying ||
+              isVerifyingLocal ||
               isRepairing ||
               isComparing ||
               isChecking) && (
@@ -2434,10 +2614,10 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
             )}
             {switching && <ButtonProgressRing progress={switchPercent} />}
             {getButtonIcon()}
-            {isDownloading || isApplying ? (
-              /* 下载/部署中：三段信息轮播（进度 / 速度 / 剩余时间）。
+            {isDownloading || isApplying || isVerifying ? (
+              /* 下载/部署/校验：三段信息轮播（进度 / 速度 / 剩余时间）。
                * 所有可能出现的文案都叠在同一个网格格子里，宽度取最宽的一条，
-               * 所以切换段落、悬停换成「取消下载」时按钮尺寸都不变。 */
+               * 所以切换段落、悬停换成「取消…」时按钮尺寸都不变。 */
               <span className="relative z-10 grid place-items-center">
                 {downloadCarouselProbes.map((probe, i) => (
                   <span
@@ -2468,15 +2648,35 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
                     btnHovered ? "animate-fade-in" : "invisible"
                   }`}
                 >
-                  {t("launcher.cancel_download")}
+                  {isVerifying
+                    ? t("launcher.cancel_verify")
+                    : isApplying
+                      ? t("launcher.cancel_deploy")
+                      : t("launcher.cancel_download")}
                 </span>
               </span>
             ) : (
-              <span
-                key={btnLabelKey}
-                className="whitespace-nowrap animate-fade-in relative z-10"
-              >
-                {getButtonLabel()}
+              /* 非轮播阶段（校验 / 准备 / 修复 / 切换…）：文案会随阶段与悬停变化
+               * （「校验中…」↔「取消校验」、「启动游戏」↔「更新游戏」…），若直接渲染
+               * 就会因文字宽度不同而让按钮左右跳。这里与下载轮播同一套做法：
+               * 把所有**可能出现**的文案按最长形态叠在同一个网格格子里当探针（不可见），
+               * 按钮宽度于是取其中最宽的一条，切换文案时尺寸恒定。 */
+              <span className="relative z-10 grid place-items-center">
+                {staticLabelProbes.map((probe, i) => (
+                  <span
+                    key={`static-probe-${i}`}
+                    aria-hidden="true"
+                    className="col-start-1 row-start-1 whitespace-nowrap invisible"
+                  >
+                    {probe}
+                  </span>
+                ))}
+                <span
+                  key={btnLabelKey}
+                  className="col-start-1 row-start-1 whitespace-nowrap animate-fade-in"
+                >
+                  {getButtonLabel()}
+                </span>
               </span>
             )}
           </button>
@@ -2502,6 +2702,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
             isDownloading ||
             isApplying ||
             isVerifying ||
+            isVerifyingLocal ||
             isComparing ||
             isRepairing) &&
           progressFlyoutPos &&
@@ -2577,6 +2778,44 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
                   )}
                 </>
               )}
+              {/* 本地已有预下载分卷：逐卷核对 MD5 并搬进暂存区，可能完全不联网，
+                  所以按字节走 downloaded/total，文案是「正在校验本地文件」。 */}
+              {isVerifyingLocal && (
+                <>
+                  <div className="flex items-center justify-between text-xs text-white/50 mb-1.5">
+                    {/* 按钮上只用等宽的「校验中」，完整说明放在这里（浮层有足够宽度） */}
+                    <span>{t("launcher.verifying_local")}</span>
+                    <span>
+                      {progress.total > 0
+                        ? `${Math.round((progress.downloaded / progress.total) * 100)}%`
+                        : ""}
+                    </span>
+                  </div>
+                  {progress.total > 0 && (
+                    <div className="w-full h-1.5 rounded-full bg-white/10 mb-2 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-primary transition-all duration-300"
+                        style={{
+                          width: `${(progress.downloaded / progress.total) * 100}%`,
+                        }}
+                      />
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between text-[10px] text-white/40">
+                    <span>
+                      {formatBytes(progress.downloaded)} / {formatBytes(progress.total)}
+                    </span>
+                    <span>
+                      {progress.file_count > 0
+                        ? `${progress.file_index} / ${progress.file_count}`
+                        : ""}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 text-[10px] text-white/30 truncate">
+                    {t("launcher.verifying_local_hint")}
+                  </div>
+                </>
+              )}
               {isVerifying && (
                 <>
                   <div className="flex items-center justify-between text-xs text-white/50 mb-1.5">
@@ -2621,25 +2860,22 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
               {isApplying && (
                 <>
                   {(() => {
-                    // 部署阶段兼容两种上报口径：
-                    //  - 解包（从加密分卷里取条目）：`file_count == 0`，按**字节**走；
-                    //  - 应用（打补丁/整文件铺盘）：按**条目数** `file_index/file_count`。
-                    const byFiles = progress.file_count > 0;
-                    const done = byFiles
-                      ? progress.file_index
-                      : progress.downloaded;
-                    const count = byFiles
-                      ? progress.file_count
-                      : progress.total;
+                    // 部署阶段**统一按字节**计算进度与 ETA。
+                    //
+                    // 后端现在按文件大小加权上报 `downloaded/total`（解包与应用两个
+                    // 子阶段都是字节）；`file_index/file_count` 仅用于显示「N / M」条目数。
+                    // 早期按文件数均分导致 454 个条目里 450 个小文件几秒推完 99%、
+                    // 最后几个 1 GB 级 VFS 分块却要几分钟，看起来像卡死。
+                    const done = progress.downloaded;
+                    const count = progress.total;
                     const pct =
                       count > 0 ? Math.min(100, (done / count) * 100) : 0;
-                    // 预计剩余：只在这一阶段数据足够时给（速度是 2 秒窗口的平滑值）
+                    // ETA：剩余字节 / 字节速率（同量纲）
                     const eta =
                       applySpeed > 0 && count > done
-                        ? formatEta(
-                            Math.round((count - done) / (applySpeed || 1)),
-                          )
+                        ? formatEta(Math.round((count - done) / (applySpeed || 1)))
                         : "";
+                    const showFiles = (progress.file_count ?? 0) > 0;
                     return (
                       <>
                         <div className="flex items-center justify-between text-xs text-white/50 mb-1.5">
@@ -2653,6 +2889,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
                           />
                         </div>
                         <div className="flex items-center justify-between text-[10px] text-white/40">
+                          {/* 部署阶段统一按字节推进，速度也统一显示 MB/s */}
                           <span>
                             {applySpeed > 0
                               ? `${formatBytes(Math.round(applySpeed))}/s`
@@ -2663,9 +2900,12 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
                         <div className="mt-1 flex items-center justify-between text-[10px] text-white/40">
                           <span>
                             {count > 0
-                              ? byFiles
-                                ? `${done} / ${count}`
-                                : `${formatBytes(done)} / ${formatBytes(count)}`
+                              ? `${formatBytes(done)} / ${formatBytes(count)}`
+                              : ""}
+                          </span>
+                          <span>
+                            {showFiles
+                              ? `${progress.file_index} / ${progress.file_count}`
                               : ""}
                           </span>
                         </div>
@@ -3065,12 +3305,26 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
           initialPath={installPath}
           onClose={() => setSettingsOpen(false)}
           onSave={(path) => {
+            // 换目录后要**立刻**刷新状态。
+            //
+            // 不能直接 `checkStatus()`：它是 `useCallback([channel, installPath])`
+            // 的闭包，此刻捕获的仍是**旧路径**，于是刚换完目录就拿旧目录去查一遍
+            // 状态，还会把 `gameStatus` 覆盖成旧目录的结果（界面闪回「安装游戏」）。
+            //
+            // 这里只做三件事：换路径、落盘、清掉旧目录的派生状态。真正的查询由
+            // 两条 effect 接力完成——`installPath` 变化触发渠道识别，识别结束后
+            // `detecting` 落回 false，状态查询 effect 再跑，此时路径与渠道已是同一个游戏。
+            // 不在这里手动 `setDetecting(true)`：若用户选回了同一个目录，
+            // `installPath` 不变、识别 effect 不会重跑，`detecting` 就永远卡在 true，
+            // 状态查询被永久跳过。
             setInstallPath(path);
-            // 目录先落到当前游戏的分区；下面的自动检测会按识别出的渠道
-            // 把它改写到渠道所属游戏的分区。
             void persistInstallPath(path, game);
             setSettingsOpen(false);
-            checkStatus();
+
+            // 先清掉旧目录的状态，避免「新路径 + 旧状态」闪一帧
+            setGameStatus(null);
+            setStatusReady(false);
+            setDetectedChannel(null);
           }}
         />
       )}

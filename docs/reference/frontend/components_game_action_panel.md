@@ -153,9 +153,98 @@
 通用确认框（2081，5 分支 + footer 按钮组合各不相同）、**预下载确认框（2426，`preload_confirm_title/desc` + `DiskSpaceBar`，空间不足禁用「开始预下载」）**、渠道选择框（2520，`ALL_CHANNELS` 列表 + `scanning` 指示）、扫描结果框（2600，同样用 `DiskSpaceBar` 画三色磁盘占用条，空间不足时禁用确认按钮并显示红色提示）、切换选择框（2781，当前渠道禁用并标注）、切换确认框（2861，`switch_confirm_desc` 插入 from/to 渠道名）。
 
 **GameSettingsModal（2648–2728）**
-非导出内部组件，安装路径文本框 + `browseFolder` 浏览，`onSave(path)` 回写 localStorage 并 `checkStatus`。
+非导出内部组件，安装路径文本框 + `browseFolder` 浏览。
+
+#### 换目录后立刻刷新状态（曾经刷新到旧目录）
+`onSave(path)` 曾经直接调用 `checkStatus()`，这是**错的**：`checkStatus` 是 `useCallback([channel, installPath])` 的闭包，回调里捕获的仍是**旧路径**，于是刚换完目录就拿着旧目录查一遍状态，还会把 `gameStatus` 覆盖成旧目录的结果，界面闪回「安装游戏」。
+
+现在 `onSave` 只做三件事：`setInstallPath(path)`、`persistInstallPath(path, game)`、清掉旧目录的派生状态（`gameStatus` / `statusReady` / `detectedChannel`）。真正的查询由两条 effect 接力：
+
+1. `installPath` 变化 → 渠道识别 effect 跑 `detectChannel`（自己置 `detecting`，完成时落回 `false`）；
+2. 状态查询 effect 以 `[checkStatus, detecting]` 为依赖，**`detecting` 为真时跳过**，落回 `false` 后再查——此时路径与渠道已是同一个游戏。
+
+两个必须注意的点：
+
+- **不能在 `onSave` 里手动 `setDetecting(true)`**：用户若选回同一个目录，`installPath` 不变、识别 effect 不会重跑，`detecting` 永久卡 true，状态查询被永久跳过。
+- 状态查询 effect 必须保留 `detecting` 依赖并做早退，否则会在「新路径 + 旧渠道」的过渡帧里用错渠道拼 exe 名（`Endfield.exe` / `Arknights.exe`），`is_installed` 判成 false，界面闪一下「安装游戏」。
+
+`handleLocate` / `handleInstall` 走的是同一套 effect（它们自己 await `detectChannel`），故不受影响。
+
+**`verifying_local`（本地预下载分卷校验）**
+后端 `download_parts_to_staging` 命中本地已有分卷时不再报 `downloading`，而是报 `stage = "verifying_local"`（详见 [services_launcher.md](../backend/services_launcher.md) 的「本地已有预下载分卷」一节）。前端对应处理：
+
+| 位置 | 处理 |
+| --- | --- |
+| 进度监听（827） | `opType` 把 `verifying_local` 与 `verifying` 一起归到 `verifying` 操作（不联网、不写游戏文件，速度口径按本地读取算） |
+| 速度分支（899） | 与 `verifying` 共用 `getProcessReadBytes()` 差分的本地读速 |
+| `isVerifyingLocal`（1736） | 新增派生值，参与 `isActionRunning` |
+| 主按钮文案（1901） | **优先于 `isVerifying`** 判断，按钮上只显示 `launcher.verifying`（「校验中...」，与「下载中」等长，宽度不变）；完整的「正在校验本地文件...」+ 提示行只在悬停浮层里显示 |
+| 按钮图标（2023） | 不进入 `isDownloading \|\| isApplying` 分支 → 保持转圈，不出现下落箭头 |
+| 进度环（2501） | 与 download/applying/verify 同列描环，分子取 `downloaded` |
+| 浮层（2578 / 2656） | 进浮层的显示条件；正文显示百分比 + `已核对/总量` + `file_index/file_count` + 提示「正在核对本地已有的预下载文件，不会重新下载」 |
+| `handleButtonClick`（2121） | 归到「取消校验」分支（不发取消下载确认框） |
+
+新增 i18n 键：`launcher.verifying_local`（zh「正在校验本地文件...」/ en「Verifying local files...」）、`launcher.verifying_local_hint`（zh「正在核对本地已有的预下载文件，不会重新下载」/ en「Checking pre-downloaded files already on disk; nothing is re-downloaded」）。
+
+**按钮宽度锁定（所有阶段）**
+主按钮的文案会随阶段与悬停切换（「校验中…」↔「取消校验」、「启动游戏」↔「更新游戏」、「安装游戏」…）。若直接渲染当前文案，按钮会因文字宽度不同而左右跳（`verifying_local` 曾比轮播文案长得多，一出现就把按钮撑开）。现在两个分支都用同一套「不可见探针」把宽度顶死：
+
+| 分支 | 探针来源 | 说明 |
+| --- | --- | --- |
+| 轮播阶段（下载/部署/校验） | `downloadCarouselProbes` | `下载中 100%`、`部署中 100%`、`校验中 100%`、`999.99 MB/s`、`99.9 文件/秒`、`剩余 99:59:59`、`取消下载`、`取消部署`、`取消校验` |
+| 非轮播（准备/修复/切换/空闲） | `staticLabelProbes` | `getButtonLabel` 全部可能返回值 + 悬停动词 |
+
+探针与真实文案同在 `grid` 的同一个格子（`col-start-1 row-start-1`），非活动文案用 `invisible`，宽度自然取最宽一条；切换文案只播放 `animate-fade-in`（纯位移），尺寸恒定。**新增任何按钮文案都必须同时加进对应探针数组**，否则会重新出现按钮跳动。
+
+**按钮文案必须跟着阶段换动词（部署 ≠ 下载）**
+`applying`（解包 / 打补丁 / 铺盘）阶段**没有任何网络流量**，进度条与浮层标题都已经是「部署中…」。早期实现的按钮轮播第一段写死 `launcher.downloading_percent`（「下载中 N%」），悬停也写死「取消下载」，于是同一个任务在按钮和浮层上说法不一致，用户会以为自己在白等下载。现在按钮三处一致跟随阶段：
+
+| 阶段 | 第一段 | 悬停 |
+| --- | --- | --- |
+| `downloading` | `launcher.downloading_percent`（下载中 N%） | `launcher.cancel_download`（取消下载） |
+| `applying` | `launcher.applying_percent`（部署中 N%） | `launcher.cancel_deploy`（取消部署） |
+
+`downloadCarouselProbes` / `staticLabelProbes` 里**两个动词都放**，阶段切换与悬停时按钮宽度依然不变。新增 i18n 键：`launcher.applying_percent`、`launcher.cancel_deploy`（zh/en 同步）。
+
+**部署速度的量纲：应用按「文件/秒」，解包按「字节/秒」**
+`applying` 阶段有两个子阶段，进度字段的含义不同：
+
+| 子阶段 | 判别 | `downloaded` 含义 | 速度单位 |
+| --- | --- | --- | --- |
+| 解包 | `file_count === 0` | 累计解出**字节** | `formatBytes(x)/s` |
+| 应用 | `file_count > 0` | 累计完成**条目数** | `launcher.files_per_sec`（x 文件/秒） |
+
+原先两处统一按字节差分，于是应用阶段把「第几个文件」当字节算，界面上显示成 **1 B/s**（截图实测），完全误导。现在订阅里按 `byFiles` 取对应分子做差分，浮层与按钮轮播都按同一量纲渲染；ETA 也用同单位的剩余量相除（否则时间荒谬）。新增 i18n 键 `launcher.files_per_sec`（zh「{{value}} 文件/秒」/ en「{{value}} files/s」）。
+
+**部署进度按大小加权（不是按文件数）**
+`applying` 阶段后端统一按**字节**上报 `downloaded/total`（按文件大小加权），因此前端不再区分「按条目 / 按字节」两种口径：
+
+| 显示项 | 取值 |
+| --- | --- |
+| 百分比 / 进度条 | `downloaded / total`（字节） |
+| 速度 | `formatBytes(applySpeed)/s`，**统一 MB/s**（不再显示「文件/秒」） |
+| ETA | `(total - downloaded) / applySpeed`（同量纲） |
+| 明细行 | 左侧 `已处理 / 总量`（字节）；右侧 `file_index / file_count`（条目数，仅作参考） |
+
+早期按文件数均分，导致 454 个条目里 450 个小文件几秒推完 99%、最后几个 1 GB 级 VFS 分块却要几分钟，观感上像卡死。改为按大小加权后进度条如实反映真实剩余量。
 
 **备注**：
+
+**校验阶段也走轮播（速度 + ETA）**
+校验/修复同样是能持续很久的长任务，但早期只有 `downloading` / `applying` 才进入三段轮播，校验期间按钮只显示静态的「校验中…」，用户看不到速度与剩余时间。现在 `verifying` 也加入轮播（`isDownloading || isApplying || isVerifying`）：
+
+| 轮播段 | 校验阶段取值 |
+| --- | --- |
+| 第一段（进度） | `launcher.verifying_percent`（「校验中 N%」），分子是 `verified_bytes / total` |
+| 第二段（速度） | `verifySpeed`，按字节渲染 `formatBytes(x)/s` |
+| 第三段（ETA） | `(total - verified_bytes) / verifySpeed`，无速度或已校验完时 `—` |
+| 悬停 | `launcher.cancel_verify`（「取消校验」） |
+
+配套两处：
+
+- `buttonStatsRef` 的每秒快照新增 `isVerifying` 分支，否则轮播会一直读下载/部署的旧快照。
+- `verifySpeed` 的采样窗口从 0.3 秒提高到 **1 秒并加指数平滑**（与下载/部署一致）——它现在要直接显示给用户，原来的瞬时差分会一直乱跳。
+- 新增 i18n 键：`launcher.verifying_percent`（zh「校验中 {{percent}}%」/ en「Verifying {{percent}}%」）。
 
 1. **invoke 命令名**（本文件无直接 `invoke()`，全部经 `launcherService` 封装；括号内为本文件调用点）：
    - `launcher_check_status`（186、257）
@@ -177,9 +266,10 @@
    - `launcher_switch_channel`（587）
    - `launcher_cancel_switch`（1062）
 2. **listen 事件名**：`launcher-progress`（`onLauncherProgress`，286）；`launcher://switch-progress`（`onSwitchProgress`，357）。`launcherService` 中的 `launcher://progress`（`onProgress`）本文件**未使用**。
+   - **进度去重（防止卡界面）**：两个进度订阅都改成函数式 `setLocalActiveOp((prev) => …)`，逐字段比较后**值没变就返回原引用**，React 会跳过这次渲染。本组件有 30+ 个 `useState`，一次 setState 会重渲染整棵树（进度环 + 文案探针 + 25 个对话框分支）；后端虽已按 120ms 节流，但同帧内的重复值（`file_index`/`current_file` 不变、字节没动）仍会白渲染。后端侧的节流见 [commands.md](../backend/commands.md) 的「进度事件节流」——Tauri 每次 `emit` 都是一次 webview `evaluate_script`，不节流时一次部署能发上百万条，直接冻住 UI。
 3. **props 清单**：
    - `GameActionPanel()`：props `{ game?: LauncherGame }`。传了 `game`（整页推移中的某一页）时**不跟随 store 变化** —— 否则新页一切换，旧页的面板也跟着换，两页就显示同一个游戏了。
-   - `GameSettingsModal`：`initialPath: string`（初始安装路径）、`onClose: () => void`（关闭）、`onSave: (path: string) => void`（保存并触发状态刷新）。
+   - `GameSettingsModal`：`initialPath: string`（初始安装路径）、`onClose: () => void`（关闭）、`onSave: (path: string) => void`（保存路径并清空旧派生状态；状态刷新由 `installPath`→渠道识别→状态查询两条 effect 接力完成，**不在回调里直接 `checkStatus()`**——闭包会捕获旧路径）。
    - `GameLaunchSettingsModal`：已从库中删除，「启动设置」入口直接挂 `QuickLaunchModal`（props 见 components_settings_panels.md）。
    - `GlassAlertDialog` / `GlassModal` / `GlassButton` 为其复合子组件提供的 `isOpen`、`onOpenChange`、`onPress`、`className`、`variant`、`status` 等 UI 属性。
 4. **状态管理要点**：全部为组件内 `useState`，无全局 store；`localActiveOp`（事件实时）优先于 `gameStatus.active_operation`（轮询）；`cancellingRef` 在取消期间屏蔽后续**进行中**的进度事件（`completed`/`error` 终态例外，它负责复位该标志并清掉按钮下载态，见「取消后按钮状态」）；`userCancelledRef` 标记「本次任务是用户主动取消的」，用于跳过「更新失败」「校验完成」这类误报（见「取消不该报成失败」）；游戏运行态 3 秒轮询，累计时长为 5 秒轮询 `getGamePlaytime`，两次快照之间的平滑补间由 `ElapsedTime` 组件内部 `requestAnimationFrame` 完成；持久化键为 `launcher_install_path[_arknights]`、`launcher_channel[_arknights]`、`launcher_skip_stop_confirm`、`launcher_cancel_behavior[_arknights]`，另直接读 `launcher_verify_threads[_arknights]`（691–694、716–719）；`confirmAction` 为五值联合（`cancel-download`｜`stop-game`｜`resume-install`｜`delete-temp`｜`verify-confirm`）；880–884 在渲染期间比较文案并 `setBtnLabelKey` 以驱动 `animate-fade-in`（该类现已纯位移、无淡入）。安装路径与渠道的写入一律经 `launcherService.persistInstallPath` / `persistDetectedInstall`（localStorage + 后端 config 双写、按渠道归属游戏分区），本文件不再直接拼分区键。

@@ -79,6 +79,10 @@
 | `get_gacha_record_stats` | commands/gacha.rs:758 | `account_state`、`gacha_state`、`arknights_gacha_state`、`role_id: String` | `Result<serde_json::Value, String>` | 按游戏分流读档后 `GachaService::{group_records_by_pool, count_by_rarity, count_by_char}`（统计函数与游戏无关） |
 | `get_endfield_screenshots` | commands/image.rs:71 | 无 | `Result<EndfieldScreenshotGallery, String>` | 枚举当前 Windows 用户 `Pictures/ENDFIELD` 下的常见截图并按修改时间倒序返回 |
 | `delete_endfield_screenshot` | commands/image.rs:138 | `file_name: String` | `Result<(), String>` | 校验单文件名、扩展名与规范化目录边界后删除指定截图 |
+| `initialize_ocr` | commands/ocr.rs:10 | `app: AppHandle`、`service: State<Arc<OcrService>>`（仅桌面） | `Result<OcrModelInfo, String>` | 按需下载并校验 PP-OCRv5 模型/字典，CPU ONNX Session 初始化后复用 |
+| `get_ocr_status` | commands/ocr.rs:26 | `service: State<Arc<OcrService>>`（仅桌面） | `Result<OcrStatus, String>` | 返回模型下载/初始化状态 |
+| `get_ocr_model_info` | commands/ocr.rs:37 | `service: State<Arc<OcrService>>`（仅桌面） | `Result<OcrModelInfo, String>` | 返回模型版本、来源、哈希、大小与 ONNX Runtime 信息 |
+| `recognize_endfield_screenshot` | commands/ocr.rs:48 | `app: AppHandle`、`service`、`file_name: String` | `Result<ScreenshotOcrRecognition, String>` | 校验截图文件名和目录边界，在后台线程识别本地文件并返回 UID/昵称/置信度 |
 | `read_image_file` | commands/image.rs:177 | `path: String` | `Result<tauri::ipc::Response, String>`（原始字节） | `fs::read` |
 | `get_image_cache_dir` | commands/image.rs:185 | 无 | `Result<String, String>` | `utils::paths::image_cache_dir` |
 | `download_image` | commands/image.rs:198 | `url: String`、`cache_dir: String`、`sub_dir: String` | `Result<String, String>` | `resolve_url_subdir`/`all_sub_dir_names`、本地 `extract_filename_from_url`、`capture::send`（reqwest GET，带 Referer） |
@@ -689,17 +693,40 @@
 ### `delete_endfield_screenshot`
 - 位置：image.rs:138（同步）；参数：`file_name: String`；返回：`Result<(), String>`。只接受不含路径分隔符的支持图片文件名；通过符号链接元数据与规范化父目录校验后删除 `Pictures/ENDFIELD` 中的单个常规文件，不接受任意路径。
 
+### 截图 OCR 命令（`commands/ocr.rs`）
+- `initialize_ocr`：首次调用时从配置的 HTTPS 源下载 PP-OCRv5 Mobile Recognition ONNX 模型和匹配字典，校验 SHA-256 后缓存至应用数据目录并创建可复用的 CPU Session；不随应用启动强制联网。
+- `get_ocr_status` / `get_ocr_model_info`：读取初始化进度与模型元数据，不触发下载。
+- `recognize_endfield_screenshot`：仅接收截图文件名，后端重新校验其位于 `Pictures/ENDFIELD`，通过 `spawn_blocking` 进行本地识别，返回 `{ uid, nickname, confidence }`；图片不经 IPC 传输，也不上传。
+- 当前配置的模型对象尚未发布到 R2；在模型资产交付前，未缓存模型的新安装无法完成首次初始化。
+
 ### 私有工具 `extract_filename_from_url`（image.rs:379-387）
 去 `?` 查询串后取最后一个 `/` 之后的片段，空则 `None`。
 
 ---
 
 ## `src-tauri/src/commands/launcher.rs`
-**职责**：游戏启动器（下载/校验/渠道切换/启动进程）的 IPC 层（约 1000 行 / 27 个命令）。命令以 `State<Arc<GameLauncherService>>` 直接取服务——服务**不再**被一把外层 `Mutex` 包住；会写安装目录的长任务（`launcher_install_or_update`、`launcher_verify_and_repair`、`launcher_install_preload`、`launcher_switch_channel`；`launcher_preload_download` 只写暂存不写安装目录、不做检测）先经 `acquire_write_gate` 取得 `write_gate`（容量 1 的 `Semaphore`）permit，再经 `check_and_lock_install_dir` 做**占用检测 + 操作锁**（`utils/dir_lock.rs`：Restart Manager 查谁锁了关键文件，被占用返回 `LOCKED_BY:进程名 (PID n)|…`；空闲则独占打开安装目录根下的 `.endprotocol.lock` 持有到任务结束——**不锁 exe/DLL**，否则任务自己的覆盖/删除会拿到 os error 32），然后执行，其余命令（公告/背景图/状态查询/扫描）不再被下载堵住。`launch_game` 启动前用 `dir_lock::is_locked` 探测操作锁，写任务期间拒绝启动游戏。涉及渠道的先经 `parse_channel` 把字符串转成 `GameChannel` 枚举；耗时操作通过回调 emit `launcher-progress` 事件推送进度。
+**职责**：游戏启动器（下载/校验/渠道切换/启动进程）的 IPC 层（约 1000 行 / 27 个命令）。命令以 `State<Arc<GameLauncherService>>` 直接取服务——服务**不再**被一把外层 `Mutex` 包住；会写安装目录的长任务（`launcher_install_or_update`、`launcher_verify_and_repair`、`launcher_install_preload`、`launcher_switch_channel`；`launcher_preload_download` 只写暂存不写安装目录、不做检测）先经 `acquire_write_gate` 取得 `write_gate`（容量 1 的 `Semaphore`）permit，再经 `check_and_lock_install_dir` 做**占用检测 + 操作锁**（`utils/dir_lock.rs`：Restart Manager 查谁锁了关键文件，被占用返回 `LOCKED_BY:进程名 (PID n)|…`；空闲则独占打开安装目录根下的 `.endprotocol.lock` 持有到任务结束——**不锁 exe/DLL**，否则任务自己的覆盖/删除会拿到 os error 32），然后执行，其余命令（公告/背景图/状态查询/扫描）不再被下载堵住。`launch_game` 启动前用 `dir_lock::is_locked` 探测操作锁，写任务期间拒绝启动游戏。涉及渠道的先经 `parse_channel` 把字符串转成 `GameChannel` 枚举；耗时操作通过回调 emit `launcher-progress` 事件推送进度，**该回调统一经 `progress_emitter` 节流**（见下节）。
+
+### 进度事件节流（`throttled_progress` / `progress_emitter`）
+
+Tauri 的 `emit` 每次调用就是一次 webview 的 `evaluate_script`：序列化整个 payload，投递到 **webview 的单一线程**上求值。而解包 / 部署 / 整包铺盘的热点循环是「每读 1 MiB 回调一次」，一次十几 GB 的差量更新会产生上百万次脚本求值，UI 线程全在跑脚本、渲染被挤干 —— 表现就是**后端一开始部署，前端界面整个卡住**。
+
+实测依据：`%LOCALAPPDATA%\<app>\logs\app-*.log` 里同一分钟出现过 **283,418 条 `stage=applying`** 进度（≈4,700 条/秒，该日志累计 146 万条 applying 行、占全文 91%）。下载链路本有 500ms 的后台发射器兜底，但解包 / 部署 / 校验修复是**同步循环直接逐块回调**，绕过了那层节流。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `PROGRESS_EMIT_INTERVAL` | L51 | 同一阶段内的最小发送间隔 **120ms** |
+| `throttled_progress(emit)` | L71 | 包装发送闭包：同一阶段内的中间值按时间窗口合并；**阶段变化 / 终态（`completed`·`error`）/ 阶段完成（`total>0 && downloaded>=total`）永远立即放行**。锁中毒时宁可多发也不丢进度 |
+| `progress_emitter(app)` | L105 | 构造某个命令专属、已节流的 `launcher-progress` 发送器；四个长任务命令（install_or_update / verify_and_repair / preload_download / install_preload）统一使用 |
+
+效果：125 万次逐 MiB 回调 → **4 条事件**（阶段切换 + 完成终态）。前端百分比本就按帧渲染，肉眼无差别。
+
+> 注意：`launcher_switch_channel` 走的是服务内的 `launcher://switch-progress` + `launcher://progress`（逐文件 emit，切换一次约 100~400 条），不在本节的 `launcher-progress` 通道上。
 
 ### 内部结构
 - 1-9：导入（`models::game::*`、`GameLauncherService`、`Emitter`、`utils::official_launcher`）。
 - 11-29：`launcher_get_process_read_bytes`（Win32 IO 计数器）。
+- 41-48：`acquire_write_gate`；**50-113：进度节流 `PROGRESS_EMIT_INTERVAL` / `throttled_progress` / `progress_emitter`**。
 - 31-50：`launcher_check_status`；52-102：`launcher_install_or_update`；104-159：`launcher_verify_and_repair`；161-170：`launcher_get_remote_version`；172-212：`launcher_preload_download`；214-248：`launcher_install_preload`；250-259：`launcher_get_payload_state`。
 - 261-305：下载控制、切服取消与解密。
 - 307-388：内容获取（banners / announcements / notice content / background media）。
@@ -717,7 +744,7 @@
 - 位置：launcher.rs:86（async）
 - 参数：`app: AppHandle`、`service`、`channel`、`install_path`、`max_concurrent: Option<usize>`（缺省 8）、`resume: Option<bool>`（缺省 true）
 - 返回：`Result<LauncherResult, String>`（业务失败也包成 `success:false` 的 `LauncherResult`，不返回 `Err`）
-- 逻辑：构造 `progress_cb` 回调，每阶段 `app.emit("launcher-progress", &DownloadProgress)`；调 `GameLauncherService::install_or_update(&ch, &install_path, progress_cb, max_concurrent, resume)`，成功填 `version` 与 "Update to {v} completed"，失败填错误串。`resume` 决定取消/失败后是否保留分片与暂存。
+- 逻辑：构造**已节流**的 `progress_cb`（`progress_emitter`，同阶段 ≥120ms 一条，阶段变化/终态/阶段完成立即放行）emit `launcher-progress`；调 `GameLauncherService::install_or_update(&ch, &install_path, progress_cb, max_concurrent, resume)`，成功填 `version` 与 "Update to {v} completed"，失败填错误串。`resume` 决定取消/失败后是否保留分片与暂存。
 - 事件：`launcher-progress`
 
 ### `launcher_verify_and_repair`

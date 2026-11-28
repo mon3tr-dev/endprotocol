@@ -47,6 +47,69 @@ async fn acquire_write_gate(
         .map_err(|e| format!("launcher write gate unavailable: {e}"))
 }
 
+/// 进度事件最小发送间隔。见 [`throttled_progress`]。
+const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(120);
+
+/// 把「逐块回调」的进度压成「最长每 [`PROGRESS_EMIT_INTERVAL`] 一条」再交给前端。
+///
+/// **为什么必须节流**：Tauri 的 `emit` 每调一次就是一次 webview 的
+/// `evaluate_script` —— 序列化整个 payload，投递到 **webview 的单一线程**上求值。
+/// 而解包 / 部署 / 整包铺盘这几条链路的热点循环是「每读 1 MiB 回调一次」，
+/// 一次十几 GB 的差量更新会产生上百万次脚本求值，UI 线程全在跑这些脚本，
+/// 渲染被彻底挤干 —— 用户看到的就是「后端一开始部署，前端界面整个卡死」。
+///
+/// 实测依据：线上日志同一分钟内出现过 283,418 条 `stage=applying` 进度
+/// （≈4,700 条/秒），前端一帧都来不及画。下载链路本来有 500ms 的后台发射器兜底，
+/// 但解包 / 部署 / 校验修复是同步循环直接逐块回调，绕过了那层节流；
+/// 这里在**唯一的事件出口**统一收口，所有长任务一起受益。
+///
+/// 不会被合并掉的事件：
+/// - **阶段变化**（checking → downloading → applying → …）立即发送；
+/// - **终态**（`completed` / `error`）立即发送，界面不会卡在中间态；
+/// - **阶段完成**（`total > 0 && downloaded >= total`）立即发送，进度条能收到 100%。
+///
+/// 只有同一阶段内的中间值会被时间窗口合并。前端百分比本来就按帧渲染，肉眼无差别。
+fn throttled_progress<F>(emit: F) -> impl Fn(DownloadProgress) + Send + Sync + 'static
+where
+    F: Fn(DownloadProgress) + Send + Sync + 'static,
+{
+    // (上次放行时刻, 上次放行的阶段)；初值 None 保证第一条立刻放行。
+    let last: StdMutex<Option<(Instant, String)>> = StdMutex::new(None);
+    move |progress: DownloadProgress| {
+        let stage = progress.stage.clone();
+        let terminal = stage == "completed" || stage == "error";
+        let stage_done = progress.total > 0 && progress.downloaded >= progress.total;
+
+        let allow = terminal
+            || stage_done
+            || match last.lock() {
+                Ok(guard) => match guard.as_ref() {
+                    None => true,
+                    Some((at, last_stage)) => {
+                        last_stage != &stage || at.elapsed() >= PROGRESS_EMIT_INTERVAL
+                    }
+                },
+                // 锁中毒时宁可多发，也不要吞掉进度
+                Err(_) => true,
+            };
+
+        if !allow {
+            return;
+        }
+        if let Ok(mut guard) = last.lock() {
+            *guard = Some((Instant::now(), stage));
+        }
+        emit(progress);
+    }
+}
+
+/// 构造某个命令专属的、已节流的 `launcher-progress` 发送器。
+fn progress_emitter(app: tauri::AppHandle) -> impl Fn(DownloadProgress) + Send + Sync + 'static {
+    throttled_progress(move |progress| {
+        let _ = app.emit("launcher-progress", &progress);
+    })
+}
+
 /// å†™ç›®å½•ä»»åŠ¡å¼€è·‘å‰çš„**å ç”¨æ£€æµ‹ + æŒæœ‰é”**ï¼ˆåŒæ­¥å®žçŽ°ï¼Œè°ƒç”¨æ–¹åŒ…åœ¨ spawn_blocking é‡Œï¼‰ã€‚
 ///
 /// 1. ç”¨ Restart Manager æ£€æµ‹å…³é”®æ–‡ä»¶ï¼ˆexe + æ ¸å¿ƒè¿è¡Œæ—¶ï¼‰å½“å‰è¢«è°é”ç€â€”â€”è¢«å ç”¨æ—¶
@@ -148,12 +211,13 @@ pub async fn launcher_install_or_update(
     // å†™å®‰è£…ç›®å½•å‰ï¼šæ£€æµ‹å ç”¨ï¼ˆè¢«é”åˆ™æŠ¥å‡ºå ç”¨è¿›ç¨‹ï¼‰å¹¶æŒæœ‰ç›®å½•é”åˆ°ä»»åŠ¡ç»“æŸ
     let _dir_lock = check_and_lock_install_dir(install_path.clone(), ch.clone()).await?;
 
-    let app_handle = app.clone();
     // 进度事件密度极高（每个分片一次，部署阶段上千次），逐条打 DEBUG 会把日志
     // 灌爆并挤掉真正有用的行。这里按「阶段变化 + 每 N 秒一条」节流，
     // 并且不打文件路径——完整路径对排障没用，却占了大部分字节。
     let progress_log_at = Arc::new(StdMutex::new((String::new(), Instant::now())));
-    let progress_cb = Arc::new(move |progress: DownloadProgress| {
+    // 交给服务的是**已节流**的发射器：解包/部署的热点循环每 1 MiB 回调一次，
+    // 直接 emit 会让 webview 线程跑上百万次脚本求值，界面整个卡死。
+    let emit_progress = progress_emitter(app.clone());    let progress_cb = Arc::new(move |progress: DownloadProgress| {
         if let Ok(mut guard) = progress_log_at.lock() {
             let stage_changed = guard.0 != progress.stage;
             if stage_changed || guard.1.elapsed() >= Duration::from_secs(5) {
@@ -168,7 +232,7 @@ pub async fn launcher_install_or_update(
                 *guard = (progress.stage.clone(), Instant::now());
             }
         }
-        let _ = app_handle.emit("launcher-progress", &progress);
+        emit_progress(progress);
     });
 
     match svc
@@ -225,10 +289,7 @@ pub async fn launcher_verify_and_repair(
         ch, max_concurrent, quick, install_path
     );
 
-    let app_handle = app.clone();
-    let progress_cb = Arc::new(move |progress: DownloadProgress| {
-        let _ = app_handle.emit("launcher-progress", &progress);
-    });
+    let progress_cb = Arc::new(progress_emitter(app.clone()));
 
     match svc
         .verify_and_repair(
@@ -292,10 +353,7 @@ pub async fn launcher_preload_download(
     // é¢„ä¸‹è½½åªå†™ç‹¬ç«‹æš‚å­˜ç›®å½•ï¼ˆ.staging.preload.*ï¼‰ï¼Œä¸è¦†ç›–ä»»ä½•æ¸¸æˆæ–‡ä»¶ï¼Œ
     // å› æ­¤ä¸åšå ç”¨æ£€æµ‹ã€ä¸ä¸Šç›®å½•é”â€”â€”æ¸¸æˆç…§å¸¸å¯çŽ©ï¼Œä¸‹è½½ç…§å¸¸è¿›è¡Œã€‚
 
-    let app_handle = app.clone();
-    let progress_cb = Arc::new(move |progress: DownloadProgress| {
-        let _ = app_handle.emit("launcher-progress", &progress);
-    });
+    let progress_cb = Arc::new(progress_emitter(app.clone()));
 
     match svc
         .preload_download(
@@ -339,10 +397,7 @@ pub async fn launcher_install_preload(
     // å®‰è£…é¢„ä¸‹è½½ä¼šè¦†ç›–æ¸¸æˆæ–‡ä»¶ï¼šä¸Žå®‰è£…/æ ¡éªŒåŒä¸€å¥—å ç”¨æ£€æµ‹ + ç›®å½•é”
     let _dir_lock = check_and_lock_install_dir(install_path.clone(), ch.clone()).await?;
 
-    let app_handle = app.clone();
-    let progress_cb = Arc::new(move |progress: DownloadProgress| {
-        let _ = app_handle.emit("launcher-progress", &progress);
-    });
+    let progress_cb = Arc::new(progress_emitter(app.clone()));
 
     match svc
         .install_preload(
@@ -1122,4 +1177,86 @@ pub(crate) fn channel_process_name(channel: &str) -> Option<String> {
     parse_channel(channel)
         .ok()
         .map(|ch| ch.process_name().to_string())
+}
+
+#[cfg(test)]
+mod throttle_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn prog(stage: &str, downloaded: u64, total: u64) -> DownloadProgress {
+        DownloadProgress {
+            downloaded,
+            total,
+            stage: stage.to_string(),
+            current_file: None,
+            file_index: 0,
+            file_count: 0,
+            verified_bytes: 0,
+        }
+    }
+
+    /// 复现线上那次「一分钟 283,418 条」的突发：热循环每 1 MiB 回调一次。
+    #[test]
+    fn throttles_hot_loop_burst() {
+        let sent = Arc::new(AtomicUsize::new(0));
+        let counter = sent.clone();
+        let emit = throttled_progress(move |_p: DownloadProgress| {
+            counter.fetch_add(1, Ordering::Relaxed);
+        });
+        // 20 万次回调，同一阶段内连续推进：必须被压到极少量
+        for i in 0..200_000u64 {
+            emit(prog("applying", i, 200_000));
+        }
+        let n = sent.load(Ordering::Relaxed);
+        assert!(n < 200, "expected heavy throttling, got {n} emits for 200k callbacks");
+    }
+
+    /// 阶段变化与终态永不被合并，界面不会卡在中间态。
+    #[test]
+    fn never_drops_stage_changes_or_terminal() {
+        let stages: Arc<StdMutex<Vec<String>>> = Arc::new(StdMutex::new(Vec::new()));
+        let sink = stages.clone();
+        let emit = throttled_progress(move |p: DownloadProgress| {
+            sink.lock().unwrap().push(p.stage);
+        });
+        emit(prog("checking", 0, 0));
+        emit(prog("comparing", 0, 0));
+        emit(prog("downloading", 1, 10));
+        emit(prog("applying", 1, 10));
+        emit(prog("completed", 0, 0));
+        let got = stages.lock().unwrap().clone();
+        assert_eq!(
+            got,
+            vec!["checking", "comparing", "downloading", "applying", "completed"]
+        );
+    }
+
+    /// error 终态即使紧跟在同阶段事件后也要立刻发出。
+    #[test]
+    fn always_emits_error_terminal() {
+        let stages: Arc<StdMutex<Vec<String>>> = Arc::new(StdMutex::new(Vec::new()));
+        let sink = stages.clone();
+        let emit = throttled_progress(move |p: DownloadProgress| {
+            sink.lock().unwrap().push(p.stage);
+        });
+        emit(prog("applying", 5, 10));
+        emit(prog("error", 0, 0));
+        let got = stages.lock().unwrap().clone();
+        assert_eq!(got, vec!["applying", "error"]);
+    }
+
+    /// 阶段完成（downloaded >= total）必须放行，进度条要能收到 100%。
+    #[test]
+    fn emits_stage_completion() {
+        let dl: Arc<StdMutex<Vec<u64>>> = Arc::new(StdMutex::new(Vec::new()));
+        let sink = dl.clone();
+        let emit = throttled_progress(move |p: DownloadProgress| {
+            sink.lock().unwrap().push(p.downloaded);
+        });
+        emit(prog("applying", 1, 10));
+        emit(prog("applying", 10, 10));
+        let got = dl.lock().unwrap().clone();
+        assert!(got.contains(&10), "stage completion must be emitted, got {got:?}");
+    }
 }

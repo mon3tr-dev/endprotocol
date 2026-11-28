@@ -63,6 +63,13 @@ export interface RemotePackage {
 export interface DownloadProgress {
   downloaded: number;
   total: number;
+  /**
+   * 后端 `InstallStage` 的字符串值：
+   * `checking` / `comparing` / `downloading` / `verifying` / `verifying_local` /
+   * `repairing` / `preloading` / `applying` / `completed` / `error`。
+   *
+   * `verifying_local` = 本地已有预下载分卷，正在逐卷校验 MD5（不触网、不算下载）。
+   */
   stage: string;
   current_file: string | null;
   file_index: number;

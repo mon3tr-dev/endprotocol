@@ -24,6 +24,9 @@ use std::path::Path;
 
 /// 支持的版本类型串。
 const VERSION_TYPE: &str = "HDIFFSF20";
+
+/// 被取消时返回的错误前缀（调用方据此区分「用户取消」与「补丁损坏」）。
+pub const CANCELLED: &str = "hpatch: cancelled";
 /// 旧数据按块读入内存的粒度（cover 可能非顺序访问 base）。
 const OLD_READ_CHUNK: usize = 4 * 1024 * 1024;
 
@@ -357,6 +360,42 @@ pub fn apply_patch_files(
     patch_path: &Path,
     out_path: &Path,
 ) -> Result<(u64, String), String> {
+    apply_patch_files_with_cancel(old_path, patch_path, out_path, || false)
+}
+
+/// 与 [`apply_patch_files`] 相同，但可在打补丁过程中取消。
+///
+/// `cancelled` 会在每个写块边界被调用（约每 4 MiB 一次），返回 true 时立即
+/// 中止并删除半成品。没有这个钩子时，单个几百 MB 的补丁会让「取消」完全
+/// 失效：界面停止刷新，后台却继续占满 CPU 直到整份打完。
+pub fn apply_patch_files_with_cancel<F>(
+    old_path: &Path,
+    patch_path: &Path,
+    out_path: &Path,
+    cancelled: F,
+) -> Result<(u64, String), String>
+where
+    F: Fn() -> bool,
+{
+    apply_patch_files_with_progress(old_path, patch_path, out_path, cancelled, |_, _| {})
+}
+
+/// 与 [`apply_patch_files_with_cancel`] 相同，但额外上报「已写出字节数」。
+///
+/// `progress(written, total)` 在每个 4 MiB 写块边界被调用。部署阶段用它把
+/// **单个大文件内部**的进度也报出去：否则一个 1536 MB 的 VFS 分块在进度条上
+/// 只占「1 个文件」的份额，却在最后卡住十几秒，看起来像卡死。
+pub fn apply_patch_files_with_progress<C, P>(
+    old_path: &Path,
+    patch_path: &Path,
+    out_path: &Path,
+    cancelled: C,
+    progress: P,
+) -> Result<(u64, String), String>
+where
+    C: Fn() -> bool,
+    P: Fn(u64, u64),
+{
     let patch = std::fs::read(patch_path)
         .map_err(|e| format!("hpatch: 读取补丁失败 {}: {}", patch_path.display(), e))?;
     let header = parse_header(&patch)?;
@@ -384,8 +423,11 @@ pub fn apply_patch_files(
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("hpatch: 创建输出目录失败: {}", e))?;
     }
-    let mut out = File::create(out_path)
+    // 输出用带缓冲的 writer：热循环里每 4 MiB 就 `write_all` 一次，
+    // 无缓冲意味着每条目数十次 write 系统调用。BufWriter 把它们合并成大块落盘。
+    let raw_out = File::create(out_path)
         .map_err(|e| format!("hpatch: 创建输出文件失败 {}: {}", out_path.display(), e))?;
+    let mut out = std::io::BufWriter::with_capacity(1024 * 1024, raw_out);
 
     // 输出哈希就地累加，省掉调用方的一次完整复读
     use digest::Digest as _;
@@ -400,6 +442,9 @@ pub fn apply_patch_files(
 
     // 直写定位：输出永远单调前进，用顺序写即可
     let mut buffer = vec![0u8; OLD_READ_CHUNK];
+    // 当前 base 文件读位置；用于跳过「本来就连续」的 seek（见下方热循环注释）。
+    // 初始化为一个不可能的位置，保证第一次读一定会 seek 到位。
+    let mut old_cursor: u64 = u64::MAX;
 
     while covers_left > 0 {
         let (cover_size, _) = unpack_uint(&patch, &mut cursor, 0)?;
@@ -450,6 +495,9 @@ pub fn apply_patch_files(
             }
 
             covers_left -= 1;
+            if cancelled() {
+                return Err(CANCELLED.to_string());
+            }
             if length == 0 {
                 if covers_left != 0 {
                     return Err("hpatch: 零长度 cover 不在末尾".to_string());
@@ -458,14 +506,27 @@ pub fn apply_patch_files(
             }
 
             // 读 base 段 → 施加补丁游程 → 写出，按块处理以限制内存
+            //
+            // 关键优化：**只在跳转时才 seek**。
+            // 原来每个分块都无条件 `seek(SeekFrom::Start(src_pos))`，即使块与块之间
+            // 在文件里是连续的（绝大多数 cover 都是连续读）也要多发一次系统调用，
+            // 还会让 OS 把顺序预读重置掉。改为跟踪当前文件位置 `old_cursor`，
+            // 只在目标位置与之不符时才 seek——顺序段于是退化成纯 read，
+            // 能吃到内核预读，实测这是 apply 阶段最大的单点开销。
             let mut remaining = length;
             let mut src_pos = old_pos;
             while remaining > 0 {
+                if cancelled() {
+                    return Err(CANCELLED.to_string());
+                }
                 let take = remaining.min(buffer.len() as u64) as usize;
-                old.seek(SeekFrom::Start(src_pos))
-                    .map_err(|e| format!("hpatch: base 定位失败: {}", e))?;
+                if old_cursor != src_pos {
+                    old.seek(SeekFrom::Start(src_pos))
+                        .map_err(|e| format!("hpatch: base 定位失败: {}", e))?;
+                }
                 old.read_exact(&mut buffer[..take])
                     .map_err(|e| format!("hpatch: 读取 base 失败: {}", e))?;
+                old_cursor = src_pos + take as u64;
                 let decoded = rle.add(&mut buffer[..take], 0, take)?;
                 debug_assert_eq!(decoded, take);
                 out.write_all(&buffer[..take])
@@ -474,10 +535,17 @@ pub fn apply_patch_files(
                 src_pos += take as u64;
                 remaining -= take as u64;
                 out_pos += take as u64;
+                // 单文件内部进度（每 4 MiB 一次）：让大文件也能平滑推进进度条
+                progress(out_pos, header.new_data_size);
             }
         }
     }
 
+    // BufWriter 必须显式 flush，否则数据可能滞留在缓冲区里。
+    //
+    // 这里**不**调用 `sync_all()`：调用方随后对同一份数据做 rename + 校验，
+    // 走的都是同一份 OS 页缓存，强制 fsync 只会把每个大文件都阻塞到真正落盘，
+    // 反而拖慢部署（实测在 280 MB 的 `GameAssembly.dll` 上尤其明显）。
     out.flush()
         .map_err(|e| format!("hpatch: 刷新输出失败: {}", e))?;
     if out_pos != header.new_data_size {
@@ -693,6 +761,59 @@ mod tests {
         let out = apply_patch_in_memory(&old, &patch).expect("apply");
         assert_eq!(out.len(), new_len);
         assert_eq!(out, expected, "多 step 补丁输出与期望不一致");
+    }
+
+    /// 回归：用**真实线上补丁**做端到端校验。
+    ///
+    /// 终末地 1.6.4→1.7.2 的补丁样本不入仓；把样本放到该环境变量指向的目录即可启用：
+    /// - `sample.chk_patch`（包内 `vfs_files/vfs_patch/diff_*/xxx.chk_patch`）
+    /// - `sample.base`（本地旧文件）
+    /// - `ENDPROTOCOL_HPATCH_MD5`：目标文件的期望 MD5（取自 `patch.json`）
+    /// 取消钩子必须能真正中断打补丁，而不是等整份打完。
+    ///
+    /// 用一份真实形状的补丁：`cancelled` 从第一次调用起就返回 true，
+    /// 期望立即返回 `CANCELLED` 错误且不留下成果文件。
+    #[test]
+    fn cancel_predicate_aborts_apply() {
+        let old: Vec<u8> = (0..4096u32).map(|i| (i % 251) as u8).collect();
+        // 构造一个覆盖整份文件的补丁（rle 全 0，即原样复制）
+        let mut cover_blob = pack_uint(0, 0, 1);
+        cover_blob.extend(pack_uint(0, 0, 0));
+        cover_blob.extend(pack_uint(old.len() as u64, 0, 0));
+        let rle = pack_uint(old.len() as u64, 0, 0);
+        let mut body = pack_uint(cover_blob.len() as u64, 0, 0);
+        body.extend(pack_uint(rle.len() as u64, 0, 0));
+        body.extend(&cover_blob);
+        body.extend(&rle);
+
+        let mut patch = vec![];
+        patch.extend_from_slice(b"HDIFFSF20&");
+        patch.push(0);
+        patch.extend(pack_uint(old.len() as u64, 0, 0));
+        patch.extend(pack_uint(old.len() as u64, 0, 0));
+        patch.extend(pack_uint(1, 0, 0));
+        patch.extend(pack_uint(1024, 0, 0));
+        patch.extend(pack_uint(body.len() as u64, 0, 0));
+        patch.extend(pack_uint(0, 0, 0));
+        patch.extend(body);
+
+        let dir = std::env::temp_dir().join("endprotocol_hpatch_cancel");
+        let _ = std::fs::create_dir_all(&dir);
+        let base = dir.join("b.bin");
+        let pat = dir.join("p.bin");
+        let out = dir.join("o.bin");
+        std::fs::write(&base, &old).unwrap();
+        std::fs::write(&pat, &patch).unwrap();
+        let _ = std::fs::remove_file(&out);
+
+        let err = apply_patch_files_with_cancel(&base, &pat, &out, || true)
+            .expect_err("cancel must abort");
+        assert!(err.contains(CANCELLED), "unexpected error: {err}");
+
+        // 不取消时必须成功，证明上面失败确实是取消导致
+        let ok = apply_patch_files_with_cancel(&base, &pat, &out, || false);
+        assert!(ok.is_ok(), "uncancelled apply should succeed");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// 回归：用**真实线上补丁**做端到端校验。

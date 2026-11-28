@@ -934,6 +934,9 @@
     "verify_confirm_body": "验证将扫描所有游戏文件并修复损坏的文件。根据文件数量和大小，这可能需要较长时间。",
     "clear_cache": "清除下载缓存",
     "verifying": "校验中...",
+    "verifying_percent": "校验中 {{percent}}%",
+    "verifying_local": "正在校验本地文件...",
+    "verifying_local_hint": "正在核对本地已有的预下载文件，不会重新下载",
     "repairing": "修复中...",
     "preparing": "准备中...",
     "verify_complete_title": "校验完成",
@@ -953,6 +956,8 @@
     "stop": "停止",
     "installing": "安装中...",
     "applying": "部署中...",
+    "applying_percent": "部署中 {{percent}}%",
+    "cancel_deploy": "取消部署",
     "confirm": "确认",
     "cancel_download": "取消下载",
     "cancel_verify": "取消校验",
@@ -1082,7 +1087,8 @@
       "open_hint": "点击打开网页",
       "scan_only": "仅支持扫码"
     },
-    "verifying_patch": "正在校验补丁..."
+    "verifying_patch": "正在校验补丁...",
+    "cancelling": "正在取消..."
   },
   "todo_page": {
     "title": "待办事项",

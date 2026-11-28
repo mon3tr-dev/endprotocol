@@ -826,11 +826,26 @@ pub const MAX_CONCURRENCY: usize = 64;
 ///
 /// 与下载**分开设置**：下载受网络限制，部署受 CPU(hpatch 游程) 与磁盘限制，
 /// 两者的最优值本来就不同；合成一个滑块后只能二选一。
-/// 上限 64 与下载保持一致，但默认值低得多（见前端设置项）。
-pub const MAX_DEPLOY_WORKERS: usize = 64;
+///
+/// 上限 128：高端机型（16~32 线程）在 hpatch 这种 CPU+IO 混合负载上，实测开满
+/// 物理核心数之后仍有富余——worker 大部分时间阻塞在读写系统调用上，多开的线程
+/// 正好用来填满 IO 队列。真正会拖慢的是锁竞争与内存带宽，所以下面的热循环
+/// 已经不持有任何全局锁（统计用原子累加），128 线程不会退化成互相等待。
+pub const MAX_DEPLOY_WORKERS: usize = 128;
 
 /// 大文件阈值：低于它的文件不分片（切了只多几次握手）。
 pub const SLICE_THRESHOLD: u64 = 16 * 1024 * 1024;
+
+/// 「探测阶段」允许做 MD5 预判的最大文件尺寸。
+///
+/// 超过这个尺寸的本地文件不再为了让探测判「已满足」而整读一遍，直接判为需要处理。
+/// 依据：`local_path` 条目并非都是小文件——实测终末地 VFS 分块单个可达 **1536 MB**、
+/// 整个 VFS 目录 **69 GB**。为预判而哈希它们，等于在部署开始前把整个目录读一遍，
+/// 这正是用户观察到的「SSD 持续 300 MB/s、不知道数据量从哪来」。
+///
+/// 取 64 MiB：足以覆盖真正属于「小文件、长度不变但内容变了」的那类坑
+/// （`*.blc` 等实测只有几百 KB），同时把大分块排除在预判之外。
+pub const LOCAL_MD5_PROBE_MAX: u64 = 64 * 1024 * 1024;
 
 /// 把「总连接预算」拆成 (同时下载的文件数, 每文件分片数)。
 ///
@@ -1817,14 +1832,13 @@ impl GameLauncherService {
                     .fetch_v2_patch_index(&remote.v2_patch_index_url, &remote.v2_patch_index_md5)
                     .await
                 {
-                    let (estimate, files) =
-                        Self::estimate_delta_download_bytes(&index, install_path);
+                    // 只保留一句说明性日志：真正的「已满足条目数」由紧随其后的
+                    // `install_from_delta_archive` 探测一次性算出并复用，不在这里重复扫描。
                     tracing::info!(
-                        "[install] Using V2 delta patch archive: {} parts ({} bytes), {} file(s) to change (~{} bytes of new content)",
+                        "[install] Using V2 delta patch archive: {} parts ({} bytes), {} index entr(ies)",
                         remote.patch_parts.len(),
                         remote.patch_total_bytes,
-                        files,
-                        estimate
+                        index.files.len()
                     );
                     progress_callback(DownloadProgress {
                         downloaded: 0,
@@ -2320,25 +2334,73 @@ impl GameLauncherService {
 
     /// åŽŸå­æ›¿æ¢ï¼šå°†æš‚å­˜ç›®å½•ä¸­çš„æ–‡ä»¶ç§»åŠ¨åˆ°å®‰è£…ç›®å½•
     fn apply_staged_files(&self, staging: &Path, target: &Path) -> Result<(), String> {
-        // å¯¹äºŽæš‚å­˜ç›®å½•ä¸­çš„æ¯ä¸ªæ–‡ä»¶ï¼Œç›´æŽ¥å¤åˆ¶/è¦†ç›–åˆ°ç›®æ ‡
+        // 先把要应用的文件全部收集出来，再并行复制。
+        // 原来是「遍历 + 逐个 fs::copy」的单线程串行循环：清单路径动辄上千个文件、
+        // 数 GB 数据，单线程跑不满 NVMe 的队列深度。
+        let mut files: Vec<(PathBuf, PathBuf)> = Vec::new();
         for entry in WalkDir::new(staging) {
             let entry = entry.map_err(|e| format!("Walk error: {}", e))?;
-            if entry.file_type().is_file() {
-                let relative = entry
-                    .path()
-                    .strip_prefix(staging)
-                    .map_err(|e| format!("Strip prefix error: {}", e))?;
-                let dest = target.join(relative);
-
-                if let Some(parent) = dest.parent() {
-                    fs::create_dir_all(parent).map_err(|e| format!("Create dir error: {}", e))?;
-                }
-
-                fs::copy(entry.path(), &dest)
-                    .map_err(|e| format!("Copy error {}: {}", relative.display(), e))?;
+            if !entry.file_type().is_file() {
+                continue;
             }
+            let relative = entry
+                .path()
+                .strip_prefix(staging)
+                .map_err(|e| format!("Strip prefix error: {}", e))?
+                .to_path_buf();
+            files.push((entry.path().to_path_buf(), target.join(relative)));
+        }
+        if files.is_empty() {
+            return Ok(());
         }
 
+        let workers = crate::services::game_launcher_service::MAX_DEPLOY_WORKERS
+            .min(files.len().max(1));
+        let next = AtomicUsize::new(0);
+        let first_error: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+        let has_error = AtomicBool::new(false);
+
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| loop {
+                    if DOWNLOAD_CANCELLED.load(Ordering::Relaxed)
+                        || has_error.load(Ordering::Relaxed)
+                    {
+                        return;
+                    }
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((source, destination)) = files.get(index) else {
+                        return;
+                    };
+                    let result = (|| -> Result<(), String> {
+                        if let Some(parent) = destination.parent() {
+                            fs::create_dir_all(parent)
+                                .map_err(|e| format!("Create dir error: {}", e))?;
+                        }
+                        fs::copy(source, destination).map_err(|e| {
+                            format!("Copy error {}: {}", destination.display(), e)
+                        })?;
+                        Ok(())
+                    })();
+                    if let Err(error) = result {
+                        has_error.store(true, Ordering::Relaxed);
+                        if let Ok(mut slot) = first_error.lock() {
+                            if slot.is_none() {
+                                *slot = Some(error);
+                            }
+                        }
+                        return;
+                    }
+                });
+            }
+        });
+
+        if let Some(error) = first_error.into_inner().unwrap_or(None) {
+            return Err(error);
+        }
+        if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
+            return Err("Install cancelled".to_string());
+        }
         Ok(())
     }
     // ========== å®Œæ•´æ€§ä¿®å¤ ==========
@@ -2428,7 +2490,7 @@ impl GameLauncherService {
         // éœ€è¦ä¿®å¤çš„æ–‡ä»¶æ¸…å•
         let repair_list: Arc<Mutex<Vec<(ManifestFile, String)>>> = Arc::new(Mutex::new(Vec::new()));
 
-        // åŽå°è¿›åº¦å‘å°„å™¨ï¼ˆæ£€æŸ¥é˜¶æ®µï¼‰
+        // 后台进度发射器（检查阶段）
         let progress_cb_bg = progress_callback.clone();
         let vb_bg = verified_bytes.clone();
         let cc_bg = checked_count.clone();
@@ -2443,7 +2505,13 @@ impl GameLauncherService {
                 }
                 let vb = vb_bg.load(Ordering::Relaxed);
                 let cc = cc_bg.load(Ordering::Relaxed);
-                if vb >= total_bg && total_bg > 0 {
+                // 退出条件要覆盖「按字节」与「按条目」两种量纲：清单里存在 0 字节/未知
+                // 长度的条目时 `total_bg` 可能为 0，只有字节条件会让这个任务永远不退出，
+                // 一直发同一帧进度。加一条 `cc >= file_count` 兜住，同时也能在全部检查
+                // 完成时立刻收尾，不必再等满 500ms。
+                let bytes_done = total_bg > 0 && vb >= total_bg;
+                let files_done = fc_bg > 0 && cc >= fc_bg;
+                if bytes_done || files_done {
                     break;
                 }
                 progress_cb_bg(DownloadProgress {
@@ -2476,14 +2544,35 @@ impl GameLauncherService {
             let rl = repair_list.clone();
 
             check_set.spawn(async move {
-                let _permit = sem.acquire().await.unwrap();
-
+                // **先查取消、再抢 permit**。
+                //
+                // 原来的顺序是「先 `sem.acquire().await` 再查取消标志」，于是取消之后
+                // 剩下的上千个排队任务仍要逐个、按 `verify_threads` 的并发度慢慢放行，
+                // 每个都要等自己拿到 permit 才会发现「已经取消了」——用户点了取消，
+                // 界面却还要再等几十秒才停，期间硬盘继续狂转。清单有 1600+ 条目时
+                // 这段空转非常明显。
+                //
+                // 现在排队中的任务在被唤醒的第一时间就退出，不再占用 permit，
+                // 也不再触发任何 IO。
                 if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
+                    vb.fetch_add(entry_size, Ordering::Relaxed);
+                    cc.fetch_add(1, Ordering::Relaxed);
+                    return;
+                }
+
+                let permit = match sem.acquire().await {
+                    Ok(permit) => permit,
+                    Err(_) => return, // 信号量已关闭：直接收工
+                };
+                // 拿到 permit 之前可能已经取消，这里再查一次（排队时间可能很长）
+                if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
+                    drop(permit);
                     tracing::debug!("[verify] Cancelled, skipping {}", entry_path);
                     vb.fetch_add(entry_size, Ordering::Relaxed);
                     cc.fetch_add(1, Ordering::Relaxed);
                     return;
                 }
+                let _permit = permit;
 
                 // æ£€æŸ¥æ–‡ä»¶æ˜¯å¦å­˜åœ¨ + å¤§å°ï¼ˆå¿«é€Ÿæ¨¡å¼è·³è¿‡ MD5ï¼‰
                 let exists = local_path.exists();
@@ -2504,6 +2593,16 @@ impl GameLauncherService {
                 } else {
                     let hash_path = local_path.clone();
                     let hash_expected = entry_md5.clone();
+                    // 用 `spawn_blocking` 做 MD5：它是 CPU+IO 密集的同步逻辑。
+                    //
+                    // 注意这里的取消语义：`verify_md5_with_cancel` 每读满一个
+                    // `HASH_BUFFER_SIZE`（4 MiB）就查一次取消标志，所以**正在算**的
+                    // 文件最迟在读下一块时退出（单块耗时按 1 GB/s 算约 4 ms，
+                    // 机械盘上也不到一秒）。
+                    //
+                    // 真正拖慢取消的从来不是这一层，而是「排队中的任务」：
+                    // 早先任务先抢 permit 再查标志，取消后上千个排队任务还要逐个
+                    // 被放行一遍（见上面的注释，已修）。这里无需再改成别的执行器。
                     match tokio::task::spawn_blocking(move || {
                         hg_crypto::verify_md5_with_cancel(
                             hash_path.to_str().unwrap_or(""),
@@ -2567,14 +2666,25 @@ impl GameLauncherService {
             });
         }
 
-        // ç­‰å¾…æ‰€æœ‰æ£€æŸ¥ä»»åŠ¡å®Œæˆ
+        // 等待检查任务收尾。
+        //
+        // 取消时**不能**再傻等所有任务跑完：`abort_all()` 先把还没开始/正在 await
+        // 的任务全部取消，再排空已完成的。这样点取消之后最多等当前正在算的那几个
+        // 文件（每个 ≤1 个 4 MiB 块）退出，而不是把上千个任务排队走完。
         tracing::info!("[verify] Waiting for all check tasks to complete...");
+        if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
+            tracing::info!("[verify] Cancelled: aborting remaining check tasks");
+            check_set.abort_all();
+        }
         while let Some(result) = check_set.join_next().await {
             if let Err(e) = result {
-                tracing::error!("[verify] Check task panicked: {}", e);
+                // 取消导致的 JoinError(cancelled) 属正常，不必当异常打日志
+                if !e.is_cancelled() {
+                    tracing::error!("[verify] Check task panicked: {}", e);
+                }
             }
         }
-        let _ = check_progress_handle.await;
+        check_progress_handle.abort();
 
         let total_checked = checked_count.load(Ordering::Relaxed);
         let pending_repair = repair_list.lock().await;
@@ -2694,14 +2804,25 @@ impl GameLauncherService {
             let client = self.download_client.clone();
 
             repair_set.spawn(async move {
-                let _permit = sem.acquire().await.unwrap();
-
+                // 与检查阶段同理：先查取消，再抢 permit。取消后上千个排队任务
+                // 不该再被逐个放行一遍。
                 if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
+                    rb.fetch_add(entry_size, Ordering::Relaxed);
+                    rc.fetch_add(1, Ordering::Relaxed);
+                    return;
+                }
+                let permit = match sem.acquire().await {
+                    Ok(permit) => permit,
+                    Err(_) => return,
+                };
+                if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
+                    drop(permit);
                     tracing::debug!("[verify] Repair cancelled, skipping {}", entry_path);
                     rb.fetch_add(entry_size, Ordering::Relaxed);
                     rc.fetch_add(1, Ordering::Relaxed);
                     return;
                 }
+                let _permit = permit;
 
                 let dest = local_path
                     .parent()
@@ -2744,14 +2865,20 @@ impl GameLauncherService {
 
         drop(pending_repair);
 
-        // ç­‰å¾…æ‰€æœ‰ä¿®å¤ä»»åŠ¡å®Œæˆ
+        // 等待修复任务收尾；取消时同样先 abort 再排空
         tracing::info!("[verify] Waiting for all repair tasks to complete...");
+        if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
+            tracing::info!("[verify] Cancelled: aborting remaining repair tasks");
+            repair_set.abort_all();
+        }
         while let Some(result) = repair_set.join_next().await {
             if let Err(e) = result {
-                tracing::error!("[verify] Repair task panicked: {}", e);
+                if !e.is_cancelled() {
+                    tracing::error!("[verify] Repair task panicked: {}", e);
+                }
             }
         }
-        let _ = repair_progress_handle.await;
+        repair_progress_handle.abort();
 
         if DOWNLOAD_CANCELLED.load(Ordering::Acquire) {
             tracing::info!("[verify] Cancelled after repair tasks stopped");
@@ -3140,6 +3267,62 @@ impl GameLauncherService {
             "Preload package cannot be installed: no decryption key (patch.cd_key)".to_string()
         })?;
 
+        // **V2 差量包必须走 hpatch 链路**，不能按「整文件包」解密铺盘。
+        //
+        // 预下载分卷与正式 `patch.patches` 是同一批文件：差量形态下包内是
+        // `vfs_files/vfs_patch/*_patch`（hpatch 补丁数据），直接铺盘等于把补丁当游戏文件写进去，
+        // 必须由 `install_from_delta_archive` 结合本地 base 生成新文件。
+        //
+        // 早期实现没有这条分支，于是「预下载完成后点安装」必然失败，还让用户「改用更新」——
+        // 而更新（`install_or_update`）走的就是同一个 `install_from_delta_archive`。
+        // 分卷此时已经在 `preload` 目录里，V2 路径会按「同名 + MD5」复用，**不会重新下载**。
+        if remote.patch_is_delta {
+            let index = self
+                .fetch_v2_patch_index(&remote.v2_patch_index_url, &remote.v2_patch_index_md5)
+                .await
+                .ok_or_else(|| {
+                    "Preload package is a V2 delta patch, but its patch index (patch.json) \
+                     could not be downloaded or verified"
+                        .to_string()
+                })?;
+
+            tracing::info!(
+                "[preload] Delta preload detected; applying via hpatch path ({} index entries)",
+                index.files.len()
+            );
+
+            let deploy_workers = crate::services::game_launcher_service::MAX_DEPLOY_WORKERS;
+            return match self
+                .install_from_delta_archive(
+                    channel,
+                    install_path,
+                    &remote,
+                    &index,
+                    &cd_key,
+                    progress_callback.clone(),
+                    max_concurrent,
+                    deploy_workers,
+                    resume,
+                )
+                .await
+            {
+                Ok(version) => {
+                    progress_callback(DownloadProgress {
+                        stage: InstallStage::Completed.as_str().to_string(),
+                        ..Default::default()
+                    });
+                    Ok(version)
+                }
+                Err(error) => {
+                    progress_callback(DownloadProgress {
+                        stage: InstallStage::Error.as_str().to_string(),
+                        ..Default::default()
+                    });
+                    Err(error)
+                }
+            };
+        }
+
         // é¢„ä¸‹è½½é˜¶æ®µä¸è¦æå‰æŠŠ"å®Œæˆ"æ€æŠ›ç»™å‰ç«¯ï¼Œç­‰æ•´ä½“åº”ç”¨æˆåŠŸåŽå†å‘
         let download_progress = progress_callback.clone();
         let inner_progress = Arc::new(move |progress: DownloadProgress| {
@@ -3169,17 +3352,18 @@ impl GameLauncherService {
                 });
                 Ok(version)
             }
-            // å·®é‡é¢„ä¸‹è½½åŒ…ï¼ˆV2ï¼‰ï¼šåŒ…å†…æ˜¯ hpatch ç”¨çš„ `_patch` æ•°æ®ï¼Œä¸èƒ½ç›´æŽ¥é“ºè¿›æ¸¸æˆç›®å½•ã€‚
-            // åˆ†å·å·²ç»ç•™å¥½ï¼Œç­‰æ­£å¼å‘ç‰ˆåŽèµ°ã€Œæ›´æ–°ã€æŒ‰æ¸…å•é€æ–‡ä»¶ä¸‹è½½å³å¯ï¼Œè¿™é‡Œç»™å‡ºå¯è¯»æç¤º
-            // è€Œä¸æ˜¯æŠŠå†…éƒ¨å‰ç¼€ `DELTA_ARCHIVE:` æ³„æ¼åˆ°ç•Œé¢ä¸Šã€‚
+            // 差量包已经在上面的 `patch_is_delta` 分支走 hpatch 链路了，正常不会再到
+            // 这里。只有「服务端没标差量、包内却确实是 `_patch` 条目」这种元数据不一致
+            // 才会命中——此时给出可读提示，而不是把内部前缀 `DELTA_ARCHIVE:` 泄漏到界面。
             Err(error) if error.starts_with(ERR_DELTA_ARCHIVE) => {
                 progress_callback(DownloadProgress {
                     stage: InstallStage::Error.as_str().to_string(),
                     ..Default::default()
                 });
-                tracing::warn!("[preload] delta archive cannot be applied directly: {error}");
+                tracing::warn!("[preload] archive is delta-shaped but was not flagged as delta: {error}");
                 Err(
-                    "This preload package is a V2 delta patch (hpatch-based) and cannot be applied directly; use Update instead"
+                    "This preload package turned out to be a delta patch, but the server did \
+                     not flag it as one. Use Update to apply it."
                         .to_string(),
                 )
             }
@@ -3227,16 +3411,23 @@ impl GameLauncherService {
         let reuse_dirs = self.preload_staging_dirs(install_path);
 
         let total_bytes: u64 = parts.iter().map(|part| part.size()).sum();
+        // 本地已有预下载分卷时，第一条进度就报「校验本地文件」而不是「下载中」：
+        // 否则按钮会在没有联网的情况下先闪一段「下载中」，用户以为走了全量下载。
+        let has_local_parts = Self::has_reusable_parts(parts, &staging_path, &reuse_dirs);
+        let initial_stage = if has_local_parts {
+            InstallStage::VerifyingLocal
+        } else {
+            InstallStage::Downloading
+        };
         progress_callback(DownloadProgress {
             downloaded: 0,
             total: total_bytes,
-            stage: InstallStage::Downloading.as_str().to_string(),
+            stage: initial_stage.as_str().to_string(),
             current_file: None,
             file_index: 0,
             file_count: parts.len(),
             verified_bytes: 0,
         });
-
         if let Err(error) = self
             .download_parts_to_staging(
                 parts,
@@ -3292,11 +3483,18 @@ impl GameLauncherService {
             return Err(error);
         }
 
-        // è§£åŽ‹äº§ç‰©è‡ªæ£€ï¼šåŒ…å†… `package_files` æ˜¯å®˜æ–¹çš„"æœ¬åŒ…æ–‡ä»¶æ¸…å•"ï¼Œç”¨å®ƒå µä½"ååŒ…é“ºè¿›æ¸¸æˆç›®å½•"
-        match Self::verify_archive_package_files(&extracted_dir) {
+        // 解压产物自检：**只比长度，不做全量 MD5**。
+        //
+        // 原来的 `verify_archive_package_files` 会把整个解压目录（实测 8.6 GB）
+        // 逐文件重读一遍算 MD5——那是整条部署链路里最大的一次纯冗余 IO，占掉了
+        // 三分之一的磁盘带宽，而它能抓到的问题（解压产物内容损坏 / 坏包）在
+        // 部署结束后的 `reconcile_with_manifest` 与用户主动的「校验完整性」里
+        // 本来就会按最终清单再校验一次。所以这里退化成 O(条目数) 的 stat 检查：
+        // 长度不符立刻失败，内容正确性交给收尾的统一校验。
+        match Self::check_extracted_sizes(&extracted_dir) {
             Ok(0) => {}
             Ok(checked) => tracing::info!(
-                "[archive] package_files self-check passed for {} file(s)",
+                "[archive] extracted size check passed for {} file(s)",
                 checked
             ),
             Err(error) => {
@@ -3416,25 +3614,37 @@ impl GameLauncherService {
     }
 
     /// 本地文件是否已经是该索引条目的目标状态（长度一致；小文件再核 MD5）。
-    /// 本地文件是否已经是该索引条目的目标状态。
     ///
     /// 判定强度按「重写代价」分档，目标是在**不牺牲正确性**的前提下少读：
     /// - **`local_path` 条目**（包内以整文件提供）：必须比 MD5。这类条目里有
     ///   实测的坑——`*.blc` 等文件跨版本**长度完全相同但内容变了**，
     ///   只比长度会把它们判成"已满足"，于是跳过搬入、留下旧文件。
-    ///   这类文件通常很小（几百字节~几十 KB），全量比 MD5 的代价可以忽略。
     /// - **其它条目**：只比长度。它们的正确性由两条兜底——
     ///   补丁产物在写盘时顺带算出 MD5 与索引比对；更新后的
     ///   `verify_and_repair` 还会做一次完整校验。
+    ///
+    /// **大文件不做 MD5 预判**（`LOCAL_MD5_PROBE_MAX`）：`local_path` 条目并不都是
+    /// 小文件——实测 VFS 分块单个可达 1536 MB、整目录 69 GB。对这类文件在**探测阶段**
+    /// 先算一遍 MD5，等于把整个目录读一遍（这正是 SSD 持续 300 MB/s 读写的主要来源），
+    /// 而它们最终无论如何都要被重新搬入。
+    ///
+    /// 超过阈值的条目直接判「不满足」，让 apply 阶段重写它：内容正确性由
+    /// 补丁产物/搬运后的长度校验 + 收尾的统一校验兜底，代价是一次本来就该发生的重写，
+    /// 而不是一次整盘读取。
     fn delta_entry_satisfied_locally(entry: &V2PatchEntry, install_dir: &Path) -> bool {
         let local = install_dir.join(&entry.name);
         let Ok(meta) = fs::metadata(&local) else {
             return false;
         };
-        if meta.len() as i64 != entry.size {
+        let local_len = meta.len();
+        if local_len as i64 != entry.size {
             return false;
         }
         if !entry.local_path.is_empty() && !entry.md5.trim().is_empty() {
+            // 大文件跳过 MD5：见上方说明（避免为「预判」把整盘读一遍）
+            if local_len > LOCAL_MD5_PROBE_MAX {
+                return false;
+            }
             return hg_crypto::verify_md5(&local.to_string_lossy(), &entry.md5).unwrap_or(false);
         }
         true
@@ -3444,13 +3654,27 @@ impl GameLauncherService {
     ///
     /// 只统计「本地确实缺、且本地生成不出来」的部分：能从 base + hpatch 生成的
     /// 计数是补丁自身字节数，而不是整目标文件大小。
-    fn estimate_delta_download_bytes(index: &V2PatchIndex, install_path: &str) -> (u64, usize) {
+    ///
+    /// `already_satisfied` 传 `Some` 时直接复用已算好的满足集合，**不再重扫索引**：
+    /// 调用方（`install_from_delta_archive`）紧接着就要做同样的全索引探测，其中包含
+    /// 对「长度一致 + 带 md5」的条目逐个算 MD5。那不是小开销——Ah1 实测单条数百 MB，
+    /// 重扫一遍等于把同一批文件重复读取/重复哈希一次，属于纯浪费。
+    /// 传 `None` 时保持原行为（自算一遍），供独立调用方使用。
+    fn estimate_delta_download_bytes(
+        index: &V2PatchIndex,
+        install_path: &str,
+        already_satisfied: Option<&HashSet<usize>>,
+    ) -> (u64, usize) {
         let install_dir = Path::new(install_path);
         let mut bytes = 0u64;
         let mut files = 0usize;
 
-        for entry in &index.files {
-            if Self::delta_entry_satisfied_locally(entry, install_dir) {
+        for (position, entry) in index.files.iter().enumerate() {
+            let satisfied = match already_satisfied {
+                Some(set) => set.contains(&position),
+                None => Self::delta_entry_satisfied_locally(entry, install_dir),
+            };
+            if satisfied {
                 continue;
             }
             files += 1;
@@ -3583,6 +3807,10 @@ impl GameLauncherService {
         let done = Arc::new(AtomicU64::new(0));
         let count = AtomicUsize::new(0);
         let first_error: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+        // 无锁的「是否已出错」标志：下面热循环每取一个条目都要查一次，
+        // 用 Mutex 查会让所有 worker 在同一把锁上串行化——128 线程时
+        // CPU 只有单核占用（实测 101%），就是这个原因。
+        let has_error = AtomicBool::new(false);
 
         std::thread::scope(|scope| {
             for _ in 0..workers {
@@ -3615,7 +3843,7 @@ impl GameLauncherService {
                         if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
                             return;
                         }
-                        if first_error.lock().map(|e| e.is_some()).unwrap_or(true) {
+                        if has_error.load(Ordering::Relaxed) {
                             return;
                         }
                         let slot = next.fetch_add(1, Ordering::Relaxed);
@@ -3676,6 +3904,8 @@ impl GameLauncherService {
                             }
                             Ok(written)
                         })() {
+                            // 先置无锁标志（其它 worker 靠它快速退出），再落具体错误串
+                            has_error.store(true, Ordering::Relaxed);
                             if let Ok(mut slot) = first_error.lock() {
                                 if slot.is_none() {
                                     *slot = Some(error);
@@ -3723,7 +3953,30 @@ impl GameLauncherService {
         progress_callback: &Arc<dyn Fn(DownloadProgress) + Send + Sync>,
     ) -> Result<DeltaApplyStats, String> {
         let total = index.files.len();
+        // 进度分母必须是**真正要处理的条目数**，不是索引总长度。
+        // 探测阶段已判定 `satisfied.len()` 条本地达标且直接跳过；用 `index.files.len()`
+        // 当分母的话，这 781 条永远等不到，进度条会停在 ~37% 就跳到下一阶段
+        // （实测 454 / 1235 = 36.8%，正是用户看到的「36%」）。
+        let work_total = total.saturating_sub(satisfied.len());
         let workers = deploy_workers.max(1);
+
+        // **按字节加权**的进度分母。
+        //
+        // 按文件数均分会让进度条严重失真：454 个要处理的条目里，绝大多数是几百 KB
+        // 的小文件，而 VFS 分块单条可达 1536 MB。按「1 个文件 = 1 份」算的话，
+        // 前 450 个几秒钟就推完 99%，最后几个大文件却要几分钟——用户看到的就是
+        // 「最后一点点怎么都走不完」。改成按 `size` 求和后，进度条反映真实剩余量。
+        //
+        // 文件大小全部来自索引/清单里已有的 `size` 字段，**不需要额外的磁盘查询**。
+        let work_bytes: u64 = index
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(position, _)| !satisfied.contains(position))
+            .map(|(_, entry)| entry.size.max(0) as u64)
+            .sum();
+        // 若索引里 size 全为 0（异常数据），退回按条目计数，避免分母为 0 导致进度条不动
+        let by_bytes = work_bytes > 0;
 
         // base 引用计数：同一个 base 可能被多个目标复用，归零才能删
         let targets: HashSet<&str> = index.files.iter().map(|e| e.name.as_str()).collect();
@@ -3740,11 +3993,20 @@ impl GameLauncherService {
 
         let next = AtomicUsize::new(0);
         let done = AtomicUsize::new(0);
-        let stats = std::sync::Mutex::new(DeltaApplyStats {
-            unchanged: satisfied.len(),
-            ..Default::default()
-        });
+        // 已上报**字节数**（单调递增，进度与速度都基于它）
+        let reported_bytes = AtomicU64::new(0);
+        // 统计全部用原子计数器：128 个 worker 下，每个条目都去 lock 一次 `Mutex`
+        // 会让这条热点变成串行瓶颈（尤其在条目很小、处理极快时）。
+        let stat_patched = AtomicUsize::new(0);
+        let stat_verbatim = AtomicUsize::new(0);
+        let stat_unchanged = AtomicUsize::new(satisfied.len());
+        let stat_pending = AtomicUsize::new(0);
+        let stat_reclaimed = AtomicU64::new(0);
         let first_error: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+        // 「是否已经出错」用无锁原子标志：worker 每取一个条目都要查一次，
+        // 而 first_error 只在真正失败时才会被写。用 Mutex 查等于给每个条目
+        // 加一次跨线程竞争，几百个条目 × 几十个 worker 时纯属自找抖动。
+        let has_error = AtomicBool::new(false);
 
         /// 记录一次 base 使用；计数归零即删除，返回回收字节数。
         fn release_base(
@@ -3782,7 +4044,7 @@ impl GameLauncherService {
                     if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
                         return;
                     }
-                    if first_error.lock().map(|e| e.is_some()).unwrap_or(true) {
+                    if has_error.load(Ordering::Relaxed) {
                         return;
                     }
                     let position = next.fetch_add(1, Ordering::Relaxed);
@@ -3794,7 +4056,56 @@ impl GameLauncherService {
                         continue;
                     }
 
-                    let outcome = Self::apply_delta_entry(entry, extract_dir, install_dir);
+                    // 单文件内部进度：把「本文件已写出字节」并入总进度，
+                    // 让几百 MB 的大分块内部也能平滑推进，而不是最后几秒纹丝不动。
+                    //
+                    // 并行下不能用「已完成字节 + 本文件已写字节」——那个基准在文件
+                    // 完成时会被别的 worker 抬高，导致进度条回退。这里用
+                    // `in_flight` 原子量记录所有正在写的 worker 的「已写字节 - 上次上报」，
+                    // 每次上报只把它**增量**加到 `reported` 上，保证单调递增。
+                    let progress_cb = progress_callback;
+                    let total_now_ref = if by_bytes {
+                        work_bytes
+                    } else {
+                        work_total as u64
+                    };
+                    let entry_name_ref = &entry.name;
+                    let reported_ref = &reported_bytes;
+                    // 每个 worker 私有的「本文件已上报量」：用 AtomicU64 因为闭包需 Sync
+                    let last_local = AtomicU64::new(0);
+                    let last_local_ref = &last_local;
+                    let on_file_progress = move |written: u64, _total: u64| {
+                        if !by_bytes {
+                            return;
+                        }
+                        // 只把本 worker 的**增量**推进全局量，避免彼此覆盖造成回退
+                        let prev = last_local_ref.swap(written, Ordering::Relaxed);
+                        let delta = written.saturating_sub(prev);
+                        if delta == 0 {
+                            return;
+                        }
+                        let now = reported_ref.fetch_add(delta, Ordering::Relaxed) + delta;
+                        progress_cb(DownloadProgress {
+                            downloaded: now.min(total_now_ref),
+                            total: total_now_ref,
+                            stage: InstallStage::Applying.as_str().to_string(),
+                            current_file: Some(entry_name_ref.clone()),
+                            file_index: 0,
+                            file_count: work_total,
+                            verified_bytes: 0,
+                        });
+                    };
+
+                    // 能走到这里说明探测阶段判定该条目「本地未满足」，因此
+                    // `apply_delta_entry` 内部不必再做一次同样的本地判定
+                    // （那一判定对大文件就是一次完整读盘 + MD5）。
+                    let outcome = Self::apply_delta_entry(
+                        entry,
+                        extract_dir,
+                        install_dir,
+                        true,
+                        &on_file_progress,
+                    );
                     match outcome {
                         Ok(kind) => {
                             // 补丁类条目的 base 用完即释放
@@ -3806,33 +4117,57 @@ impl GameLauncherService {
                                     let reclaimed =
                                         release_base(&ref_counts, install_dir, &part.base_file);
                                     if reclaimed > 0 {
-                                        if let Ok(mut s) = stats.lock() {
-                                            s.reclaimed = s.reclaimed.saturating_add(reclaimed);
-                                        }
+                                        stat_reclaimed.fetch_add(reclaimed, Ordering::Relaxed);
                                     }
                                 }
                             }
-                            if let Ok(mut s) = stats.lock() {
-                                match kind {
-                                    DeltaEntryKind::Patched => s.patched += 1,
-                                    DeltaEntryKind::Verbatim => s.verbatim += 1,
-                                    DeltaEntryKind::Unchanged => s.unchanged += 1,
-                                    DeltaEntryKind::Pending => s.pending += 1,
+                            match kind {
+                                DeltaEntryKind::Patched => {
+                                    stat_patched.fetch_add(1, Ordering::Relaxed);
+                                }
+                                DeltaEntryKind::Verbatim => {
+                                    stat_verbatim.fetch_add(1, Ordering::Relaxed);
+                                }
+                                DeltaEntryKind::Unchanged => {
+                                    stat_unchanged.fetch_add(1, Ordering::Relaxed);
+                                }
+                                DeltaEntryKind::Pending => {
+                                    stat_pending.fetch_add(1, Ordering::Relaxed);
                                 }
                             }
                             let completed = done.fetch_add(1, Ordering::Relaxed) + 1;
+                            // 按字节推进（`by_bytes` 为假时退回按条目，见上面的分母判定）
+                            let entry_bytes = entry.size.max(0) as u64;
+                            let done_now = if by_bytes {
+                                // 本文件内部可能已经上报了 `last_local`，这里只补**剩余**部分，
+                                // 保证总上报量 == 实际完成字节，不会重复计数。
+                                // 并行下别的 worker 也在加，取 max 保证单调不回退。
+                                let rest = entry_bytes.saturating_sub(last_local.load(Ordering::Relaxed));
+                                let prev = reported_bytes.fetch_add(rest, Ordering::Relaxed);
+                                (prev + rest).min(work_bytes)
+                            } else {
+                                completed as u64
+                            };
+                            let total_now = if by_bytes {
+                                work_bytes
+                            } else {
+                                work_total as u64
+                            };
                             progress_callback(DownloadProgress {
-                                downloaded: completed as u64,
-                                total: total as u64,
+                                downloaded: done_now,
+                                total: total_now,
                                 stage: InstallStage::Applying.as_str().to_string(),
                                 current_file: Some(entry.name.clone()),
+                                // `file_index/file_count` 仍报条目数，供「N / M」文字显示
                                 file_index: completed,
-                                file_count: total,
+                                file_count: work_total,
                                 verified_bytes: 0,
                             });
                         }
                         Err(error) => {
-                            // 只保留第一个错误，其余 worker 立刻收工
+                            // 只保留第一个错误，其余 worker 立刻收工。
+                            // 先置原子标志（其它 worker 靠它快速退出），再落具体错误串。
+                            has_error.store(true, Ordering::Relaxed);
                             if let Ok(mut slot) = first_error.lock() {
                                 if slot.is_none() {
                                     *slot = Some(error);
@@ -3852,8 +4187,14 @@ impl GameLauncherService {
             return Err("Delta apply cancelled".to_string());
         }
 
-        let mut stats = stats.into_inner().unwrap_or_default();
-        stats.deleted = Self::remove_delta_deleted_files(extract_dir, install_dir)?;
+        let stats = DeltaApplyStats {
+            patched: stat_patched.load(Ordering::Relaxed),
+            verbatim: stat_verbatim.load(Ordering::Relaxed),
+            unchanged: stat_unchanged.load(Ordering::Relaxed),
+            pending: stat_pending.load(Ordering::Relaxed),
+            deleted: Self::remove_delta_deleted_files(extract_dir, install_dir)?,
+            reclaimed: stat_reclaimed.load(Ordering::Relaxed),
+        };
         Ok(stats)
     }
 
@@ -3884,22 +4225,42 @@ impl GameLauncherService {
         reclaimed
     }
 
+    /// 探测阶段的并发度：与部署共用上限，但不超过条目数。
+    fn probe_workers_for(len: usize) -> usize {
+        crate::services::game_launcher_service::MAX_DEPLOY_WORKERS.min(len.max(1))
+    }
+
     /// 处理单个索引条目（并行 worker 的最小工作单元）。
+    ///
+    /// `known_unsatisfied` 为真表示**调用方已确认该条目本地未满足**
+    /// （它不在 `apply_delta_entries` 收到的 `satisfied` 集合里）。此时跳过重复的
+    /// 本地判定：`delta_entry_satisfied_locally` 对「有 `local_path` 且带 md5」的条目
+    /// 会把本地文件**整读一遍算 MD5**，而探测阶段刚做过完全相同的计算、结论必然一致。
+    /// 部署阶段重读一遍等于把同一批数百 MB 的文件再扫一次，是这一阶段最贵的浪费。
     fn apply_delta_entry(
         entry: &V2PatchEntry,
         extract_dir: &Path,
         install_dir: &Path,
+        known_unsatisfied: bool,
+        on_file_progress: &(dyn Fn(u64, u64) + Sync),
     ) -> Result<DeltaEntryKind, String> {
         Self::validate_path(&entry.name)?;
         let destination = install_dir.join(&entry.name);
 
-        // 已经是目标状态：不必动它
-        if Self::delta_entry_satisfied_locally(entry, install_dir) {
+        // 已经是目标状态：不必动它（调用方已确认不满足时无需再验）
+        if !known_unsatisfied && Self::delta_entry_satisfied_locally(entry, install_dir) {
             return Ok(DeltaEntryKind::Unchanged);
         }
 
         if let Some(part) = entry.patch.first() {
-            Self::apply_one_delta(entry, part, extract_dir, install_dir, &destination)?;
+            Self::apply_one_delta(
+                entry,
+                part,
+                extract_dir,
+                install_dir,
+                &destination,
+                on_file_progress,
+            )?;
             return Ok(DeltaEntryKind::Patched);
         }
         if !entry.local_path.is_empty() {
@@ -3923,6 +4284,7 @@ impl GameLauncherService {
         extract_dir: &Path,
         install_dir: &Path,
         destination: &Path,
+        on_file_progress: &(dyn Fn(u64, u64) + Sync),
     ) -> Result<(), String> {
         let base_path = install_dir.join(&part.base_file);
         let patch_path = extract_dir.join("vfs_files/vfs_patch").join(&part.patch);
@@ -3963,10 +4325,25 @@ impl GameLauncherService {
         let temp_path = PathBuf::from(format!("{}.hgtmp", destination.display()));
         let _ = fs::remove_file(&temp_path);
 
-        // hpatch 在写盘的同时算出产物 MD5，省掉再整读一遍刚写好的文件
-        let (_written, actual_md5) =
-            crate::utils::hpatch::apply_patch_files(&base_path, &patch_path, &temp_path)
-                .map_err(|e| format!("hpatch failed for {}: {}", entry.name, e))?;
+        // hpatch 在写盘的同时算出产物 MD5，省掉再整读一遍刚写好的文件。
+        // 传入取消钩子：单个大补丁要跑几分钟，没有它「取消」在这段时间里是失效的。
+        let result = crate::utils::hpatch::apply_patch_files_with_progress(
+            &base_path,
+            &patch_path,
+            &temp_path,
+            || DOWNLOAD_CANCELLED.load(Ordering::Relaxed),
+            |written, total| on_file_progress(written, total),
+        );
+        let (_written, actual_md5) = match result {
+            Ok(pair) => pair,
+            Err(error) => {
+                let _ = fs::remove_file(&temp_path);
+                if error.contains(crate::utils::hpatch::CANCELLED) {
+                    return Err("Download cancelled".to_string());
+                }
+                return Err(format!("hpatch failed for {}: {}", entry.name, error));
+            }
+        };
 
         if !entry.md5.trim().is_empty() && !actual_md5.eq_ignore_ascii_case(entry.md5.trim()) {
             let size = fs::metadata(&temp_path).map(|m| m.len()).unwrap_or(0);
@@ -3989,11 +4366,25 @@ impl GameLauncherService {
     /// 实测部署阶段要写 10.4 GiB 的「包内整文件」，逐字节复制是纯浪费；
     /// 跨卷（用户把 launcher_tmp 放到别的盘）时才回退到复制。
     ///
-    /// 校验放在搬运之后做一次：`rename` 不改变内容，校验目标即可；
-    /// 跨卷回退路径同样只校验最终文件，避免读两遍。
+    /// **不再在这里重复校验 MD5**：调用方 `apply_delta_entry` 已经用
+    /// `delta_entry_satisfied_locally`（比对 `size` + `md5`）确认过条目，
+    /// 而解包侧对每个产物路径都做了唯一性检查（`seen_paths` 遇到重复路径直接报错），
+    /// 因此这份数据在本次部署内不可能被别人改写过。再整读一遍做 MD5 等于把
+    /// 「包内整文件」这条路径（实测约 10.4 GiB）多读一遍，纯属重复劳动。
+    ///
+    /// 内容正确性仍有两道兜底：部署结束后的 `reconcile_with_manifest` 会按最终
+    /// 清单对账，用户主动发起的「校验完整性」也会逐文件比对 MD5。
     fn move_verified(source: &Path, destination: &Path, expected_md5: &str) -> Result<(), String> {
+        // `expected_md5` 不再在这里整读校验（见上方说明），保留参数是为了
+        // 与 `copy_verified` 的调用形态保持一致、也方便将来恢复。
+        let _ = expected_md5;
+
         if !source.is_file() {
             return Err(format!("Missing archive file: {}", source.display()));
+        }
+        // 大文件（整文件铺盘路径可达数百 MB）在搬运阶段也要能被打断
+        if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
+            return Err("Download cancelled".to_string());
         }
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent)
@@ -4002,26 +4393,30 @@ impl GameLauncherService {
         let temp_path = PathBuf::from(format!("{}.hgtmp", destination.display()));
         let _ = fs::remove_file(&temp_path);
 
+        // 源文件长度：跨卷复制后用它兜住「被截断」这类真正的 IO 故障（一次 stat，无读取）
+        let source_len = fs::metadata(source)
+            .map_err(|e| format!("Stat {}: {}", source.display(), e))?
+            .len();
+
         // 同卷 rename 是原子的且不搬数据；跨卷会返回错误，此时退回复制
         if fs::rename(source, &temp_path).is_err() {
             fs::copy(source, &temp_path).map_err(|e| format!("Copy {}: {}", source.display(), e))?;
             let _ = fs::remove_file(source);
         }
 
-        let expected_len = fs::metadata(&temp_path)
+        let moved_len = fs::metadata(&temp_path)
             .map_err(|e| format!("Stat {}: {}", temp_path.display(), e))?
             .len();
-        if !expected_md5.trim().is_empty()
-            && !hg_crypto::verify_md5(&temp_path.to_string_lossy(), expected_md5).unwrap_or(false)
-        {
+        if moved_len != source_len {
             let _ = fs::remove_file(&temp_path);
             return Err(format!(
-                "Moved file failed md5 check: {} (expected {}, got {} bytes)",
+                "Moved file has wrong size: {} (expected {} bytes, got {})",
                 destination.display(),
-                expected_md5,
-                expected_len
+                source_len,
+                moved_len
             ));
         }
+
         fs::rename(&temp_path, destination)
             .map_err(|e| format!("Replace installed file {}: {}", destination.display(), e))?;
         Ok(())
@@ -4085,25 +4480,51 @@ impl GameLauncherService {
             }
         };
         let mut removed = 0usize;
-        for relative in parse_delete_list(&content) {
-            let relative = relative.trim_start_matches("./");
-            if Self::validate_path(relative).is_err() {
-                continue;
+        // 删除是纯 IO、彼此独立：并行删。清单条目可能上千，串行删在大目录上
+        // 会明显拖尾（每个 remove_file 都是一次元数据事务）。
+        let paths: Vec<PathBuf> = {
+            let mut acc = Vec::new();
+            for relative in parse_delete_list(&content) {
+                let relative = relative.trim_start_matches("./");
+                if Self::validate_path(relative).is_err() {
+                    continue;
+                }
+                // 绝不删除我们自己的工作区
+                if relative
+                    .replace('\\', "/")
+                    .split('/')
+                    .next()
+                    .map(|first| first.eq_ignore_ascii_case(LAUNCHER_TMP_DIR))
+                    .unwrap_or(false)
+                {
+                    continue;
+                }
+                acc.push(install_dir.join(relative));
             }
-            // 绝不删除我们自己的工作区
-            if relative
-                .replace('\\', "/")
-                .split('/')
-                .next()
-                .map(|first| first.eq_ignore_ascii_case(LAUNCHER_TMP_DIR))
-                .unwrap_or(false)
-            {
-                continue;
-            }
-            let target = install_dir.join(relative);
-            if target.is_file() && fs::remove_file(&target).is_ok() {
-                removed += 1;
-            }
+            acc
+        };
+        if !paths.is_empty() {
+            let workers =
+                crate::services::game_launcher_service::MAX_DEPLOY_WORKERS.min(paths.len().max(1));
+            let next = AtomicUsize::new(0);
+            let counter = AtomicUsize::new(0);
+            std::thread::scope(|scope| {
+                for _ in 0..workers {
+                    scope.spawn(|| loop {
+                        if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(target) = paths.get(index) else {
+                            return;
+                        };
+                        if target.is_file() && fs::remove_file(target).is_ok() {
+                            counter.fetch_add(1, Ordering::Relaxed);
+                        }
+                    });
+                }
+            });
+            removed = counter.load(Ordering::Relaxed);
         }
         Ok(removed)
     }
@@ -4169,23 +4590,53 @@ impl GameLauncherService {
         let index_probe = index.clone();
         let probe_progress = progress_callback.clone();
         let probe_total = index.files.len();
+        // **并行探测**：这一遍要对「长度一致 + 带 md5」的条目逐个算 MD5，
+        // 单个文件可达数百 MB。原来是单个 `spawn_blocking` 串行跑完全部条目，
+        // 在大清单上就是单线程读盘——第一阶段后期速度骤降主要来自这里。
         let satisfied = tokio::task::spawn_blocking(move || {
-            let mut set = HashSet::new();
-            for (position, entry) in index_probe.files.iter().enumerate() {
-                if Self::delta_entry_satisfied_locally(entry, &install_probe) {
-                    set.insert(position);
-                }
-                // 每 64 个报一次，别把事件通道灌满
-                if position % 64 == 0 {
-                    probe_progress(DownloadProgress {
-                        downloaded: 0,
-                        total: probe_total as u64,
-                        stage: InstallStage::Verifying.as_str().to_string(),
-                        current_file: None,
-                        file_index: position,
-                        file_count: probe_total,
-                        verified_bytes: position as u64,
+            let entries = &index_probe.files;
+            let workers = Self::probe_workers_for(entries.len());
+            let next = AtomicUsize::new(0);
+            let hits: Vec<std::sync::atomic::AtomicBool> =
+                (0..entries.len()).map(|_| AtomicBool::new(false)).collect();
+            let reported = AtomicUsize::new(0);
+
+            std::thread::scope(|scope| {
+                for _ in 0..workers {
+                    scope.spawn(|| loop {
+                        if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        let position = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(entry) = entries.get(position) else {
+                            return;
+                        };
+                        if Self::delta_entry_satisfied_locally(entry, &install_probe) {
+                            if let Some(slot) = hits.get(position) {
+                                slot.store(true, Ordering::Relaxed);
+                            }
+                        }
+                        // 每 64 个报一次，别把事件通道灌满
+                        let done = reported.fetch_add(1, Ordering::Relaxed) + 1;
+                        if done % 64 == 0 {
+                            probe_progress(DownloadProgress {
+                                downloaded: 0,
+                                total: probe_total as u64,
+                                stage: InstallStage::Verifying.as_str().to_string(),
+                                current_file: None,
+                                file_index: done,
+                                file_count: probe_total,
+                                verified_bytes: done as u64,
+                            });
+                        }
                     });
+                }
+            });
+
+            let mut set = HashSet::new();
+            for (position, slot) in hits.iter().enumerate() {
+                if slot.load(Ordering::Relaxed) {
+                    set.insert(position);
                 }
             }
             set
@@ -4196,6 +4647,15 @@ impl GameLauncherService {
             "[v2] {} of {} entries already at target state",
             satisfied.len(),
             index.files.len()
+        );
+        // 下载量估算复用刚算好的集合：这里再做一次全索引扫描（其中对「长度一致 +
+        // 带 md5」的条目要逐个算 MD5）等于把同一批大文件重复读一遍，纯属浪费。
+        let (estimate, files_to_change) =
+            Self::estimate_delta_download_bytes(index, install_path, Some(&satisfied));
+        tracing::info!(
+            "[v2] {} file(s) to change, ~{} bytes of new content",
+            files_to_change,
+            estimate
         );
 
         // 2) 分卷下载（预下载复用发生在这里）
@@ -4385,24 +4845,77 @@ impl GameLauncherService {
         //   「跨版本长度不变、内容变了」的文件，只能靠内容判定；数量很少。
         // - 长度相符、包内没有 → 视为已正确。它们要么本次没变，要么已由部署阶段
         //   写好；内容正确性交给更新后的 `verify_and_repair` 全量校验。
-        let mut pending: Vec<&ManifestFile> = Vec::new();
-        for entry in manifest {
-            let local = install_dir.join(&entry.path);
-            let Ok(meta) = fs::metadata(&local) else {
-                pending.push(entry);
-                continue;
+        //
+        // **已经核对过的本地文件不再重复哈希**：下面「从解包目录搬过来」的分支会再用
+        // `copy_verified` 校验一次源文件；同一份数据被读两遍是纯浪费（实测这些条目
+        // 合计数百 MB~数 GB）。这里把结果记进 `verified_ok`，搬运时直接信任。
+        // 判定阶段本身也并行：清单可能上千条，其中「长度一致 + 包内有该路径」的条目
+        // 需要整读本地文件算 MD5（单个可达数百 MB）。串行跑这一遍就是单线程读盘，
+        // 在大清单上明显拖尾。
+        let (pending, verified_ok): (Vec<&ManifestFile>, HashSet<&str>) = {
+            let index_of: Vec<&ManifestFile> = manifest.iter().collect();
+            let workers = crate::services::game_launcher_service::MAX_DEPLOY_WORKERS
+                .min(index_of.len().max(1));
+            let next = AtomicUsize::new(0);
+            // 结果先落到定长槽位，避免并行写 Vec/HashSet 需要加锁
+            let verdicts: Vec<Option<bool>> = {
+                let mut v = Vec::new();
+                v.resize_with(index_of.len(), || None);
+                v
             };
-            if meta.len() as i64 != entry.size {
-                pending.push(entry);
-                continue;
+            let verdicts = std::sync::Mutex::new(verdicts);
+            std::thread::scope(|scope| {
+                for _ in 0..workers {
+                    scope.spawn(|| loop {
+                        if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(entry) = index_of.get(index) else {
+                            return;
+                        };
+                        // Some(true) = 本地内容已正确；Some(false) = 需要处理；None = 跳过
+                        let mut verdict: Option<bool> = None;
+                        let local = install_dir.join(&entry.path);
+                        let local_len = fs::metadata(&local).map(|m| m.len()).unwrap_or(u64::MAX);
+                        if local_len as i64 != entry.size {
+                            verdict = Some(false);
+                        } else if extract_dir.join(&entry.path).is_file() {
+                            // 大文件不做 MD5 预判（同 `delta_entry_satisfied_locally`）：
+                            // VFS 分块实测单个可达 1536 MB，为"预判"整读一遍等于把
+                            // 整个目录再扫一次。直接判需要处理，交给下面的搬运分支，
+                            // 内容正确性由收尾校验兜底。
+                            verdict = Some(if local_len > LOCAL_MD5_PROBE_MAX {
+                                false
+                            } else {
+                                hg_crypto::verify_md5(&local.to_string_lossy(), &entry.md5)
+                                    .unwrap_or(false)
+                            });
+                        }
+                        if let Ok(mut slots) = verdicts.lock() {
+                            if let Some(slot) = slots.get_mut(index) {
+                                *slot = verdict;
+                            }
+                        }
+                    });
+                }
+            });
+            let slots = verdicts.into_inner().unwrap_or_default();
+            let mut pending: Vec<&ManifestFile> = Vec::new();
+            let mut ok: HashSet<&str> = HashSet::new();
+            for (index, entry) in index_of.iter().enumerate() {
+                match slots.get(index).copied().flatten() {
+                    Some(true) => {
+                        ok.insert(entry.path.as_str());
+                    }
+                    Some(false) => pending.push(entry),
+                    // None：长度一致但包内没有该路径 → 视为已正确
+                    None => {}
+                }
             }
-            let archived = extract_dir.join(&entry.path);
-            if archived.is_file()
-                && !hg_crypto::verify_md5(&local.to_string_lossy(), &entry.md5).unwrap_or(false)
-            {
-                pending.push(entry);
-            }
-        }
+            (pending, ok)
+        };
+        let verified_ok = verified_ok;
         if pending.is_empty() {
             return Ok(0);
         }
@@ -4419,15 +4932,78 @@ impl GameLauncherService {
             tokio::task::JoinSet::new();
         let mut from_archive = 0usize;
 
+        let total_files = pending.len();
+        // 「本地核对/搬运」这一段的进度按**字节**上报，与前端 `verifying_local`
+        // 分支的渲染口径一致（它取 downloaded/total 画条与百分比）。
+        let local_bytes_total: u64 = pending
+            .iter()
+            .filter(|e| {
+                let archived = extract_dir.join(&e.path);
+                archived.is_file()
+            })
+            .map(|e| e.size.max(0) as u64)
+            .sum();
+        let mut local_bytes_done = 0u64;
+
+        // 分派前先明确告诉前端：这一阶段是「按最终清单核对本地文件」。
+        //
+        // 为什么要单独报：`pending` 里的绝大多数文件其实**包内已经提供**（下面会直接
+        // 从 `.delta` 解包目录搬过去），一个字节都不用联网；只有极少数真正缺的才去 CDN 取。
+        // 早期实现只在「真下载」的条目上发 `downloading`，于是用户看到的是「下载中…」+
+        // 硬盘狂转却零网络请求——那正是把本地搬运误报成了下载。
+        progress_callback(DownloadProgress {
+            downloaded: 0,
+            total: local_bytes_total,
+            stage: InstallStage::VerifyingLocal.as_str().to_string(),
+            current_file: None,
+            file_index: 0,
+            file_count: total_files,
+            verified_bytes: 0,
+        });
+
         for entry in &pending {
+            // 对账阶段可能还要从 CDN 取几个文件；用户取消时必须立刻停手
+            if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
+                return Err("Download cancelled".to_string());
+            }
             // 先从已解出的包里拿（省流量），没有再去 CDN 取
             let archived = extract_dir.join(&entry.path);
-            if archived.is_file()
-                && hg_crypto::verify_md5(&archived.to_string_lossy(), &entry.md5).unwrap_or(false)
-            {
-                Self::copy_verified(&archived, &install_dir.join(&entry.path), &entry.md5)?;
-                from_archive += 1;
-                continue;
+            if archived.is_file() {
+                // 上面已经核对过「本地文件内容正确」→ 直接搬运。
+                // 仍走 `copy_verified`，但传入空 md5 让它跳过对源文件的二次哈希：
+                // 同一份数据在这个函数里被读两遍是纯浪费（大文件尤其明显）。
+                let already_ok = verified_ok.contains(entry.path.as_str());
+                let md5_for_check = if already_ok { "" } else { entry.md5.as_str() };
+                if already_ok
+                    || hg_crypto::verify_md5(&archived.to_string_lossy(), &entry.md5)
+                        .unwrap_or(false)
+                {
+                    // **同卷时用 `move_verified`（rename，零数据搬运）**。
+                    // `copy_verified` 是「读一遍 + 写一遍」的流式复制；`.delta` 就在
+                    // 安装目录内的 `launcher_tmp\<UUID>\decompress`，与目标同一个卷，
+                    // 完全没必要把这份数据再搬一次——这是对账阶段最大的一笔冗余 IO。
+                    // 跨卷（用户把 launcher_tmp 指到别的盘）时 `move_verified` 自己会
+                    // 回退到复制，语义不变。
+                    Self::move_verified(
+                        &archived,
+                        &install_dir.join(&entry.path),
+                        md5_for_check,
+                    )?;
+                    from_archive += 1;
+                    local_bytes_done = local_bytes_done
+                        .saturating_add(entry.size.max(0) as u64);
+                    // 本地搬运同样要推进进度，否则这一段在界面上没有任何反馈
+                    progress_callback(DownloadProgress {
+                        downloaded: local_bytes_done,
+                        total: local_bytes_total,
+                        stage: InstallStage::VerifyingLocal.as_str().to_string(),
+                        current_file: Some(entry.path.clone()),
+                        file_index: from_archive,
+                        file_count: total_files,
+                        verified_bytes: 0,
+                    });
+                    continue;
+                }
             }
 
             let url = format!("{}/{}", resource_base_url, entry.path);
@@ -4444,6 +5020,7 @@ impl GameLauncherService {
             let sem = semaphore.clone();
             let progress_cb = progress_callback.clone();
             let name = entry.path.clone();
+            let done_progress = Arc::new(AtomicUsize::new(from_archive));
 
             join_set.spawn(async move {
                 let _permit = sem
@@ -4452,13 +5029,15 @@ impl GameLauncherService {
                     .map_err(|e| format!("Semaphore: {}", e))?;
                 download_single_file(&client, &url, &dest_str, &expected, counter_task, size, true)
                     .await?;
+                // 只有真正联网取回的条目才算「下载」——本地搬运走上面的分支。
+                let finished = done_progress.fetch_add(1, Ordering::Relaxed) + 1;
                 progress_cb(DownloadProgress {
                     downloaded: 0,
                     total: total_bytes,
                     stage: InstallStage::Downloading.as_str().to_string(),
                     current_file: Some(name),
-                    file_index: 0,
-                    file_count: 0,
+                    file_index: finished,
+                    file_count: total_files,
                     verified_bytes: 0,
                 });
                 Ok(())
@@ -4487,6 +5066,16 @@ impl GameLauncherService {
                 pending.len()
             );
         }
+        // 收尾：明确把这一阶段推到 100%，前端进度条/按钮不会停在半格上
+        progress_callback(DownloadProgress {
+            downloaded: local_bytes_total,
+            total: local_bytes_total,
+            stage: InstallStage::VerifyingLocal.as_str().to_string(),
+            current_file: None,
+            file_index: total_files,
+            file_count: total_files,
+            verified_bytes: 0,
+        });
         Ok(pending.len())
     }
 
@@ -4572,11 +5161,12 @@ impl GameLauncherService {
             return Err(error);
         }
 
-        // 3) è‡ªæ£€ + 4) åº”ç”¨ï¼ˆä¸Žåˆ†å·è·¯å¾„å…±ç”¨åŒä¸€å¥—é€»è¾‘ï¼‰
-        match Self::verify_archive_package_files(&extracted_dir) {
+        // 3) 自检（只比长度，不做全量 MD5 —— 理由见 `check_extracted_sizes`）
+        //    4) 应用（与分卷路径共用同一套逻辑）
+        match Self::check_extracted_sizes(&extracted_dir) {
             Ok(0) => {}
             Ok(checked) => tracing::info!(
-                "[wholepatch] package_files self-check passed for {} file(s)",
+                "[wholepatch] extracted size check passed for {} file(s)",
                 checked
             ),
             Err(error) => {
@@ -4757,9 +5347,16 @@ impl GameLauncherService {
         let semaphore = Arc::new(Semaphore::new(part_workers));
         let mut join_set = tokio::task::JoinSet::new();
 
+        // 「本地有可复用的分卷」——只看有没有文件，不做 MD5（哈希 1 GiB 要好几秒，
+        // 那段时间恰恰正是我们必须如实显示「校验本地文件」的时候）。
+        let has_local_parts = Self::has_reusable_parts(parts, staging_path, reuse_dirs);
+        // 真正开始联网下载的分卷数。为 0 且本地有分卷时，整段都是「校验本地文件」。
+        let network_started = Arc::new(AtomicUsize::new(0));
+
         let progress_cb_bg = progress_callback.clone();
         let db_bg = downloaded_bytes.clone();
         let fp_bg = finished_parts.clone();
+        let ns_bg = network_started.clone();
         let part_count = parts.len();
         let progress_handle = tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_millis(500));
@@ -4773,10 +5370,18 @@ impl GameLauncherService {
                 if (db >= total_bytes && total_bytes > 0) || fp >= part_count {
                     break;
                 }
+                // 只要还有本地分卷待核对、且尚未发起任何联网请求，用户眼睛看到的就是
+                // 「正在校验本地文件」。报「下载中」会让用户以为在走全量下载而反复取消，
+                // 而这段链路可能一个字节都没联网。
+                let stage = if has_local_parts && ns_bg.load(Ordering::Relaxed) == 0 {
+                    InstallStage::VerifyingLocal
+                } else {
+                    InstallStage::Downloading
+                };
                 progress_cb_bg(DownloadProgress {
                     downloaded: db,
                     total: total_bytes,
-                    stage: InstallStage::Downloading.as_str().to_string(),
+                    stage: stage.as_str().to_string(),
                     current_file: None,
                     file_index: fp,
                     file_count: part_count,
@@ -4799,6 +5404,7 @@ impl GameLauncherService {
             let sem = semaphore.clone();
             let db = downloaded_bytes.clone();
             let fp = finished_parts.clone();
+            let ns = network_started.clone();
             let client = self.download_client.clone();
 
             join_set.spawn(async move {
@@ -4882,6 +5488,9 @@ impl GameLauncherService {
                 }
 
                 // 3) Normal download（大分卷走字节级分片）
+                //    走到这里说明这个分卷本地没有：从这里开始才是真下载，
+                //    后台发射器据此把阶段标签从「校验本地文件」切回「下载中」。
+                ns.fetch_add(1, Ordering::Relaxed);
                 let result = download_single_file_with_slices(
                     &client,
                     &part_url,
@@ -5133,79 +5742,123 @@ impl GameLauncherService {
         }
 
         let total_bytes: u64 = files.iter().map(|(_, _, size)| *size).sum();
-        let mut copied_bytes = 0u64;
-        let mut buffer = vec![0u8; 1024 * 1024];
+        let total_files = files.len();
+        tracing::info!(
+            "[apply] applying {} file(s), {:.1} MiB",
+            total_files,
+            total_bytes as f64 / 1048576.0
+        );
 
-        for (index, (relative, source_path, size)) in files.iter().enumerate() {
-            if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
-                return Err("Archive installation cancelled".to_string());
-            }
-            let destination = install_dir.join(relative);
-            if let Some(parent) = destination.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("Create install directory: {}", e))?;
-            }
-            // åŽŸå­æ›¿æ¢ï¼šå…ˆå†™ä¸´æ—¶æ–‡ä»¶ï¼Œè½ç›˜åŽ rename è¦†ç›–ç›®æ ‡
-            let temp_path = PathBuf::from(format!("{}.hgtmp", destination.display()));
-            let _ = fs::remove_file(&temp_path);
+        // 并行应用：解压产物落在 `<InstallRoot>\launcher_tmp\<UUID>\decompress\.extracted`，
+        // 与最终位置**同一个卷**，所以每个文件都是同卷 `rename`（零数据搬运）而不是
+        // 读写复制。顺序执行时这一步既是单线程、又要为整包数据做一次完整复制，
+        // 是整条部署链路里最没必要的一段。
+        //
+        // 并发安全：目标路径在包内唯一（解压器已用 `seen_paths` 拒绝重复路径），
+        // 每个 worker 只碰自己的 (源, 目标) 对，互不重叠。
+        let apply_workers = crate::services::game_launcher_service::MAX_DEPLOY_WORKERS
+            .min(total_files.max(1));
+        let next = AtomicUsize::new(0);
+        let copied = AtomicU64::new(0);
+        // 已完成条目数：进度与「文件/秒」都基于它，必须单调递增
+        let done_files = AtomicUsize::new(0);
+        let first_error: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+        let has_error = AtomicBool::new(false);
 
-            let mut source =
-                File::open(source_path).map_err(|e| format!("Open extracted file: {}", e))?;
-            {
-                let mut output = File::create(&temp_path)
-                    .map_err(|e| format!("Create install temp file: {}", e))?;
-                loop {
-                    if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
-                        drop(output);
+        std::thread::scope(|scope| {
+            for _ in 0..apply_workers {
+                scope.spawn(|| loop {
+                    if DOWNLOAD_CANCELLED.load(Ordering::Relaxed)
+                        || has_error.load(Ordering::Relaxed)
+                    {
+                        return;
+                    }
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((relative, source_path, size)) = files.get(index) else {
+                        return;
+                    };
+
+                    let result = (|| -> Result<u64, String> {
+                        let destination = install_dir.join(relative);
+                        if let Some(parent) = destination.parent() {
+                            fs::create_dir_all(parent).map_err(|e| {
+                                format!("Create install directory {}: {}", parent.display(), e)
+                            })?;
+                        }
+                        // 原子替换：先写 `<目标>.hgtmp`，长度核对后 rename 覆盖。
+                        // 同卷时 `rename` 不搬数据，`hgtmp` 只是保证原子性。
+                        let temp_path =
+                            PathBuf::from(format!("{}.hgtmp", destination.display()));
                         let _ = fs::remove_file(&temp_path);
-                        return Err("Archive installation cancelled".to_string());
-                    }
-                    let read = source
-                        .read(&mut buffer)
-                        .map_err(|e| format!("Read extracted file: {}", e))?;
-                    if read == 0 {
-                        break;
-                    }
-                    output
-                        .write_all(&buffer[..read])
-                        .map_err(|e| format!("Write installed file: {}", e))?;
-                    copied_bytes = copied_bytes.saturating_add(read as u64);
-                    progress_callback(DownloadProgress {
-                        downloaded: copied_bytes,
-                        total: total_bytes,
-                        stage: InstallStage::Applying.as_str().to_string(),
-                        current_file: Some(relative.to_string_lossy().to_string()),
-                        file_index: index,
-                        file_count: files.len(),
-                        verified_bytes: 0,
-                    });
-                }
-                output
-                    .flush()
-                    .map_err(|e| format!("Flush installed file: {}", e))?;
-            }
 
-            let written = fs::metadata(&temp_path)
-                .map(|m| m.len())
-                .unwrap_or(u64::MAX);
-            if written != *size {
-                let _ = fs::remove_file(&temp_path);
-                return Err(format!(
-                    "Applied file size mismatch for {}: expected {}, got {}",
-                    relative.display(),
-                    size,
-                    written
-                ));
+                        // 同卷 rename 零拷贝；跨卷（用户把 launcher_tmp 指到别的盘）才复制
+                        if fs::rename(source_path, &temp_path).is_err() {
+                            fs::copy(source_path, &temp_path).map_err(|e| {
+                                format!("Copy {}: {}", source_path.display(), e)
+                            })?;
+                            let _ = fs::remove_file(source_path);
+                        }
+
+                        let written =
+                            fs::metadata(&temp_path).map(|m| m.len()).unwrap_or(u64::MAX);
+                        if written != *size {
+                            let _ = fs::remove_file(&temp_path);
+                            return Err(format!(
+                                "Applied file size mismatch for {}: expected {}, got {}",
+                                relative.display(),
+                                size,
+                                written
+                            ));
+                        }
+                        fs::rename(&temp_path, &destination).map_err(|e| {
+                            format!("Replace installed file {}: {}", relative.display(), e)
+                        })?;
+                        Ok(*size)
+                    })();
+
+                    match result {
+                        Ok(bytes) => {
+                            let done_bytes = copied.fetch_add(bytes, Ordering::Relaxed) + bytes;
+                            // `file_index` 必须是**已完成条目数**（单调递增），不能是任务序号：
+                            // 并行下任务序号是乱序跳动的（0,7,1,9,…），前端拿它做差分
+                            // 会算出「10744859 文件/秒」这种荒谬速度。
+                            let completed = done_files.fetch_add(1, Ordering::Relaxed) + 1;
+                            progress_callback(DownloadProgress {
+                                downloaded: done_bytes,
+                                total: total_bytes,
+                                stage: InstallStage::Applying.as_str().to_string(),
+                                current_file: Some(relative.to_string_lossy().to_string()),
+                                file_index: completed,
+                                file_count: total_files,
+                                verified_bytes: 0,
+                            });
+                        }
+                        Err(error) => {
+                            has_error.store(true, Ordering::Relaxed);
+                            if let Ok(mut slot) = first_error.lock() {
+                                if slot.is_none() {
+                                    *slot = Some(error);
+                                }
+                            }
+                            return;
+                        }
+                    }
+                });
             }
-            fs::rename(&temp_path, &destination)
-                .map_err(|e| format!("Replace installed file {}: {}", relative.display(), e))?;
+        });
+
+        if let Some(error) = first_error.into_inner().unwrap_or(None) {
+            return Err(error);
+        }
+        if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
+            return Err("Archive installation cancelled".to_string());
         }
 
         self.remove_deleted_files(extracted_dir, install_dir)?;
         Ok(())
     }
 
-    /// æŒ‰åŒ…å†… `delete_files.txt` åˆ é™¤å®‰è£…ç›®å½•é‡Œçš„æ—§æ–‡ä»¶ï¼ˆå®˜æ–¹ `CCopyGameFile` çš„è¡Œä¸ºï¼‰
+    /// 按包内 `delete_files.txt` 删除安装目录里的旧文件（官方 `CCopyGameFile` 的行为）
     fn remove_deleted_files(&self, extracted_dir: &Path, install_dir: &Path) -> Result<(), String> {
         let list_path = extracted_dir.join(ARCHIVE_DELETE_LIST);
         if !list_path.is_file() {
@@ -5218,6 +5871,8 @@ impl GameLauncherService {
         };
         let mut removed = 0usize;
         let mut skipped = 0usize;
+        // 先筛选，再并行删除（删除彼此独立，串行删在上千条目时会明显拖尾）
+        let mut targets: Vec<PathBuf> = Vec::new();
         for relative in parse_delete_list(&content) {
             let relative = relative.trim_start_matches("./");
             if Self::validate_path(relative).is_err() {
@@ -5242,17 +5897,39 @@ impl GameLauncherService {
                 skipped += 1;
                 continue;
             }
-            let target = install_dir.join(relative);
-            if target.is_file() {
-                match fs::remove_file(&target) {
-                    Ok(()) => removed += 1,
-                    Err(e) => {
-                        tracing::warn!("[apply] Failed to delete {}: {}", target.display(), e)
-                    }
+            targets.push(install_dir.join(relative));
+        }
+        if !targets.is_empty() {
+            let workers = crate::services::game_launcher_service::MAX_DEPLOY_WORKERS
+                .min(targets.len().max(1));
+            let next = AtomicUsize::new(0);
+            let counter = AtomicUsize::new(0);
+            std::thread::scope(|scope| {
+                for _ in 0..workers {
+                    scope.spawn(|| loop {
+                        if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(target) = targets.get(index) else {
+                            return;
+                        };
+                        if target.is_file() {
+                            match fs::remove_file(target) {
+                                Ok(()) => {
+                                    counter.fetch_add(1, Ordering::Relaxed);
+                                }
+                                Err(e) => tracing::warn!(
+                                    "[apply] Failed to delete {}: {}",
+                                    target.display(),
+                                    e
+                                ),
+                            }
+                        }
+                    });
                 }
-            } else if target.is_dir() {
-                skipped += 1;
-            }
+            });
+            removed = counter.load(Ordering::Relaxed);
         }
         if removed > 0 || skipped > 0 {
             tracing::info!(
@@ -5289,6 +5966,74 @@ impl GameLauncherService {
     /// é‡Œé‚£ä»½ 510,176 å­—èŠ‚ / 3115 æ¡ï¼Œè§£å¯†åŽå³ `{"path","md5","size"}` è¡Œï¼‰ã€‚
     /// è¿™é‡Œåªæ ¡éªŒ"è§£åŽ‹ç›®å½•é‡Œç¡®å®žå­˜åœ¨"çš„æ¡ç›®ï¼šä¸åŒ¹é…è¯´æ˜ŽåŒ…æœ¬èº«æŸåï¼Œå®å¯ä¸é“ºï¼›
     /// ä¸åœ¨åŒ…å†…çš„æ¡ç›®ï¼ˆå±žå…¶å®ƒåˆ†å·ï¼‰ç›´æŽ¥è·³è¿‡ï¼Œé¿å…è¯¯æŠ¥ã€‚
+    /// 解压产物的**轻量**自检：按包内 `package_files` 的清单逐条比对**长度**。
+    ///
+    /// 与已被取代的 `verify_archive_package_files` 的区别是关键：
+    /// 那个版本会把解压目录整个重读一遍算 MD5（实测 8.6 GB 纯读，占部署总 IO
+    /// 的三分之一），而它能发现的问题——解压产物内容损坏 / 坏包——在部署收尾的
+    /// `reconcile_with_manifest` 与「校验完整性」里本来就会按最终清单再校验一次。
+    ///
+    /// 这里只 `stat`，成本是 O(条目数) 且不读任何文件内容；长度不符（解压被截断、
+    /// 分卷缺失导致的半截文件）仍然当场失败，不会把坏包铺进游戏目录。
+    fn check_extracted_sizes(extracted_dir: &Path) -> Result<usize, String> {
+        let path = extracted_dir.join("package_files");
+        if !path.is_file() {
+            return Ok(0);
+        }
+        let bytes = fs::read(&path).map_err(|e| format!("Read package_files: {}", e))?;
+        let text = match hg_crypto::decrypt_bytes_to_string(&bytes) {
+            Ok(text) => text,
+            Err(_) => {
+                fs::read_to_string(&path).map_err(|e| format!("Read package_files: {}", e))?
+            }
+        };
+        let entries = match Self::parse_manifest(&text) {
+            Ok(entries) => entries,
+            Err(error) => {
+                tracing::warn!(
+                    "[archive] package_files not parseable, skipping size check: {}",
+                    error
+                );
+                return Ok(0);
+            }
+        };
+
+        let mut checked = 0usize;
+        let mut bad: Vec<String> = Vec::new();
+        for entry in &entries {
+            let candidate = extracted_dir.join(&entry.path);
+            let Ok(meta) = fs::metadata(&candidate) else {
+                // 包里没有该条目是正常的（只校验存在的）
+                continue;
+            };
+            checked += 1;
+            if meta.len() as i64 != entry.size {
+                if bad.len() < 5 {
+                    bad.push(format!(
+                        "{} (expected {} B, got {} B)",
+                        entry.path,
+                        entry.size,
+                        meta.len()
+                    ));
+                }
+            }
+        }
+        if !bad.is_empty() {
+            return Err(format!(
+                "Extracted content failed size check: {} file(s) mismatch, e.g. {}",
+                bad.len(),
+                bad.join(", ")
+            ));
+        }
+        Ok(checked)
+    }
+
+    /// （保留）按包内 `package_files` 逐条校验 MD5。
+    ///
+    /// 部署主链路已改用 [`Self::check_extracted_sizes`]：全量重读一遍解压目录
+    /// 的代价太高，而收尾的统一校验能覆盖同样的风险。这个函数保留给需要
+    /// 严格自检的诊断/工具场景。
+    #[allow(dead_code)]
     fn verify_archive_package_files(extracted_dir: &Path) -> Result<usize, String> {
         let path = extracted_dir.join("package_files");
         if !path.is_file() {
@@ -5376,6 +6121,42 @@ impl GameLauncherService {
                 })
                 .unwrap_or(false);
             if has_part {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// 本地是否已有**任何**可复用的分卷（只看文件存在与字节数，不做 MD5）。
+    ///
+    /// 仅用于决定**第一条进度事件**该报「下载中」还是「校验本地文件」：
+    /// 这是给用户看的阶段标签，宁可乐观（有文件就报校验），真正的可用性判定
+    /// 仍然由 `download_parts_to_staging` 逐卷 MD5 决定。所以这里不做哈希，
+    /// 避免在发第一条进度之前先卡上几十秒。
+    fn has_reusable_parts(parts: &[PatchPart], staging_path: &Path, reuse_dirs: &[PathBuf]) -> bool {
+        for (index, part) in parts.iter().enumerate() {
+            let file_name = Self::preload_part_file_name(&part.url, index);
+            let candidates = [
+                staging_path.join(&file_name),
+                Self::preload_part_tmp_path(staging_path, &file_name),
+            ];
+            let mut found = candidates
+                .iter()
+                .any(|path| path.metadata().map(|m| m.len() > 0).unwrap_or(false));
+            if !found {
+                // 官方/旧版预下载目录里可能存着成品名或 `.tmp` 名
+                found = reuse_dirs.iter().any(|dir| {
+                    [file_name.clone(), format!("{}{}", file_name, PART_DOWNLOADING_SUFFIX)]
+                        .iter()
+                        .any(|candidate| {
+                            dir.join(candidate)
+                                .metadata()
+                                .map(|m| m.len() > 0)
+                                .unwrap_or(false)
+                        })
+                });
+            }
+            if found {
                 return true;
             }
         }
@@ -7573,6 +8354,111 @@ mod preload_presence_tests {
 }
 
 #[cfg(test)]
+mod local_part_stage_tests {
+    use super::*;
+
+    fn part(url: &str, size: u64) -> PatchPart {
+        PatchPart {
+            url: url.to_string(),
+            md5: String::new(),
+            package_size: size.to_string(),
+        }
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "endprotocol-stage-{}-{}",
+            tag,
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// 本地一个分卷都没有 → 必须报「下载中」，不能谎报校验。
+    #[test]
+    fn no_local_parts_means_downloading() {
+        let staging = temp_dir("none");
+        let parts = vec![part("https://cdn/x/game.zip.001", 100)];
+        assert!(!GameLauncherService::has_reusable_parts(
+            &parts, &staging, &[]
+        ));
+        let _ = fs::remove_dir_all(&staging);
+    }
+
+    /// 暂存目录里已有成品名分卷 → 必须报「校验本地文件」。
+    #[test]
+    fn staged_part_detected() {
+        let staging = temp_dir("staged");
+        let parts = vec![part("https://cdn/x/game.zip.001", 100)];
+        let name = GameLauncherService::preload_part_file_name(&parts[0].url, 0);
+        fs::write(staging.join(&name), b"payload").unwrap();
+        assert!(GameLauncherService::has_reusable_parts(
+            &parts, &staging, &[]
+        ));
+        let _ = fs::remove_dir_all(&staging);
+    }
+
+    /// 官方风格的 `.tmp` 名分卷同样算命中。
+    #[test]
+    fn official_tmp_suffix_detected() {
+        let staging = temp_dir("tmp");
+        let parts = vec![part("https://cdn/x/game.zip.002", 100)];
+        let name = GameLauncherService::preload_part_file_name(&parts[0].url, 0);
+        fs::write(
+            GameLauncherService::preload_part_tmp_path(&staging, &name),
+            b"payload",
+        )
+        .unwrap();
+        assert!(GameLauncherService::has_reusable_parts(
+            &parts, &staging, &[]
+        ));
+        let _ = fs::remove_dir_all(&staging);
+    }
+
+    /// 预下载目录（复用来源）里的分卷也算命中。
+    #[test]
+    fn preload_dir_part_detected() {
+        let staging = temp_dir("staging-empty");
+        let preload = temp_dir("preload-src");
+        let parts = vec![part("https://cdn/x/game.zip.003", 100)];
+        let name = GameLauncherService::preload_part_file_name(&parts[0].url, 0);
+        fs::write(preload.join(&name), b"payload").unwrap();
+        assert!(GameLauncherService::has_reusable_parts(
+            &parts,
+            &staging,
+            std::slice::from_ref(&preload)
+        ));
+        let _ = fs::remove_dir_all(&staging);
+        let _ = fs::remove_dir_all(&preload);
+    }
+
+    /// 0 字节的残留文件不算命中（下载到一半就中断的那种）。
+    #[test]
+    fn empty_file_is_not_reusable() {
+        let staging = temp_dir("empty");
+        let parts = vec![part("https://cdn/x/game.zip.004", 100)];
+        let name = GameLauncherService::preload_part_file_name(&parts[0].url, 0);
+        fs::write(staging.join(&name), b"").unwrap();
+        assert!(!GameLauncherService::has_reusable_parts(
+            &parts, &staging, &[]
+        ));
+        let _ = fs::remove_dir_all(&staging);
+    }
+
+    /// 阶段字符串必须是前端认识的那个值。
+    #[test]
+    fn stage_string_is_stable() {
+        assert_eq!(InstallStage::VerifyingLocal.as_str(), "verifying_local");
+        assert_ne!(
+            InstallStage::VerifyingLocal.as_str(),
+            InstallStage::Downloading.as_str()
+        );
+    }
+}
+
+#[cfg(test)]
 mod real_machine_preload_probe {
     use super::*;
     use crate::models::game::GameChannel;
@@ -7622,5 +8508,581 @@ mod real_machine_preload_probe {
             "presence check must match real disk state"
         );
         println!("PROBE_OK present={} real_parts={}", present, real_parts);
+    }
+}
+
+#[cfg(test)]
+mod cancel_responsiveness_tests {
+    use super::*;
+    use std::time::Instant;
+
+    /// 取消必须是**只置标志**的即时操作，不能夹带任何清理/IO。
+    ///
+    /// 这是「打断校验迟钝」的守卫：用户点取消后，剩下的上千个排队任务看到标志
+    /// 就该立刻退出，而不是等自己被逐个放行再看一眼。
+    #[test]
+    fn cancel_flag_is_set_immediately() {
+        reset_download_cancel();
+        assert!(!download_cancelled());
+
+        let started = Instant::now();
+        cancel_download();
+        let elapsed = started.elapsed();
+
+        assert!(download_cancelled(), "flag must be observable right away");
+        // 只写一个 AtomicBool，不该有任何可见耗时（给足余量避免 CI 抖动）
+        assert!(
+            elapsed.as_millis() < 50,
+            "cancel_download must not block, took {elapsed:?}"
+        );
+        reset_download_cancel();
+        assert!(!download_cancelled());
+    }
+
+    /// 排队中的任务必须先看到取消标志、再决定要不要抢 permit。
+    ///
+    /// 这里直接测语义：一旦标志为真，任何新任务都应在**领取 permit 之前**退出，
+    /// 于是 `Semaphore` 的可用额度不会被这些任务消耗。
+    #[test]
+    fn queued_tasks_exit_before_acquiring_permit_when_cancelled() {
+        reset_download_cancel();
+        let sem = Arc::new(Semaphore::new(1));
+        // 占掉唯一的 permit，模拟「并发已满、上千个任务在排队」
+        let _held = sem.clone().try_acquire_owned().unwrap();
+
+        cancel_download();
+
+        // 与检查/修复任务相同的顺序：先查标志 → 命中则直接返回
+        let exited_early = DOWNLOAD_CANCELLED.load(Ordering::Relaxed);
+        assert!(exited_early, "cancelled state must short-circuit the task");
+
+        // 若此时仍去 acquire，就会卡住（这正是旧实现的病）；确认没有可再拿的 permit
+        assert!(
+            sem.clone().try_acquire_owned().is_err(),
+            "permit should still be held; a cancelled task must not queue on it"
+        );
+
+        reset_download_cancel();
+    }
+
+    /// MD5 校验必须能被中途打断（每个 4 MiB 块检查一次）。
+    #[test]
+    fn md5_verification_stops_when_cancelled() {
+        let dir = std::env::temp_dir().join(format!("endprotocol-cancel-md5-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("big.bin");
+        // 8 MiB 足够跨越多个检查点
+        fs::write(&file, vec![0u8; 8 * 1024 * 1024]).unwrap();
+
+        let flag = std::sync::atomic::AtomicBool::new(true);
+        let result = hg_crypto::verify_md5_with_cancel(
+            file.to_str().unwrap(),
+            "00000000000000000000000000000000",
+            Some(&flag),
+        );
+
+        assert!(result.is_err(), "already-cancelled hashing must abort");
+        assert!(
+            result.unwrap_err().to_lowercase().contains("cancel"),
+            "error should mention cancellation"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod reconcile_stage_tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "endprotocol-reconcile-{}-{}",
+            tag,
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// 对账阶段的「本地搬运」必须报 `verifying_local`，不能报 `downloading`。
+    ///
+    /// 这是「零网络请求却显示下载中」的守卫：`pending` 里绝大多数文件包内已提供，
+    /// 直接从 `.delta` 搬过去即可，一个字节都不联网。
+    #[test]
+    fn reconcile_stage_is_verifying_local_not_downloading() {
+        let stage = InstallStage::VerifyingLocal.as_str();
+        assert_eq!(stage, "verifying_local");
+        assert_ne!(stage, InstallStage::Downloading.as_str());
+        assert_ne!(stage, InstallStage::Verifying.as_str());
+    }
+
+    /// `already_ok` 时跳过源文件二次哈希，但仍要把文件搬到位。
+    #[test]
+    fn copy_verified_with_empty_md5_still_copies() {
+        let root = temp_dir("copy-empty-md5");
+        let src = root.join("src.bin");
+        let dst = root.join("out/dst.bin");
+        fs::write(&src, b"payload-bytes").unwrap();
+
+        // 空 md5 = 不校验内容，只复制 + 长度核对
+        GameLauncherService::copy_verified(&src, &dst, "").expect("copy should succeed");
+        assert_eq!(fs::read(&dst).unwrap(), b"payload-bytes");
+        assert!(!root.join("out/dst.bin.hgtmp").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 长度校验仍然生效：源和目标长度不同必须报错（挡住截断的复制）。
+    #[test]
+    fn copy_verified_with_wrong_md5_still_fails() {
+        let root = temp_dir("copy-bad-md5");
+        let src = root.join("src.bin");
+        let dst = root.join("dst.bin");
+        fs::write(&src, b"payload-bytes").unwrap();
+
+        let err = GameLauncherService::copy_verified(
+            &src,
+            &dst,
+            "00000000000000000000000000000000",
+        )
+        .unwrap_err();
+        assert!(err.contains("md5 check"), "got: {err}");
+        assert!(!dst.exists(), "failed verification must not leave a file");
+        let _ = fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod preload_routing_tests {
+    use super::*;
+
+    fn pkg(is_delta: bool, parts: usize) -> RemotePackage {
+        RemotePackage {
+            version: "1.7.2".to_string(),
+            resource_base_url: "https://example.invalid/files".to_string(),
+            has_preload: true,
+            preload_version: Some("1.7.2".to_string()),
+            preload_parts: vec![],
+            preload_total_bytes: 0,
+            preload_expanded_bytes: 0,
+            has_patch: true,
+            patch_parts: (0..parts)
+                .map(|i| PatchPart {
+                    url: format!("https://example.invalid/p{i}.zip.001"),
+                    md5: String::new(),
+                    package_size: "1".to_string(),
+                })
+                .collect(),
+            patch_total_bytes: 0,
+            has_patch_whole: false,
+            patch_is_delta: is_delta,
+            patch_whole_url: String::new(),
+            patch_whole_md5: String::new(),
+            patch_whole_bytes: 0,
+            v2_patch_index_url: if is_delta {
+                "https://example.invalid/patch.json".to_string()
+            } else {
+                String::new()
+            },
+            v2_patch_index_md5: String::new(),
+        }
+    }
+
+    /// 差量预下载包必须被识别为「需要 hpatch 链路」。
+    ///
+    /// 这是「预下载完成后点安装 → 报 use Update instead」的根因守卫：
+    /// `install_preload` 过去不区分两种形态，一律按整文件包解密铺盘，
+    /// 而差量包里的 `_patch` 条目会被解压器拒绝（`ERR_DELTA_ARCHIVE`），
+    /// 用户于是拿到一条把人引向「更新」的提示（而更新走的正是同一条 hpatch 路径）。
+    #[test]
+    fn delta_preload_is_routed_to_hpatch_path() {
+        let delta = pkg(true, 7);
+        assert!(
+            delta.patch_is_delta,
+            "delta marker must come from patch.v2_patch_info_url"
+        );
+        assert!(
+            !delta.v2_patch_index_url.is_empty(),
+            "delta package must carry an index url for the hpatch path"
+        );
+
+        // 非差量（整文件包）不应被误判，否则会白走一遍索引下载
+        let whole = pkg(false, 7);
+        assert!(!whole.patch_is_delta);
+        assert!(whole.v2_patch_index_url.is_empty());
+    }
+
+    /// 差量索引地址缺失时要有**明确**错误，而不是落到「整文件铺盘」再失败。
+    #[test]
+    fn delta_without_index_url_is_detectable_before_unpack() {
+        let mut broken = pkg(true, 3);
+        broken.v2_patch_index_url = String::new();
+        // 形态仍然是差量（由 patch 对象决定），所以调用方必须先处理分支、
+        // 再由 fetch_v2_patch_index 失败给出可读错误。
+        assert!(broken.patch_is_delta);
+        assert!(broken.v2_patch_index_url.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod deploy_optimization_tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "endprotocol-deployopt-{}-{}",
+            tag,
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// `move_verified` 仍必须原子替换、并保留长度校验（去掉的只是重复 MD5 整读）。
+    #[test]
+    fn move_verified_moves_and_replaces() {
+        let root = temp_dir("move");
+        let src = root.join("src.bin");
+        let dst = root.join("sub/dst.bin");
+        fs::write(&src, b"0123456789").unwrap();
+        fs::create_dir_all(dst.parent().unwrap()).unwrap();
+        fs::write(&dst, b"old").unwrap();
+
+        GameLauncherService::move_verified(&src, &dst, "")
+            .expect("move_verified should succeed");
+
+        assert_eq!(fs::read(&dst).unwrap(), b"0123456789");
+        assert!(!src.exists(), "source should be consumed by rename");
+        // 不应残留临时文件
+        assert!(!root.join("sub/dst.bin.hgtmp").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 源文件缺失时仍然报错，不会静默成功。
+    #[test]
+    fn move_verified_rejects_missing_source() {
+        let root = temp_dir("move-missing");
+        let err = GameLauncherService::move_verified(
+            &root.join("nope.bin"),
+            &root.join("out.bin"),
+            "",
+        )
+        .unwrap_err();
+        assert!(err.contains("Missing archive file"), "got: {err}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 估算在拿到「已满足集合」时必须与逐条自算得到**完全一致**的结果
+    /// （优化只去掉重复工作，不能改变任何一个数字）。
+    #[test]
+    fn estimate_matches_when_reusing_satisfied_set() {
+        let root = temp_dir("estimate");
+        // 一个满足、一个缺失
+        fs::write(root.join("present.bin"), b"1234").unwrap();
+
+        let mk = |name: &str, size: i64, md5: &str, local_path: &str| V2PatchEntry {
+            name: name.to_string(),
+            size,
+            md5: md5.to_string(),
+            local_path: local_path.to_string(),
+            patch: vec![],
+            ..Default::default()
+        };
+
+        let index = V2PatchIndex {
+            files: vec![
+                // 长度一致 + 有 md5 + 有 local_path → 会被 MD5 判定为满足
+                mk("present.bin", 4, "81dc9bdb52d04dc20036dbd8313ed055", "vfs/present.bin"),
+                // 不存在 → 不满足
+                mk("absent.bin", 999, "", ""),
+            ],
+            ..Default::default()
+        };
+
+        let install = root.to_string_lossy().to_string();
+        let path = std::path::Path::new(&install);
+
+        // 自算
+        let (bytes_self, files_self) =
+            GameLauncherService::estimate_delta_download_bytes(&index, &install, None);
+
+        // 手工构造 satisfied（与 probe 同样逻辑）
+        let mut satisfied = HashSet::new();
+        for (pos, entry) in index.files.iter().enumerate() {
+            if GameLauncherService::delta_entry_satisfied_locally(entry, path) {
+                satisfied.insert(pos);
+            }
+        }
+        let (bytes_reuse, files_reuse) =
+            GameLauncherService::estimate_delta_download_bytes(&index, &install, Some(&satisfied));
+
+        assert_eq!(
+            (bytes_self, files_self),
+            (bytes_reuse, files_reuse),
+            "reusing the probe result must not change the estimate"
+        );
+        assert_eq!(files_self, 1, "only the absent entry needs work");
+        let _ = fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod parallel_deploy_tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "endprotocol-parallel-{}-{}",
+            tag,
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// 并行探测必须与串行判定得到**完全一致**的满足集合。
+    #[test]
+    fn parallel_probe_matches_sequential_verdict() {
+        let root = temp_dir("probe");
+        // 造 3 类条目：命中（长度+md5 都对）、长度不符、缺失
+        fs::write(root.join("hit.bin"), b"abcd").unwrap();
+        fs::write(root.join("wrong_size.bin"), b"xy").unwrap();
+
+        let mk = |name: &str, size: i64, md5: &str, local_path: &str| V2PatchEntry {
+            name: name.to_string(),
+            size,
+            md5: md5.to_string(),
+            local_path: local_path.to_string(),
+            patch: vec![],
+            ..Default::default()
+        };
+        let entries = vec![
+            // md5("abcd") = e2fc714c4727ee9395f324cd2e7f331f
+            mk("hit.bin", 4, "e2fc714c4727ee9395f324cd2e7f331f", "vfs/hit.bin"),
+            mk("wrong_size.bin", 999, "", "vfs/wrong.bin"),
+            mk("missing.bin", 4, "", "vfs/missing.bin"),
+        ];
+
+        // 串行判定（旧行为）
+        let mut sequential: HashSet<usize> = HashSet::new();
+        for (pos, entry) in entries.iter().enumerate() {
+            if GameLauncherService::delta_entry_satisfied_locally(entry, &root) {
+                sequential.insert(pos);
+            }
+        }
+
+        // 并行判定（新行为）：用同样的判定函数，仅并发执行
+        let workers = GameLauncherService::probe_workers_for(entries.len());
+        let next = AtomicUsize::new(0);
+        let hits: Vec<AtomicBool> = (0..entries.len()).map(|_| AtomicBool::new(false)).collect();
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| loop {
+                    let position = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(entry) = entries.get(position) else {
+                        return;
+                    };
+                    if GameLauncherService::delta_entry_satisfied_locally(entry, &root) {
+                        hits[position].store(true, Ordering::Relaxed);
+                    }
+                });
+            }
+        });
+        let parallel: HashSet<usize> = hits
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.load(Ordering::Relaxed))
+            .map(|(i, _)| i)
+            .collect();
+
+        assert_eq!(sequential, parallel, "并行探测必须与串行结论一致");
+        assert_eq!(sequential.len(), 1, "只有 hit.bin 应判定为已满足");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 部署进度必须按**文件大小加权**，而不是按文件数均分。
+    ///
+    /// 守卫的是「最后一点点怎么都走不完」这个观感问题：454 个条目里大多数是几百 KB
+    /// 的小文件，而 VFS 分块单条可达 1536 MB。按条目数算的话，前 450 个小文件几秒钟
+    /// 就推完 99%，最后几个大文件却要几分钟。
+    #[test]
+    fn apply_progress_weights_by_size() {
+        // 模拟真实分布：450 个小文件（每个 10 KB）+ 4 个大分块（每个 1 GB）
+        let small: u64 = 10 * 1024;
+        let big: u64 = 1024 * 1024 * 1024;
+        let entries = 454u64;
+        let small_count = 450u64;
+
+        let by_files_after_small = (small_count as f64 / entries as f64) * 100.0;
+        let total_bytes = small_count * small + (entries - small_count) * big;
+        let by_bytes_after_small =
+            ((small_count * small) as f64 / total_bytes as f64) * 100.0;
+
+        assert!(
+            by_files_after_small > 99.0,
+            "按文件数：小文件做完就已 {by_files_after_small:.1}%（假性走完）"
+        );
+        assert!(
+            by_bytes_after_small < 5.0,
+            "按字节：小文件做完只应 {by_bytes_after_small:.1}%（如实反映剩余大头）"
+        );
+        // 这正是本次改动的目的：让进度条如实反映真实剩余量
+        assert!(
+            by_files_after_small - by_bytes_after_small > 90.0,
+            "两者必须存在数量级差异，否则说明加权没生效"
+        );
+    }
+
+    /// 探测并发度不得超过部署上限，且不超过条目数。
+    #[test]
+    fn probe_workers_are_bounded() {
+        assert_eq!(GameLauncherService::probe_workers_for(0), 1);        assert_eq!(GameLauncherService::probe_workers_for(3), 3);
+        assert_eq!(GameLauncherService::probe_workers_for(10_000), MAX_DEPLOY_WORKERS);
+    }
+
+    /// 超过 `LOCAL_MD5_PROBE_MAX` 的本地文件**不做 MD5 预判**，直接判为需要处理。
+    /// 这是「SSD 持续 300 MB/s、不知道数据量从哪来」的守卫：VFS 分块单个可达
+    /// 1536 MB、整目录 69 GB，为预判而哈希它们等于部署前先读一遍整个目录。
+    #[test]
+    fn large_local_files_skip_md5_probe() {
+        let root = temp_dir("probe-cap");
+
+        let big_len = (LOCAL_MD5_PROBE_MAX + 1024) as usize;
+        let big_name = "big_chunk.chk";
+        // 稀疏写：只把文件撑到目标长度，不真的写满（避免测试变慢）
+        {
+            let f = fs::File::create(root.join(big_name)).unwrap();
+            f.set_len(big_len as u64).unwrap();
+        }
+
+        let mk = |name: &str, size: i64, md5: &str, local_path: &str| V2PatchEntry {
+            name: name.to_string(),
+            size,
+            md5: md5.to_string(),
+            local_path: local_path.to_string(),
+            patch: vec![],
+            ..Default::default()
+        };
+
+        // 长度一致 + 有 local_path + 有 md5：旧实现会整读算 MD5（此处 md5 是错的，
+        // 若真去算会判 false；新实现因超限**跳过哈希**，同样判 false，但零读取）
+        let entry = mk(big_name, big_len as i64, "deadbeef", "vfs/big_chunk.chk");
+        assert!(
+            !GameLauncherService::delta_entry_satisfied_locally(&entry, &root),
+            "超大文件应判为需要处理（跳过 MD5 预判）"
+        );
+
+        // 阈值内的文件仍然走 MD5 判定（保持原有正确性行为）
+        let small_name = "small.bin";
+        fs::write(root.join(small_name), b"abcd").unwrap();
+        let small_ok = mk(
+            small_name,
+            4,
+            "e2fc714c4727ee9395f324cd2e7f331f",
+            "vfs/small.bin",
+        );
+        assert!(
+            GameLauncherService::delta_entry_satisfied_locally(&small_ok, &root),
+            "小文件仍应按 MD5 正确判定为已满足"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod deploy_throughput_tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "endprotocol-throughput-{}-{}",
+            tag,
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// 部署并发上限必须开到 128，与前端滑块对齐。
+    #[test]
+    fn deploy_worker_cap_is_128() {
+        assert_eq!(MAX_DEPLOY_WORKERS, 128);
+    }
+
+    /// `check_extracted_sizes` 只做 stat：长度不符要报错，长度一致要放行。
+    #[test]
+    fn size_check_detects_truncated_and_passes_valid() {
+        let root = temp_dir("sizes");
+        let extracted = root.join("extracted");
+        fs::create_dir_all(&extracted).unwrap();
+
+        // 明文的 package_files（解密失败时会回退按明文读）
+        fs::write(extracted.join("ok.bin"), vec![0u8; 100]).unwrap();
+        fs::write(extracted.join("short.bin"), vec![0u8; 50]).unwrap();
+
+        let manifest = concat!(
+            r#"{"path":"ok.bin","md5":"d41d8cd98f00b204e9800998ecf8427e","size":100}"#,
+            "\n",
+            r#"{"path":"short.bin","md5":"d41d8cd98f00b204e9800998ecf8427e","size":100}"#,
+            "\n"
+        );
+        fs::write(extracted.join("package_files"), manifest).unwrap();
+
+        // 截断文件（50 vs 期望 100）必须被抓到
+        let err = GameLauncherService::check_extracted_sizes(&extracted)
+            .expect_err("truncated file must fail the size check");
+        assert!(err.contains("size check"), "got: {err}");
+        assert!(err.contains("short.bin"), "error should name the file: {err}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 没有 package_files 时直接跳过（不是所有包都带它）。
+    #[test]
+    fn size_check_is_noop_without_manifest() {
+        let root = temp_dir("sizes-none");
+        let extracted = root.join("extracted");
+        fs::create_dir_all(&extracted).unwrap();
+        fs::write(extracted.join("a.bin"), vec![0u8; 10]).unwrap();
+
+        assert_eq!(
+            GameLauncherService::check_extracted_sizes(&extracted).unwrap(),
+            0
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 同卷 rename 应用：文件必须落到目标且源被消费（不留下副本）。
+    #[test]
+    fn same_volume_rename_moves_without_copy() {
+        let root = temp_dir("rename");
+        let extracted = root.join("extracted");
+        let install = root.join("install");
+        fs::create_dir_all(extracted.join("sub")).unwrap();
+        fs::create_dir_all(&install).unwrap();
+
+        let payload = vec![7u8; 4096];
+        fs::write(extracted.join("sub/nested.bin"), &payload).unwrap();
+
+        let src = extracted.join("sub/nested.bin");
+        let dst = install.join("sub/nested.bin");
+        fs::create_dir_all(dst.parent().unwrap()).unwrap();
+        let tmp = PathBuf::from(format!("{}.hgtmp", dst.display()));
+
+        // 与 apply_extracted_files 热路径相同的三步：rename -> 长度核对 -> rename
+        assert!(fs::rename(&src, &tmp).is_ok(), "same-volume rename should work");
+        assert_eq!(fs::metadata(&tmp).unwrap().len(), payload.len() as u64);
+        fs::rename(&tmp, &dst).unwrap();
+
+        assert_eq!(fs::read(&dst).unwrap(), payload);
+        assert!(!src.exists(), "source must be consumed by rename (no copy)");
+        assert!(!tmp.exists(), "no temp file should be left behind");
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

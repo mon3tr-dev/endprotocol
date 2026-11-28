@@ -934,6 +934,9 @@
     "verify_confirm_body": "Verification will scan all game files and repair any corrupted ones. This may take a long time depending on the number and size of files.",
     "clear_cache": "Clear Download Cache",
     "verifying": "Verifying...",
+    "verifying_percent": "Verifying {{percent}}%",
+    "verifying_local": "Verifying local files...",
+    "verifying_local_hint": "Checking pre-downloaded files already on disk; nothing is re-downloaded",
     "repairing": "Repairing...",
     "preparing": "Preparing...",
     "verify_complete_title": "Verification Complete",
@@ -953,6 +956,8 @@
     "stop": "Stop",
     "installing": "Installing...",
     "applying": "Applying...",
+    "applying_percent": "Applying {{percent}}%",
+    "cancel_deploy": "Cancel Apply",
     "confirm": "Confirm",
     "cancel_download": "Cancel Download",
     "cancel_verify": "Cancel Verify",
@@ -1082,7 +1087,8 @@
       "open_hint": "Click to open in browser",
       "scan_only": "Scan only"
     },
-    "verifying_patch": "Verifying patch data..."
+    "verifying_patch": "Verifying patch data...",
+    "cancelling": "Cancelling..."
   },
   "todo_page": {
     "title": "To-Do",
