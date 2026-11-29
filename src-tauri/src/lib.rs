@@ -811,6 +811,19 @@ fn exclude_from_alt_tab<R: Runtime>(_window: &tauri::WebviewWindow<R>) {}
 /// 环境变量是**进程级**的，WebView2 的环境初始化时读一次，所有 webview 共享同一
 /// 套参数，也就不会出现「参数不一致」这个前提，无需为每个 webview 分配独立目录。
 ///
+/// 为什么环境变量能盖过 wry 显式设的属性值：wry 每次建环境都会调
+/// `options.set_additional_browser_arguments(...)`（`wry/src/webview2/mod.rs`），
+/// 它自己从不读环境变量；但 WebView2 运行时在 `CreateCoreWebView2EnvironmentWithOptions`
+/// 内部会解析完 API 参数之后**再解析一遍** `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`，
+/// 后者后写覆盖前者（实测见 WebView2Feedback#5571）。所以这里的开关是真正生效的。
+///
+/// ⚠️ 这条链路有个前提：**提权进程忽略环境变量**（WebView2 官方安全文档：
+/// "Elevated apps ignore flags that are set via the local device environment"）。
+/// 本进程正常不以管理员运行（需要管理员时由 `launch_game` 经 runas 另起一个
+/// 不建窗口的 helper 进程），故当前可行；若将来主进程改为提权启动，这些开关会
+/// **静默失效**，视频卡住的老 bug 会复发，届时必须改用逐窗口 API 并给每个
+/// webview 分配独立 data directory。
+///
 /// 各开关分工：
 /// - `CalculateNativeWinOcclusion` 关闭：Windows 原生遮挡探测。窗口被其它窗口完全
 ///   遮住时，Chromium 会判定「不可见」并降级甚至暂停整个渲染进程 —— 本 bug 主因。

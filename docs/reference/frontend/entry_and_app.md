@@ -264,14 +264,23 @@
 
 ## `src/hooks/useResumeVideoOnForeground.ts`
 **职责**：让背景 `<video>` 在被系统/引擎暂停后自动恢复播放。应用失去焦点、或被其它窗口完全遮挡一段时间后，WebView2（Chromium）会把窗口判为后台/被遮挡并暂停媒体；用户切回来时**播放器不会自己接着播**（`paused` 停在 true，画面冻结在最后一帧，看起来像「视频卡住了」）。
-**导出**：`useResumeVideoOnForeground(videoRef, src?): void`（useResumeVideoOnForeground.ts:25）。
-**主要依赖**：`react`（useEffect、`RefObject` 类型）；无 `invoke` / `listen`。
+**导出**：`useResumeVideoOnForeground(videoRef, src?, options?): void`（useResumeVideoOnForeground.ts:72）；类型 `ResumeVideoOptions`。
+**主要依赖**：`react`（useEffect、`RefObject` 类型）、`@/utils/logger`（`logDebug`）；无 `invoke` / `listen`。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `useResumeVideoOnForeground` | useResumeVideoOnForeground.ts:25-73 | 参数 `(videoRef: RefObject<HTMLVideoElement \| null>, src?: string \| null)`。绑三条前台信号：`document.visibilitychange`（转 visible 时恢复）、`window` 的 `focus` / `pageshow`、以及 `<video>` 自身的 `pause`（若此刻已可见则立即拉起）。内部 `resume()` 三重护栏：`!video.paused` 直接返回、`visibilityState === "hidden"` 时不动、`video.play()` 的 Promise 必须 catch（恢复瞬间可能还没拿到可播放数据，`NotAllowedError` / `AbortError` 交给下次信号重试） |
+| `ResumeVideoOptions`（接口） | useResumeVideoOnForeground.ts:56-70 | `requestRebuild?: () => void`——判定管线僵死后请求重建元素（level 3）；`elementKey?: number`——元素代数，组件每次重建 `<video>` 就 +1 |
+| `useResumeVideoOnForeground` | useResumeVideoOnForeground.ts:72-250 | 参数 `(videoRef, src?, options?)`。绑三条前台信号：`document.visibilitychange`（转 visible 时恢复）、`window` 的 `focus` / `pageshow`、以及 `<video>` 自身的 `pause`（若此刻已可见则立即拉起）。前台时用 `requestVideoFrameCallback` 做**帧存活探针**，确认画面是否真的在产出新帧，据此三级升级恢复 |
 
 **备注**：
+- **三种故障形态分级处理**（这是本 hook 的核心，旧的「只 `play()`」实现只覆盖了第 1 种）：
+  1. **元素被暂停**（`paused === true`）——`play()` 即可。
+  2. **元素在播但管线停了**（`paused === false`、`currentTime` 在走、画面不动）——`play()` 被 `paused` 守卫直接挡掉，什么都修不了；需重设 `src` + `load()` 重开媒体管线。
+  3. **管线彻底僵死**（重开 `src` 也无新帧）——只能重建 DOM 元素，让 Chromium 重新分配解码器与合成器。这正是用户手动「切到图片模式再切回视频模式」能恢复的原因，本 hook 把该操作自动化。
+- **帧存活探针**：`FRAME_PROBE_GRACE_MS`（900ms）内没收到 `requestVideoFrameCallback` 且元素声称在播 → 判为形态 2；`RELOAD_PROBE_GRACE_MS`（1200ms）复查仍无帧 → 判为形态 3。不支持 rVFC 的引擎退化为只看 `paused`，不会误伤。
+- **探针的三道豁免**：`visibilityState === "hidden"`、`!document.hasFocus()`、`video.readyState < 2` 时都不升级 —— 前两者说明用户没在看（被全屏应用盖住时 `visibilityState` 仍可能是 `visible`，但窗口不接收帧提交），重开管线只会白白把播放进度拉回开头；没有数据则交给后续前台信号。
+- **`elementKey` 不可省**：`videoRef` 是 `useRef` 返回的稳定对象，重建元素时它**不会变**，只看它的 effect 不会重跑，监听器会继续挂在被丢弃的旧节点上 —— 表现为「重建一次之后就再也不恢复」。放进依赖里，重建即重新绑定。
+- **`selfReload` 标志必须有超时兜底**：`load()` 不一定同步发 `pause`，若只在 `pause` 处理里清标志，它会一直挂着，把**下一次真实的反向暂停**当成自己发起的而忽略。
 - **`autoPlay` 管不了这个场景**：它只在元素首次挂载时生效，属性没变浏览器不会重新评估，所以必须显式调 `play()`。
 - **三条信号缺一不可**：部分后台化只触发 `focus` / `pageshow` 而 `visibilityState` 始终是 `visible`，只监听 `visibilitychange` 会漏；反过来引擎直接暂停媒体时也可能一个页面事件都不发，靠 `pause` 事件兜。
 - 使用点：`src/components/game-background-video.tsx`（游戏模式全屏背景视频）。

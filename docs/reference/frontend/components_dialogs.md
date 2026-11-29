@@ -425,19 +425,22 @@
 ---
 
 ## `src/components/game-background-video.tsx`
-**职责**：游戏界面的全屏背景视频（`<video autoPlay loop muted playsInline object-cover>`），并接上「回到前台自动恢复播放」的兜底逻辑。
-**导出**：`GameBackgroundVideo`（命名 + 默认）；类型 `GameBackgroundVideoProps`
-**主要依赖**：`react`（useRef）、`@/hooks/useResumeVideoOnForeground`
+**职责**：游戏界面的全屏背景视频（`<video autoPlay loop muted playsInline object-cover>`），并接上「回到前台自动恢复播放」的分级兜底逻辑（含管线僵死时的元素重建）。
+**导出**：`GameBackgroundVideo`（命名 + 默认）；类型 `GameBackgroundVideoProps`；模块内常量 `MAX_REBUILDS`
+**主要依赖**：`react`（useCallback/useRef/useState）、`@/hooks/useResumeVideoOnForeground`
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
 | `GameBackgroundVideoProps`（接口） | game-background-video.tsx:4-7 | `src: string`——后端 `get_background_image` 下发的 `video_url` |
-| `GameBackgroundVideo` | game-background-video.tsx:18-32 | 持有 `videoRef` 并调 `useResumeVideoOnForeground(videoRef, src)`，渲染背景 `<video>` |
+| `MAX_REBUILDS` | game-background-video.tsx:16 | 同一 `src` 上最多重建 2 次元素（即最多 3 个节点）。防止视频源本身不可播时探针反复判定僵死、每两秒闪一次的无限抖动 |
+| `GameBackgroundVideo` | game-background-video.tsx:36-75 | 持有 `videoRef`，用 `key={src#generation}` 标记元素代数，调 `useResumeVideoOnForeground(videoRef, src, { requestRebuild, elementKey: generation })`，渲染背景 `<video>` |
 
 **备注**：
 - **为什么单独抽组件**：`layouts/dashboard.tsx` 的 `pages.map` 里是每次渲染现算的 JSX 片段，没有地方放 `useRef` / `useEffect`；恢复播放必须拿到真实元素引用，只能由组件承接。
+- **`generation` 重建机制**：切走窗口再切回来最顽固的故障是「`paused === false`、`currentTime` 在走，但画面冻在最后一帧」——解码/合成管线僵死，`play()` 和 `load()` 都救不回来，只有换掉 DOM 节点能修。hook 判定僵死后调 `requestRebuild`，本组件把 `generation` 加一，`key` 变化逼 React 卸载旧节点、挂新 `<video>`。这正是用户手动「切到图片模式再切回视频」所做的事，这里自动化了。
+- **重建计数是 `{src, count}` 元组而非独立 state**：换成独立 state + effect 重置，会在换 `src` 时先渲染一帧旧代数、再由 effect 补一次归零，白重建两次。派生写法（`rebuilds.src === src ? count : 0`）当次渲染就已是第 0 代。
 - `muted` + `playsInline` 是自动播放的前提（有声自动播放在任何现代浏览器都会被拦），`loop` 让短片循环成持续背景。
-- 暂停成因与恢复策略见 [entry_and_app.md](entry_and_app.md) 的 `useResumeVideoOnForeground`；引擎侧根治见 `src-tauri/src/lib.rs` 的 `WEBVIEW2_BROWSER_ARGS`。
+- 暂停成因与分级恢复策略见 [entry_and_app.md](entry_and_app.md) 的 `useResumeVideoOnForeground`；引擎侧根治见 `src-tauri/src/lib.rs` 的 `WEBVIEW2_BROWSER_ARGS`。
 
 ---
 
@@ -511,7 +514,7 @@
 | add-card-modal.tsx | 234 | `AddCardModal` |
 | app-info-drawer.tsx | 71 | `AppInfoDrawer` |
 | custom-titlebar.tsx | 419 | `CustomTitlebar`、`TitlebarBrand`、`TitlebarControls` |
-| game-background-video.tsx | 34 | `GameBackgroundVideo`（命名 + 默认） |
+| game-background-video.tsx | 77 | `GameBackgroundVideo`（命名 + 默认）、`GameBackgroundVideoProps`、`MAX_REBUILDS` |
 | game-page.tsx | 374 | `GamePageContent`、`EMPTY_PAGE_DATA`、`fetchPageData`、`getCachedPageData`、`prefetchOtherGame` |
 | endfield-screenshot-gallery.tsx | 380+ | `EndfieldScreenshotGallery` |
 | role-select-modal.tsx | 182 | 默认 `RoleSelectModal` |
