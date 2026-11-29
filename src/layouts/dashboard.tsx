@@ -40,6 +40,7 @@ import { InAppBrowser } from "@/components/in-app-browser";
 import { GameBackgroundVideo } from "@/components/game-background-video";
 import { GameSwitchRail } from "@/components/game-switch-rail";
 import { AppInfoDrawer } from "@/components/app-info-drawer";
+import { BackgroundTasksButton } from "@/components/background-tasks";
 import { BellIcon, ChevronDownIcon } from "@/components/ui/app-icon";
 import {
   getUnreadCount,
@@ -776,6 +777,9 @@ function MobileTopBar({ onOpenDrawer }: { onOpenDrawer: () => void }) {
             ENDPROTOCOL
           </span>
         </div>
+
+        {/* 后台任务：放在铃铛左边，只有存在后台任务时才出现（与桌面标题栏同源） */}
+        <BackgroundTasksButton size={16} className="mr-1" />
 
         {/* 铃铛：与桌面标题栏同一个入口（消息中心） */}
         <button

@@ -125,25 +125,6 @@ export function MessageCard({
               : t("messages.expand")}
           </button>
         )}
-        {typeof msg.progress === "number" && msg.progress === -1 && (
-          <div className="mt-1.5 flex items-center gap-2">
-            <svg width="16" height="16" viewBox="0 0 16 16" className="animate-spin text-primary-text">
-              <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="2" strokeDasharray="28" strokeDashoffset="8" strokeLinecap="round" />
-            </svg>
-            <span className="text-[10px] text-primary-text">{t("messages.working")}</span>
-          </div>
-        )}
-        {typeof msg.progress === "number" && msg.progress >= 0 && (
-          <div className="mt-1.5">
-            <div className="h-1.5 w-full rounded-full bg-primary/10 overflow-hidden">
-              <div
-                className="h-full rounded-full bg-primary transition-all duration-300 ease-out"
-                style={{ width: `${Math.min(100, Math.max(0, msg.progress))}%` }}
-              />
-            </div>
-            <p className="text-[10px] text-primary-text mt-0.5">{Math.round(msg.progress)}%</p>
-          </div>
-        )}
         <p className="text-[10px] text-muted/60 mt-1">{timeAgo(msg.timestamp, t)}</p>
 
         {msg.actions && msg.actions.length > 0 && (

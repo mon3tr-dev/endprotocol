@@ -1369,6 +1369,26 @@ html[data-window-radius="self"] {
   transition: box-shadow var(--lg-dur-slow) var(--lg-ease-emphasized);
 }
 
+/**
+ * 后台任务的**不确定态**进度条（阶段已知、总量未知）。
+ *
+ * 只在 `transform` 上做动画：`left` / `width` 会逐帧触发布局，
+ * 而这一条在任务面板里可能同时有多条在跑。光带自身带一点渐隐，
+ * 避免在条的两端出现硬边的方块。
+ */
+@keyframes task-progress-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(400%);
+  }
+}
+.task-progress-indeterminate {
+  animation: task-progress-sweep 1.4s var(--lg-ease-standard, ease-in-out) infinite;
+  will-change: transform;
+}
+
 /* 纯淡入。**只允许用在既不是玻璃宿主、也不是玻璃祖先的层上**
  * （独立的内容淡入、不含玻璃浮层的遮罩）。
  * 一旦它作用在玻璃宿主或玻璃祖先上，opacity < 1 会让该元素成为

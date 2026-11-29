@@ -61,6 +61,7 @@
 | 外观设置（主题/背景/取色） | `src/components/appearance-settings.tsx` | [components_settings_panels.md](reference/frontend/components_settings_panels.md) |
 | 设置页 / 开发者页 | `src/pages/settings.tsx`、`src/pages/developer.tsx` | [pages_settings_developer.md](reference/frontend/pages_settings_developer.md) |
 | 托盘与托盘面板 | `src-tauri/src/tray.rs`、`src/utils/trayService.ts`（数据组装）、`src/components/tray-panel.tsx`、`src/tray-panel.tsx` | [bootstrap.md](reference/backend/bootstrap.md)、[components_settings_panels.md](reference/frontend/components_settings_panels.md)、[entry_and_app.md](reference/frontend/entry_and_app.md)、[utils_services_a.md](reference/frontend/utils_services_a.md) |
+| **后台任务中心（所有长任务的统一进度入口：应用更新 / 游戏更新·部署·校验·预下载 / 切服 / 抽卡同步 / OCR 索引）** | `src/utils/taskStore.ts`（单一数据源）、`src/utils/launcherTasks.ts`（启动器事件桥）、`src/components/background-tasks.tsx`（标题栏图标 + 面板） | [utils_services_a.md](reference/frontend/utils_services_a.md)、[components_dialogs.md](reference/frontend/components_dialogs.md) |
 | 窗口控制（最小化/最大化/关闭/托盘化） | `src/components/custom-titlebar.tsx`、`commands/window.rs` | [components_dialogs.md](reference/frontend/components_dialogs.md)、[commands.md](reference/backend/commands.md) |
 | 屏幕取色器 | `src/components/screen-color-picker.tsx`、`commands/color_picker.rs` | [components_dialogs.md](reference/frontend/components_dialogs.md) |
 | 图片缓存与背景图管理 | `src/utils/imageCacheManager.ts`、`commands/image.rs`、`services/avatar_cache_service.rs` | [utils_services_b.md](reference/frontend/utils_services_b.md)、[services_others.md](reference/backend/services_others.md) |
@@ -135,7 +136,7 @@
 | [reference/frontend/pages_account.md](reference/frontend/pages_account.md) | `pages/account.tsx`（约 3600 行） |
 | [reference/frontend/pages_settings_developer.md](reference/frontend/pages_settings_developer.md) | `pages/settings.tsx`（设置项清单）、`pages/developer.tsx` |
 | [reference/frontend/pages_game_data.md](reference/frontend/pages_game_data.md) | `pages/characters.tsx`、`gacha-records.tsx` |
-| [reference/frontend/components_dialogs.md](reference/frontend/components_dialogs.md) | 16 个弹窗与交互组件（标题栏、模态框、标签页、取色器、分页、游戏右侧社媒栏、游戏切换栏…） |
+| [reference/frontend/components_dialogs.md](reference/frontend/components_dialogs.md) | 17 个弹窗与交互组件（标题栏、**后台任务面板**、模态框、标签页、取色器、分页、游戏右侧社媒栏、游戏切换栏…） |
 | [reference/frontend/components_settings_panels.md](reference/frontend/components_settings_panels.md) | `appearance-settings`（能力清单）、语言/主题切换、启动器设置、内嵌浏览器、托盘面板、更新弹窗 |
 | [reference/frontend/components_game_action_panel.md](reference/frontend/components_game_action_panel.md) | `game-action-panel.tsx`（约 2400 行） |
 | [reference/frontend/components_sidebar_charts.md](reference/frontend/components_sidebar_charts.md) | `dashboard-sidebar.tsx`（约 1700 行）、两个抽卡图表组件 |
@@ -144,7 +145,7 @@
 | [reference/frontend/cards_account_achievement.md](reference/frontend/cards_account_achievement.md) | `account-info/`、`account-progress/`、`achievement/` |
 | [reference/frontend/cards_attendance_domain_spaceship.md](reference/frontend/cards_attendance_domain_spaceship.md) | `attendance/`、`domain-info/`、`spaceship/`、`recruitment/`（公开招募）、`building/`（基地数据） |
 | [reference/frontend/cards_system_todo.md](reference/frontend/cards_system_todo.md) | `system-resource/`、`todo/` 两类新卡片（含 `todoStore`、相关 types/utils/设置分区/`pages/todo.tsx`） |
-| [reference/frontend/utils_services_a.md](reference/frontend/utils_services_a.md) | 账户/配置/**代理**/卡片配置/仪表板/角色/标签页/启动器/**托盘**等 14 个服务封装（含每个函数对应的命令名） |
+| [reference/frontend/utils_services_a.md](reference/frontend/utils_services_a.md) | 账户/配置/**代理**/卡片配置/仪表板/角色/标签页/启动器/**托盘**/**后台任务中心（taskStore、launcherTasks）**等 18 个服务封装（含每个函数对应的命令名） |
 | [reference/frontend/utils_services_b.md](reference/frontend/utils_services_b.md) | 更新、Wiki 解析、图片缓存、技能描述解析、日志、崩溃上报、诊断导出、滚动条、启动进度 |
 | [reference/frontend/ui_components.md](reference/frontend/ui_components.md) | `src/components/ui/` 全部 38 个通用组件（含 `radio-group.tsx`、`remote-thumb.tsx`）+ `primitives`/`icons`/`morph-icon`（含每个组件的 props） |
 | [reference/frontend/types_locales_styles.md](reference/frontend/types_locales_styles.md) | `src/types/*`、`locales/*`（命名空间清单）、`globals.css`（主题变量体系） |

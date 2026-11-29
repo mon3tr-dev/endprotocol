@@ -2,7 +2,12 @@ import { check, type Update } from "@tauri-apps/plugin-updater";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import i18n from "@/i18n";
-import { addMessage, updateMessage, removeMessage, removeMessagesByTag, type AppMessage } from "./messageStore";
+import { addMessage, removeMessagesByTag, type AppMessage } from "./messageStore";
+import {
+  beginTask,
+  finishTask,
+  updateTaskProgress,
+} from "./taskStore";
 import { pushGlobalAlert } from "@/components/ui/global-alert";
 import { getConfig, setConfig } from "./configService";
 import logger from "./logger";
@@ -1270,14 +1275,8 @@ export async function downloadUpdate(): Promise<void> {
   downloadProgress = 0;
   downloadTotal = 0;
   lastAndroidApkPath = null;
-  addProgressMessage(
-    i18n.t("messages.downloading"),
-    i18n.t("messages.preparing"),
-    false,
-    undefined,
-    "update-progress",
-    0,
-  );
+  // 进度不再进消息中心：交给后台任务中心（标题栏的任务图标）。
+  const taskId = ensureUpdateTask(i18n.t("tasks.preparing"));
   const controller = new AbortController();
   downloadAbortController = controller;
   emitChange();
@@ -1298,14 +1297,11 @@ export async function downloadUpdate(): Promise<void> {
         (event) => {
           downloadProgress = event.payload.downloaded;
           downloadTotal = event.payload.total;
-          updateProgressMessage(
-            i18n.t("messages.downloading"),
-            downloadTotal > 0
-              ? `${downloadProgress} / ${downloadTotal} bytes`
-              : undefined,
-            downloadTotal > 0
-              ? (downloadProgress / downloadTotal) * 100
-              : undefined,
+          progressUpdateTask(
+            taskId,
+            i18n.t("tasks.downloading"),
+            downloadProgress,
+            downloadTotal > 0 ? downloadTotal : undefined,
           );
           emitChange();
         },
@@ -1321,6 +1317,7 @@ export async function downloadUpdate(): Promise<void> {
       // Keep the downloaded APK so a denied "install unknown apps" permission can be
       // retried without re-downloading the whole package.
       lastAndroidApkPath = apkPath;
+      updateTaskProgress(taskId, { stage: i18n.t("tasks.installing"), percent: null });
       const installResult = await invoke<AndroidInstallResult>(
         "plugin:apk-installer|install_apk",
         { path: apkPath },
@@ -1330,12 +1327,12 @@ export async function downloadUpdate(): Promise<void> {
           "Android package installer permission missing; settings opened",
           "Updater",
         );
-        removeProgressMessage();
+        finishUpdateTask("cancelled");
         pushGlobalAlert("warning", i18n.t("settings.update.android_permission_hint"));
         return;
       }
       logger.info("Android package installer opened", "Updater");
-      removeProgressMessage();
+      finishUpdateTask("success");
     } else if (updaterEndpoint) {
       logger.info("Starting channel update via Tauri updater...", "Updater");
       const unlisten = await listen<{ downloaded: number; total: number }>(
@@ -1343,10 +1340,11 @@ export async function downloadUpdate(): Promise<void> {
         (event) => {
           downloadProgress = event.payload.downloaded;
           downloadTotal = event.payload.total;
-          updateProgressMessage(
-            i18n.t("messages.downloading"),
-            downloadTotal > 0 ? `${downloadProgress} / ${downloadTotal} bytes` : undefined,
-            downloadTotal > 0 ? (downloadProgress / downloadTotal) * 100 : undefined,
+          progressUpdateTask(
+            taskId,
+            i18n.t("tasks.downloading"),
+            downloadProgress,
+            downloadTotal > 0 ? downloadTotal : undefined,
           );
           emitChange();
         },
@@ -1359,7 +1357,10 @@ export async function downloadUpdate(): Promise<void> {
 
       if (!isWindowsPlatform()) {
         const { relaunch } = await import("@tauri-apps/plugin-process");
+        finishUpdateTask("success");
         await relaunch();
+      } else {
+        finishUpdateTask("success");
       }
     } else {
       // Standard Tauri updater plugin download + install
@@ -1370,38 +1371,34 @@ export async function downloadUpdate(): Promise<void> {
       await update.download((event) => {
         if (event.event === "Started") {
           downloadTotal = event.data.contentLength ?? 0;
-          updateProgressMessage(
-            i18n.t("messages.downloading"),
-            downloadTotal > 0 ? `${downloadTotal} bytes` : undefined,
-            0,
-          );
+          progressUpdateTask(taskId, i18n.t("tasks.downloading"), 0, downloadTotal || undefined);
         } else if (event.event === "Progress") {
           downloadProgress += event.data.chunkLength;
-          const percent = downloadTotal > 0
-            ? (downloadProgress / downloadTotal) * 100
-            : undefined;
-          updateProgressMessage(
-            i18n.t("messages.downloading"),
-            undefined,
-            percent,
+          progressUpdateTask(
+            taskId,
+            i18n.t("tasks.downloading"),
+            downloadProgress,
+            downloadTotal > 0 ? downloadTotal : undefined,
           );
         }
         emitChange();
       });
       logger.info("Download complete, installing...", "Updater");
+      updateTaskProgress(taskId, { stage: i18n.t("tasks.installing"), percent: null });
       await update.install();
       logger.info("Install complete, restarting...", "Updater");
+      finishUpdateTask("success");
       const { relaunch } = await import("@tauri-apps/plugin-process");
       await relaunch();
     }
   } catch (error) {
     if (controller.signal.aborted) {
       logger.info("Download cancelled", "Updater");
-      removeProgressMessage();
+      finishUpdateTask("cancelled");
       return;
     }
     logger.error("Update failed: " + error, "Updater");
-    removeProgressMessage();
+    finishUpdateTask("error", String(error));
     pushGlobalAlert("danger", "Update failed: " + String(error));
   } finally {
     isDownloading = false;
@@ -1409,6 +1406,8 @@ export async function downloadUpdate(): Promise<void> {
     downloadProgress = 0;
     downloadTotal = 0;
     manualUpdaterEndpoint = null;
+    // 成功路径上的 relaunch() 可能永远不返回；这里兜一层，避免任务卡在「进行中」。
+    finishUpdateTask("cancelled");
     emitChange();
   }
 }
@@ -1425,7 +1424,7 @@ export function cancelDownload(): void {
   isDownloading = false;
   downloadProgress = 0;
   downloadTotal = 0;
-  removeProgressMessage();
+  finishUpdateTask("cancelled");
   emitChange();
   logger.info("Download cancelled by user", "Updater");
 }
@@ -1605,31 +1604,45 @@ export async function checkAndNotify(): Promise<void> {
   }
 }
 
-let progressMessageId: string | null = null;
+/**
+ * 应用更新下载在**后台任务中心**里的那个任务。
+ *
+ * 早先这里把进度写成一条 `messageStore` 消息（`addProgressMessage` /
+ * `updateProgressMessage` / `removeProgressMessage`），于是消息中心长期
+ * 挂着一条「下载中 37%」的假消息：它会一直变、不能关、也不属于「消息」。
+ * 现在改为标准的后台任务：标题栏铃铛左侧出现图标，点开就能看到同一份进度，
+ * 消息中心只留真正的消息。
+ *
+ * 保留旧的三个导出名（`addProgressMessage` 等）会诱导后来者继续往消息里塞
+ * 进度，因此直接删除；本文件内全部改成 task store 调用。
+ */
+let updateTaskId: string | null = null;
 
-export function addProgressMessage(title: string, body?: string, dismissable = false, actions?: AppMessage['actions'], tag = "update-progress", progress?: number): void {
-  if (progressMessageId) return;
-  const msg = addMessage({
-    type: "info",
-    title,
-    body,
-    tag,
-    dismissable,
-    actions,
-    progress,
+/** 下载/安装阶段在任务面板里统一走 `stage` 字段（已 i18n）。 */
+function ensureUpdateTask(stage: string): string {
+  if (updateTaskId) return updateTaskId;
+  updateTaskId = beginTask({
+    kind: "app-update",
+    title: i18n.t("tasks.app_update_title"),
+    subtitle: i18n.t("tasks.app_update_subtitle"),
+    stage,
+    percent: null,
+    cancel: () => cancelDownload(),
   });
-  progressMessageId = msg.id;
+  return updateTaskId;
 }
 
-export function updateProgressMessage(title: string, body?: string, progress?: number): void {
-  if (!progressMessageId) return;
-  const updates: Partial<Pick<AppMessage, "title" | "body" | "progress">> = { title, body };
-  if (typeof progress === "number") updates.progress = progress;
-  updateMessage(progressMessageId, updates);
+function progressUpdateTask(t: string, stage?: string, downloaded?: number, total?: number) {
+  const patch: Parameters<typeof updateTaskProgress>[1] = {};
+  if (stage !== undefined) patch.stage = stage;
+  if (typeof downloaded === "number") patch.downloaded = downloaded;
+  if (typeof total === "number") patch.total = total;
+  updateTaskProgress(t, patch);
 }
 
-export function removeProgressMessage(): void {
-  if (!progressMessageId) return;
-  removeMessage(progressMessageId);
-  progressMessageId = null;
+function finishUpdateTask(status: "success" | "error" | "cancelled", error?: string) {
+  if (!updateTaskId) return;
+  finishTask(updateTaskId, status, error ? { error } : {});
+  updateTaskId = null;
 }
+

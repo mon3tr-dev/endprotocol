@@ -12,6 +12,7 @@ import {
   BellIcon,
 } from "@/components/ui/app-icon";
 import { AppInfoDrawer } from "@/components/app-info-drawer";
+import { BackgroundTasksButton } from "@/components/background-tasks";
 import { CloseConfirmDialog } from "@/components/close-confirm-dialog";
 import {
   getMessages,
@@ -162,12 +163,13 @@ export const TitlebarControls = () => {
         setNewMessage(latest);
         setFlyoutOpen(true);
         if (flyoutTimer.current) window.clearTimeout(flyoutTimer.current);
-        if (latest.progress === undefined || latest.progress < 0) {
-          flyoutTimer.current = window.setTimeout(
-            () => setNewMessage(null),
-            5000,
-          );
-        }
+        // 消息一律 5 秒后自动收起：进度类长任务已经不在消息里了
+        // （见 `@/utils/taskStore`），消息都是「说完就收」的文本，
+        // 没有需要常驻盯着的条目。
+        flyoutTimer.current = window.setTimeout(
+          () => setNewMessage(null),
+          5000,
+        );
       }
       setNewMessage((prev) => {
         if (!prev) return prev;
@@ -299,6 +301,16 @@ export const TitlebarControls = () => {
 
   return (
     <>
+      {/*
+       * 后台任务入口：放在铃铛**左边**，且**只有存在后台任务时才渲染**
+       * （`BackgroundTasksButton` 内部在任务列表为空时返回 null）。
+       *
+       * 它承接的正是原先混在「消息」里的那些长任务：应用更新下载、
+       * 游戏更新/部署/校验/预下载、切服、抽卡同步、OCR 索引。
+       * 消息中心从此只放真正的消息，不再有一条永远在变的进度条。
+       */}
+      <BackgroundTasksButton className="mr-1" />
+
       <button
         type="button"
         onClick={() => setInfoOpen(true)}

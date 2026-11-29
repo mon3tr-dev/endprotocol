@@ -199,7 +199,7 @@
 - **i18n key 前缀**：仅 `sidebar.gacha`。其余全部文案为 `isZh ? 中文 : 英文` 手写分支（含分类标签、按钮、表头、进度文案等），不走 `t()`。
 - **数据流与缓存**：
   - 读取路径：`initRole` → `invoke("get_saved_gacha_records" / "get_saved_weapon_gacha_records")` → `saved` / `weaponSaved` state。后端不联网，数据来自磁盘 JSON：终末地角色记录 `app_data_dir/gacha_records/gacha_records_{userId}_{serverId}.json`、武器记录 `gacha_weapon_records_{userId}_{serverId}.json`；**明日方舟 `app_data_dir/gacha_records/arknights_gacha_records_{uid}.json`（只按 uid）**（见 src-tauri/src/utils/paths.rs）。
-  - 同步路径：`handleSync` → 后端 `sync_gacha_records` / `sync_weapon_gacha_records` 联网抓取并写盘 → 进度经 Tauri 事件 `gacha-sync-progress`（payload 字段 `tabKey`/`tabIndex`/`tabCount`/`page`/`tabFetched`/`totalFetched`/`done`）→ 完成/失败经 `addMessage`（messageStore，tag `"gacha"`）→ `finally` 重新读盘刷新 state。
+  - 同步路径：`handleSync` → 后端 `sync_gacha_records` / `sync_weapon_gacha_records` 联网抓取并写盘 → 进度经 Tauri 事件 `gacha-sync-progress`（payload 字段 `tabKey`/`tabIndex`/`tabCount`/`page`/`tabFetched`/`totalFetched`/`done`）→ **同一份事件同时喂两处**：页面内的进度 Modal（就地看）与**后台任务中心**（`taskStore`，`kind: "gacha-sync"`，切走页面也能在标题栏看到；百分比按「已扫卡池数 / 总卡池数」推算）→ 完成/失败经 `addMessage`（messageStore，tag `"gacha"`，只发**结果汇总**，不含进度）→ `finally` 重新读盘刷新 state。
   - 前端**无额外持久化缓存**，`saved`/`weaponSaved` 仅存于组件 state，页面卸载即丢；切换角色/账号变化会整体重置。
 - **统计逻辑位置**：`stats` useMemo；`pctText`；统计卡片 JSX；`StatCard` 组件。
 - **趣味统计逻辑位置**：分组与计数在 `src/utils/gachaPulls.ts`（`groupGachaPulls` / `calculateGachaPullFunStats`），页面只做 `funStats` useMemo 与 `<GachaFunStats>` 渲染。
@@ -207,7 +207,7 @@
   - 口径随分类一起变（`all`/`special`/`joint`/`normal`/`weapon` 各自独立统计），**不跟随**记录表格里的免费/稀有度/关键字过滤。
 - **图表渲染逻辑位置**：`GachaStatCharts`（props：`records`/`pools`/`category`/`isWeapon`/`isZh`，星级分布、六星间隔分布、六星累计，计算在该子组件内）；`GachaPityChart`（props：`roleId`/`records`/`pools`/`category`/`isZh`，顺时针旋转 90° 保底柱状图，子组件内部另调 `resolve_gacha_avatar_map`）。
 - **同步逻辑位置**：`handleSync`；进度事件监听；进度 Modal（错误态/进行中/完成态）；`tabLabel` 用于进度文案。
-- **事件**：Tauri event `gacha-sync-progress`（两游戏共用）；`window` `accountChanged`。
+- **事件**：Tauri event `gacha-sync-progress`（两游戏共用，同一份事件写入页面 Modal 与后台任务中心）；`window` `accountChanged`。
 - ⚠️ **切换角色时的数据刷新**：
   - **交叉淡出，不清空**：`handleSelectRole` 先 `setContentFading(true)` 让数据区淡到 0，**淡出期间保留旧内容**（不清 `saved`），新数据到手后一次性换上并淡入。
     - 若像早先那样先 `setSaved(null)`，页面会在淡出的 200ms 里显示「还没有同步过抽卡记录」空态，比硬切更难看。

@@ -1,7 +1,7 @@
 # 前端服务与工具（A 组：账户/配置/角色/启动器）— 文件功能参考
 
 > 逐文件精读源码生成。行号基于当前工作区版本，仅用于快速定位。
-> 本文件覆盖 16 个服务封装：account / config / proxy / cardConfig / dashboardConfig / theme / backgroundSettings / roleData / roleDetail / tab / tabSnapshot / tabIcons / messageStore / launcher / systemResource / tray。
+> 本文件覆盖 18 个服务封装：account / config / proxy / cardConfig / dashboardConfig / theme / backgroundSettings / roleData / roleDetail / tab / tabSnapshot / tabIcons / messageStore / **taskStore（后台任务中心）** / **launcherTasks（启动器任务事件桥）** / launcher / systemResource / tray。
 
 ## `src/utils/accountService.ts`
 **职责**：封装森空岛/游戏账户相关的全部 Tauri IPC 调用（登录、登出、刷新、扫码、验证码、选中账户、凭证刷新），并定义账户相关的 TS 类型。是前端访问账户后端的唯一入口层。
@@ -377,28 +377,77 @@
 | `getUnreadCount` | messageStore.ts:64 | 统计 `read === false` 的条数 |
 | `hasUrgentUnread` | messageStore.ts:68 | 是否存在未读且 `type === 'urgent'` 的消息 |
 | `addMessage` | messageStore.ts:72 | 补齐 `id=crypto.randomUUID()`、`timestamp=Date.now()`、`read` 默认 `false`、`dismissable` 默认 `true`；若有 `tag` 先移除同 tag 旧消息（去重），插入队首并截断到 `MAX_MESSAGES=80`，随后 `persist()` + `emit()`，返回新条目 |
-| `updateMessage` | messageStore.ts:92 | 按 `id` 局部更新 `title`/`body`/`type`/`actions`/`progress`，持久化并通知；`id` 不存在则无变化 |
-| `markRead` | messageStore.ts:101 | 按 `id` 置 `read=true`，持久化并通知 |
-| `markAllRead` | messageStore.ts:107 | 全部置 `read=true`，持久化并通知 |
-| `clearMessages` | messageStore.ts:113 | 清空全部消息，持久化并通知 |
-| `removeMessage` | messageStore.ts:119 | 按 `id` 删除，持久化并通知 |
-| `removeMessagesByTag` | messageStore.ts:125 | 按 `tag` 删除同标签消息，持久化并通知 |
-| `subscribeMessages` | messageStore.ts:131 | 注册回调到 `listeners`，返回取消订阅函数（从数组移除该 fn）；`emit()` 时逐个调用并额外派发 `window` 事件 `messagesChanged` |
+| `updateMessage` | messageStore.ts:101 | 按 `id` 局部更新 `title`/`body`/`type`/`actions`，持久化并通知；`id` 不存在则无变化。**已移除 `progress`**：进度类长任务统一走 [`taskStore.ts`](utils_services_a.md#srcutilstaskstorets) |
+| `markRead` | messageStore.ts:110 | 按 `id` 置 `read=true`，持久化并通知 |
+| `markAllRead` | messageStore.ts:116 | 全部置 `read=true`，持久化并通知 |
+| `clearMessages` | messageStore.ts:122 | 清空全部消息，持久化并通知 |
+| `removeMessage` | messageStore.ts:128 | 按 `id` 删除，持久化并通知 |
+| `removeMessagesByTag` | messageStore.ts:134 | 按 `tag` 删除同标签消息，持久化并通知 |
+| `subscribeMessages` | messageStore.ts:140 | 注册回调到 `listeners`，返回取消订阅函数（从数组移除该 fn）；`emit()` 时逐个调用并额外派发 `window` 事件 `messagesChanged` |
 
 **内部结构**：
 
 | 区间 | 内容 |
 | --- | --- |
-| messageStore.ts:1-21 | 类型定义（`MessageType` 仅 `info`/`warn`/`urgent`） |
-| messageStore.ts:23-27 | 模块常量 `STORAGE_KEY='app_messages'`、`MAX_MESSAGES=80` 与内存状态 `messages`/`listeners` |
-| messageStore.ts:29-57 | 私有 `emit()`、`persist()`（截断到 80 条写 sessionStorage）、`load()`（含旧类型迁移：发现 `success`/`error`/`warning` 即**丢弃整份数据**并移除键） |
-| messageStore.ts:59-136 | 全部导出查询/变更/订阅函数 |
+| messageStore.ts:1-31 | 类型定义（`MessageType` 仅 `info`/`warn`/`urgent`）；`AppMessage.progress` 标为**仅兼容存量数据**，新代码禁止写入 |
+| messageStore.ts:34-38 | 模块常量 `STORAGE_KEY='app_messages'`、`MAX_MESSAGES=80` 与内存状态 `messages`/`listeners` |
+| messageStore.ts:40-66 | 私有 `emit()`、`persist()`（截断到 80 条写 sessionStorage）、`load()`（含旧类型迁移：发现 `success`/`error`/`warning` 即**丢弃整份数据**并移除键；含 `progress` 字段的旧「进度消息」逐条丢弃） |
+| messageStore.ts:73-150 | 全部导出查询/变更/订阅函数 |
 
 **备注**：
 - 封装的 invoke 命令：无（纯前端状态库）。
 - 配置键/存储键：`sessionStorage` 键 `app_messages`（非 `configService` 命名空间）。
 - 缓存策略：单例内存数组 `messages`，读时惰性加载；每次变更同步写 sessionStorage。
 - 异常点：`load()` 对含 legacy 类型的消息采取「整表作废」而非仅迁移；`persist()` 的 `JSON.stringify` 异常被空 `catch` 吞掉。
+- **职责边界（2026-11 变更）**：消息中心只承载「有内容、要回看」的消息（签到结果、授权结果、抽卡同步汇总、启动/更新失败原因等）。所有**长任务进度**（应用更新下载、游戏更新/部署/校验/预下载、切服、抽卡同步进行中、OCR 索引）改由 `taskStore` 承载，展示在标题栏铃铛左侧的后台任务图标里。
+
+## `src/utils/taskStore.ts`
+**职责**：**后台任务中心**的单一数据源。统一收纳所有长时间任务的标题 / 阶段 / 百分比 / 字节量 / 速度 / 剩余时间 / 终态，并自己算速度与 ETA，使不同类型的任务在同一个面板里可比。
+**导出**：类型 `BackgroundTaskKind`（`app-update` / `game-update` / `game-verify` / `game-preload` / `game-switch` / `gacha-sync` / `ocr-index`）、`BackgroundTaskStatus`、`BackgroundTask`、`BeginTaskInput`、`TaskProgressPatch`；函数 `getTasks`、`getTask`、`getRunningTaskCount`、`findRunningTask`、`beginTask`、`updateTaskProgress`、`finishTask`、`requestTaskCancel`、`removeTask`、`clearFinishedTasks`、`subscribeTasks`。
+**主要依赖**：无外部依赖（`crypto.randomUUID`、`window.dispatchEvent`、`setTimeout`）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `beginTask` | taskStore.ts:239 | 新建任务并立即通知；同 `kind` 的**终态**旧任务会先被清掉（同一件事重跑不该并排躺着上一条「已完成」）；返回任务 id |
+| `updateTaskProgress` | taskStore.ts:276 | 只接受 `running` 状态（结束后迟到的进度事件不应把终态改回进行中）。给了 `downloaded`/`total` 就按字节算 `percent`/`speed`/`eta`；显式给 `percent` 则听调用方的；`percent: null` = 不确定态 |
+| `finishTask` | taskStore.ts:349 | 幂等收尾（发起方的 promise 与事件桥的终态事件都可调用）；终态保留 `FINISHED_TASK_LINGER_MS=8000` 后自动消失 |
+| `requestTaskCancel` | taskStore.ts:391 | 只置 `cancelling` 并调用任务的 `cancel`，**不直接标终态**：底层可能还要跑到下一个检查点 |
+| `getRunningTaskCount` / `findRunningTask` | taskStore.ts:218 / 224 | 标题栏角标依据 / 事件桥把进度接到对的任务上 |
+| `subscribeTasks` | taskStore.ts:427 | 订阅变更，返回退订函数；`emit()` 额外派发 `window` 事件 `backgroundTasksChanged` |
+
+**内部结构**：
+
+| 区间 | 内容 |
+| --- | --- |
+| taskStore.ts:1-32 | 模块说明与「关键约定」注释 |
+| taskStore.ts:60-96 | 常量（终态保留 8s、速度窗口 0.8s、进度合并 120ms、上限 24 条）与模块状态 |
+| taskStore.ts:98-200 | `emit` / `emitSoon`（高频进度合并）/ `pruneFinished` / `scheduleLingerPrune`（终态到点自动消失，图标随之隐藏） |
+| taskStore.ts:202-237 | 查询函数；`getTasks` 只做**静默**裁剪，不在渲染路径上发通知 |
+| taskStore.ts:239-432 | 变更与订阅函数 |
+
+**备注**：
+- 封装的 invoke 命令：无（纯前端状态库）。
+- 事件：派发 `backgroundTasksChanged`；消费方是 `src/components/background-tasks.tsx`。
+- **不落盘**：任务与后端正在进行的那次操作一一对应，刷新后前端调用栈已消失，读回旧任务只会显示一个永远不动的假进度。
+- 速度口径：1 秒内多次采样取 0.8s 窗口差分 + 指数平滑（0.6 旧 + 0.4 新），与启动器按钮上的速度算法一致。
+
+## `src/utils/launcherTasks.ts`
+**职责**：启动器长任务（更新 / 校验 / 预下载 / 切服）→ `taskStore` 的**事件桥**。订阅一次 `launcher-progress` 与 `launcher://switch-progress`，把阶段、百分比、当前文件与终态写进任务；与游戏操作面板是否挂载无关。
+**导出**：`startLauncherTask`、`finishLauncherTask`、`setLauncherTaskStage`。
+**主要依赖**：`@/i18n`、`@/utils/launcherService`（`onLauncherProgress`、`onSwitchProgress`、`DownloadProgress`）、`@/utils/taskStore`。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `startLauncherTask` | launcherTasks.ts:207 | 面板在**发起操作前**调用，任务立刻出现（点了就有反馈）；同一时刻只保留一个启动器长任务（后端本身串行）。`cancel` 回调会先派发 `window` 事件 `launcherTaskCancelled`，让面板按钮同步进入「正在取消…」 |
+| `finishLauncherTask` | launcherTasks.ts:238 | 面板在操作结束时调用；幂等，兜「后端没 emit 终态」的前置失败（如目录被占用） |
+| `setLauncherTaskStage` | launcherTasks.ts:253 | 两条命令之间手动改阶段（更新完 → 接着校验），避免停在「部署完成」看起来像卡住 |
+| `applyInstallProgress` | launcherTasks.ts:109 | 分子按阶段取：校验/修复看 `verified_bytes`，其余看 `downloaded`；`completed` **不**收尾（后面还有校验） |
+| `applySwitchProgress` | launcherTasks.ts:147 | `downloading` / `backing_up` / `moving` 三个阶段可量化，其余阶段走不确定态 |
+
+**备注**：
+- 事件监听：`launcher-progress`、`launcher://switch-progress`（与游戏面板订阅同一份，互不干扰）。
+- 派发 `window` 事件 `launcherTaskCancelled`（游戏面板据此点亮「正在取消…」）。
+
 
 ## `src/utils/launcherService.ts`
 **职责**：游戏启动器（安装/更新/校验修复/预下载/渠道切换/启动/进程控制/公告背景资源）的全部 Tauri IPC 封装 + 三个进度事件监听 + 渠道/阶段标签与字节格式化工具。

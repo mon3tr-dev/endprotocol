@@ -94,6 +94,27 @@
 - i18n key：`dashboard.add_card.title`、`common.search`、`common.show_filters`、`common.hide_filters`、`common.no_results_found`、`common.cancel`、`common.confirm`（均带 `|| "英文兜底"`）。
 - 标签选择为多选（可同时选多个 tag，卡片满足任一即可）；卡片选择为单选。
 
+## `src/components/background-tasks.tsx`
+**职责**：**后台任务图标 + 任务面板**。标题栏铃铛左侧的入口，**只在存在后台任务时渲染**；点开是贴着图标的下拉浮层（不是全屏抽屉，也不打断当前页面），用**同一套数据格式**列出所有长任务：应用更新下载、游戏更新/部署/校验/预下载、切服、抽卡同步、截图 OCR 索引。
+**导出**：`BackgroundTasksButton`（props `className?`、`size?`，默认 14；移动端顶栏用 16）、`formatTaskPercent`、`formatTaskEta`、`formatTaskBytes`
+**主要依赖**：`react`（`useState/useEffect/useLayoutEffect/useRef/useCallback`）、`react-dom`（`createPortal`）、`react-i18next`、`lucide`（图标节点）、`morphicons`（`IconNode` / `MorphIcon`）、`@/lib/cn`、`@/utils/taskStore`（`getTasks`、`getRunningTaskCount`、`subscribeTasks`、`requestTaskCancel`、`removeTask`、`clearFinishedTasks`、类型 `BackgroundTask`）
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `TASK_ICONS` | background-tasks.tsx:35 | 任务类型 → lucide 图标节点：`app-update`/`game-preload`=CloudDownload、`game-update`=Gamepad2、`game-verify`=ShieldCheck、`game-switch`=ArrowLeftRight、`gacha-sync`=Sparkles、`ocr-index`=ScanText |
+| `formatTaskBytes` / `formatTaskEta` | background-tasks.tsx:63 / 52 | 与 `launcherService.formatBytes`、启动器按钮的 `m:ss` / `h:mm:ss` **同口径**——同一件事在按钮浮层与任务面板里数字必须一致 |
+| `useBackgroundTasks` | background-tasks.tsx:80 | 订阅 `taskStore` 的本地镜像（不能用 `useSyncExternalStore`：`getTasks()` 每次都是新数组，快照不稳定） |
+| `TaskProgressBar` | background-tasks.tsx:103 | `percent === null` → 不确定态光带（`.task-progress-indeterminate`）；失败红 / 成功绿 / 取消灰 |
+| `TaskRow` | background-tasks.tsx:141 | 单条任务行：图标（按状态换 `CircleCheck`/`TriangleAlert`/`CircleX`）→ 标题 + 百分比 + 取消/移除 → 副标题 → 进度条 → 「阶段 · 条目 · 字节 · 速度 · 剩余」一行 → 当前文件名 |
+| `BackgroundTasksPanel` | background-tasks.tsx:264 | `createPortal(document.body)` 的下拉浮层，`lg-regular lg-float-in`，宽 340，右对齐图标右缘并夹在视口内；点外部 / Esc 关闭；顶部「清除已完成」（仅在存在终态任务时显示） |
+| `BackgroundTasksButton` | background-tasks.tsx:349 | **`tasks.length === 0` 时返回 `null`** —— 这就是「只有有后台进程时才显示」。运行中画旋转圆环（>1 个任务时右上角角标数字），全部结束后 8 秒内显示结果图标，随后连图标一起消失 |
+
+**备注**：
+- 无 `invoke`；状态全部来自 `@/utils/taskStore`（以及 `@/utils/launcherTasks` 事件桥写入的进度）。
+- i18n 命名空间：`tasks.*`。
+- 挂载点两处：`custom-titlebar.tsx`（桌面右侧区，在铃铛左边）与 `layouts/dashboard.tsx` 的 `MobileTopBar`（移动端顶栏，同样在铃铛左边）。
+- 与消息中心的分工：**长任务进度只在任务面板**；消息中心只放「有内容、要回看」的消息（见 `utils_services_a.md` 的 `messageStore` / `taskStore`）。
+
 ## `src/components/app-info-drawer.tsx`
 **职责**：右侧抽屉式消息中心。展示 `messageStore` 中的全部消息，可一键全部已读，打开时自动把 `info` 类型未读消息标记为已读。
 **导出**：`AppInfoDrawer`
@@ -129,7 +150,7 @@
 | `TitlebarControls` | custom-titlebar.tsx:180 | 右侧区：通知铃铛（含未读角标）+ 消息浮层（`createPortal(document.body)`）+ 窗口三键（**仅桌面渲染，`isMobileApp()` 时隐藏**——Android/iOS 没有窗口化概念，应用生命周期由系统管理）+ `<AppInfoDrawer>` + `<CloseConfirmDialog>`。**只渲染一份** |
 | `CustomTitlebar` | custom-titlebar.tsx:366 | 组合两者。props `game?`（钉住游戏）、`brandOnly?`（只渲染品牌区）、`controlsOnly?`（只渲染右侧区）、`className?`（外层 class）。`controlsOnly` 时不渲染 pl-5 左内边距与拖拽伸展条：右侧区贴右只占自身宽度，否则整宽的 drag region 会盖住页面层品牌区（模式拨杆点不动） |
 | 局部状态 | — | `TitlebarBrand`：`viewMode`、`followedGame`、`gameSwitch`（`{seq, direction}`）；`TitlebarControls`：`isMaximized`、`infoOpen`、`unreadCount`、`hasUrgent`、`showCloseConfirm`、`trayAvailable`（默认 `true`，由 `isTrayAvailable()` 回填）、`newMessage`、`flyoutOpen`（默认 `true`）；refs：`seenMessageIds`（已展示过的消息 id Set，初始为启动时队列内全部 id）、`flyoutTimer` |
-| 消息订阅 effect | — | `subscribeMessages`：仅在队首是**从未展示过的新消息**（`seenMessageIds` 中不存在）时弹出浮层并记录其 id；由于用 Set 判断「新增」，删除队首消息露出旧消息不会重复弹浮层。非进度型消息（`progress === undefined \|\| progress < 0`）5 秒后自动隐藏；浮层只保存消息 **id**，每次 store 变更都按 id 从 `getMessages()` 回填最新对象（否则 `updateMessage` 写入的进度停留在入队时的旧快照上，浮层进度条不动）；若当前正在展示的消息已被从队列移除，则立即收起浮层；同时刷新 `unreadCount`、`hasUrgent` |
+| 消息订阅 effect | — | `subscribeMessages`：仅在队首是**从未展示过的新消息**（`seenMessageIds` 中不存在）时弹出浮层并记录其 id；由于用 Set 判断「新增」，删除队首消息露出旧消息不会重复弹浮层。消息一律 5 秒后自动收起（2026-11 起消息里不再有需要常驻盯着的进度条目——长任务进度已迁到 `BackgroundTasksButton` 的任务面板）；浮层只保存消息 **id**，每次 store 变更都按 id 从 `getMessages()` 回填最新对象；若当前正在展示的消息已被从队列移除，则立即收起浮层；同时刷新 `unreadCount`、`hasUrgent` |
 | 定时器清理 effect | custom-titlebar.tsx:90-95 | 卸载时 `clearTimeout(flyoutTimer.current)` |
 | 视图模式订阅 effect | custom-titlebar.tsx:97-101 | `subscribeLauncherMode(() => setViewMode(getLauncherMode()))` |
 | 当前游戏订阅 effect | custom-titlebar.tsx:103-113 | `subscribeActiveGame(() => { setActiveGame(getActiveGame()); setGameSwitch({seq, direction}) })`——游戏切换（左侧悬浮栏 / 操作面板）后标题栏标题跟着换成当前游戏，并记下**本次切换的序号与方向**（`getGameSwitchSeq()` / `getGameSwitchDirection()`），供标题名的推入动画使用（只看 `activeGame` 分不出「刚切过」与「本来就是这个游戏」） |
@@ -490,6 +511,7 @@
 
 **备注**：
 - IPC：`get_endfield_screenshots` / `delete_endfield_screenshot` / `initialize_ocr` / `recognize_endfield_screenshot`，统一经 `screenshotGalleryService` 封装；监听 `ocr-model-download-progress` 显示模型/字典下载进度；本地图片使用现有 `Img` 缓存和懒加载路径。
+- **同时上报后台任务中心**：`indexScreenshots` 在开始批量识别时 `beginTask({kind: "ocr-index"})`，模型下载阶段按字节推进、识别阶段按张数推进，取消回调走 `cancelScreenshotOcrIndex()`；结束后 `finishTask`。这样关掉图库 / 切到别的页面也能在标题栏看到识别进度。
 - **OCR 默认关闭**：开关持久化在 `ConfigService` 的 `screenshot_ocr_enabled`，缺省为 `false`。关闭时不调用 `initialize_ocr`、不下载模型、不跑推理，只读本地索引缓存。
 - **关闭识别不丢索引**：关闭只停止「继续扫」，已识别的条目留在 state 与 `localStorage` 里，筛选照常可用；重新开启时只补扫新增/变更的图。原先关闭会 `clearScreenshotOcrIndex()` + 清空 state，等于「关一下再开要整批重扫」。
 - **布局**：标题下方副标题一行承载四类信息，按优先级取一条：未添加账户告警 → 识别关闭提示 → 当前筛选张数 → 「已识别 N 个用户，共 M 张截图」。四者都是单行 `truncate`，换文字不改变高度。
@@ -513,8 +535,9 @@
 | account-switch-modal.tsx | 220 | 默认 `AccountSwitchModal` |
 | add-card-modal.tsx | 234 | `AddCardModal` |
 | app-info-drawer.tsx | 71 | `AppInfoDrawer` |
-| custom-titlebar.tsx | 419 | `CustomTitlebar`、`TitlebarBrand`、`TitlebarControls` |
+| custom-titlebar.tsx | 477 | `CustomTitlebar`、`TitlebarBrand`、`TitlebarControls` |
 | game-background-video.tsx | 77 | `GameBackgroundVideo`（命名 + 默认）、`GameBackgroundVideoProps`、`MAX_REBUILDS` |
+| background-tasks.tsx | 440 | `BackgroundTasksButton`、`formatTaskPercent`、`formatTaskEta`、`formatTaskBytes` |
 | game-page.tsx | 374 | `GamePageContent`、`EMPTY_PAGE_DATA`、`fetchPageData`、`getCachedPageData`、`prefetchOtherGame` |
 | endfield-screenshot-gallery.tsx | 380+ | `EndfieldScreenshotGallery` |
 | role-select-modal.tsx | 182 | 默认 `RoleSelectModal` |
@@ -525,7 +548,7 @@
 | simple-pagination.tsx | 127 | `SimplePagination` |
 | dashboard-fab.tsx | 68 | `DashboardFAB` |
 | navbar.tsx | 93 | `Navbar` |
-| message-card.tsx | 201 | `MessageCard` |
+| message-card.tsx | 183 | `MessageCard` |
 | game-sidebar-rail.tsx | 313 | `GameSidebarRail`、`GameSidebarRailProps` |
 | game-switch-rail.tsx | 213 | `GameSwitchRail` |
 

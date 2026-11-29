@@ -68,6 +68,11 @@ import {
 } from "@/utils/launcherService";
 import { addMessage } from "@/utils/messageStore";
 import {
+  finishLauncherTask,
+  setLauncherTaskStage,
+  startLauncherTask,
+} from "@/utils/launcherTasks";
+import {
   GameLaunchSettingsFields,
   QuickLaunchModal,
   readCancelBehavior,
@@ -1139,6 +1144,13 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
       cancellingRef.current = false;
       userCancelledRef.current = false;
       await resetDownloadCancel();
+      // 安装整条链路（下载 → 部署 → 装完校验）作为**一个**后台任务上报：
+      // 中途的 `completed` 只是部署结束，紧接着还会跑校验。
+      startLauncherTask("game-update", {
+        title: t("tasks.game_update_title", { game: t(`launcher.game_group_${game}`) }),
+        subtitle: installPath,
+        cancel: () => void cancelDownload(installPath),
+      });
       try {
         const result = await installOrUpdate(
           channel,
@@ -1164,6 +1176,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
               body,
               tag: "verify-result",
             });
+            finishLauncherTask("success");
           } catch (error) {
             addMessage({
               type: "urgent",
@@ -1171,17 +1184,27 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
               body: `${t("launcher.verify_failed_body")} ${String(error)}`,
               tag: "verify-error",
             });
+            finishLauncherTask("error", String(error));
           }
-        } else if (result.message) {
-          addMessage({
-            type: "urgent",
-            title: t("launcher.update_failed_title"),
-            body: formatDirLockError(result.message, t),
-            tag: "update-error",
-          });
+        } else {
+          finishLauncherTask(
+            userCancelledRef.current ? "cancelled" : "error",
+            userCancelledRef.current ? undefined : result.message,
+          );
+          if (result.message) {
+            addMessage({
+              type: "urgent",
+              title: t("launcher.update_failed_title"),
+              body: formatDirLockError(result.message, t),
+              tag: "update-error",
+            });
+          }
         }
-      } catch {
-        // error handled by progress
+      } catch (error) {
+        finishLauncherTask(
+          userCancelledRef.current ? "cancelled" : "error",
+          userCancelledRef.current ? undefined : String(error),
+        );
       }
     },
     [channel, installPath, t, addMessage, formatDirLockError, formatVerifyResult, game],
@@ -1330,8 +1353,19 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
       "->",
       targetChannel,
     );
+    // 切服同样是一条长任务：下载差异文件 + 备份 + 替换，动辄几分钟。
+    startLauncherTask("game-switch", {
+      title: t("tasks.game_switch_title", {
+        game: t(`launcher.game_group_${game}`),
+      }),
+      subtitle: `${CHANNEL_LABELS[detectedChannel]?.[lang] ?? detectedChannel} → ${
+        CHANNEL_LABELS[targetChannel]?.[lang] ?? targetChannel
+      }`,
+      cancel: () => void cancelSwitch(),
+    });
     try {
       await switchChannel(detectedChannel, targetChannel, installPath);
+      finishLauncherTask("success");
       console.log("[switch] switchChannel completed OK");
       setChannel(targetChannel);
       setDetectedChannel(targetChannel);
@@ -1346,15 +1380,30 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
           console.log("[switch] checkStatus failed:", e);
         });
     } catch (err) {
+      finishLauncherTask(
+        userCancelledRef.current ? "cancelled" : "error",
+        userCancelledRef.current ? undefined : String(err),
+      );
       console.log("[switch] switchChannel FAILED:", err);
-      addMessage({
-        type: "urgent",
-        title: t("launcher.switch_failed"),
-        body: formatDirLockError(err, t),
-        tag: "switch-error",
-      });
+      if (!userCancelledRef.current) {
+        addMessage({
+          type: "urgent",
+          title: t("launcher.switch_failed"),
+          body: formatDirLockError(err, t),
+          tag: "switch-error",
+        });
+      }
     }
-  }, [installPath, detectedChannel, switchConfirmTarget, checkStatus, checkGameRunning, t]);
+  }, [
+    installPath,
+    detectedChannel,
+    switchConfirmTarget,
+    checkStatus,
+    checkGameRunning,
+    t,
+    channel,
+    game,
+  ]);
 
   const handleStart = useCallback(async () => {
     if (!installPath) {
@@ -1466,6 +1515,12 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
     cancellingRef.current = false;
     userCancelledRef.current = false;
     await resetDownloadCancel();
+    // 更新 → 装完校验 同样算**一个**任务（校验也是这条链路的一部分）。
+    startLauncherTask("game-update", {
+      title: t("tasks.game_update_title", { game: t(`launcher.game_group_${game}`) }),
+      subtitle: installPath,
+      cancel: () => void cancelDownload(installPath),
+    });
     let result: LauncherResult;
     try {
       result = gameStatus?.preload_installable
@@ -1484,6 +1539,10 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
           );
     } catch (error) {
       // 用户自己点的「取消下载」也会走到这里（后端返回 Install cancelled），不该报成失败
+      finishLauncherTask(
+        userCancelledRef.current ? "cancelled" : "error",
+        userCancelledRef.current ? undefined : String(error),
+      );
       if (!userCancelledRef.current) {
         addMessage({
           type: "urgent",
@@ -1496,6 +1555,10 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
       return;
     }
     if (!result.success) {
+      finishLauncherTask(
+        userCancelledRef.current ? "cancelled" : "error",
+        userCancelledRef.current ? undefined : result.message,
+      );
       if (!userCancelledRef.current) {
         addMessage({
           type: "urgent",
@@ -1509,112 +1572,117 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
     }
 
     try {
+      // 装完校验也在这个任务里完成：先把阶段切成「校验中」，
+      // 避免任务在两次进度流之间停在「部署完成」看起来像卡住。
+      setLauncherTaskStage(t("launcher.verifying"));
       await verifyAfterUpdate(channel, installPath);
+      finishLauncherTask("success");
+    } catch (error) {
+      finishLauncherTask("error", String(error));
     } finally {
       refreshStatus();
     }
   }, [
     channel,
     gameStatus?.preload_installable,
+    game,
     installPath,
     refreshStatus,
+    t,
     verifyAfterUpdate,
   ]);
 
-  const handleVerify = useCallback(async () => {
-    if (!installPath) return;
-    setFlyoutOpen(false);
-    cancellingRef.current = false;
-    userCancelledRef.current = false;
-    await resetDownloadCancel();
-    const threads = readVerifyThreads(game);
-    try {
-      const result = await verifyAndRepair(
-        channel,
-        installPath,
-        threads,
-        false,
-        readDownloadResume(game),
-      );
-      // 用户主动取消的校验不该弹「校验完成」
-      if (!userCancelledRef.current) {
-        const { type, body } = formatVerifyResult(result.message);
-        addMessage({
-          type,
-          title: t("launcher.verify_complete_title"),
-          body,
-          tag: "verify-result",
-        });
-      }
-    } catch (error) {
-      // 目录占用等前置失败不会发过任何进度事件（错误不经 progress 通道），
-      // 必须在这里显式提示，否则校验像被无声吞掉
-      addMessage({
-        type: "urgent",
-        title: t("launcher.verify_failed_title"),
-        body: formatDirLockError(error, t),
-        tag: "verify-error",
+  const runVerifyTask = useCallback(
+    async (quick: boolean) => {
+      if (!installPath) return;
+      setFlyoutOpen(false);
+      cancellingRef.current = false;
+      userCancelledRef.current = false;
+      await resetDownloadCancel();
+      startLauncherTask("game-verify", {
+        title: t("tasks.game_verify_title", {
+          game: t(`launcher.game_group_${game}`),
+        }),
+        subtitle: installPath,
+        cancel: () => void cancelDownload(),
       });
-    } finally {
-      checkStatus();
-    }
-  }, [channel, game, installPath, checkStatus, formatVerifyResult, t]);
-
-  const handleQuickVerify = useCallback(async () => {
-    if (!installPath) return;
-    setFlyoutOpen(false);
-    cancellingRef.current = false;
-    userCancelledRef.current = false;
-    await resetDownloadCancel();
-    const threads = readVerifyThreads(game);
-    try {
-      const result = await verifyAndRepair(
-        channel,
-        installPath,
-        threads,
-        true,
-        readDownloadResume(game),
-      );
-      // 用户主动取消的校验不该弹「校验完成」
-      if (!userCancelledRef.current) {
-        const { type, body } = formatVerifyResult(result.message);
-        addMessage({
-          type,
-          title: t("launcher.verify_complete_title"),
-          body,
-          tag: "verify-result",
-        });
+      const threads = readVerifyThreads(game);
+      try {
+        const result = await verifyAndRepair(
+          channel,
+          installPath,
+          threads,
+          quick,
+          readDownloadResume(game),
+        );
+        finishLauncherTask(userCancelledRef.current ? "cancelled" : "success");
+        // 用户主动取消的校验不该弹「校验完成」
+        if (!userCancelledRef.current) {
+          const { type, body } = formatVerifyResult(result.message);
+          addMessage({
+            type,
+            title: t("launcher.verify_complete_title"),
+            body,
+            tag: "verify-result",
+          });
+        }
+      } catch (error) {
+        finishLauncherTask(
+          userCancelledRef.current ? "cancelled" : "error",
+          userCancelledRef.current ? undefined : String(error),
+        );
+        // 目录占用等前置失败不会发过任何进度事件（错误不经 progress 通道），
+        // 必须在这里显式提示，否则校验像被无声吞掉
+        if (!userCancelledRef.current) {
+          addMessage({
+            type: "urgent",
+            title: t("launcher.verify_failed_title"),
+            body: formatDirLockError(error, t),
+            tag: "verify-error",
+          });
+        }
+      } finally {
+        checkStatus();
       }
-    } catch {
-      // error handled by progress
-    } finally {
-      checkStatus();
-    }
-  }, [channel, game, installPath, checkStatus]);
+    },
+    [channel, game, installPath, checkStatus, formatVerifyResult, t],
+  );
 
-  /** 取消/停止下载时立刻把按钮上的下载态收掉。
+  const handleVerify = useCallback(() => runVerifyTask(false), [runVerifyTask]);
+  const handleQuickVerify = useCallback(
+    () => runVerifyTask(true),
+    [runVerifyTask],
+  );
+
+  /** 取消当前安装/校验：**只清按钮上的本地态**，不要再发一次取消请求。
    *
-   * 后端收到取消标志后还要过一会儿才真正退出，期间仍会推来若干 `downloading`
-   * 事件；这些残留事件由 `cancellingRef` 挡掉，所以界面不会被重新点亮。
-   * 之前只有「删除文件」那条路径清了 `localActiveOp`，「保留文件」和确认框里
-   * 选的取消都不清——按钮于是永远停在「下载中」。 */
-  const markDownloadCancelled = useCallback(() => {
+   * 后台任务面板里的「取消」已经调用过 `cancelDownload(installPath)` /
+   * `cancelSwitch()` 了；如果这里再发一遍，第二次 `launcher_cancel_download`
+   * 会顺手把暂存目录清掉 —— 而用户的选择可能是「保留文件以便续传」。
+   *
+   * 后端真正 emit 终态（`completed` / `error`）后，进度监听会自己复位，
+   * 这里只是把「正在取消…」的视觉反馈先点亮。 */
+  const markTaskCancelledFromPanel = useCallback(() => {
     cancellingRef.current = true;
     userCancelledRef.current = true;
-    // 不要立刻清空状态：后端可能还要跑一段（打补丁的大文件要到下一个检查点）。
-    // 清空会让按钮回到「更新游戏」、进度消失，而后台仍在满负荷——看上去就像
-    // 取消失败了。保留 activeOp 并置 cancelPending，界面显示「正在取消…」，
-    // 等后端真正 emit completed/error 时再清。
     setCancelPending(true);
     setDownloadSpeed(0);
     speedRef.current = { lastBytes: 0, lastTime: Date.now() };
   }, []);
 
+  // 任务面板里点取消时，让按钮也跟着进入「正在取消…」。
+  // 用 window 事件而不是把回调塞进 store：`taskStore` 不该依赖启动器的 UI 状态。
+  useEffect(() => {
+    const handler = () => markTaskCancelledFromPanel();
+    window.addEventListener("launcherTaskCancelled", handler);
+    return () => window.removeEventListener("launcherTaskCancelled", handler);
+  }, [markTaskCancelledFromPanel]);
+
   const handleCancel = useCallback(async () => {
-    markDownloadCancelled();
+    markTaskCancelledFromPanel();
     await cancelDownload(installPath);
     refreshStatus();
-  }, [game, installPath, markDownloadCancelled, refreshStatus]);
+  }, [game, installPath, markTaskCancelledFromPanel, refreshStatus]);
 
   // 预下载体积（提前声明：handlePreload 的依赖数组需要在渲染期就能取到）
   const preloadTotalBytes = gameStatus?.preload_total_bytes ?? 0;
@@ -1624,6 +1692,19 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
     cancellingRef.current = false;
     userCancelledRef.current = false;
     await resetDownloadCancel();
+    startLauncherTask("game-preload", {
+      title: t("tasks.game_preload_title", {
+        game: t(`launcher.game_group_${game}`),
+      }),
+      subtitle: installPath,
+      // 与按钮上的取消一致：沿用「取消下载行为」设置，keep 时保留已下载分卷。
+      cancel: () => {
+        cancellingRef.current = true;
+        userCancelledRef.current = true;
+        const behavior = readCancelBehavior(game);
+        return cancelDownload(behavior === "keep" ? undefined : installPath);
+      },
+    });
     setPreloadProgress({
       downloaded: 0,
       total: preloadTotalBytes,
@@ -1640,7 +1721,12 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
         readDownloadThreads(game),
         readDownloadResume(game),
       );
+      finishLauncherTask(userCancelledRef.current ? "cancelled" : "success");
     } catch (error) {
+      finishLauncherTask(
+        userCancelledRef.current ? "cancelled" : "error",
+        userCancelledRef.current ? undefined : String(error),
+      );
       // 用户主动取消不提示；目录占用等前置失败没有进度事件，需要显式弹出
       if (!userCancelledRef.current) {
         addMessage({
@@ -1660,6 +1746,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
   // 取消预下载（点预下载按钮触发）：只停预下载，不影响主按钮状态
   const handlePreloadCancel = useCallback(async () => {
     cancellingRef.current = true;
+    userCancelledRef.current = true;
     setDownloadSpeed(0);
     // 沿用「取消下载行为」设置：keep 保留已下载分卷（下次可续传），其余情况连暂存一起删
     const behavior = readCancelBehavior(game);
@@ -2238,7 +2325,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
     } else if (isDownloading || isApplying) {
       const behavior = readCancelBehavior(game);
       if (behavior === "keep") {
-        markDownloadCancelled();
+        markTaskCancelledFromPanel();
         cancelDownload(); // no path → keep files
         refreshStatus();
       } else if (behavior === "delete") {
@@ -2259,7 +2346,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
   const handleConfirmAction = useCallback(
     (deleteFiles: boolean) => {
       if (confirmAction === "cancel-download") {
-        markDownloadCancelled();
+        markTaskCancelledFromPanel();
         if (deleteFiles) {
           cancelDownload(installPath);
         } else {
@@ -2291,7 +2378,7 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
       checkStatus,
       startInstall,
       handleVerify,
-      markDownloadCancelled,
+      markTaskCancelledFromPanel,
     ],
   );
 

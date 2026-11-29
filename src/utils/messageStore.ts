@@ -17,6 +17,16 @@ export interface AppMessage {
   tag?: string;
   actions?: AppMessageAction[];
   dismissable?: boolean;
+  /**
+   * ⚠️ 消息不再承载**进度**。
+   *
+   * 应用更新、游戏更新 / 部署 / 校验 / 预下载、切服、抽卡同步、OCR 索引
+   * 这些长任务统一走 `@/utils/taskStore`（标题栏铃铛左侧的后台任务图标）。
+   * 消息中心只放「有内容、要回看」的消息。
+   *
+   * 这个字段仅为兼容旧会话里可能残留的存量数据保留（`load()` 后仍可能读到
+   * 带 `progress` 的旧条目），新代码**不得**再写它 —— `MessageCard` 也不再渲染。
+   */
   progress?: number;
 }
 
@@ -49,7 +59,11 @@ function load(): AppMessage[] {
           sessionStorage.removeItem(STORAGE_KEY);
           return [];
         }
-        return migrated;
+        // 旧版本把长任务进度写成消息（`progress` 字段）。这些条目一旦读回来，
+        // 会变成一条永远停在某个百分比的「假消息」，必须当场丢掉。
+        return migrated.filter(
+          (m: any) => !(typeof m.progress === "number"),
+        );
       }
     }
   } catch {}
@@ -91,7 +105,7 @@ export function addMessage(
 
 export function updateMessage(
   id: string,
-  updates: Partial<Pick<AppMessage, "title" | "body" | "type" | "actions" | "progress">>,
+  updates: Partial<Pick<AppMessage, "title" | "body" | "type" | "actions">>,
 ) {
   messages = messages.map((m) => (m.id === id ? { ...m, ...updates } : m));
   persist();

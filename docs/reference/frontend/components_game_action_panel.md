@@ -14,7 +14,7 @@
 
 | 区间 | 内容 |
 | --- | --- |
-| 1–47 | import：React 钩子（含 `ReactNode`）、Portal、i18n、UI 组件、launcherService 全量接口、messageStore、启动设置弹窗 |
+| 1–81 | import：React 钩子（含 `ReactNode`）、Portal、i18n、UI 组件、launcherService 全量接口、messageStore、**launcherTasks（后台任务事件桥）**、启动设置弹窗 |
 | 70–90 | 4 个 localStorage 键常量（70–73）+ 面板统一按钮风格常量 `PILL_BASE`/`PILL_INTERACTIVE`/`PILL_TEXT`（106–110：底色走 `.lg-media-chip` 玻璃，文字白色系；**边缘只用玻璃层的 `--lg-edge-layers` 柔光带，不写 `border` 宽度类**——`.lg-hairline` 只设 `border-color`、不产生边框，配上 `border` 才会出现那道 1px 硬边高光，与左下 banner 的柔和过渡不一致，且 1px 实线 + 圆角 + `backdrop-filter` 会让圆角裁剪出锯齿；交互态在 `PILL_INTERACTIVE` 上叠加 `lg-media-chip-interactive`（给媒体层胶囊设 1.08/0.94 两档提亮强度）+ `lg-glass-interactive`（把 brightness 加在 `::before` 玻璃层上）——**宿主不得带 `filter`**，否则按钮一悬停就从毛玻璃退化成半透明色，理由见 [types_locales_styles.md](types_locales_styles.md) 的「backdrop root 约束」） |
 | 93–347 | 本文件内部工具与子组件：`formatEta`(93)、`ButtonProgressRing`(110)、`DownloadArrowIcon`(183，下载/安装中按钮里的「下落箭头」图标)、`ProgressFlyout`(211)、`DownloadProgressBody`(236)、`DiskSpaceBar`(284) || 349–3131 | `GameActionPanel` 组件声明与 30+ 个 useState / useRef 初始化（含 `dx11`、`carouselIndex` 状态，与设置页同步） |
 | 301–387 | 确认对话框状态、`activeOp`/`progress`/`preparing`/`switching`/`switchProgress`/`switchTarget` 派生值 |
@@ -65,15 +65,15 @@
 | `handleConfirmSwitch` | 729–784 | 先查游戏进程（`checkGameRunning(detectedChannel)`，同游戏各渠道进程名相同），在跑发 warn 消息拦截；否则定位进度浮层坐标并执行渠道切换，失败发 urgent 消息 |
 | `handleStart` | 820–876 | 启动游戏（无路径时先定位并检测渠道）；调用 `startGame(installPath, channel, readDx11())`，把返回结果按 `<token>: <detail>` 契约转成 `addMessage` 提示（失败 → urgent，回退 → warn） |
 | `formatVerifyResult` | 881–908 | 解析校验结果 JSON，生成 i18n 文本与 info/warn 级别 |
-| `handleUpdate` | 914–979 | 更新；优先安装官方补丁（`installPreload`）否则 `installOrUpdate`，两者均透传下载线程数与续传设置，成功后执行快速校验；失败分别提示更新或校验错误 |
-| `handleVerify` | 981–1004 | 完整校验（线程数取 `launcher_verify_threads`，默认 12） |
-| `handleQuickVerify` | 1006–1029 | 快速校验（`quick=true`） |
-| `markDownloadCancelled` | 1254–1260 | `useCallback`：取消下载时立刻清按钮下载态（`cancellingRef=true`、`userCancelledRef=true`、`setLocalActiveOp(null)`、速度归零 + `speedRef` 重置）。`keep` / `delete` / 确认框三条取消路径统一走它，否则按钮会停在下滑的下载图标上 |
-| `handleCancel` | 1262–1267 | 取消当前下载/校验：`markDownloadCancelled()` → `cancelDownload(installPath)` → `refreshStatus()` |
-| `handlePreload` | 1042–1065 | 预下载官方预发布补丁分卷（**由确认框确认后调用**）：先置 `preloadProgress`（0/总量）并重置取消标志，调 `preloadDownload` 并透传下载线程数与续传设置；`finally` 清 `preloadProgress` + 刷新状态 |
-| `handlePreloadCancel` | 1067–1075 | 取消预下载（点「预下载中/取消预下载」按钮触发）：按「取消下载行为」决定保留/删除分卷，不动主按钮状态 |
-| `handlePreloadClick` | 1077–1087 | 点「预下载」按钮：拉取 `getDiskSpace` 并打开预下载确认框 |
-| `updatePreloadFlyoutPos` | 1089–1101 | 依 `preloadBtnRef` 计算预下载进度浮层坐标（与主按钮同一套边界处理） |
+| `handleUpdate` | 1513–1593 | 更新；优先安装官方补丁（`installPreload`）否则 `installOrUpdate`，两者均透传下载线程数与续传设置，成功后执行快速校验；失败分别提示更新或校验错误。整条链路（更新 → 装完校验）作为**一个后台任务**上报：`startLauncherTask("game-update")` → 校验前 `setLauncherTaskStage` → `finishLauncherTask` |
+| `runVerifyTask` | 1595–1649 | 完整 / 快速校验的共同实现（`quick` 参数区分），整条校验作为 `game-verify` 后台任务上报 |
+| `handleVerify` / `handleQuickVerify` | 1651–1654 | 分别调用 `runVerifyTask(false)` / `runVerifyTask(true)`；线程数取 `launcher_verify_threads`（默认 12） |
+| `markTaskCancelledFromPanel` | 1665–1679 | `useCallback`：取消时立刻把按钮切成「正在取消…」（`cancellingRef=true`、`userCancelledRef=true`、`cancelPending=true`、速度归零 + `speedRef` 重置），**不自己发取消请求**——请求由取消方发；重复发 `launcher_cancel_download` 会顺手删掉暂存目录，与「保留文件以便续传」的设置冲突。同时监听 `window` 事件 `launcherTaskCancelled`：后台任务面板里点「取消」会派发它，让按钮与任务面板显示同一状态 |
+| `handleCancel` | 1681–1685 | 取消当前下载/校验：`markTaskCancelledFromPanel()` → `cancelDownload(installPath)` → `refreshStatus()` |
+| `handlePreload` | 1690–1745 | 预下载官方预发布补丁分卷（**由确认框确认后调用**）：先开 `game-preload` 后台任务（取消沿用「取消下载行为」设置），再置 `preloadProgress`（0/总量）并重置取消标志，调 `preloadDownload` 并透传下载线程数与续传设置；结束后 `finishLauncherTask`，`finally` 清 `preloadProgress` + 刷新状态 |
+| `handlePreloadCancel` | 1747–1755 | 取消预下载（点「预下载中/取消预下载」按钮触发）：按「取消下载行为」决定保留/删除分卷，不动主按钮状态 |
+| `handlePreloadClick` | 1758–1768 | 点「预下载」按钮：拉取 `getDiskSpace` 并打开预下载确认框 |
+| `updatePreloadFlyoutPos` | 1770–1782 | 依 `preloadBtnRef` 计算预下载进度浮层坐标（与主按钮同一套边界处理） |
 | `handleKill` | 1221–1236 | 调 `killGame` 杀掉游戏进程后 `checkRunning` + `refreshPlaytime` 刷新运行态与时长；**失败不再静默**：`killGame` reject 时按 `<token>: <detail>`（token 见 `KILL_TOKEN_KEYS`）弹 `launcher.stop_failed_title` 消息（tag `stop-error`），说明需要管理员授权（`cancelled`）或进程被反作弊保护（`kill_failed`） |
 | `handleToggleDx11` | 1147–1152 | 方形复选框点击处理：写入本地 `dx11` 状态并经 `setDx11Setting` 同步到 localStorage + `launcher_dx11` 后端配置，并派发 `GAME_LAUNCH_SYNC_EVENT` 让设置页实时同步 |
 | `getButtonLabel` | 1050–1080 | 依状态返回主按钮文案（hover 时切为取消类文案；预下载不参与）。**状态还没查到时返回 `launcher.checking`（「检查状态中...」）而不是「安装游戏」**：`is_installed` 的默认值是 false，切换游戏后重新查状态的那一百多毫秒里，按钮会先闪一下「安装游戏」再跳回「启动游戏」 |

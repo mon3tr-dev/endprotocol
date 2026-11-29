@@ -43,22 +43,23 @@
 | `getIsDownloading` | updateService.ts:1211 | 返回下载中标记 |
 | `getDownloadProgress` | updateService.ts:1215 | 返回已下载字节数 |
 | `getDownloadTotal` | updateService.ts:1219 | 返回总字节数 |
-| `downloadUpdate` | updateService.ts:1223 | Android 调用 `download_android_apk` 后调用 APK installer，交由系统界面由用户确认；返回 `permissionRequired` 时保留已下载 APK 并提示授权。桌面按原 Tauri updater 流程安装。进度经消息中心展示，异常发出 danger 提醒 |
-| `cancelDownload` | updateService.ts:1379 | 中止当前下载、调用 `cancel_download` 停止后端下载，复位进度并移除进度消息 |
-| `hasPendingAndroidApk` | updateService.ts:1397 | Android 且上一次尝试已下载 APK 时为 true（供对话框切换成「重新安装」） |
-| `retryAndroidInstall` | updateService.ts:1408 | 用缓存的 `lastAndroidApkPath` 重新调用 `plugin:apk-installer|install_apk`，免去重新下载整个 APK |
-| `openUpdateDialog` | updateService.ts:1432 | 派发 `window` 自定义事件 `openUpdateDialog` |
-| `subscribeUpdateState` | updateService.ts:1445 | 注册状态监听，返回退订函数 |
-| `subscribeDownloadProgress` | updateService.ts:1452 | 与 `subscribeUpdateState` 共用监听器 |
-| `RemoteVersionState` | updateService.ts:1460 | 遗留接口：远程版本状态（`version/date/body/checked/loading/error/hasUpdate`） |
-| `getRemoteVersion` | updateService.ts:1487 | 返回模块内 `remoteState` 快照 |
-| `subscribeRemoteVersion` | updateService.ts:1491 | 注册 `remoteListeners`，返回退订函数 |
-| `fetchRemoteVersion` | updateService.ts:1498 | 防重入拉取：`checkForUpdate()` 后写入 `remoteState` 并广播；失败置 `error=true` |
-| `addUpdateMessage` | updateService.ts:1536 | 向 messageStore 添加更新通知，动作派发 `openUpdateDialog` 事件 |
-| `checkAndNotify` | updateService.ts:1563 | `initializeChannel()` + `checkForUpdate()`，有更新则 `addUpdateMessage` |
-| `addProgressMessage` | updateService.ts:1573 | 创建带进度的 info 消息，以 `progressMessageId` 防重复 |
-| `updateProgressMessage` | updateService.ts:1587 | 按 `progressMessageId` 更新消息 |
-| `removeProgressMessage` | updateService.ts:1594 | 移除进度消息并清空 `progressMessageId` |
+| `downloadUpdate` | updateService.ts:1265 | Android 调用 `download_android_apk` 后调用 APK installer，交由系统界面由用户确认；返回 `permissionRequired` 时保留已下载 APK 并提示授权。桌面按原 Tauri updater 流程安装。**进度上报到后台任务中心**（`taskStore`，`kind: "app-update"`），异常发出 danger 提醒 |
+| `cancelDownload` | updateService.ts:1415 | 中止当前下载、调用 `cancel_download` 停止后端下载，复位进度并收尾更新任务 |
+| `hasPendingAndroidApk` | updateService.ts:1433 | Android 且上一次尝试已下载 APK 时为 true（供对话框切换成「重新安装」） |
+| `retryAndroidInstall` | updateService.ts:1444 | 用缓存的 `lastAndroidApkPath` 重新调用 `plugin:apk-installer|install_apk`，免去重新下载整个 APK |
+| `openUpdateDialog` | updateService.ts:1468 | 派发 `window` 自定义事件 `openUpdateDialog` |
+| `subscribeUpdateState` | updateService.ts:1481 | 注册状态监听，返回退订函数 |
+| `subscribeDownloadProgress` | updateService.ts:1488 | 与 `subscribeUpdateState` 共用监听器 |
+| `RemoteVersionState` | updateService.ts:1496 | 遗留接口：远程版本状态（`version/date/body/checked/loading/error/hasUpdate`） |
+| `getRemoteVersion` | updateService.ts:1523 | 返回模块内 `remoteState` 快照 |
+| `subscribeRemoteVersion` | updateService.ts:1527 | 注册 `remoteListeners`，返回退订函数 |
+| `fetchRemoteVersion` | updateService.ts:1534 | 防重入拉取：`checkForUpdate()` 后写入 `remoteState` 并广播；失败置 `error=true` |
+| `addUpdateMessage` | updateService.ts:1572 | 向 messageStore 添加**更新通知**（「有新版本」这种可回看消息，不是进度），动作派发 `openUpdateDialog` 事件 |
+| `checkAndNotify` | updateService.ts:1599 | `initializeChannel()` + `checkForUpdate()`，有更新则 `addUpdateMessage` |
+| `updateTaskId` / `ensureUpdateTask` | updateService.ts:1619 / 1622 | 更新下载在后台任务中心里的那一条任务（`kind: "app-update"`，带取消回调）；**取代**了已删除的 `addProgressMessage` |
+| `progressUpdateTask` / `finishUpdateTask` | updateService.ts:1635 / 1643 | 推进 / 收尾该任务（按字节上报，速度与 ETA 由 `taskStore` 统一计算） |
+
+> **2026-11 变更**：`addProgressMessage` / `updateProgressMessage` / `removeProgressMessage` 三个导出**已删除**。它们把更新下载进度写成一条 `messageStore` 消息，导致消息中心常驻一条会一直变、不能关的「下载中 37%」。现在统一走 `@/utils/taskStore` + 标题栏的 `BackgroundTasksButton`。
 
 ### 内部结构（行号区间）
 

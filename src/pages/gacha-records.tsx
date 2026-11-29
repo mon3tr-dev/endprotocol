@@ -32,6 +32,12 @@ import {
 import { resolveServerLabel } from "@/types";
 import { logError } from "@/utils/logger";
 import { addMessage } from "@/utils/messageStore";
+import {
+  beginTask,
+  findRunningTask,
+  finishTask,
+  updateTaskProgress,
+} from "@/utils/taskStore";
 import { calculateGachaSixStarIntervals } from "@/utils/gachaIntervals";
 import { calculateGachaPullFunStats, calculateGachaLuckIndex } from "@/utils/gachaPulls";
 import type {
@@ -455,6 +461,11 @@ export default function GachaRecordsPage() {
   }, [showRoleMenu]);
 
   // 监听同步进度事件
+  //
+  // 同一份事件同时喂两处：页面内的进度弹窗（「点同步按钮就地看」），
+  // 以及**后台任务中心**（切走这个页面也能在标题栏看到）。
+  // 进度百分比按「已扫卡池数 / 总数」推算 —— 后端只报当前卡池与累计条数，
+  // 没有字节总量，所以这里显式给 `percent`。
   useEffect(() => {
     let unlisten: UnlistenFn | undefined;
     (async () => {
@@ -462,16 +473,37 @@ export default function GachaRecordsPage() {
         const p = event.payload as GachaSyncProgress;
         setProgress(p);
         if (p.done) setSyncing(false);
+
+        const taskId = findRunningTask("gacha-sync")?.id;
+        if (!taskId) return;
+        if (p.done) {
+          finishTask(taskId, "success");
+          return;
+        }
+        const percent =
+          p.tabCount > 0
+            ? Math.min(100, (p.tabIndex / p.tabCount) * 100)
+            : null;
+        updateTaskProgress(taskId, {
+          stage: tabLabel(p.tabKey, i18n.language === "zh"),
+          percent,
+          itemIndex: p.tabIndex,
+          itemCount: p.tabCount,
+          // 抽卡同步没有字节量：清掉字节字段，避免面板显示上一轮遗留的
+          // 「x MB / y MB」。`totalBytes` 为 0 时不渲染字节行。
+          downloaded: 0,
+          total: 0,
+        });
       });
     })();
     return () => {
       unlisten?.();
     };
-  }, []);
+  }, [i18n.language]);
 
   const handleSync = () => {
     if (!roleId) return;
-    // 同步中再次点击 -> 重新打开进度窗口
+    // 同步中再次点击 → 重新打开页面内的进度窗（细节入口；进度本身在标题栏任务图标里）
     if (syncing) {
       setProgressModalOpen(true);
       return;
@@ -480,7 +512,18 @@ export default function GachaRecordsPage() {
     setSyncError(null);
     setSyncResult(null);
     setProgress(null);
-    setProgressModalOpen(true);
+    // **不再自动弹进度窗**：这一刻起进度由标题栏的后台任务图标承载
+    // （统一数据格式，切走页面也在）。想就地看细节时，再点一次同步按钮即可
+    // 重新打开这个页面内的进度窗（见上面的 `if (syncing)` 分支）。
+    setProgressModalOpen(false);
+    // 后台任务：切到别的页面也能看到这条同步的进度。
+    const taskId = beginTask({
+      kind: "gacha-sync",
+      title: i18n.language === "zh" ? "同步抽卡记录" : "Sync gacha records",
+      subtitle: accounts.find((a) => a.id === roleId)?.nickname,
+      stage: i18n.language === "zh" ? "准备中…" : "Preparing…",
+      percent: 0,
+    });
 
     // 右上角同步按钮同步全部数据。
     //
@@ -515,6 +558,9 @@ export default function GachaRecordsPage() {
           perTabNew,
         });
         setSyncing(false);
+        // 事件桥可能已经把任务收尾（收到 done 事件）；这里再调一次是幂等的，
+        // 用来兜「done 事件丢失但 invoke 成功返回」的情况。
+        finishTask(taskId, "success");
         addMessage({
           type: "info",
           title: i18n.language === "zh" ? "抽卡记录同步完成" : "Gacha Sync Complete",
@@ -564,6 +610,7 @@ export default function GachaRecordsPage() {
               ? "授权已完成，但服务端仍没有返回任何卡池数据。如果你的账号确实没有抽卡记录，这是正常现象；否则可能是令牌已过期，请稍后重试。"
               : "Authorization succeeded, but the server returned no pool data. If this account has never pulled, that is expected; otherwise the token may have expired — try again later."
             : describeGachaSyncError(e, i18n.language === "zh");
+          finishTask(taskId, "error");
           addMessage({
             type: "urgent",
             title: isZh ? "抽卡记录同步失败" : "Gacha Sync Failed",
@@ -577,6 +624,8 @@ export default function GachaRecordsPage() {
         }
 
         if (isU8UnauthorizedError(e)) {
+          // 未授权不是「跑失败」：任务按已取消收尾，真正的下一步是抽屉里的授权。
+          finishTask(taskId, "cancelled");
           setAuthReason("u8");
           setAuthNotice(null);
           setSyncing(false);
@@ -585,6 +634,7 @@ export default function GachaRecordsPage() {
           return;
         }
         if (isArknightsTokenRejected(e)) {
+          finishTask(taskId, "cancelled");
           setAuthReason("arknights");
           setAuthNotice(null);
           setSyncing(false);
@@ -594,6 +644,7 @@ export default function GachaRecordsPage() {
         }
 
         const friendly = describeGachaSyncError(e, i18n.language === "zh");
+        finishTask(taskId, "error");
         addMessage({ type: "urgent", title: i18n.language === "zh" ? "抽卡记录同步失败" : "Gacha Sync Failed", body: friendly, tag: "gacha" });
         setSyncError(friendly);
         setSyncing(false);

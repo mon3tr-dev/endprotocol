@@ -58,6 +58,11 @@ import {
   setScreenshotOcrEnabled,
   type ScreenshotOcrEntry,
 } from "@/utils/screenshotGalleryOcr";
+import {
+  beginTask,
+  finishTask,
+  updateTaskProgress,
+} from "@/utils/taskStore";
 
 function readableError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -296,6 +301,22 @@ export function EndfieldScreenshotGallery() {
     setOcrFailedCount(0);
     setOcrModelProgress(null);
     setOcrPreparing(false);
+    // 批量识别是纯本地长任务（首次还要先下 16MB 模型）：同样上报到后台任务中心，
+    // 用户关掉图库、切到别的页面也能看到它跑到哪了。
+    //
+    // 取消只叫停这一轮（`cancelScreenshotOcrIndex` 递增轮次号），已经认出来的
+    // 结果会落盘保留 —— 所以任务按「已取消」收尾，而不是「失败」。
+    const cancelFlag = { cancelled: false };
+    const taskId = beginTask({
+      kind: "ocr-index",
+      title: t("tasks.ocr_index_title", { count: screenshots.length }),
+      stage: t("launcher.screenshots.ocr_model_preparing"),
+      percent: 0,
+      cancel: () => {
+        cancelFlag.cancelled = true;
+        cancelScreenshotOcrIndex();
+      },
+    });
     let unlisten: (() => void) | undefined;
     try {
       unlisten = await listenScreenshotOcrProgress((progress) => {
@@ -303,6 +324,15 @@ export function EndfieldScreenshotGallery() {
           setOcrModelProgress(progress);
           // 首个下载进度到达即说明模型正在获取，此时不再显示「正在加载」。
           setOcrPreparing(false);
+          const percent =
+            progress.totalBytes && progress.totalBytes > 0
+              ? (progress.downloadedBytes / progress.totalBytes) * 100
+              : null;
+          updateTaskProgress(taskId, {
+            stage: t("tasks.stage_ocr_model"),
+            percent,
+            detail: progress.asset,
+          });
         }
       });
       setOcrPreparing(true);
@@ -313,6 +343,15 @@ export function EndfieldScreenshotGallery() {
             setOcrPreparing(false);
             setOcrProgress({ completed, total });
           }
+          updateTaskProgress(taskId, {
+            stage: t("tasks.stage_ocr_indexing"),
+            percent: total > 0 ? (completed / total) * 100 : null,
+            itemIndex: completed,
+            itemCount: total,
+            // 识别阶段没有字节量：清掉模型下载期间残留的字节行。
+            downloaded: 0,
+            total: 0,
+          });
         },
         // 增量回填：下拉框随识别推进逐条出现，不用等整批跑完。
         (entries) => {
@@ -326,8 +365,14 @@ export function EndfieldScreenshotGallery() {
         setScreenshotIndex(result.entries);
         setOcrFailedCount(result.failedCount);
       }
+      finishTask(taskId, "success");
     } catch (error) {
       if (requestId === ocrRequestRef.current) setOcrError(readableError(error));
+      finishTask(
+        taskId,
+        cancelFlag.cancelled ? "cancelled" : "error",
+        cancelFlag.cancelled ? undefined : { error: readableError(error) },
+      );
     } finally {
       unlisten?.();
       if (requestId === ocrRequestRef.current) {
@@ -335,8 +380,10 @@ export function EndfieldScreenshotGallery() {
         setOcrModelProgress(null);
         setOcrPreparing(false);
       }
+      // 兜底：成功 / 失败 / 取消三条路径都到这里，幂等收尾。
+      finishTask(taskId, cancelFlag.cancelled ? "cancelled" : "success");
     }
-  }, []);
+  }, [t]);
 
   const loadGallery = useCallback(
     async () => {
