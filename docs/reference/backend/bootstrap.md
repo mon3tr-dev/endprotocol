@@ -139,7 +139,9 @@
 ## `src-tauri/src/ocr/`
 **职责**：桌面端 PP-OCRv5 Mobile Recognition 子系统；使用 `ort`/ONNX Runtime CPU 执行文本识别，不包含检测、方向分类或 Python/PaddlePaddle 运行时。服务按需下载并校验模型及字典，缓存到应用数据目录并复用 Session。
 **导出**：`OcrService`、`OcrStatus`、`ScreenshotOcrRecognition`、`OcrModelInfo`。
-**主要依赖**：`ort = 2.0.0-rc.15`（下载并复制 ONNX Runtime 1.22.0 动态库）、`image = 0.25.10`、`reqwest`、`sha2`。
+**主要依赖**：`ort = 2.0.0-rc.15`（下载 pyke 预编译的 ONNX Runtime 1.31.0 **静态库**并静态链接）、`image = 0.25.10`、`reqwest`、`sha2`。
+
+> ⚠️ **构建机的 glibc / libstdc++ 下限**：ONNX Runtime 1.31.0 的静态库需要 glibc ≥ 2.38（`__isoc23_*`）与 libstdc++ ≥ 13（`std::string::_M_replace_cold`），因此 Linux 构建机必须是 `ubuntu-24.04`（glibc 2.39 + libstdc++ 14）。在 `ubuntu-22.04` 上会在链接期报 `undefined symbol: __isoc23_strtoull`。详见 [development.md §7.0](../../development.md#70-linux-构建机必须是-ubuntu-2404)。
 
 | 文件 | 职责 |
 | --- | --- |

@@ -430,7 +430,7 @@ splash、DevTools 控制台没有任何输出，看起来像"窗口没有内容"
 1. **同步版本号**：去掉标签的 `v` 前缀，写入 `package.json` 与 `src-tauri/tauri.conf.json`
 2. **判定通道**：版本号带后缀 → `preview`，否则 `stable`；并查找同通道的上一个标签
 3. **生成更新日志**：按 Conventional Commits 分类，写入 `CHANGELOG.md`
-4. **构建**：Linux x64（ubuntu-22.04）与 Android 签名 release APK（按 ABI 拆分）并行构建；Android 完成后 Windows x64 构建 NSIS 并发布草稿
+4. **构建**：Linux x64（ubuntu-24.04）与 Android 签名 release APK（按 ABI 拆分）并行构建；Android 完成后 Windows x64 构建 NSIS 并发布草稿
 5. **生成更新清单**：将桌面 updater 包与 minisign 签名汇总到 Release 的 `latest.json`；Android APK 同理不进 `platforms`（APK 无 minisign 签名，混入会破坏桌面端 manifest 解析），改为顶层 `android` 字段携带各 ABI 条目，见下方 §7.1
 6. **发布**：先创建草稿 Release，上传桌面与 Android 资产，再将其公开并标记是否为预发布
 
@@ -439,6 +439,40 @@ Android job 使用 `android-actions/setup-android@v4` 并显式指定 `packages:
 Android job 需要配置以下 GitHub Actions Secrets：`ANDROID_KEY_BASE64`（发布 keystore 的单行 Base64）、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`（Tauri 模板将其用于 keystore 和 key 密码）。该密钥必须与已发布/已安装版本的签名证书一致；如果尚无 Android 发布签名，可生成一次并长期安全保存，不能每次构建更换。工作流在临时生成的 `src-tauri/gen/android/keystore.properties` 中引用 keystore，不要提交 keystore 或该 properties 文件。缺少任一 Secret 时 Android job 会失败，Release 不会发布。
 
 需配置的 Secrets：`TAURI_SIGNING_PRIVATE_KEY` 与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`（`GITHUB_TOKEN` 由 Actions 自动提供）。
+
+### 7.0 Linux 构建机必须是 ubuntu-24.04
+
+Linux job 跑在 `ubuntu-24.04` 上，这是**硬性要求**，不能改回 `ubuntu-22.04`。
+
+桌面 OCR 子系统（`src-tauri/src/ocr/`）依赖 `ort` → `ort-sys`，`ort-sys` 会下载并**静态链接** pyke 预编译的 ONNX Runtime（`libonnxruntime.a`）。这份静态库的符号需求决定了构建机的 glibc / libstdc++ 下限：
+
+| 符号 | 引入版本 | 含义 |
+| --- | --- | --- |
+| `__isoc23_strtol` / `__isoc23_strtoll` / `__isoc23_strtoull` | glibc ≥ 2.38 | C23 的 `strtol` 系列新名字 |
+| `std::__cxx11::basic_string<…>::_M_replace_cold` | libstdc++ ≥ 13（GCC 13） | `std::string` 内部冷路径拆分 |
+| `std::__cxx11::basic_string<…>::_M_replace_cold`（wchar_t） | libstdc++ ≥ 13 | 同上，宽字符版本 |
+
+对照表：
+
+| 构建机 | glibc | libstdc++ | 能否链接 ONNX Runtime 1.31 |
+| --- | --- | --- | --- |
+| `ubuntu-22.04` | 2.35 | 12 | ❌ `undefined symbol: __isoc23_strtoull` |
+| `ubuntu-24.04` | 2.39 | 14 | ✅ |
+
+`ubuntu-22.04` 上的失败长这样（`rust-lld` 阶段，整个 job 挂掉）：
+
+```
+rust-lld: error: undefined symbol: __isoc23_strtoull
+rust-lld: error: undefined symbol: std::__cxx11::basic_string<char, …>::_M_replace_cold(char*, …)
+```
+
+这是**上游二进制的问题，不是本仓库的代码问题**：pyke 官方明确说明其预编译包需要 glibc ≥ 2.35 且 libstdc++ ≥ 12，并建议"需要更老的发行版就自己从源码编译 ONNX Runtime"。ORT ≥ 1.23 已经带上了 `__isoc23_*`，ORT ≥ 1.28 又加上了 `_M_replace_cold`，所以任何 `ort` ≥ 2.0.0-rc.13 的版本都无法在 `ubuntu-22.04` 上链接。
+
+若将来确实要恢复更低的 glibc 下限，只有两条路：把 `ort` 降到 `2.0.0-rc.10`（对应 ONNX Runtime 1.22.0，`__isoc23_*` 与 `_M_replace_cold` 都没有），或按 pyke 文档从源码自编译 ONNX Runtime 并用 `ORT_LIB_PATH` 指定。两者都要重新评估 API 兼容性与维护成本。
+
+> 注意：Linux job 失败会**连带**打挂 "Build and Publish Release"——发布 job 在找不到 Linux bundle 时会抛 `No distributable bundles found for x86_64-unknown-linux-gnu`。所以看到发布 job 报这个错，要回头看 Linux job 的真实报错。
+
+`ubuntu-24.04` 上有两处依赖名变化需要注意：`libfuse2` 在 24.04 改名为 `libfuse2t64`（AppImage 的 linuxdeploy 运行时依赖），`mksquashfs` 需要显式安装 `squashfs-tools`。Tauri bundler 已经为 `linuxdeploy` 设置了 `APPIMAGE_EXTRACT_AND_RUN=1`，因此 runner 不需要 FUSE 设备。
 
 ### 7.1 Android 打包：按 ABI 拆分 + release 体积优化
 

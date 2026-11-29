@@ -20,7 +20,14 @@ jobs:
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
-            runner: ubuntu-22.04
+            # The desktop OCR stack links `ort` -> `ort-sys`, which statically
+            # links pyke's prebuilt ONNX Runtime. Those archives are built
+            # against glibc >= 2.38 (`__isoc23_*`) and libstdc++ >= 13
+            # (`std::string::_M_replace_cold`), so the link host must provide
+            # them: ubuntu-24.04 ships glibc 2.39 + libstdc++ 14, ubuntu-22.04
+            # only glibc 2.35 + libstdc++ 12 and fails with
+            # "undefined symbol: __isoc23_strtoull" at link time.
+            runner: ubuntu-24.04
             bundles: appimage
 
     steps:
@@ -47,12 +54,13 @@ jobs:
             curl \
             file \
             libayatana-appindicator3-dev \
-            libfuse2 \
+            libfuse2t64 \
             libssl-dev \
             librsvg2-dev \
             libwebkit2gtk-4.1-dev \
             libxdo-dev \
             patchelf \
+            squashfs-tools \
             wget
 
       - name: Install dependencies

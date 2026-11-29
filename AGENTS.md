@@ -215,7 +215,7 @@ file endprotocol_0.1.0_amd64.AppImage                   # ELF 64-bit LSB pie exe
 ### Gotchas
 
 - **Unsigned local builds cannot self-update.** Release builds get their updater signature from `TAURI_SIGNING_PRIVATE_KEY` (see `.github/workflows/release.yml`).
-- **glibc baseline.** A WSL Ubuntu 24.04 build targets glibc 2.39 + `webkit2gtk-4.1` and may fail to start on older distros. CI deliberately builds on `ubuntu-22.04` for wider compatibility.
+- **glibc baseline.** A WSL Ubuntu 24.04 build targets glibc 2.39 + `webkit2gtk-4.1` and may fail to start on older distros. CI builds on `ubuntu-24.04` for the same reason: the desktop OCR stack (`ort` → `ort-sys`) statically links pyke's prebuilt ONNX Runtime, which needs glibc ≥ 2.38 (`__isoc23_*`) and libstdc++ ≥ 13 (`std::string::_M_replace_cold`). Building that on `ubuntu-22.04` (glibc 2.35 + libstdc++ 12) fails at link time with `undefined symbol: __isoc23_strtoull`.
 - **Local version stays `0.1.0`.** CI rewrites `package.json` and `tauri.conf.json` from the git tag; local builds keep the checked-in version.
 - **Never drive this through `wsl … bash -lc '<script>'` from PowerShell.** Quotes get mangled (a script containing `"$PATH"` arrives broken and bash dies on the parentheses in the inherited Windows PATH). Write the snippet to a `.sh` file and run `wsl -d Ubuntu-24.04 -- bash /tmp/script.sh`.
 

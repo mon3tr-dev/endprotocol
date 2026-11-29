@@ -27,7 +27,12 @@ pub const MAX_CONFIGURED_INTRA_OP_THREADS: usize = 16;
 /// 单次推理的算力需求很小，瓶颈在同步与内存带宽。
 pub const MAX_OCR_SESSIONS: usize = 8;
 pub const ONNX_OPSET_VERSION: u32 = 14;
-pub const ONNX_RUNTIME_VERSION: &str = "1.22.0";
+/// `ort` 2.0.0-rc.15 静态链接的 ONNX Runtime 版本（pyke 预编译包 `ms@1.31.0`）。
+///
+/// 该常量必须与 `src-tauri/Cargo.toml` 里 `ort` 的版本保持同步：ORT ≥ 1.23 的静态库
+/// 需要 glibc ≥ 2.38、ORT ≥ 1.28 还需要 libstdc++ ≥ 13，这直接决定 Linux 构建机必须是
+/// `ubuntu-24.04`。换 `ort` 版本时一并更新此处。
+pub const ONNX_RUNTIME_VERSION: &str = "1.31.0";
 
 pub fn intra_op_threads(configured: Option<usize>) -> usize {
     match configured {
