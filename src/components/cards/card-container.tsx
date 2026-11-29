@@ -29,10 +29,9 @@ import { isNarrowLayout } from "@/utils/platform";
 // 网格列的基准宽度（px）。布局坐标、拖拽吸附、卡片尺寸全部以它为单位，
 // 与视口无关 —— 卡片的位置是持久化的，不能随窗口宽度漂移。
 //
-// 窄屏缩放：容器装不下 4 列（400px）时，整个网格按同一比例缩小
-// （见 `CardContainer` 里的 `gridScale`）。坐标仍按 100 记，只是渲染时乘上
-// 这个系数，所以「手机上排成几列」与桌面完全一致，不会因为窗口窄了
-// 就把卡片挤成一条、或让最后一张卡探出右边缘。
+// **格子恒为 1:1，不随容器缩放**。布局比容器宽时由网格外层的横向滚动容器
+// 承担（见 `CardContainer` 渲染处的 `overflow-x-auto`），而不是把卡片缩小；
+// 缩放会让 12 列布局在 1200px 窗口里被压到 69%，卡片肉眼可见地变小。
 const GRID_SIZE = 100; // Each grid cell is 100x100 pixels
 
 // 窄屏模式（Android）下改为**单列纵向堆叠**（见 `CardContainer` 的
@@ -40,8 +39,8 @@ const GRID_SIZE = 100; // Each grid cell is 100x100 pixels
 // 永远只有纵向滚动，没有横向溢出。
 //
 // ⚠️ 堆叠判据是**操作系统**（`isNarrowLayout()`，仅 Android），不是视口宽度。
-// 桌面端即使把窗口拖到 320px 也是「画布变小」，仍保持可拖拽的绝对定位网格
-// （此时 `gridScale` 会把格子等比缩小，见上方注释），而不是切成单列 ——
+// 桌面端即使把窗口拖窄也是「画布变小」，仍保持可拖拽的绝对定位网格
+// （超出部分横向滚动），而不是切成单列 ——
 // 单列堆叠没有拖拽编辑，桌面用户会突然失去布局编辑能力。
 
 // Generate SVG grid pattern with dashed lines (uses default token)
@@ -79,7 +78,6 @@ function FreeDragCard({
   onLongPress,
   onExitEditMode,
   highlightCardId,
-  gridScale = 1,
   stacked = false,
 }: FreeDragCardProps & {
   isDragging?: boolean;
@@ -87,8 +85,6 @@ function FreeDragCard({
   onLongPress?: () => void;
   onExitEditMode?: () => void;
   highlightCardId?: string | null;
-  /** 窄屏缩放系数：网格坐标仍是 100px 一格，渲染时统一乘以它 */
-  gridScale?: number;
   /**
    * 纵向堆叠模式（窄屏）。
    *
@@ -100,8 +96,8 @@ function FreeDragCard({
   stacked?: boolean;
 }) {
   const { t } = useTranslation();
-  /** 当前缩放下的格子边长 */
-  const cell = GRID_SIZE * gridScale;
+  /** 格子边长恒为 GRID_SIZE（1:1，不缩放） */
+  const cell = GRID_SIZE;
 
   const draggable = useDraggable({
     id: card.id,
@@ -604,67 +600,61 @@ export function CardContainer({
   const [hasCollision, setHasCollision] = useState(false);
   const sortedCardsRef = useRef<CardConfig[]>(sortedCards);
 
-  // ========== 窄屏缩放 ==========
+  // ========== 网格宽度与横向滚动 ==========
   //
-  // 卡片的坐标与尺寸都以 100px 的格子记（见 GRID_SIZE），布局是绝对定位、
-  // 宽度写死的。容器一旦窄于 `GRID_COLS * 100`，最后一张卡就会探出右边缘：
-  // 在 411px 宽的手机上，一行的 4 列 = 398px 而内容区只有 379px，
-  // 于是整页横向溢出 4px（卡片贴着右边缘、还能横向拖动）。
+  // 卡片坐标与尺寸都以 100px 的格子记（见 GRID_SIZE），布局是绝对定位、尺寸写死。
+  // 布局总宽取决于用户拖出来的列数 `max(card.x + card.w)`，并不固定：
+  // 每张卡 w=4、排在 x=0/4/8 时，一行就是 12 列 = 1200px，而 1200px 窗口里
+  // 网格可用宽度只有约 838px。
   //
-  // 修法不是改坐标（那是持久化的用户布局），而是整体缩放渲染：
-  // 按 `containerWidth / (GRID_COLS * 100)` 求一个 ≤ 1 的系数，
-  // 格子边长、卡片尺寸、拖拽吸附全部乘以它。桌面宽屏系数恒为 1，行为不变。
+  // ⚠️ **不要为「装下」而整体缩放**（历史写法 `容器宽 / GRID_COLS*100`）：
+  // 12 列布局会被压到 69%（实测 cell 69.7px、w=4 的卡只剩 277px），
+  // 卡片肉眼可见地变小，与桌面端「保持版式」的意图相悖。
+  // 现在**保持 1:1 原尺寸**，布局比容器宽时让网格区横向滚动：
+  // 卡片不变形、右侧内容也还在（横向拖过去即可），而不是被外层
+  // `overflow-x-hidden` 直接裁掉。
   //
-  // 但一直缩下去没有尽头：400px 时系数 0.99 还好，320px 就只剩 0.79，
-  // 4 列各占 79px，卡片内容全被压扁。所以**窄屏模式**（`isNarrowLayout()`，
-  // 仅 Android）下不再缩放，改用 `isNarrow` 切到单列堆叠（见 `FreeDragCard`
-  // 的 `stacked`）。桌面端窗口再窄也留在可拖拽网格里 —— 缩小之后仍能点、能拖，
-  // 切成单列反而会让桌面用户失去布局编辑能力。
-  const GRID_COLS = 4;
-  const [gridScale, setGridScale] = useState(1);
-
   // ⚠️ 判据是**操作系统**（`isNarrowLayout()`，仅 Android），不是视口宽度。
   // 早先这里读 `matchMedia("(max-width: 639px)")`，于是把桌面窗口拖窄就会
   // 掉进单列堆叠：卡片变成只读长列表，拖拽编辑整套消失。
   const isNarrow = isNarrowLayout();
 
+  /** 布局占用的列数（按最右卡片的右边缘）。空布局时给 1，避免 0 宽。 */
+  const layoutCols = useMemo(() => {
+    let cols = 1;
+    for (const card of sortedCards) {
+      cols = Math.max(cols, (card.x ?? 0) + (card.w ?? 3));
+    }
+    return cols;
+  }, [sortedCards]);
+
   const observerRef = useRef<ResizeObserver | null>(null);
+
+  // 网格面积元素的实时引用（测量/滚动用）。
+  const gridElRef = useRef<HTMLDivElement | null>(null);
 
   // 用回调 ref 而不是 useEffect 起观察者：空列表时本组件会提前 return，
   // 网格 div 根本不存在，`useEffect(() => {...}, [])` 只会跑在没有节点的
   // 那一刻然后永远不再跑 —— 加进第一张卡时测量结果仍是初值，手机上
   // 第一张卡就会横向溢出。挂在 ref 上则节点出现/消失都会重新测量。
-  const gridAreaRef = useCallback(
-    (el: HTMLDivElement | null) => {
-      observerRef.current?.disconnect();
-      observerRef.current = null;
-      if (!el) return;
+  const gridAreaRef = useCallback((el: HTMLDivElement | null) => {
+    observerRef.current?.disconnect();
+    observerRef.current = null;
+    gridElRef.current = el;
+    if (!el) return;
 
-      const measure = () => {
-        const width = el.clientWidth;
-        if (width <= 0) return;
-        // 堆叠模式下宽度已是 100%，格子边长只用来定**高度**；
-        // 若继续按视口缩放，越窄的手机卡片越矮，最后挤成一条。
-        // 所以窄屏固定 1:1（一「行」就是 100px），宽屏才按列宽收缩。
-        // 留 1px 余量，避免亚像素舍入造成的新溢出。
-        const scale = isNarrow
-          ? 1
-          : Math.min(1, (width - 1) / (GRID_COLS * GRID_SIZE));
-        setGridScale((prev) => (Math.abs(prev - scale) < 0.001 ? prev : scale));
-      };
-
-      measure();
-      const observer = new ResizeObserver(measure);
-      observer.observe(el);
-      observerRef.current = observer;
-    },
-    [isNarrow],
-  );
+    const observer = new ResizeObserver(() => {
+      // 只用于触发重渲染（宽度变化时网格自身按 w-full 自适应），
+      // 不再改缩放系数 —— 格子恒为 GRID_SIZE，布局超出靠横向滚动。
+    });
+    observer.observe(el);
+    observerRef.current = observer;
+  }, []);
 
   useEffect(() => () => observerRef.current?.disconnect(), []);
 
-  /** 当前缩放下的格子边长 */
-  const cell = GRID_SIZE * gridScale;
+  /** 格子边长恒为 GRID_SIZE（1:1，不缩放）；布局超出容器时靠横向滚动。 */
+  const cell = GRID_SIZE;
 
   useEffect(() => {
     sortedCardsRef.current = sortedCards;
@@ -734,9 +724,9 @@ export function CardContainer({
     }
 
     // Add padding and extra height during drag
-    const basePadding = 100 * gridScale;
+    const basePadding = GRID_SIZE;
     return maxY + basePadding + extraHeight;
-  }, [sortedCards, extraHeight, cell, gridScale]);
+  }, [sortedCards, extraHeight, cell]);
 
   // Configure sensors
   const sensors = useSensors(
@@ -1075,18 +1065,34 @@ export function CardContainer({
       onDragMove={handleDragMove}
       onDragEnd={handleDragEnd}
     >
+      {/* 横向滚动容器：布局比可视宽度宽时（例如 12 列 = 1200px 但窗口只有
+          838px 可用）由这里滚，而不是把卡片缩小或让外层 overflow-x-hidden 裁掉。
+          `overflow-x-auto` 与 `overflow-y-visible` 不能共存（任一轴非 visible 时
+          另一轴会算成 auto），所以纵向留 visible、横向 auto。
+
+          `data-ovs`：全局 `* { scrollbar-width: none }` 会隐藏**所有**滚动条，
+          只有带该标记的容器会恢复成细滚动条（见 globals.css）。横向条若不标，
+          即使内容溢出也永远看不见 —— 这正是此前「横向滚动条未显示」的原因。 */}
       <div
-        ref={gridAreaRef}
-        className="relative w-full"
-        style={{
-          // 堆叠模式没有网格坐标可供参照，画网格只会变成背景噪点
-          backgroundImage:
-            !isNarrow && (isEditMode || isDragging)
-              ? generateGridSVG(isDragging)
-              : "none",
-          backgroundSize: `${cell}px ${cell}px`,
-        }}
+        className={isNarrow ? "" : "overflow-x-auto overflow-y-visible"}
+        data-ovs={isNarrow ? undefined : ""}
+        style={isNarrow ? undefined : { paddingBottom: 6 }}
       >
+        <div
+          ref={gridAreaRef}
+          className="relative"
+          style={{
+            // 网格按布局真实列数撑开（1:1，不缩放），宽度不足时由外层滚动
+            width: isNarrow ? "100%" : layoutCols * cell,
+            minHeight: isNarrow ? undefined : containerHeight,
+            // 堆叠模式没有网格坐标可供参照，画网格只会变成背景噪点
+            backgroundImage:
+              !isNarrow && (isEditMode || isDragging)
+                ? generateGridSVG(isDragging)
+                : "none",
+            backgroundSize: `${cell}px ${cell}px`,
+          }}
+        >
         {/* Highlight Grid Cell - Fill the entire grid area */}
         {!isNarrow && isDragging && highlightGrid && (
           <div
@@ -1161,7 +1167,6 @@ export function CardContainer({
               isDragging={activeId === card.id}
               showGridCoords={isDragging && activeId === card.id}
               highlightCardId={highlightCardId}
-              gridScale={gridScale}
               stacked={isNarrow}
               onLongPress={() => {
                 onEnterEditMode?.();
@@ -1170,6 +1175,7 @@ export function CardContainer({
               onExitEditMode={onExitEditMode}
             />
           ))}
+          </div>
         </div>
       </div>
 
