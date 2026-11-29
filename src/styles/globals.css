@@ -1814,11 +1814,24 @@ html[data-window-radius="self"] {
   animation-delay: 280ms;
 }
 
-/* Scrollbar — 全局隐藏；被 overlayScrollbar 接管的容器（data-ovs）
- * hover 时浮出可拖动 thumb。宽度必须在这里恢复：thumb 的尺寸
- * 继承自 ::-webkit-scrollbar，之前只给 hover 补了颜色、没补宽度，
- * 导致 0 宽 thumb 永远不可见。scrollbar-width:none 在 Chromium 121+
- * 下优先于 webkit 伪元素，data-ovs 需显式覆盖回 auto 才能让 8px 生效。 */
+/* Scrollbar — 全局不占位；被 overlayScrollbar 接管的容器（data-ovs）显示细滚动条。
+ *
+ * ⚠️ `[data-ovs]` 必须用 `scrollbar-width: thin`，**不能写 `auto`**：
+ * `auto` 是「按平台默认宽度」，125% DPI 下实测 17px（`SM_CXVSCROLL`），
+ * 会在内容右侧凭空占掉一条，看上去就是「右边被空出来一块」。
+ * `thin` 约 8px，与设计意图一致。
+ *
+ * ⚠️ **Chromium 121+ 中 `scrollbar-width` / `scrollbar-color` 一旦非默认，
+ * 整套 `::-webkit-scrollbar*` 伪元素就整体失效**。所以：
+ *   - 滑块颜色必须走 `scrollbar-color`（下方 `[data-ovs]` 那条），
+ *     写在 `::-webkit-scrollbar-thumb` 里的颜色在这些引擎上不会生效；
+ *   - 下面的 webkit 规则只作**旧引擎回退**，不要靠它调宽度或颜色。
+ *
+ * ⚠️ 原生滚动条在现代 Chromium 里**没有「零宽度悬浮」这种能力**了：
+ * 曾经的 `overflow: overlay` 已退化为 `auto`（见 overlayScrollbar.ts 的注释）。
+ * 想要真正不占位只能自己做 JS 滚动条；这里选择 8px + 始终可见，
+ * 换取「看得见、拖得动、不挤掉太多宽度」。
+ */
 * {
   scrollbar-width: none;
 }
@@ -1827,18 +1840,21 @@ html[data-window-radius="self"] {
   height: 0;
 }
 [data-ovs] {
-  scrollbar-width: auto;
+  scrollbar-width: thin;
+  /* 滑块 / 轨道的现代写法（与 scrollbar-width 配套生效） */
+  scrollbar-color: rgba(80, 82, 90, 0.9) transparent;
 }
+/* 旧引擎回退：两条都写，新引擎忽略，旧引擎生效 */
 [data-ovs]::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
-[data-ovs]::-webkit-scrollbar-thumb {
+[data-ovs]::-webkit-scrollbar-track {
   background: transparent;
-  border-radius: 4px;
 }
-[data-ovs]:hover::-webkit-scrollbar-thumb {
+[data-ovs]::-webkit-scrollbar-thumb {
   background: rgba(80, 82, 90, 0.9);
+  border-radius: 4px;
 }
 
 /* Interactive Effects — 状态反馈分两条：

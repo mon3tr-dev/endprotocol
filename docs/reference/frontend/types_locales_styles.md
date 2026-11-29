@@ -210,7 +210,7 @@
 | 162-163 行 | `color-scheme` 过渡、移动端点击高亮重置 |
 | 166-171 行 | Tauri 窗口背景变量组 + `body` 背景色（浅/深两套） |
 | 234-236 行 | `html[data-window-effects="fallback"] body` —— 无原生窗口磨砂的平台（Linux / WebKitGTK、开发态浏览器）改用不透明的 `--background`，让 `.dashboard-background` 的主题渐变像 Windows 一样渲染出来；属性由 `@/utils/platform` 的 `applyWindowEffectsSupport()` 在首屏前写入 |
-| 238-261 行（规则在 258-261） | `html[data-window-radius="self"]` —— 无边框窗口的圆角兜底：仅 Linux（WebKitGTK）生效（Windows 交 DWM、macOS 交系统），用 `clip-path: inset(0 round 12px)` 挂在根元素上，而不是 `overflow:hidden`，因为后者裁不住 `fixed` 后代 |
+| 238-261 行（规则在 258-261） | `html[data-window-radius="self"]` —— 无边框窗口的圆角兜底：仅 Linux（WebKitGTK）生效（Windows 交 DWM、macOS 交系统），用 `clip-path: inset(0 round 12px)` 挂在根元素上，而不是 `overflow:hidden`，因为后者裁不住 `fixed` 后代。**Windows 上窗口外沿的边框与圆角都不归本层管**：两者在客户区之外，由 DWM 绘制，任何 `border` / `box-shadow` / `outline` / `clip-path` 都碰不到。后端三步收敛：建窗 `.shadow(false)` 去掉 tao 的帧带（边框主因）+ `suppress_window_border` 关掉 `DWMWA_BORDER_COLOR` 描边 + `apply_rounded_window_corners` 显式设 `DWMWCP_ROUND` 补回圆角（**帧带同时也是 DWM 圆角的载体，去掉后圆角会一并消失**）。Windows 因此不需要 `data-window-radius="self"`，这与 `needsSelfDrawnWindowRadius()` 只返回 Linux 为 true 是一致的（见 `docs/reference/backend/bootstrap.md` 文末异常 11） |
 | 262-297 行 | `.dashboard-background` 固定背景层（背景图 + 三层渐变叠加 + blur） |
 | 约 730-755 行 | `.dashboard-veil` 壁纸压暗层：`fixed` 铺满、`background: var(--background)`、`opacity: var(--bg-veil-opacity)`。壁纸是任意图片且透明度可拉到 1、模糊可拉到 0，只靠薄玻璃挡不住，必须由这一层把整体亮度压下来，正文对比度才可控。浅色主题 0.45（白纱）、深色主题 0.68（深纱），由 `.dark` 覆盖。层级：`.dashboard-background`（壁纸）→ `.frost-main`（磨砂）→ `.dashboard-veil`（压暗）→ 内容层（z-10） |
 | 约 760 行 | `.titlebar-shell`（`z-index: 10`）——标题栏必须叠在 veil 之上；底色已由 `.lg-sheet` 实底改为渐变磨砂（见 `.frost-main`，**仅数据模式**；游戏模式不铺磨砂层，标题栏直接露出背景） |
@@ -222,7 +222,7 @@
 | 游戏切换过渡 | 切游戏走**整页推移**（旧页往一个方向退出、新页从另一方向进入），位移由 `layouts/dashboard.tsx` 的 rAF 驱动 —— 两页位置都由同一个进度算出，CSS 要写两套 keyframes 且难以保证严格同步（一边先到、一边后到就穿帮了）。**只动 transform，不做淡入**：opacity < 1 会让元素成为 backdrop root，自身与后代的 backdrop-filter 当场失效，玻璃退化成半透明色块（见上「backdrop root 约束」） |
 | 267-283 行 | 页面转场（`.page-transition-enter/slide-up/scale-in`）与列表项级联动画 `.animate-list-item`（8 档 40ms 阶梯延迟） |
 | 285-287 行 | 减少动态效果偏好下关闭系统资源指标切换动画 |
-| 1510-1535 行 | 滚动条：全局隐藏（`scrollbar-width: none` + `::-webkit-scrollbar` 宽高 0）；被 `overlayScrollbar.ts` 接管的容器（`data-ovs`，`overflow-y: overlay`）显式恢复 `scrollbar-width: auto` 与 8px webkit 宽度，thumb 默认透明、hover 浮出灰色可拖动 |
+| 1835-1858 行 | 滚动条：全局 `scrollbar-width: none` + `::-webkit-scrollbar` 宽高 0；被 `overlayScrollbar.ts` 接管的容器（`data-ovs`）用 **`scrollbar-width: thin`**（约 8px）并配 `scrollbar-color` 给滑块上色。**不要写回 `auto`** —— 那是按平台默认宽度（125% DPI 实测 17px），会在内容右侧占掉一条，表现为「右边空了一块」；**也不要再给容器写 `overflow-y: overlay`**，该值已退化为 `auto` 别名（见 `overlayScrollbar.ts` 的注释）。另注意 Chromium 121+ 中 `scrollbar-width`/`scrollbar-color` 一旦非默认，整套 `::-webkit-scrollbar*` 会失效，故 webkit 规则只作旧引擎回退 |
 | 约 644-908 行 | **玻璃拟态工具类**（详见下表；底色与 `backdrop-filter` 均在 `::before` 独立层，定位上下文在 `@layer components`） |
 | 377-422 行 | 交互动效工具类：`.interactive-hover`、`.card-hover`、`.button-hover`、`.icon-hover`、`.nav-hover`、`.list-item-hover`、`.input-hover`、`.chip-hover`、`.switch-hover`、`.checkbox-hover`、`.modal-hover`、`.tooltip-hover`、`.dropdown-item-hover`、`.table-row-hover`、`.link-hover` |
 | 424-430 行 | 状态发光阴影：`.shadow-glow-success/danger/warning`（深色模式加强） |

@@ -309,7 +309,7 @@
 **备注**：**配置键** `developer_mode`、`log_level`；**invoke** `set_log_level`（参数 `{ level }`）；**窗口事件** `developerModeChange`（`detail.enabled`）。浏览器环境（无 Tauri）时 invoke 失败会静默忽略。
 
 ## `src/utils/overlayScrollbar.ts`
-**职责**：悬浮覆盖式滚动条初始化器。扫描文档中 `overflow-y: auto/scroll` 的元素并改为 `overflow-y: overlay`，加 `data-ovs` 标记防重复处理；用 `MutationObserver` 持续接管后续新增的可滚动节点。
+**职责**：细滚动条初始化器。扫描文档中 `overflow-y: auto/scroll` 的元素并打上 `data-ovs` 标记（**只加标记、不改 `overflow-y`**），由 `globals.css` 把滚动条收窄成 `thin`；用 `MutationObserver` 持续接管后续新增的可滚动节点。
 
 **导出**：函数 `initOverlayScrollbar`。
 
@@ -317,9 +317,11 @@
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `initOverlayScrollbar` | overlayScrollbar.ts:35 | 幂等初始化（模块级 `inited` 标志）：全量 `document.querySelectorAll("*")` 扫描并 `attach`；随后监听 `document.documentElement` 的 `childList+subtree` 变更，每次变更在 `requestAnimationFrame` 中重扫 |
+| `initOverlayScrollbar` | overlayScrollbar.ts:37 | 幂等初始化（模块级 `inited` 标志）：全量 `document.querySelectorAll("*")` 扫描并 `attach`；随后监听 `document.documentElement` 的 `childList+subtree` 变更，每次变更在 `requestAnimationFrame` 中重扫 |
 
-**退出标记 `data-no-ovs`**：`attach` 遇到带 `data-no-ovs` 的元素直接跳过。用途是**不要可见滚动条**的容器（设置页左侧分区栏）——被接管后 `[data-ovs]::-webkit-scrollbar { width: 8px }` 会把全局隐藏的滚动条恢复出来。注意标记必须落在**真正的滚动容器**上：标在只负责玻璃材质的父元素上无效，因为父元素通常是 `overflow-hidden`，`isScrollable` 就不会命中它。
+**退出标记 `data-no-ovs`**：`attach` 遇到带 `data-no-ovs` 的元素直接跳过。用途是**不要可见滚动条**的容器（设置页左侧分区栏）——被接管后 `[data-ovs] { scrollbar-width: thin }` 会把全局隐藏的滚动条恢复出来。注意标记必须落在**真正的滚动容器**上：标在只负责玻璃材质的父元素上无效，因为父元素通常是 `overflow-hidden`，`isScrollable` 就不会命中它。
+
+**⚠️ 不要再把 `overflow-y` 设成 `overlay`**：该值已废弃并**退化为 `auto` 的别名**（MDN 明确标注 legacy alias、劝阻在新代码中使用）。退化后滚动条重新**占用布局宽度**（125% DPI 实测 17px，`SM_CXVSCROLL`），表现为页面右侧凭空少掉一条、内容被挤窄；同时样式里 `[data-ovs]` 原先写的是 `scrollbar-width: auto`（同样是按平台默认宽度 = 17px），两个问题叠加就是「右边空了一块 + 滚动条显示不正常」。现在只加标记，宽度由 CSS 的 `thin` 统一收窄。
 
 ### 内部结构（行号区间）
 
@@ -329,7 +331,7 @@
 | 12–20 | `attach`：写入 `style.overflowY = "overlay"` 并打 `data-ovs` 属性 |
 | 22–37 | 初始化状态与 `MutationObserver` 守护 |
 
-**备注**：无 Tauri 命令、无 HTTP 端点、无缓存、无日志写入；仅修改元素内联样式与 `data-ovs` 属性。
+**备注**：无 Tauri 命令、无 HTTP 端点、无缓存、无日志写入；仅写 `data-ovs` 属性（不再改内联样式）。
 
 ## `src/utils/startupProgress.ts`
 **职责**：管理主窗口 Splash 的首屏启动进度；汇总初始化阶段以及显式跟踪的初始异步任务，并在任务静稳后完成进度动画、淡出静态 Splash。新增 45 秒超时看门狗与失败操作面板（导出诊断日志/打开日志目录/重新加载）。
