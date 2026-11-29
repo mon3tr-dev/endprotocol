@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -39,6 +46,7 @@ import {
 import { getSklandAccountRoles, getSklandAccounts } from "@/utils/accountService";
 import {
   closeScreenshotGallery as closeScreenshotGalleryInStore,
+  getScreenshotGalleryOpen,
   subscribeScreenshotGallery,
 } from "@/stores/screenshotGallery";
 import {
@@ -178,7 +186,18 @@ function OcrStatusLine({
 
 export function EndfieldScreenshotGallery() {
   const { t, i18n } = useTranslation();
-  const [isOpen, setIsOpen] = useState(false);
+  /**
+   * 是否打开：**直接读 store**，不再另存一份组件 state。
+   *
+   * 两份状态是「点一次关不掉」的根源：本地 `setIsOpen(false)` 之后，store
+   * 的通知又会把 `openGallery()` 叫起来重新打开。现在打开/关闭都只经过
+   * store，组件只是它的一个视图。
+   */
+  const isOpen = useSyncExternalStore(
+    subscribeScreenshotGallery,
+    getScreenshotGalleryOpen,
+    getScreenshotGalleryOpen,
+  );
   const [gallery, setGallery] = useState<GalleryData | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -454,12 +473,11 @@ export function EndfieldScreenshotGallery() {
   }, []);
 
   const closeGallery = useCallback(() => {
-    setIsOpen(false);
+    // 只改 store：`isOpen` 已经是从 store 派生的，这里再 setState 就会自相矛盾。
+    closeScreenshotGalleryInStore();
     setSelected(null);
     setIsPreviewClosing(false);
     setDeleteTarget(null);
-    // 同步 store：入口按钮在另一棵子树里，关闭时也要把它的「已打开」标记复位。
-    closeScreenshotGalleryInStore();
   }, []);
 
   const closePreview = useCallback(() => {
@@ -511,16 +529,22 @@ export function EndfieldScreenshotGallery() {
     visibleScreenshots,
   ]);
 
-  /** 打开图库并拉取列表 + 账户名。重复调用是安全的（幂等）。 */
-  const openGallery = useCallback(() => {
-    setIsOpen(true);
-    setSelected(null);
-    void loadGallery();
-    void loadApiUidNames();
-  }, [loadApiUidNames, loadGallery]);
-
-  // 入口按钮在 game-action-panel 那一列（渠道指示下方），通过 store 通知这里打开。
-  useEffect(() => subscribeScreenshotGallery(openGallery), [openGallery]);
+  /**
+   * 真正开始打开时拉数据。
+   *
+   * 以前这里是 store 的订阅回调，一边 `setIsOpen(true)` 一边是关闭时的通知
+   * 目标 —— 关一次就被它又打开一次。现在 store 只承载「开/关」这个布尔值，
+   * 拉数据由这个 effect 在「刚变成打开」时执行一次。
+   */
+  const wasOpenRef = useRef(false);
+  useEffect(() => {
+    if (isOpen && !wasOpenRef.current) {
+      setSelected(null);
+      void loadGallery();
+      void loadApiUidNames();
+    }
+    wasOpenRef.current = isOpen;
+  }, [isOpen, loadApiUidNames, loadGallery]);
 
   const handleOpenFolder = async () => {
     if (!gallery?.directoryExists) return;

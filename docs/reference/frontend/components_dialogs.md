@@ -468,7 +468,8 @@
 ## `src/components/endfield-screenshot-gallery.tsx`
 **职责**：终末地游戏模式中的截图图库。**入口按钮渲染在右上角「渠道指示」下方**（由 `game-action-panel.tsx` 通过 `@/stores/screenshotGallery` 请求打开）；支持按修改时间倒序浏览本机 `Pictures/ENDFIELD` 截图、原图预览与键盘切换、确认后删除、刷新列表及打开目录。**截图用户识别（OCR）由用户显式开启，默认关闭**；开启时才下载 PP-OCRv5 模型并对每张截图识别 UID/昵称，按 UID 建索引并允许按用户筛选。筛选显示名**一律优先使用已添加森空岛账户 API 返回的角色昵称**，无匹配账户时才回退到 OCR 识别值。索引按文件名、修改时间与大小持久化在本机 `localStorage`，图片内容不会上传。仅 `game === "endfield"` 时挂载。
 **导出**：`EndfieldScreenshotGallery`
-**主要依赖**：`@/utils/screenshotGalleryService`（截图与 OCR IPC）、`@/utils/screenshotGalleryOcr`（OCR 开关 + UID 索引缓存）、`@/stores/screenshotGallery`（与入口按钮通信用）、`@/utils/accountService`（已添加账户及 API 角色名）、`@/utils/imageLoader`（`Img` 懒加载本地原图）、`@tauri-apps/plugin-opener`（打开截图目录）、`GlassAlertDialog`/`GlassButton`/`GlassChip`/`GlassMeter`/`GlassSelect`/`GlassSwitch`/`GlassTooltip`、`MorphIcon`、`react-i18next`。
+**打开状态**：`isOpen` 是 `@/stores/screenshotGallery` 的 `useSyncExternalStore` 派生值，**组件内不再另存一份 state**——两份状态会让「关闭」被 store 通知里的「打开」立刻盖回去（表现为「点一次关不掉，必须点两次」）。拉数据由 `wasOpenRef` 边沿检测在「刚变成打开」时触发一次。
+**主要依赖**：`@/utils/screenshotGalleryService`（截图与 OCR IPC）、`@/utils/screenshotGalleryOcr`（OCR 开关 + UID 索引缓存）、`@/stores/screenshotGallery`（打开状态唯一数据源，与入口按钮通信用）、`@/utils/accountService`（已添加账户及 API 角色名）、`@/utils/imageLoader`（`Img` 懒加载本地原图）、`@tauri-apps/plugin-opener`（打开截图目录）、`GlassAlertDialog`/`GlassButton`/`GlassChip`/`GlassMeter`/`GlassSelect`/`GlassSwitch`/`GlassTooltip`、`MorphIcon`、`react-i18next`。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |

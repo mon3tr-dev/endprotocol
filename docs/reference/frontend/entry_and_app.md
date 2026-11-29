@@ -323,6 +323,22 @@
 
 **备注**：状态机为 `closed ↔ open ↔ suspended`；`suspend` 不清 URL，`close` 清 URL。
 
+## `src/stores/screenshotGallery.ts`
+**职责**：截图图库「是否打开」的模块级可订阅 store，是这份状态的**唯一数据源**。
+**导出**：`getScreenshotGalleryOpen`、`openScreenshotGallery`、`closeScreenshotGallery`、`subscribeScreenshotGallery`。
+**主要依赖**：无。
+
+| 符号 | 说明 |
+| --- | --- |
+| `getScreenshotGalleryOpen` | 返回 `isOpen`；直接作为 `useSyncExternalStore` 的 `getSnapshot` |
+| `openScreenshotGallery` | 置为打开；已打开则提前返回（不发多余通知） |
+| `closeScreenshotGallery` | 置为关闭；已关闭则提前返回 |
+| `subscribeScreenshotGallery` | 注册回调，返回退订函数；签名与 `useSyncExternalStore` 的 `subscribe` 一致 |
+
+**备注**：入口按钮（`game-action-panel.tsx`，渠道指示下方）与图库本体（`game-page.tsx` 挂载）不在同一棵子树，所以用 store 通信。
+
+⚠️ **不能让组件再存一份 `isOpen`**：图库自己 `setIsOpen(false)` 之后，store 的 `close()` 仍会 `emit()`；若订阅回调是「打开图库」，就会把刚关掉的图库立刻打开回来 —— 表现为**点一次关不掉、必须点两次**（第二次仅因 store 里已是 `false`、`close` 提前 return 才生效）。因此图库侧用 `useSyncExternalStore(subscribeScreenshotGallery, getScreenshotGalleryOpen)` 派生，关闭只调 `closeScreenshotGallery()`。
+
 ## `src/stores/launcherMode.ts`
 **职责**：启动器（launcher）相关的三组模块级可订阅 store：视图模式（data/game，localStorage 持久化）、背景媒体（内存态）、背景模式（video/image，localStorage 持久化）。
 **导出**：`LauncherViewMode`（:1）、`getLauncherMode`（:19）、`setLauncherMode`（:23）、`isGameMode`（:32）、`subscribeLauncherMode`（:36）、`LauncherBgMedia`（接口，:44）、`getLauncherBgMedia`（:56）、`setLauncherBgMedia`（:60）、`subscribeLauncherBgMedia`（:65）、`GameBgMode`（:73）、`getGameBgMode`（:91）、`setGameBgMode`（:95）、`subscribeGameBgMode`（:104）。
