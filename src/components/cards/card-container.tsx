@@ -1067,6 +1067,13 @@ export function CardContainer({
     >
       {/* 横向滚动容器：布局比可视宽度宽时（例如 12 列 = 1200px 但窗口只有
           838px 可用）由这里滚，而不是把卡片缩小或让外层 overflow-x-hidden 裁掉。
+
+          **为什么要负 margin**：外层 `<main>` 有 `padding-right: 32px`（`lg:p-8`），
+          滚动容器默认止步于内容盒右边缘（实测右边界 1158，而窗口 1200），
+          于是窗口最右侧留下一条 42px 的空白 —— 卡片怎么滚都盖不到那里。
+          用 `-mr-8` 把滚动区向右拽出这段内边距、再用等量 `pr-8` 还给内容，
+          滚动条与卡片裁切边缘就都贴到窗口右缘了。
+
           `overflow-x-auto` 与 `overflow-y-visible` 不能共存（任一轴非 visible 时
           另一轴会算成 auto），所以纵向留 visible、横向 auto。
 
@@ -1074,7 +1081,7 @@ export function CardContainer({
           只有带该标记的容器会恢复成细滚动条（见 globals.css）。横向条若不标，
           即使内容溢出也永远看不见 —— 这正是此前「横向滚动条未显示」的原因。 */}
       <div
-        className={isNarrow ? "" : "overflow-x-auto overflow-y-visible"}
+        className={isNarrow ? "" : "-mr-[42px] overflow-x-auto overflow-y-visible pr-8"}
         data-ovs={isNarrow ? undefined : ""}
         style={isNarrow ? undefined : { paddingBottom: 6 }}
       >
