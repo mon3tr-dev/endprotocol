@@ -1087,16 +1087,13 @@
       "no_user_screenshots": "该用户没有截图",
       "ocr_toggle": "识别截图用户",
       "ocr_toggle_hint": "识别截图左下角的昵称与 UID，按游戏账号筛选。开启后会下载识别模型（约 16 MB）。",
-      "ocr_model_downloading": "正在下载识别模型（{{asset}}）：{{downloaded}} / {{total}}",
       "ocr_model_preparing": "正在加载识别模型…",
-      "ocr_indexing": "正在识别截图 {{completed}}/{{total}}",
       "ocr_index_failed": "识别截图失败：{{error}}",
       "ocr_index_partial": "有 {{count}} 张截图未能识别",
       "ocr_indexing_short": "识别进度",
       "ocr_summary": "已识别 {{users}} 个用户，共 {{total}} 张截图",
       "ocr_disabled_hint": "开启「识别截图用户」后可按游戏账号筛选截图",
-      "ocr_need_accounts": "尚未添加森空岛账户，识别出的用户名无法与账户对应",
-      "user_count": "{{count}} 张"
+      "ocr_need_accounts": "尚未添加森空岛账户，识别出的用户名无法与账户对应"
     },
     "sidebar": {
       "title": "官方社媒",

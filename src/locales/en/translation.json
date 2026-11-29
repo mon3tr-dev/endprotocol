@@ -1087,16 +1087,13 @@
       "no_user_screenshots": "No screenshots for this user",
       "ocr_toggle": "Detect screenshot owner",
       "ocr_toggle_hint": "Reads the nickname and UID in the bottom-left corner so screenshots can be filtered by account. Turning this on downloads the recognition model (~16 MB).",
-      "ocr_model_downloading": "Downloading recognition model ({{asset}}): {{downloaded}} / {{total}}",
       "ocr_model_preparing": "Loading recognition model…",
-      "ocr_indexing": "Scanning screenshots {{completed}}/{{total}}",
       "ocr_index_failed": "Failed to scan screenshots: {{error}}",
       "ocr_index_partial": "{{count}} screenshots could not be scanned",
       "ocr_indexing_short": "Scanning progress",
       "ocr_summary": "{{users}} users detected across {{total}} screenshots",
       "ocr_disabled_hint": "Turn on “Detect screenshot owner” to filter screenshots by game account",
-      "ocr_need_accounts": "No Skland account added yet, so detected names cannot be matched to an account",
-      "user_count": "{{count}}"
+      "ocr_need_accounts": "No Skland account added yet, so detected names cannot be matched to an account"
     },
     "sidebar": {
       "title": "Official Channels",

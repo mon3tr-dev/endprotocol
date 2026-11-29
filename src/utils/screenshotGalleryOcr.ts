@@ -141,6 +141,38 @@ export async function setScreenshotOcrEnabled(enabled: boolean): Promise<void> {
   await setConfig(OCR_ENABLED_CONFIG_KEY, enabled);
 }
 
+/**
+ * 计算哪些截图还没有可用的识别结果（需要扫描）。
+ *
+ * 供调用方在**进入忙碌态之前**判断：全部命中缓存时直接回填缓存即可，
+ * 不要把进度条点亮一帧再熄灭 —— 那正是「切换开关时进度条闪一下」的根源。
+ */
+export function computeScreenshotOcrPending(
+  screenshots: EndfieldScreenshot[],
+): EndfieldScreenshot[] {
+  const stored = readStoredIndex();
+  return screenshots.filter(
+    (screenshot) => !isScreenshotOcrEntryFresh(stored[screenshot.name], screenshot),
+  );
+}
+
+/**
+ * 缓存的识别结果是否仍然适用于这张截图（文件没被改过）。
+ *
+ * 文件名 + 修改时间 + 大小三者一致才认为可复用：改名、重新截图都会让
+ * 修改时间/大小变化，从而触发重扫。
+ */
+function isScreenshotOcrEntryFresh(
+  cached: ScreenshotOcrEntry | undefined,
+  screenshot: EndfieldScreenshot,
+): boolean {
+  if (!cached || screenshot.modifiedAt === null) return false;
+  return (
+    cached.modifiedAt === screenshot.modifiedAt &&
+    cached.sizeBytes === screenshot.sizeBytes
+  );
+}
+
 async function buildScreenshotIndex(
   screenshots: EndfieldScreenshot[],
   onProgress: (completed: number, total: number) => void,
@@ -154,12 +186,7 @@ async function buildScreenshotIndex(
 
   for (const screenshot of screenshots) {
     const cached = stored[screenshot.name];
-    if (
-      cached &&
-      screenshot.modifiedAt !== null &&
-      cached.modifiedAt === screenshot.modifiedAt &&
-      cached.sizeBytes === screenshot.sizeBytes
-    ) {
+    if (isScreenshotOcrEntryFresh(cached, screenshot) && cached) {
       entries[screenshot.name] = cached;
     } else {
       pending.push(screenshot);

@@ -195,7 +195,7 @@
 
 ## `src/utils/screenshotGalleryOcr.ts`
 **职责**：终末地截图 OCR 开关与索引适配层。通过 `screenshotGalleryService` 调用 Rust PP-OCRv5 Mobile Recognition；以文件名、修改时间和大小缓存识别结果，刷新时只处理新建或变更截图。OCR 默认关闭，开关状态持久化在 `ConfigService`。
-**导出**：常量 `OCR_ENABLED_CONFIG_KEY`；类型 `ScreenshotOcrEntry`、`ScreenshotOcrIndex`；函数 `indexEndfieldScreenshots`、`readScreenshotOcrIndex`、`clearScreenshotOcrIndex`、`getScreenshotOcrEnabled`、`setScreenshotOcrEnabled`。
+**导出**：常量 `OCR_ENABLED_CONFIG_KEY`；类型 `ScreenshotOcrEntry`、`ScreenshotOcrIndex`；函数 `indexEndfieldScreenshots`、`computeScreenshotOcrPending`、`readScreenshotOcrIndex`、`cancelScreenshotOcrIndex`、`resetScreenshotOcrIndex`、`getScreenshotOcrEnabled`、`setScreenshotOcrEnabled`。
 **主要依赖**：`screenshotGalleryService`（初始化/识别 IPC）、`configService`（开关持久化）、`logger`、`localStorage`（版本化索引缓存）。
 
 | 符号 | 说明 |
@@ -204,6 +204,7 @@
 | `ScreenshotOcrEntry` | `{ modifiedAt, sizeBytes, uid, nickname, source? }`；无法识别的字段为 `null` |
 | `ScreenshotOcrIndex` | `{ entries, failedCount }` |
 | `indexEndfieldScreenshots` | 复用 PP-OCRv5 版本缓存，对新/变更截图**按 `BATCH_SIZE`（8）分块调用批量识别**并回报进度；块内并行、块间顺序，每块结束增量回填索引。整块失败只把该块计为失败并继续下一块。识别索引写入 `localStorage` |
+| `computeScreenshotOcrPending` | 返回仍需扫描的截图（按「文件名 + 修改时间 + 大小」判断缓存是否新鲜）。**调用方必须在进入忙碌态之前用它判断**：全部命中缓存时直接回填、不要点亮进度条，否则会「亮一帧又灭」= 用户看到进度条闪一下 |
 | `readScreenshotOcrIndex` | 同步读取本地缓存，供 OCR 关闭时展示已有结果（不发请求、不跑推理） |
 | `cancelScreenshotOcrIndex` | **关闭开关时调用**：递增轮次号让当前一轮尽快收尾并落盘，但**保留**已识别结果。不删缓存 |
 | `resetScreenshotOcrIndex` | 彻底丢弃缓存（`localStorage.removeItem`）。只在用户明确要重扫时用，关闭开关**不走**这里 |

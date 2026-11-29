@@ -51,6 +51,7 @@ import {
 } from "@/stores/screenshotGallery";
 import {
   cancelScreenshotOcrIndex,
+  computeScreenshotOcrPending,
   getScreenshotOcrEnabled,
   indexEndfieldScreenshots,
   readScreenshotOcrIndex,
@@ -86,14 +87,12 @@ interface OcrStatusLineProps {
 }
 
 /**
- * OCR 识别状态行——**只在进行中/出错时出现**。
+ * OCR 识别状态——**单行内联**，紧跟在筛选下拉框右侧。
  *
- * 原先这里是一个塞着整句「正在下载识别模型（model.onnx）：3.2 MB / 16.5 MB」的
- * Chip，长到会把工具栏挤成两行，而且「进度」用文字表达本就不直观。改成：
- * 左侧一枚状态图标 + 一句短标题，右侧一个百分比，下面一条 `GlassMeter`。
- *
- * 识别完成后的「已识别 N 个用户」摘要**不在这里**：它属于常态信息，已经上移到
- * 标题下方的副标题位置，识别行只在真有事情在做时才占用高度。
+ * 早先是工具栏下方一条独立的「标题行 + 进度条」，空闲时留白、忙时出现：
+ * 每次状态切换都会推动下方缩略图，而且进度条离筛选框太远、看不出是在扫
+ * 哪一批。现在直接内联进工具栏行：不新增行、高度恒定，位置就在它服务的
+ * 筛选框旁边。空闲时返回 null（外层的弹性空隙吸收宽度变化）。
  */
 function OcrStatusLine({
   progress,
@@ -105,9 +104,12 @@ function OcrStatusLine({
 
   if (error) {
     return (
-      <div className="flex items-center gap-2 text-xs text-warning-dark">
+      <div
+        className="flex min-w-0 shrink-0 items-center gap-1.5 text-xs text-warning-dark"
+        title={t("launcher.screenshots.ocr_index_failed", { error })}
+      >
         <MorphIcon icon={TriangleAlert} size={14} className="shrink-0" aria-hidden />
-        <span className="truncate">
+        <span className="hidden min-w-0 max-w-[16rem] truncate md:inline">
           {t("launcher.screenshots.ocr_index_failed", { error })}
         </span>
       </div>
@@ -123,20 +125,15 @@ function OcrStatusLine({
         ? Math.min(100, Math.round((downloaded / totalBytes) * 100))
         : null;
     return (
-      <div className="flex min-w-0 flex-col gap-1">
-        <div className="flex items-center gap-2 text-xs text-muted">
-          <MorphIcon icon={Loader} size={13} className="shrink-0 animate-spin" aria-hidden />
-          <span className="min-w-0 truncate">
-            {t("launcher.screenshots.ocr_model_preparing")}
-          </span>
-          <span className="ml-auto shrink-0 tabular-nums">
-            {percent === null ? formatFileSize(downloaded) : `${percent}%`}
-          </span>
-        </div>
+      <div className="flex min-w-0 shrink-0 items-center gap-2 text-[11px] text-muted">
+        <MorphIcon icon={Loader} size={13} className="shrink-0 animate-spin" aria-hidden />
+        <span className="hidden min-w-0 max-w-[14rem] truncate lg:inline">
+          {t("launcher.screenshots.ocr_model_preparing")}
+        </span>
         <GlassMeter
-          aria-label={t("launcher.screenshots.ocr_toggle")}
+          aria-label={t("launcher.screenshots.ocr_indexing_short")}
           value={percent ?? 0}
-          className="w-full"
+          className="w-16 shrink-0"
         >
           <GlassMeter.Output />
           <GlassMeter.Track className="lg-inset h-1 rounded-full">
@@ -149,37 +146,35 @@ function OcrStatusLine({
             />
           </GlassMeter.Track>
         </GlassMeter>
+        <span className="shrink-0 tabular-nums">
+          {percent === null ? formatFileSize(downloaded) : `${percent}%`}
+        </span>
       </div>
     );
   }
 
-  // 到这里只剩「正在识别」一种状态；空闲态已上移到标题副标题，不再占这一行。
+  // 正在识别：张数 + 进度条 + 百分比，全部一行。
   const percent =
     progress && progress.total > 0
       ? Math.min(100, Math.round((progress.completed / progress.total) * 100))
       : 0;
   return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <div className="flex items-center gap-2 text-xs text-muted">
-        <MorphIcon icon={ScanText} size={13} className="shrink-0" aria-hidden />
-        <span className="min-w-0 truncate">
-          {t("launcher.screenshots.ocr_indexing", {
-            completed: progress?.completed ?? 0,
-            total: progress?.total ?? 0,
-          })}
-        </span>
-        <span className="ml-auto shrink-0 tabular-nums">{percent}%</span>
-      </div>
+    <div className="flex min-w-0 shrink-0 items-center gap-2 text-[11px] text-muted">
+      <MorphIcon icon={ScanText} size={13} className="shrink-0" aria-hidden />
+      <span className="shrink-0 tabular-nums">
+        {progress?.completed ?? 0}/{progress?.total ?? 0}
+      </span>
       <GlassMeter
         aria-label={t("launcher.screenshots.ocr_indexing_short")}
         value={percent}
-        className="w-full"
+        className="w-24 shrink-0"
       >
         <GlassMeter.Output />
         <GlassMeter.Track className="lg-inset h-1 rounded-full">
           <GlassMeter.Fill className="bg-gradient-to-r from-primary/70 to-primary" />
         </GlassMeter.Track>
       </GlassMeter>
+      <span className="shrink-0 tabular-nums">{percent}%</span>
     </div>
   );
 }
@@ -284,6 +279,18 @@ export function EndfieldScreenshotGallery() {
 
   const indexScreenshots = useCallback(async (screenshots: EndfieldScreenshot[]) => {
     const requestId = ++ocrRequestRef.current;
+    // 先判断是否真的有要扫的：全部命中缓存时直接回填并退出。
+    // 这里**不能**先点亮忙碌态——否则「开开关 → 状态条亮一帧又熄灭」，
+    // 看起来就是进度条闪一下。
+    if (computeScreenshotOcrPending(screenshots).length === 0) {
+      setOcrProgress(null);
+      setOcrError(null);
+      setOcrFailedCount(0);
+      setOcrModelProgress(null);
+      setOcrPreparing(false);
+      setScreenshotIndex(readScreenshotOcrIndex());
+      return;
+    }
     setOcrProgress({ completed: 0, total: screenshots.length });
     setOcrError(null);
     setOcrFailedCount(0);
@@ -593,9 +600,9 @@ export function EndfieldScreenshotGallery() {
       : new Date(timestamp * 1000).toLocaleString(i18n.language);
 
   const isOcrBusy = ocrProgress !== null || ocrPreparing;
-  // 筛选的可用性只取决于「有没有识别结果」，不取决于开关：
-  // 关闭识别只是不再扫新图，已识别出的用户仍应可筛选。
-  const showFilter = userOptions.length > 0;
+  // 筛选下拉框**常驻**：即便还没有识别结果（只剩「全部用户」一项）也渲染。
+  // 它是固定宽度（w-[min(32rem,55vw)]），出现/消失会让旁边的识别状态
+  // 左右移动；常驻后工具栏在识别的任何阶段都是同一副骨架。
 
   return (
     <>
@@ -707,28 +714,40 @@ export function EndfieldScreenshotGallery() {
 
               {!selected && (
                 <div className="shrink-0 border-b border-separator/60">
-                  {/* 工具栏：左侧筛选、右侧开关，单行紧凑。
-                      筛选在左是因为它是高频操作，且宽度可变（用户数多时占满左侧）；
-                      开关是低频设置项，放右端不挡视线。 */}
-                  <div className="flex items-center gap-3 px-4 py-2 sm:px-6">
-                    <div className="flex min-w-0 flex-1 items-center">
-                      {showFilter && (
-                        <GlassSelect
-                          size="sm"
-                          value={selectedUid || ALL_USERS}
-                          options={filterOptions}
-                          onChange={(value) =>
-                            setSelectedUid(value === ALL_USERS ? "" : value)
-                          }
-                          className="max-w-[20rem] min-w-[9rem]"
-                        />
-                      )}
-                    </div>
+                  {/* 工具栏：左侧筛选（宽度放开，昵称尽量不截断），
+                      进度条**紧跟在筛选框右侧**（不再是下方独立一行），
+                      弹性空隙把开关推到最右端。 */}
+                  <div className="flex h-12 items-center gap-3 px-4 sm:px-6">
+                    {/* 筛选框：`flex-1` + `max-w-[32rem]`。
+                        宽屏时宽度固定为 32rem（昵称基本不截断），识别状态条
+                        因此始终停在同一个位置；窄屏时它自己收缩，不会把
+                        状态条和开关挤出窗口。 */}
+                    <GlassSelect
+                      size="sm"
+                      value={selectedUid || ALL_USERS}
+                      options={filterOptions}
+                      onChange={(value) =>
+                        setSelectedUid(value === ALL_USERS ? "" : value)
+                      }
+                      className="min-w-0 flex-1 max-w-[32rem]"
+                    />
+
+                    {/* 识别状态：紧跟筛选框右侧。空闲时不渲染（识别前已确认
+                        没有待扫描项，不会亮一帧又熄灭），因此也不会闪。 */}
+                    {(isOcrBusy || ocrError) && (
+                      <OcrStatusLine
+                        progress={ocrProgress}
+                        modelProgress={ocrModelProgress}
+                        preparing={ocrPreparing}
+                        error={ocrError}
+                      />
+                    )}
 
                     {/* 不用 <label htmlFor> 包住开关：Radix Switch 本身就是 button，
                         外面再套 label 会让点一下触发两次（label 激活 + button 自身），
-                        开关看起来「点了没反应」。这里用普通容器 + 独立点击区。 */}
-                    <div className="flex shrink-0 items-center gap-2">
+                        开关看起来「点了没反应」。这里用普通容器 + 独立点击区。
+                        `ml-auto` 把它压到最右端，识别状态出现/消失时它的位置不变。 */}
+                    <div className="ml-auto flex shrink-0 items-center gap-2">
                       <GlassTooltip>
                         <button
                           type="button"
@@ -760,37 +779,26 @@ export function EndfieldScreenshotGallery() {
                       </GlassSwitch>
                     </div>
                   </div>
-
-                  {/* 识别状态行：只在「正在下载模型 / 正在识别 / 出错」时出现。
-                      识别完成后的摘要已上移到标题副标题，这一行平时不占高度。 */}
-                  {(isOcrBusy || ocrError) && (
-                    <div className="border-t border-separator/40 px-4 py-1.5 sm:px-6">
-                      <OcrStatusLine
-                        progress={ocrProgress}
-                        modelProgress={ocrModelProgress}
-                        preparing={ocrPreparing}
-                        error={ocrError}
-                      />
-                    </div>
-                  )}
                 </div>
               )}
 
-              {!selected && ocrEnabled && !hasAccounts && (
-                <p className="shrink-0 border-b border-separator/60 bg-warning/10 px-4 py-2 text-xs text-warning-dark sm:px-6">
-                  {t("launcher.screenshots.ocr_need_accounts")}
-                </p>
+              {/* 提示位：同样固定高度常驻。
+                  关闭态提示「开启后可筛选」、开启但无账户时提示「无法对应账户」——
+                  两条互斥。若各自按条件挂载，切换开关的瞬间会「先删一条再插一条」，
+                  下方缩略图跟着上下跳。合并为一个固定高度的槽位，只换文字。 */}
+              {!selected && (
+                <div className="flex h-8 shrink-0 items-center border-b border-separator/60 px-4 sm:px-6">
+                  {ocrEnabled && !hasAccounts ? (
+                    <p className="min-w-0 truncate rounded bg-warning/10 px-2 py-1 text-xs text-warning-dark">
+                      {t("launcher.screenshots.ocr_need_accounts")}
+                    </p>
+                  ) : !ocrEnabled && ocrConfigLoaded && userOptions.length === 0 ? (
+                    <p className="min-w-0 truncate text-xs text-muted">
+                      {t("launcher.screenshots.ocr_disabled_hint")}
+                    </p>
+                  ) : null}
+                </div>
               )}
-              {/* 只有在「开关关着、且确实还没有任何结果」时才提示去开启；
-                  已经有缓存结果时筛选本来就能用，再提示反而误导。 */}
-              {!selected &&
-                !ocrEnabled &&
-                ocrConfigLoaded &&
-                userOptions.length === 0 && (
-                  <p className="shrink-0 border-b border-separator/60 px-4 py-2 text-xs text-muted sm:px-6">
-                    {t("launcher.screenshots.ocr_disabled_hint")}
-                  </p>
-                )}
 
               {selected ? (
                 <main
@@ -973,8 +981,12 @@ export function EndfieldScreenshotGallery() {
                                     {formatFileSize(screenshot.sizeBytes)}
                                   </span>
                                 </span>
-                                {owner && (
-                                  <span className="mt-1.5 flex min-w-0 items-center gap-1.5">
+                                {/* 用户标签位**恒定占高**：识别前是空的、识别后才长出
+                                    Chip。若按条件挂载，每张卡片会在识别过程中突然变高，
+                                    同一行网格里的其它卡片跟着重新排 —— 这也是「抖动」的
+                                    一部分。固定 h-5 后，有没有 Chip 卡片一样高。 */}
+                                <span className="mt-1.5 flex h-5 min-w-0 items-center">
+                                  {owner && (
                                     <GlassChip
                                       size="sm"
                                       color={owner.nickname && apiUidNames.has(owner.uid)
@@ -984,8 +996,8 @@ export function EndfieldScreenshotGallery() {
                                     >
                                       <span className="truncate">{owner.nickname}</span>
                                     </GlassChip>
-                                  </span>
-                                )}
+                                  )}
+                                </span>
                               </span>
                             </button>
                             <button
