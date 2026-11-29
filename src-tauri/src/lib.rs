@@ -722,6 +722,8 @@ fn create_full_windows<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), Stri
                 .inner_size(288.0, 376.0)
                 .resizable(false)
                 .decorations(false)
+                // 关掉 tao 的「无边框 + 系统投影」模拟，见 suppress_window_border 的注释。
+                .shadow(false)
                 .transparent(true)
                 .visible(false)
                 .skip_taskbar(true)
@@ -734,10 +736,131 @@ fn create_full_windows<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), Stri
                 )
                 .build()
                 .map_err(|error| error.to_string())?;
+        suppress_window_border(&tray_panel);
         exclude_from_alt_tab(&tray_panel);
     }
     Ok(())
 }
+
+/// 去掉无边框窗口外沿那圈 Windows 系统边框（仅 Windows 桌面）。
+///
+/// **症状**：`decorations(false)` 之后，窗口四周仍有一圈细线，颜色随系统强调色变化、
+/// 随窗口激活/失焦变深变浅，圆角外侧也能看到它 —— 看起来就是「Windows 自带的一圈
+/// 纯色边框」，纯 CSS 抹不掉（它在客户区之外，不属于网页内容）。
+///
+/// **成因（两层，缺一不可）**：
+///
+/// 1. **那圈线本身**：tao 做无边框时保留 `WS_CAPTION | WS_THICKFRAME`，DWM 因此仍按
+///    「带框窗口」沿外沿描 1px。`DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE` 可以关掉它，
+///    本函数负责这一步。
+/// 2. **描边赖以存在的那条非客户区帧带**：tao 的「无边框 + 系统投影」模拟
+///    （`WindowFlags::MARKER_UNDECORATED_SHADOW`）会保留帧样式，并在 `WM_NCCALCSIZE`
+///    里按 `calculate_insets_for_dpi()` 挖掉外沿 `SM_CXSIZEFRAME + SM_CXPADDEDBORDER`
+///    （120% DPI 下 7px）+ 顶端 1px。**那圈仍是非客户区、仍由 DWM 绘制**，所以只做第
+///    一步时会退化成「1px 的 Acrylic 接缝」，肉眼仍是条线。本机实测客户区内缩
+///    `L=7 T=1 R=7 B=7` 与此公式吻合。解法是建窗时 `.shadow(false)`（见
+///    `create_main_window` / `create_full_windows`），把这条模拟整个关掉。
+///
+/// **为什么 `.shadow(false)` 是安全的**：tao 的 `WM_NCHITTEST` 在**没有**
+/// `MARKER_UNDECORATED_SHADOW` 时走完整的 `hit_test`，四边都能拖拽改变大小；反倒是
+/// 有阴影时它只手工处理顶边、其余三边靠真实帧带。所以关掉阴影后拖拽能力不受影响，
+/// 只是失去系统投影（本就与全程透明 + Acrylic 的观感冲突）。
+///
+/// **修法**：`DWMWA_BORDER_COLOR` 传 `DWMWA_COLOR_NONE`(0xFFFFFFFE)。微软文档原话：
+/// "Specifying DWMWA_COLOR_NONE ... will suppress the drawing of the window border.
+/// This makes it possible to have a rounded window with no border."
+///
+/// **反向陷阱**：`DWMWA_COLOR_DEFAULT`(0xFFFFFFFF) 是「恢复系统默认」，数值只差 1，
+/// 写错就等于没修，故用常量而不是字面量。
+///
+/// **别拿 `DWMWA_VISIBLE_FRAME_BORDER_THICKNESS` 当验收指标**：它是只读的「DWM 预留
+/// 边框厚度」，实测抑制前后都恒为 1（描述预留区宽度，不是「有没有画线」）。同理
+/// `DwmGetWindowAttribute(DWMWA_BORDER_COLOR)` 根本不支持读取（返回 `0x80070057` =
+/// `E_INVALIDARG`）。可靠的验收指标是**窗口矩形与客户区矩形之差**：关掉模拟后应只剩
+/// 边框样式带来的最小内缩，`T` 不再是 1。
+///
+/// Windows 10（build < 22000）没有这个属性，`DwmSetWindowAttribute` 直接返回失败；
+/// 这里只记 debug，不报错也不回退 —— 那些系统上本来就只有这一圈描边，没有更优解。
+/// 非 Windows / 移动端是空实现，调用点不必写 cfg。
+///
+/// [tauri#16192]: https://github.com/tauri-apps/tauri/pull/16192
+#[cfg(all(target_os = "windows", desktop))]
+fn suppress_window_border<R: Runtime>(window: &tauri::WebviewWindow<R>) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+    };
+
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+
+    // 该属性只写不读（`DwmGetWindowAttribute` 对它返回 E_INVALIDARG），只能靠
+    // 返回值判断是否生效。
+    let color: u32 = DWMWA_COLOR_NONE;
+    let result = unsafe {
+        DwmSetWindowAttribute(
+            hwnd.0,
+            DWMWA_BORDER_COLOR as u32,
+            &color as *const u32 as *const core::ffi::c_void,
+            std::mem::size_of::<u32>() as u32,
+        )
+    };
+    if result < 0 {
+        // 预期内：Windows 10 及更早没有 DWMWA_BORDER_COLOR（E_INVALIDARG）。
+        log_debug!("[window] DWMWA_BORDER_COLOR unavailable, border stays: HRESULT({result:#010X})");
+    }
+}
+
+#[cfg(all(not(target_os = "windows"), desktop))]
+fn suppress_window_border<R: Runtime>(_window: &tauri::WebviewWindow<R>) {}
+
+/// 给主窗口补回 DWM 圆角（仅 Windows 桌面）。
+///
+/// **为什么必须单独补**：圆角原本是**顺带**来的 —— tao 的帧带
+/// （`WindowFlags::MARKER_UNDECORATED_SHADOW`）在 `WM_NCCALCSIZE` 里留出非客户区，
+/// DWM 因此认为这是个「有框架的窗口」，按 Windows 11 默认给圆角。为消除那条残留边框
+/// 而 `.shadow(false)` 之后，客户区等于整个窗口矩形（实测 NC 内缩 `L=T=R=B=0`），
+/// DWM 判定「无框架」，**连圆角一并取消**（`DWMWA_WINDOW_CORNER_PREFERENCE` 实测回落
+/// 到 0 = DEFAULT，而 DEFAULT 对无框架窗口不生效）。所以这里把它显式设成 ROUND。
+///
+/// **为什么只给主窗口调**：托盘面板是 `transparent(true)` + 前端 `.glass-native` 自己
+/// 画的 `rounded-[10px]`（tray-panel.tsx 根节点），圆角本来就不依赖 DWM；再叠一层
+/// DWM 圆角只会和 CSS 曲线错位。主窗口则相反 —— 前端在 Windows 上**不**画圆角
+/// （`needsSelfDrawnWindowRadius()` 只对 Linux 返回 true，见 `utils/platform.ts`）。
+///
+/// **微软文档的两条限制**：该属性「是给系统的 hint，不保证一定圆角」，且使用逐像素
+/// alpha 或窗口区域的窗口「永远无法圆角」。本项目窗口是 `transparent(true)` +
+/// `DwmEnableBlurBehindWindow`（tao 的透明实现），并非 `UpdateLayeredWindow` 那种逐像素
+/// alpha，也不设窗口区域，故不在排除之列。
+#[cfg(all(target_os = "windows", desktop))]
+fn apply_rounded_window_corners<R: Runtime>(window: &tauri::WebviewWindow<R>) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    };
+
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+
+    let corner: i32 = DWMWCP_ROUND;
+    let result = unsafe {
+        DwmSetWindowAttribute(
+            hwnd.0,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            &corner as *const i32 as *const core::ffi::c_void,
+            std::mem::size_of::<i32>() as u32,
+        )
+    };
+    if result < 0 {
+        // Windows 10（build < 22000）没有这个属性；那些系统本来就不圆角。
+        log_debug!(
+            "[window] DWMWA_WINDOW_CORNER_PREFERENCE unavailable: HRESULT({result:#010X})"
+        );
+    }
+}
+
+#[cfg(all(not(target_os = "windows"), desktop))]
+fn apply_rounded_window_corners<R: Runtime>(_window: &tauri::WebviewWindow<R>) {}
 
 /// 把辅助窗口从 Windows 的 Alt+Tab 列表里排除掉（仅桌面；移动端没有窗口枚举概念）。
 ///
@@ -901,6 +1024,10 @@ pub(crate) fn create_main_window<R: Runtime>(
                 .resizable(true)
                 .center()
                 .decorations(false)
+                // 关掉 tao 的「无边框 + 系统投影」模拟：这条路径会保留
+                // WS_CAPTION|WS_THICKFRAME 并在 WM_NCCALCSIZE 里挖掉外沿 7px
+                // 帧带 + 顶端 1px，那圈非客户区由 DWM 绘制，正是残留边框的来源。
+                .shadow(false)
                 .transparent(true)
                 .effects(
                     tauri::window::EffectsBuilder::new()
@@ -926,6 +1053,11 @@ pub(crate) fn create_main_window<R: Runtime>(
         }
 
         let webview_window = window_builder.build().map_err(|error| error.to_string())?;
+
+        // 无边框窗口上的那圈 Windows 11 系统描边 + 补回 DWM 圆角（见两个函数的注释）。
+        // `.shadow(false)` 去掉了帧带，描边与圆角都要在这里显式收敛。
+        suppress_window_border(&webview_window);
+        apply_rounded_window_corners(&webview_window);
 
         if let Some(config) = app.try_state::<Arc<StdMutex<ConfigService>>>() {
             let config = config.inner().clone();
