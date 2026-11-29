@@ -675,6 +675,28 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
               </Suspense>
             </div>
           </main>
+
+          {/*
+           * 横向滚动条槽位（仅仪表盘卡片网格使用，其余页面留空）。
+           *
+           * 为什么必须放在这里、而不是页内：网格容器高约 1400px，原生横向滚动条
+           * 画在**它自己的底边**，必须先把页面纵向滚到底才看得见 —— 等于没有。
+           * 而「悬浮 / sticky」方案又会让条压在卡片上、不占位置，与侧边那条纵向
+           * 细滚动条（永远占着容器右下角一条边）不是一套。
+           *
+           * 所以：在 `<main>` 之后、同一个 flex 列里留一条**独立占位的槽**，卡片
+           * 网格把自己的（原生）横向滚动条 portal 进来。`<main>` 因为 `flex-1`
+           * 自动让出这 8px，条就永远贴在窗口底边、不遮挡任何内容，左右留白与
+           * `<main>` 的内边距对齐 —— 与纵向条的观感、来源、样式完全同源
+           * （都是 `[data-ovs]` 里的原生细滚动条）。
+           *
+           * `dash-hscroll-slot:empty` 时高度为 0（见 globals.css），其他页面不会
+           * 凭空多出一块空白。
+           */}
+          <div
+            id="dashboard-hscroll-slot"
+            className="dash-hscroll-slot shrink-0 px-3 sm:px-4 lg:px-8"
+          />
         </div>
       </div>
 

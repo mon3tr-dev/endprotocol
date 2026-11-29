@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useCallback, useId, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -22,6 +22,7 @@ import logger from "@/utils/logger";
 import { loadAllCards } from "./registry/loader";
 import { CardContextMenu, type ContextMenuItem } from "./card-context-menu";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
+import { HorizontalScrollProxy } from "@/components/ui/horizontal-scroll-proxy";
 import { isNarrowLayout } from "@/utils/platform";
 
 // Grid configuration
@@ -656,6 +657,11 @@ export function CardContainer({
   /** 格子边长恒为 GRID_SIZE（1:1，不缩放）；布局超出容器时靠横向滚动。 */
   const cell = GRID_SIZE;
 
+  /** 横向滚动容器（供横向滚动条代理绑定，见下方渲染处的 `HorizontalScrollProxy`） */
+  const hScrollRef = useRef<HTMLDivElement | null>(null);
+  /** 供 `aria-controls` 关联，`useId` 保证同页多实例也不撞 */
+  const horizontalScrollId = useId();
+
   useEffect(() => {
     sortedCardsRef.current = sortedCards;
   }, [sortedCards]);
@@ -1071,18 +1077,32 @@ export function CardContainer({
           **为什么要负 margin**：外层 `<main>` 有 `padding-right: 32px`（`lg:p-8`），
           滚动容器默认止步于内容盒右边缘（实测右边界 1158，而窗口 1200），
           于是窗口最右侧留下一条 42px 的空白 —— 卡片怎么滚都盖不到那里。
-          用 `-mr-8` 把滚动区向右拽出这段内边距、再用等量 `pr-8` 还给内容，
-          滚动条与卡片裁切边缘就都贴到窗口右缘了。
+          用 `-mr-[42px]` 把滚动区向右拽出这段内边距（32px 内边距 + 纵向滚动条
+          占的 10px）、再用等量 `pr-8` 还给内容，滚动条与卡片裁切边缘就都贴到
+          窗口右缘了。
 
           `overflow-x-auto` 与 `overflow-y-visible` 不能共存（任一轴非 visible 时
           另一轴会算成 auto），所以纵向留 visible、横向 auto。
 
-          `data-ovs`：全局 `* { scrollbar-width: none }` 会隐藏**所有**滚动条，
-          只有带该标记的容器会恢复成细滚动条（见 globals.css）。横向条若不标，
-          即使内容溢出也永远看不见 —— 这正是此前「横向滚动条未显示」的原因。 */}
+          **横向滚动条去哪了**：原生横条画在这个容器的**底边**上，而本容器就是
+          整块网格（高约 1400px）—— 必须先把页面纵向滚到底才看得见它、才能拖。
+          默认视口只露出顶部一两排卡片，观感就是「右边还有内容，可是没有任何
+          横向滚动条」。所以这里用 `data-no-ovs` 关掉本容器自带的细滚动条
+          （全局 `* { scrollbar-width: none }` 继续生效），横条改由
+          `HorizontalScrollProxy` portal 到 `<main>` 下方那条独立槽位里 ——
+          与侧边纵向细滚动条同源同款，同样独占一条边（详见该组件的注释）。
+
+          本容器的 `overflow-y` 被算成 auto，但网格高度是按内容算的
+          （`containerHeight`），纵向并不会溢出，所以关掉细滚动条不会丢失滚动条。 */}
       <div
-        className={isNarrow ? "" : "-mr-[42px] overflow-x-auto overflow-y-visible pr-8"}
-        data-ovs={isNarrow ? undefined : ""}
+        ref={hScrollRef}
+        id={horizontalScrollId}
+        className={
+          isNarrow
+            ? ""
+            : "-mr-[42px] overflow-x-auto overflow-y-visible pr-8"
+        }
+        data-no-ovs={isNarrow ? undefined : ""}
         style={isNarrow ? undefined : { paddingBottom: 6 }}
       >
         <div
@@ -1185,6 +1205,18 @@ export function CardContainer({
           </div>
         </div>
       </div>
+
+      {/* 横向滚动条：网格容器高约 1400px，原生横条画在**它自己的底边**，必须先
+          把页面纵向滚到底才看得见 —— 等于没有。所以把横条搬进布局在 `<main>`
+          下方预留的那条独立槽位（`#dashboard-hscroll-slot`），与侧边纵向细滚动条
+          同源同款、同样独占一条边（详见组件的注释）。
+          窄屏是单列堆叠、没有横向溢出，不渲染。 */}
+      {!isNarrow && (
+        <HorizontalScrollProxy
+          target={hScrollRef}
+          targetId={horizontalScrollId}
+        />
+      )}
 
       {/* Drag Overlay — portaled to body so backdrop-filter ancestors don't break position:fixed（注释保留：该前提在新玻璃体系下依然成立） */}
       {createPortal(

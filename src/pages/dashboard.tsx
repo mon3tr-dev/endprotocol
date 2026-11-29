@@ -485,11 +485,16 @@ export default function DashboardPage() {
   const IconComponent = activeTab ? getTabIcon(activeTab.icon) : null;
 
   return (
-    // overflow-x-clip：窄屏下卡片是单列堆叠（见 card-container 的 isNarrow），
-    // 这里再兜一道，任何卡片内容都不许把整页顶出横向滚动条。
-    // 用 clip 而不是 hidden：hidden 会把本层变成滚动容器（进而影响
+    // 横向裁切只给**窄屏**（`narrow:overflow-x-clip`，桌面不加）：
+    //   - 窄屏下卡片是单列堆叠（见 card-container 的 isNarrow），这里兜一道，
+    //     任何卡片内容都不许把整页顶出横向滚动条；
+    //   - 桌面端必须**放开**。这一层的内边距是 `<main>` 的内容盒宽度
+    //     （实测 1200px 窗口下右边界 1158，而卡片滚动容器被 `-mr-[42px]` 拽到了
+    //     1200），无条件裁切会把滚动容器右侧那 42px 连同吸底滚动条的右端一起
+    //     切掉 —— `overflow-x-clip` 只裁切、不产生滚动，被切掉的部分永远滚不到。
+    // 窄屏仍用 clip 而不是 hidden：hidden 会把本层变成滚动容器（进而影响
     // 子元素的 backdrop-filter 采样），clip 只裁切、不改变滚动行为。
-    <div className="space-y-6 lg:space-y-8 overflow-x-clip">
+    <div className="space-y-6 lg:space-y-8 narrow:overflow-x-clip">
       {/*
        * 仪表板头部。
        *

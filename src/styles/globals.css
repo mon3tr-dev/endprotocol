@@ -1832,6 +1832,15 @@ html[data-window-radius="self"] {
  * 想要真正不占位只能自己做 JS 滚动条；这里选择 8px + 始终可见，
  * 换取「看得见、拖得动、不挤掉太多宽度」。
  */
+:root {
+  /* 细滚动条的**唯一真源**：纵向原生条（`[data-ovs]`，侧栏与各页面滚动区）
+   * 和横向吸底条（`HorizontalScrollProxy`，同样是标了 `data-ovs` 的**原生滚动
+   * 容器**，只是被 portal 到窗口底边的专用槽位里）都从这里取值 —— 两个方向的
+   * 粗细、颜色、圆角因此必然一致。改这里 = 同时改两个方向。 */
+  --lg-scrollbar-size: 8px;
+  --lg-scrollbar-thumb: rgba(80, 82, 90, 0.9);
+  --lg-scrollbar-radius: 4px;
+}
 * {
   scrollbar-width: none;
 }
@@ -1839,22 +1848,35 @@ html[data-window-radius="self"] {
   width: 0;
   height: 0;
 }
+/* 横向滚动条槽位（`layouts/dashboard.tsx` 的 `#dashboard-hscroll-slot`）。
+ *
+ * 仪表盘的卡片网格把自己的原生横向滚动条 portal 到这个槽里（见
+ * `components/ui/horizontal-scroll-proxy.tsx`）：网格高约 1400px，条画在网格
+ * 自己的底边就永远要滚到底才看得见，所以需要一条**位于窗口底边、独立占位**的槽。
+ * 空着时高度为 0，其它页面不会凭空多出一条空白。 */
+.dash-hscroll-slot:empty {
+  height: 0;
+  padding-block: 0;
+}
+.dash-hscroll-slot {
+  padding-bottom: 4px;
+}
 [data-ovs] {
   scrollbar-width: thin;
   /* 滑块 / 轨道的现代写法（与 scrollbar-width 配套生效） */
-  scrollbar-color: rgba(80, 82, 90, 0.9) transparent;
+  scrollbar-color: var(--lg-scrollbar-thumb) transparent;
 }
 /* 旧引擎回退：两条都写，新引擎忽略，旧引擎生效 */
 [data-ovs]::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: var(--lg-scrollbar-size);
+  height: var(--lg-scrollbar-size);
 }
 [data-ovs]::-webkit-scrollbar-track {
   background: transparent;
 }
 [data-ovs]::-webkit-scrollbar-thumb {
-  background: rgba(80, 82, 90, 0.9);
-  border-radius: 4px;
+  background: var(--lg-scrollbar-thumb);
+  border-radius: var(--lg-scrollbar-radius);
 }
 
 /* Interactive Effects — 状态反馈分两条：

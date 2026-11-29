@@ -576,6 +576,26 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 
 **备注**：`Table.Header` 自带 `<tr>`，不要在其内部再写 `<tr>`。
 
+## `src/components/ui/horizontal-scroll-proxy.tsx`
+**职责**：把卡片网格的**横向滚动条**搬到 `<main>` 下方那条独立槽位里（`#dashboard-hscroll-slot`），让横条像纵向条一样常驻视口底边、独占一条布局空间。
+**导出**：`HorizontalScrollProxy`（组件，默认导出同名）、`HorizontalScrollProxyProps`（interface）。
+**主要依赖**：`react`（`useEffect`/`useRef`/`useState`）、`react-dom`（`createPortal`）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `HorizontalScrollProxyProps` | horizontal-scroll-proxy.tsx:6-11 | `target: React.RefObject<HTMLElement \| null>` 被代理的横向滚动容器；`targetId?: string` 其 id（供 `aria-controls`） |
+| `SLOT_ID`（私有常量） | horizontal-scroll-proxy.tsx:14 | `"dashboard-hscroll-slot"` —— 槽位由 `layouts/dashboard.tsx` 渲染 |
+| `HorizontalScrollProxy()` | horizontal-scroll-proxy.tsx:30 | 组件主体，见下方细分 |
+| ─ 槽位查找 effect | :40-56 | 挂载后 `getElementById`；找不到时用 `MutationObserver` 盯 `document.body`（路由懒加载下槽位可能晚一帧出现），拿到后 `disconnect` |
+| ─ 双向同步 effect | :58-99 | `proxy.scrollLeft ←→ el.scrollLeft`，用 `syncing` ref 防止两个 scroll 事件互相回环；`ResizeObserver` 盯容器与内容层（卡片增删 / 拖到更右的列都会改 `scrollWidth`）+ `window resize` |
+| ─ portal 渲染 | :103-125 | `createPortal` 到槽位；`data-ovs` 让原生细滚动条生效；内部 1px 占位块把容器高度定成「1px 内容 + 8px 滚动条」 |
+
+**备注**：
+- **为什么需要它**：网格容器高约 1400px，原生横条画在**它自己的底边**，必须先整页纵向滚到底才看得见 —— 等于没有。而 sticky 悬浮条会压住卡片、不占位置，与侧边纵向条（永远占着容器右下角一条边）不是一套观感。
+- **为什么样式必然一致**：代理是标了 `data-ovs` 的**真原生滚动容器**，粗细 / 颜色 / 圆角全部来自 `globals.css` 里 `[data-ovs]` 那组规则（变量源 `--lg-scrollbar-size` / `--lg-scrollbar-thumb` / `--lg-scrollbar-radius`），不是另写一份皮；滚轮、拖滑块、点轨道翻页、触屏手势也都是浏览器原生实现。
+- **槽位空态**：`globals.css` 的 `.dash-hscroll-slot:empty { height: 0 }` 保证别的页面（非仪表盘路由）不会凭空多出一条空白。
+- **不渲染条件**：调用方在 `isNarrow`（Android 单列堆叠，无横向溢出）时不挂载本组件。
+
 ## `src/components/ui/toggle-group.tsx`
 **职责**：分段切换组（单选/多选胶囊组），基于 Radix ToggleGroup。
 **导出**：`ToggleGroup`、`ToggleGroupItem`
