@@ -600,9 +600,48 @@ export function EndfieldScreenshotGallery() {
       : new Date(timestamp * 1000).toLocaleString(i18n.language);
 
   const isOcrBusy = ocrProgress !== null || ocrPreparing;
-  // 筛选下拉框**常驻**：即便还没有识别结果（只剩「全部用户」一项）也渲染。
-  // 它是固定宽度（w-[min(32rem,55vw)]），出现/消失会让旁边的识别状态
-  // 左右移动；常驻后工具栏在识别的任何阶段都是同一副骨架。
+
+  /**
+   * 标题副标题文案。
+   *
+   * 这里同时承担了原先那条独立「提示条」的职责（开启后可筛选 / 未添加账户）。
+   * 那条提示条是固定 `h-8` 常驻的，用来防止切换开关时推挤下方布局 ——
+   * 但它在「已开启识别且有账户」时**没有任何内容**，于是工具栏下方永远挂着
+   * 一条空带。现在并入副标题：同样是一行、同样 `truncate`，换文字不改变高度，
+   * 空带也就不存在了。
+   */
+  const subtitle = useMemo(() => {
+    if (ocrEnabled && !hasAccounts) {
+      return { text: t("launcher.screenshots.ocr_need_accounts"), warning: true };
+    }
+    if (!ocrEnabled && ocrConfigLoaded && userOptions.length === 0) {
+      return { text: t("launcher.screenshots.ocr_disabled_hint"), warning: false };
+    }
+    if (selectedUid || userOptions.length === 0) {
+      return {
+        text: t("launcher.screenshots.count", {
+          count: visibleScreenshots.length,
+        }),
+        warning: false,
+      };
+    }
+    return {
+      text: t("launcher.screenshots.ocr_summary", {
+        users: userOptions.length,
+        total: gallery?.screenshots.length ?? 0,
+      }),
+      warning: false,
+    };
+  }, [
+    hasAccounts,
+    gallery,
+    ocrConfigLoaded,
+    ocrEnabled,
+    selectedUid,
+    t,
+    userOptions.length,
+    visibleScreenshots.length,
+  ]);
 
   return (
     <>
@@ -637,18 +676,13 @@ export function EndfieldScreenshotGallery() {
                       {selected?.name ?? t("launcher.screenshots.title")}
                     </h2>
                     {!selected && (
-                      <p className="truncate text-xs text-muted">
-                        {/* 副标题：识别出用户后改为「已识别 N 个用户，共 M 张截图」，
-                            这是图库最需要知道的信息；筛选生效时退回当前筛选张数，
-                            否则「共 21 张」会和实际显示的 5 张对不上。 */}
-                        {selectedUid || userOptions.length === 0
-                          ? t("launcher.screenshots.count", {
-                              count: visibleScreenshots.length,
-                            })
-                          : t("launcher.screenshots.ocr_summary", {
-                              users: userOptions.length,
-                              total: gallery?.screenshots.length ?? 0,
-                            })}
+                      <p
+                        className={`truncate text-xs ${
+                          subtitle.warning ? "text-warning-dark" : "text-muted"
+                        }`}
+                        title={subtitle.text}
+                      >
+                        {subtitle.text}
                       </p>
                     )}
                   </div>
@@ -779,24 +813,6 @@ export function EndfieldScreenshotGallery() {
                       </GlassSwitch>
                     </div>
                   </div>
-                </div>
-              )}
-
-              {/* 提示位：同样固定高度常驻。
-                  关闭态提示「开启后可筛选」、开启但无账户时提示「无法对应账户」——
-                  两条互斥。若各自按条件挂载，切换开关的瞬间会「先删一条再插一条」，
-                  下方缩略图跟着上下跳。合并为一个固定高度的槽位，只换文字。 */}
-              {!selected && (
-                <div className="flex h-8 shrink-0 items-center border-b border-separator/60 px-4 sm:px-6">
-                  {ocrEnabled && !hasAccounts ? (
-                    <p className="min-w-0 truncate rounded bg-warning/10 px-2 py-1 text-xs text-warning-dark">
-                      {t("launcher.screenshots.ocr_need_accounts")}
-                    </p>
-                  ) : !ocrEnabled && ocrConfigLoaded && userOptions.length === 0 ? (
-                    <p className="min-w-0 truncate text-xs text-muted">
-                      {t("launcher.screenshots.ocr_disabled_hint")}
-                    </p>
-                  ) : null}
                 </div>
               )}
 
