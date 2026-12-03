@@ -373,15 +373,16 @@
 | `TypeIcon` | message-card.tsx:33 | `(type) => JSX`，7×7 圆角图标底 + 按类型切换的内联 SVG（info 圆圈 i / warn 三角 / urgent 填充三角 !） |
 | `timeAgo` | message-card.tsx:63 | `(ts, t) => string`，按 `Date.now() - ts` 分段返回 `messages.just_now` / `minutes_ago` / `hours_ago` / `days_ago`（均带 `count` 插值） |
 | `MessageCard` | message-card.tsx:75 | 导出组件。Props：`msg: AppMessage`（必填）、`compact?: boolean`（默认 `false`；`true` 时去边框背景、正文默认收起并显示展开/收起按钮）、`onOpen?: () => void`（点击回调，优先于自动已读）。内部状态：`loadingAction`（message-card.tsx:87，正在执行的 action label）、`bodyExpanded`（message-card.tsx:88，初值 `!compact`） |
-| 根容器 | message-card.tsx:91-103 | 有 `actions` 时 `cursor-default`（禁止整卡点击标记已读），否则 `cursor-pointer`；`compact` 无边框，非 compact 按 `read` 切换 `cardRead` / `ring-1 card`。点击逻辑：`onOpen` 存在则调用，否则 `!msg.read && !msg.actions` 时 `markRead(msg.id)` |
+| 根容器 | message-card.tsx:106-119 | 先按注册表解析动作（`resolveMessageAction`）：`onClick` 优先、其次 `actionId` 查注册表，**解析失败的动作用于旧存量消息，直接不渲染**；`actions.length > 0` 时 `cursor-default`（禁止整卡点击标记已读），否则 `cursor-pointer`；`compact` 无边框，非 compact 按 `read` 切换 `cardRead` / `ring-1 card`。点击逻辑：`onOpen` 存在则调用，否则 `!msg.read && actions.length === 0` 时 `markRead(msg.id)` |
 | 正文区 | message-card.tsx:106-146 | 标题（未读加粗）→ `body`（`whitespace-pre-line`，`bodyExpanded` 控制）→ compact 下的展开/收起按钮（113-126，`stopPropagation`）→ `progress === -1` 时转圈 + `messages.working`（127-134）→ `progress >= 0` 时进度条 + 百分比（135-145，宽度 `clamp(0,100)`）→ `timeAgo` 时间戳（146） |
-| 操作按钮区 | message-card.tsx:148-181 | `msg.actions` 逐个渲染：`variant` 支持 `primary`/`secondary`/`danger`（默认 `primary`）；点击 `stopPropagation` → `setLoadingAction(label)` → `Promise.resolve(action.onClick()).finally(clear)`；加载中禁用并显示 `loadingLabel ?? messages.loading` |
+| 操作按钮区 | message-card.tsx:148-181 | 解析成功的动作逐个渲染：`variant` 支持 `primary`/`secondary`/`danger`（默认 `primary`）；点击 `stopPropagation` → `setLoadingAction(label)` → `Promise.resolve(handler()).finally(clear)`；加载中禁用并显示 `loadingLabel ?? messages.loading` |
 | 关闭按钮 | message-card.tsx:184-198 | `msg.dismissable !== false` 时显示，hover 淡入，点击 `stopPropagation` 后 `removeMessage(msg.id)`；`aria-label` 为 `messages.dismiss` |
 
 **备注**：
 - 无 `invoke` / `listen` / portal。
+- **动作不可内联存函数**：消息经 `messageStore.persist()` 写入 `sessionStorage`，`JSON.stringify` 会丢弃 `onClick`，会话恢复后按钮仍在但无处理函数。动作须写可序列化的 `actionId`，实现由 `registerMessageAction()` 注册；`MessageCard` 用 `resolveMessageAction()` 解析，解析不到就不渲染该按钮。
 - i18n key：`messages.just_now`、`messages.minutes_ago`、`messages.hours_ago`、`messages.days_ago`、`messages.working`、`messages.expand`、`messages.collapse`、`messages.loading`、`messages.dismiss`。
-- `AppMessage` 结构（`src/utils/messageStore.ts:10-21`）：`id`、`type`、`title`、`body?`、`timestamp`、`read`、`tag?`、`actions?`、`dismissable?`、`progress?`。
+- `AppMessage` 结构（`src/utils/messageStore.ts`）：`id`、`type`、`title`、`body?`、`timestamp`、`read`、`tag?`、`actions?`、`dismissable?`、`progress?`；`AppMessageAction` 为 `label`、`actionId?`、`onClick?`、`variant?`、`loadingLabel?`。
 - `progress` 语义：`-1` = 不确定进度（转圈）、`>=0` = 百分比、`undefined` = 无进度。
 
 ---

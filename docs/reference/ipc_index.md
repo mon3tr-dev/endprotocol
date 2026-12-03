@@ -26,7 +26,7 @@
 | `browser_go_forward` | [src-tauri/src/commands/browser.rs:48](backend/commands.md) | [src/utils/browserViewService.ts](../../src/utils/browserViewService.ts) |
 | `browser_navigate` | [src-tauri/src/commands/browser.rs:77](backend/commands.md) | [src/utils/browserViewService.ts](../../src/utils/browserViewService.ts) |
 | `browser_reload` | [src-tauri/src/commands/browser.rs:63](backend/commands.md) | [src/utils/browserViewService.ts](../../src/utils/browserViewService.ts) |
-| `cancel_download` | [src-tauri/src/commands/updater.rs:217](backend/commands.md) | [src/utils/updateService.ts](../../src/utils/updateService.ts) |
+| `cancel_download` | [src-tauri/src/commands/updater.rs:351](backend/commands.md) | [src/utils/updateService.ts](../../src/utils/updateService.ts) |
 | `capture_delete_session` | [src-tauri/src/commands/capture.rs:32](backend/commands.md) | [src/pages/developer.tsx](../../src/pages/developer.tsx) |
 | `capture_dir` | [src-tauri/src/commands/capture.rs:37](backend/commands.md) | [src/pages/developer.tsx](../../src/pages/developer.tsx) |
 | `capture_list_sessions` | [src-tauri/src/commands/capture.rs:18](backend/commands.md) | [src/pages/developer.tsx](../../src/pages/developer.tsx) |
@@ -36,7 +36,7 @@
 | `capture_status` | [src-tauri/src/commands/capture.rs:13](backend/commands.md) | [src/pages/developer.tsx](../../src/pages/developer.tsx) |
 | `capture_stop` | [src-tauri/src/commands/capture.rs:8](backend/commands.md) | [src/pages/developer.tsx](../../src/pages/developer.tsx) |
 | `check_and_refresh_cred` | [src-tauri/src/commands/account.rs:309](backend/commands.md) | [src/utils/accountService.ts](../../src/utils/accountService.ts) |
-| `check_update_endpoint` | [src-tauri/src/commands/updater.rs:57](backend/commands.md) | — |
+| `check_update_endpoint` | [src-tauri/src/commands/updater.rs:80](backend/commands.md) | — |
 | `clear_proxy_settings` | [src-tauri/src/commands/proxy.rs:85](backend/commands.md) | [src/utils/proxyService.ts](../../src/utils/proxyService.ts) |
 | `close_window` | [src-tauri/src/commands/window.rs:50](backend/commands.md) | — |
 | `create_game_shortcut` | [src-tauri/src/commands/startup.rs:404](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
@@ -47,18 +47,18 @@
 | `do_arknights_attendance` | [src-tauri/src/commands/arknights.rs:81](backend/commands.md) | [src/utils/attendanceService.ts](../../src/utils/attendanceService.ts)（经 `performAttendanceSignIn` / `signInWithFeedback`） |
 | `do_batch_attendance` | [src-tauri/src/commands/arknights.rs:118](backend/commands.md) | [src/utils/attendanceService.ts](../../src/utils/attendanceService.ts)（`performBatchAttendance` ← `attendance-batch-modal.tsx`） |
 | `do_attendance` | [src-tauri/src/commands/attendance.rs:182](backend/commands.md) | [src/utils/attendanceService.ts](../../src/utils/attendanceService.ts)（经 `performAttendanceSignIn` / `signInWithFeedback`） |
-| `download_file` | [src-tauri/src/commands/updater.rs:231](backend/commands.md) | — |
-| `download_android_apk` | [src-tauri/src/commands/updater.rs:348](backend/commands.md) | [src/utils/updateService.ts](../../src/utils/updateService.ts) |
+| `download_file` | [src-tauri/src/commands/updater.rs:365](backend/commands.md) | — |
+| `download_android_apk` | [src-tauri/src/commands/updater.rs:482](backend/commands.md) | [src/utils/updateService.ts](../../src/utils/updateService.ts) |
 | `download_image` | [src-tauri/src/commands/image.rs:198](backend/commands.md) | [src/components/cards/character-list/char-select-modal.tsx](../../src/components/cards/character-list/char-select-modal.tsx)<br>[src/utils/imageCacheManager.ts](../../src/utils/imageCacheManager.ts) |
 | `export_diagnostics` | [src-tauri/src/commands/diagnostics.rs:14](backend/commands.md) | [src/utils/diagnostics.ts](../../src/utils/diagnostics.ts) |
 | `extract_steam_icon` | [src-tauri/src/commands/startup.rs:396](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
-| `fetch_url` | [src-tauri/src/commands/updater.rs:203](backend/commands.md) | [src/utils/updateService.ts](../../src/utils/updateService.ts) |
+| `fetch_url` | [src-tauri/src/commands/updater.rs:337](backend/commands.md) | [src/utils/updateService.ts](../../src/utils/updateService.ts) |
 | `finish_screen_pick` | [src-tauri/src/commands/color_picker.rs:169](backend/commands.md) | [src/components/screen-color-picker.tsx](../../src/components/screen-color-picker.tsx) |
 | `gen_scan_login` | [src-tauri/src/commands/account.rs:228](backend/commands.md) | [src/utils/accountService.ts](../../src/utils/accountService.ts) |
 | `get_accounts` | [src-tauri/src/commands/account.rs:16](backend/commands.md) | [src/utils/accountService.ts](../../src/utils/accountService.ts) |
 | `get_all_configs` | [src-tauri/src/commands/config.rs:83](backend/commands.md) | [src/utils/configService.ts](../../src/utils/configService.ts) |
 | `get_api_health` | [src-tauri/src/commands/diagnostics.rs:36](backend/commands.md) | [src/pages/account.tsx](../../src/pages/account.tsx)<br>[src/utils/crashReporting.ts](../../src/utils/crashReporting.ts) |
-| `get_android_abi` | [src-tauri/src/commands/updater.rs:300](backend/commands.md) | [src/utils/updateService.ts](../../src/utils/updateService.ts) |
+| `get_android_abi` | [src-tauri/src/commands/updater.rs:434](backend/commands.md) | [src/utils/updateService.ts](../../src/utils/updateService.ts) |
 | `get_arknights_attendance` | [src-tauri/src/commands/arknights.rs:61](backend/commands.md) | [src/utils/attendanceService.ts](../../src/utils/attendanceService.ts)（`fetchAttendanceRaw` / `fetchAttendanceStates`） |
 | `get_arknights_cultivate` | [src-tauri/src/commands/arknights.rs:39](backend/commands.md) | — |
 | `get_arknights_gacha_categories` | [src-tauri/src/commands/gacha.rs:396](backend/commands.md) | [src/pages/gacha-records.tsx](../../src/pages/gacha-records.tsx) |
@@ -89,11 +89,11 @@
 | `get_skland_user_info` | [src-tauri/src/commands/account.rs:102](backend/commands.md) | [src/utils/accountService.ts](../../src/utils/accountService.ts) |
 | `get_skland_user_info_by_cred` | [src-tauri/src/commands/account.rs:129](backend/commands.md) | [src/utils/accountService.ts](../../src/utils/accountService.ts) |
 | `get_system_snapshot` | [src-tauri/src/commands/system_resource.rs:9](backend/commands.md) | [src/utils/systemResourceService.ts](../../src/utils/systemResourceService.ts) |
-| `get_temp_dir` | [src-tauri/src/commands/updater.rs:166](backend/commands.md) | — |
+| `get_temp_dir` | [src-tauri/src/commands/updater.rs:331](backend/commands.md) | — |
 | `get_tray_user_info` | [src-tauri/src/commands/tray.rs:8](backend/commands.md) | [src/components/tray-panel.tsx](../../src/components/tray-panel.tsx) |
 | `hide_tray_panel` | [src-tauri/src/commands/tray.rs:72](backend/commands.md) | — |
 | `initialize_ocr` | [src-tauri/src/commands/ocr.rs:10](backend/commands.md) | [src/utils/screenshotGalleryService.ts](../../src/utils/screenshotGalleryService.ts) |
-| `install_update_endpoint` | [src-tauri/src/commands/updater.rs:78](backend/commands.md) | [src/utils/updateService.ts](../../src/utils/updateService.ts) |
+| `install_update_endpoint` | [src-tauri/src/commands/updater.rs:103](backend/commands.md) | [src/utils/updateService.ts](../../src/utils/updateService.ts) |
 | `is_lazy_load_enabled` | [src-tauri/src/commands/account.rs:362](backend/commands.md) | [src/utils/roleDetailService.ts](../../src/utils/roleDetailService.ts) |
 | `launcher_browse_folder` | [src-tauri/src/commands/launcher.rs:728](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `launcher_cancel_all` | [src-tauri/src/commands/launcher.rs:427](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
@@ -139,10 +139,10 @@
 | `remove_config` | [src-tauri/src/commands/config.rs:74](backend/commands.md) | [src/utils/configService.ts](../../src/utils/configService.ts)<br>[src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `remove_proxy_config` | [src-tauri/src/commands/config.rs:38](backend/commands.md) | — |
 | `reset_api_health` | [src-tauri/src/commands/diagnostics.rs:42](backend/commands.md) | [src/components/crash-report-host.tsx](../../src/components/crash-report-host.tsx)<br>[src/pages/account.tsx](../../src/pages/account.tsx) |
-| `reset_download_cancel` | [src-tauri/src/commands/updater.rs:223](backend/commands.md) | [src/utils/updateService.ts](../../src/utils/updateService.ts) |
+| `reset_download_cancel` | [src-tauri/src/commands/updater.rs:357](backend/commands.md) | [src/utils/updateService.ts](../../src/utils/updateService.ts) |
 | `resolve_gacha_avatar_map` | [src-tauri/src/commands/gacha.rs:565](backend/commands.md) | [src/components/gacha-pity-chart.tsx](../../src/components/gacha-pity-chart.tsx) |
 | `revoke_role_u8token` | [src-tauri/src/commands/account.rs:352](backend/commands.md) | [src/utils/accountService.ts](../../src/utils/accountService.ts) |
-| `run_installer` | [src-tauri/src/commands/updater.rs:448](backend/commands.md) | — |
+| `run_installer` | [src-tauri/src/commands/updater.rs:582](backend/commands.md) | — |
 | `save_background_image` | [src-tauri/src/commands/image.rs:324](backend/commands.md) | [src/components/appearance-settings.tsx](../../src/components/appearance-settings.tsx) |
 | `save_card_settings` | [src-tauri/src/commands/card_config.rs:26](backend/commands.md) | [src/utils/cardConfigService.ts](../../src/utils/cardConfigService.ts) |
 | `save_proxy_settings` | [src-tauri/src/commands/proxy.rs:71](backend/commands.md) | [src/utils/proxyService.ts](../../src/utils/proxyService.ts) |
@@ -167,4 +167,4 @@
 | `toggle_maximize_window` | [src-tauri/src/commands/window.rs:39](backend/commands.md) | [src/components/custom-titlebar.tsx](../../src/components/custom-titlebar.tsx)<br>[src/components/in-app-browser.tsx](../../src/components/in-app-browser.tsx) |
 | `tray_available` | [src-tauri/src/commands/tray.rs:95](backend/commands.md) | [src/utils/trayService.ts](../../src/utils/trayService.ts) |
 | `update_tray_user_data` | [src-tauri/src/commands/tray.rs:45](backend/commands.md) | [src/utils/trayService.ts](../../src/utils/trayService.ts) |
-| `write_file` | [src-tauri/src/commands/updater.rs:155](backend/commands.md) | — |
+| `write_file` | [src-tauri/src/commands/updater.rs:320](backend/commands.md) | — |

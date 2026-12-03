@@ -368,33 +368,36 @@
 
 ## `src/utils/messageStore.ts`
 **职责**：全局应用内消息（通知中心）的内存状态仓库，提供订阅式增删改查、未读统计、按 tag 去重与 `sessionStorage` 持久化，通过 `messagesChanged` 自定义事件 + listener 双通道通知 UI。
-**导出**：类型 `MessageType`、`AppMessageAction`、`AppMessage`；函数 `getMessages`、`getUnreadCount`、`hasUrgentUnread`、`addMessage`、`updateMessage`、`markRead`、`markAllRead`、`clearMessages`、`removeMessage`、`removeMessagesByTag`、`subscribeMessages`。
-**主要依赖**：无外部依赖（仅浏览器 `sessionStorage`、`crypto.randomUUID`、`window.dispatchEvent`）。
+**导出**：类型 `MessageType`、`AppMessageAction`、`AppMessage`；函数 `getMessages`、`getUnreadCount`、`hasUrgentUnread`、`addMessage`、`updateMessage`、`markRead`、`markAllRead`、`clearMessages`、`removeMessage`、`removeMessagesByTag`、`subscribeMessages`、**`registerMessageAction`、`resolveMessageAction`**。
+**主要依赖**：无外部依赖（仅浏览器 `sessionStorage`、`crypto.randomUUID`、`window.dispatchEvent`、模块级 `Map` 动作注册表）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `getMessages` | messageStore.ts:59 | 返回内存消息数组；为空时先 `load()` 从 `sessionStorage['app_messages']` 惰性加载；无异常路径 |
-| `getUnreadCount` | messageStore.ts:64 | 统计 `read === false` 的条数 |
-| `hasUrgentUnread` | messageStore.ts:68 | 是否存在未读且 `type === 'urgent'` 的消息 |
-| `addMessage` | messageStore.ts:72 | 补齐 `id=crypto.randomUUID()`、`timestamp=Date.now()`、`read` 默认 `false`、`dismissable` 默认 `true`；若有 `tag` 先移除同 tag 旧消息（去重），插入队首并截断到 `MAX_MESSAGES=80`，随后 `persist()` + `emit()`，返回新条目 |
-| `updateMessage` | messageStore.ts:101 | 按 `id` 局部更新 `title`/`body`/`type`/`actions`，持久化并通知；`id` 不存在则无变化。**已移除 `progress`**：进度类长任务统一走 [`taskStore.ts`](utils_services_a.md#srcutilstaskstorets) |
-| `markRead` | messageStore.ts:110 | 按 `id` 置 `read=true`，持久化并通知 |
-| `markAllRead` | messageStore.ts:116 | 全部置 `read=true`，持久化并通知 |
-| `clearMessages` | messageStore.ts:122 | 清空全部消息，持久化并通知 |
-| `removeMessage` | messageStore.ts:128 | 按 `id` 删除，持久化并通知 |
-| `removeMessagesByTag` | messageStore.ts:134 | 按 `tag` 删除同标签消息，持久化并通知 |
-| `subscribeMessages` | messageStore.ts:140 | 注册回调到 `listeners`，返回取消订阅函数（从数组移除该 fn）；`emit()` 时逐个调用并额外派发 `window` 事件 `messagesChanged` |
+| `getMessages` | messageStore.ts | 返回内存消息数组；为空时先 `load()` 从 `sessionStorage['app_messages']` 惰性加载；无异常路径 |
+| `getUnreadCount` | messageStore.ts | 统计 `read === false` 的条数 |
+| `hasUrgentUnread` | messageStore.ts | 是否存在未读且 `type === 'urgent'` 的消息 |
+| `registerMessageAction` | messageStore.ts | `(actionId, handler) => unregister`，把可持久化动作 id 映射到实现，存于模块级 `ACTION_HANDLERS`；重复注册覆盖，注销时校验仍是同一 handler |
+| `resolveMessageAction` | messageStore.ts | `(action) => (() => void \| Promise<void>) \| null`；内联 `onClick` 优先，其次按 `actionId` 查注册表，都没有返回 `null`（调用方据此**不渲染**按钮） |
+| `addMessage` | messageStore.ts | 补齐 `id=crypto.randomUUID()`、`timestamp=Date.now()`、`read` 默认 `false`、`dismissable` 默认 `true`；若有 `tag` 先移除同 tag 旧消息（去重），插入队首并截断到 `MAX_MESSAGES=80`，随后 `persist()` + `emit()`，返回新条目 |
+| `updateMessage` | messageStore.ts | 按 `id` 局部更新 `title`/`body`/`type`/`actions`，持久化并通知；`id` 不存在则无变化。**已移除 `progress`**：进度类长任务统一走 [`taskStore.ts`](utils_services_a.md#srcutilstaskstorets) |
+| `markRead` | messageStore.ts | 按 `id` 置 `read=true`，持久化并通知 |
+| `markAllRead` | messageStore.ts | 全部置 `read=true`，持久化并通知 |
+| `clearMessages` | messageStore.ts | 清空全部消息，持久化并通知 |
+| `removeMessage` | messageStore.ts | 按 `id` 删除，持久化并通知 |
+| `removeMessagesByTag` | messageStore.ts | 按 `tag` 删除同标签消息，持久化并通知 |
+| `subscribeMessages` | messageStore.ts | 注册回调到 `listeners`，返回取消订阅函数（从数组移除该 fn）；`emit()` 时逐个调用并额外派发 `window` 事件 `messagesChanged` |
 
 **内部结构**：
 
 | 区间 | 内容 |
 | --- | --- |
-| messageStore.ts:1-31 | 类型定义（`MessageType` 仅 `info`/`warn`/`urgent`）；`AppMessage.progress` 标为**仅兼容存量数据**，新代码禁止写入 |
-| messageStore.ts:34-38 | 模块常量 `STORAGE_KEY='app_messages'`、`MAX_MESSAGES=80` 与内存状态 `messages`/`listeners` |
-| messageStore.ts:40-66 | 私有 `emit()`、`persist()`（截断到 80 条写 sessionStorage）、`load()`（含旧类型迁移：发现 `success`/`error`/`warning` 即**丢弃整份数据**并移除键；含 `progress` 字段的旧「进度消息」逐条丢弃） |
-| messageStore.ts:73-150 | 全部导出查询/变更/订阅函数 |
+| messageStore.ts 头部 | 类型定义（`MessageType` 仅 `info`/`warn`/`urgent`）；`AppMessageAction` 含**可序列化**的 `actionId?` 与仅当次会话有效的 `onClick?`；`AppMessage.progress` 标为**仅兼容存量数据**，新代码禁止写入 |
+| 常量区 | 模块常量 `STORAGE_KEY='app_messages'`、`MAX_MESSAGES=80`、**`ACTION_HANDLERS`（动作注册表 Map）** 与内存状态 `messages`/`listeners` |
+| 持久化区 | 私有 `emit()`、`persist()`（截断到 80 条写 sessionStorage）、`load()`（含旧类型迁移：发现 `success`/`error`/`warning` 即**丢弃整份数据**并移除键；含 `progress` 字段的旧「进度消息」逐条丢弃） |
+| 尾部 | 全部导出查询/变更/订阅函数 |
 
 **备注**：
+- **为什么动作要写成 `actionId`**：`persist()` 用 `JSON.stringify`，函数会被静默丢弃。带内联 `onClick` 的消息一旦经历会话恢复（`load()`），读回的就是"有按钮、没处理函数"的僵尸条目 —— 这正是消息中心「立即更新」点了没反应的原因之一。新增带动作的消息一律用 `actionId` + `registerMessageAction()`。
 - 封装的 invoke 命令：无（纯前端状态库）。
 - 配置键/存储键：`sessionStorage` 键 `app_messages`（非 `configService` 命名空间）。
 - 缓存策略：单例内存数组 `messages`，读时惰性加载；每次变更同步写 sessionStorage。

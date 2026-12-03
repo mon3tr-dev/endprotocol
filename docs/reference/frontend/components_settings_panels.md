@@ -305,14 +305,14 @@
 - 面板尺寸须与 `src-tauri/src/lib.rs::create_full_windows` 的 `inner_size(288, 376)` 保持一致；`tray.rs` 的 `PANEL_WIDTH`/`PANEL_HEIGHT` 仅作为取不到真实窗口尺寸时的定位回退。
 
 ## `src/components/update-dialog.tsx`
-**职责**：应用更新对话框——打开时检查更新（或恢复进行中的下载状态），展示当前/最新版本、更新渠道、发布日期与 Markdown 风格更新日志，并提供下载按钮与进度提示。Android 下载完成后调用系统安装器，用户需在系统界面手动确认。
-**导出**：`UpdateDialog`（`UpdateDialogProps` 接口定义于同文件 17-20 行但未加 `export`，仅在文件内可见）。
+**职责**：应用更新对话框——打开时检查更新（或恢复进行中的下载状态），展示当前/最新版本、更新渠道、发布日期与 Markdown 风格更新日志，并提供下载按钮与进度提示。Android 下载完成后调用系统安装器，用户需在系统界面手动确认。**挂载在全局宿主 `UpdateDialogHost`（`provider.tsx`）**，不由设置页拥有。
+**导出**：`UpdateDialog`（`UpdateDialogProps` 接口定义于同文件 21-24 行但未加 `export`，仅在文件内可见）。
 **主要依赖**：`react`、`react-i18next`、`@/components/ui/button`（`GlassButton`）、`@/components/ui/modal`（`GlassModalCompound`）、`@/components/ui/skeleton`（`GlassSkeleton`）、`@/utils/platform`（`isAndroidApp`）、`@/utils/updateService`（`checkForUpdate`、`downloadUpdate`、`getChannel`、`getCurrentUpdateInfo`、`getIsDownloading`、`hasPendingAndroidApk`、`retryAndroidInstall`、`UpdateCheckResult`、`ChangelogStatus`、`UpdateChannel`）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `UpdateDialogProps`（interface） | 19-22 | `isOpen: boolean`、`onOpenChange: (open: boolean) => void` |
-| `UpdateDialog`（export） | 24-379 | 对话框主体 |
+| `UpdateDialogProps`（interface） | 21-24 | `isOpen: boolean`、`onOpenChange: (open: boolean) => void` |
+| `UpdateDialog`（export） | 26-382 | 对话框主体 |
 
 **内部结构**：
 - 27-33 行：`result`、`isChecking`、`isDownloading`、`changelogStatus`、`changelog`、`channel`（默认 `"stable"`）状态。
@@ -326,8 +326,21 @@
 - 206-276 行：`renderVersionInfo`——检查中显示骨架；有更新时展示当前版本、最新版本、渠道、发布日期四格。
 - 278-379 行：`GlassModal` 结构——Android 可用更新且尚未下载时提示系统安装器将打开、需手动确认；Footer 下载中显示「停止下载」，否则「稍后」+「下载更新」（已缓存 APK 时为「重新安装」）。
 - 281-284 行：`onOpenChange` 直接透传（下载中点「停止下载」会先停止下载再关闭；仅关闭对话框不中断已发起的下载任务）。
+- **层级**：`GlassModal.Backdrop` 用 `z-[10010]`，必须高于消息面板（`AppInfoDrawer` 的 `z-[200]`/`[210]`）与标题栏未读气泡（`z-[10005]`）。入口之一是消息中心的「立即更新」，层级低了弹窗会被消息面板盖住，表现仍像"点了没反应"。
 
-**备注**：本文件不直接 `invoke`/`listen`/`emit`，也不直接读写配置键——所有 Tauri 交互（含更新检查/下载/渠道/APK 安装重试）封装在 `@/utils/updateService`。window 事件：无。涉及的 `localStorage`/事件均由该 service 内部管理。i18n 键：`settings.update.update_available/checking/current_version/latest_version/channel/release_date/changelog_failed/downloading/downloading_install/later/download_update/stop_download/android_install_hint/android_install_retry`、`settings.update_channel.stable/preview`。
+**备注**：本文件不直接 `invoke`/`listen`/`emit`，也不直接读写配置键——所有 Tauri 交互（含更新检查/下载/渠道/APK 安装重试）封装在 `@/utils/updateService`。window 事件：**本身不监听**，由宿主 `UpdateDialogHost` 监听 `openUpdateDialog` 并置 `isOpen`。i18n 键：`settings.update.update_available/checking/current_version/latest_version/channel/release_date/changelog_failed/downloading/downloading_install/later/download_update/stop_download/android_install_hint/android_install_retry`、`settings.update_channel.stable/preview`。
+
+## `src/components/update-dialog-host.tsx`
+**职责**：应用更新对话框的**全局宿主**——监听 window 事件 `openUpdateDialog`，据此控制 `UpdateDialog` 的 `isOpen`。两个入口共用它：设置页「更新到 vX」按钮（经 `updateService.openUpdateDialog()` 派发）与消息中心「立即更新」动作。
+**导出**：`UpdateDialogHost`。
+**主要依赖**：`react`（`useState`/`useEffect`/`useCallback`）、`@/components/update-dialog`（`UpdateDialog`）、`@/utils/platform`（`isMobileApp`、`isAndroidApp`）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `UpdateDialogHost`（export） | update-dialog-host.tsx:26 | 平台门控 `supportsUpdateChecks = !isMobileApp() \|\| isAndroidApp()`（与设置页同语义）；不满足时不监听、不渲染 |
+| `openUpdateDialog` 监听 | update-dialog-host.tsx:31-38 | `window.addEventListener("openUpdateDialog", () => setIsOpen(true))`，卸载时移除 |
+
+**备注**：**必须挂在 `provider.tsx`，不能放回 `pages/settings.tsx`**。路由是逐页挂载 `DashboardLayout` 的，设置页为 `lazy` 加载且离开即卸载；早先 `UpdateDialog` 与监听都写在设置页里，于是首页/其他页点消息里的「立即更新」时事件无人接收，按钮完全没反应。window 事件：监听 `openUpdateDialog`。
 
 ## `src/components/system-resource-settings.tsx`
 **职责**：全局设置页「系统资源卡片」分区，配置新增系统资源卡片/卡片组时的默认值。

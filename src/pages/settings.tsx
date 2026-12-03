@@ -40,12 +40,12 @@ import {
   getSource,
   setSource,
   initializeChannel,
+  openUpdateDialog,
   type RemoteVersionState,
   type UpdateChannel,
   type UpdateSource,
 } from "@/utils/updateService";
 import { pushGlobalAlert } from "@/components/ui/global-alert";
-import { UpdateDialog } from "@/components/update-dialog";
 import { isWindowsPlatform, isMobileApp, isAndroidApp, isIosApp } from "@/utils/platform";
 
 export default function SettingsPage() {
@@ -86,7 +86,6 @@ export default function SettingsPage() {
     useState<RemoteVersionState>(getRemoteVersion());
   const [updateChannel, setUpdateChannel] = useState<UpdateChannel>("stable");
   const [updateSource, setUpdateSource] = useState<UpdateSource>("github");
-  const [showUpdateDialog, setShowUpdateDialog] = useState(false);
   const [showPreviewWarning, setShowPreviewWarning] = useState(false);
   const [showGithubWarning, setShowGithubWarning] = useState(false);
   const [pendingChannel, setPendingChannel] = useState<UpdateChannel | null>(
@@ -402,13 +401,9 @@ export default function SettingsPage() {
     }
   }, [pendingSource]);
 
-  // Global listener: open update dialog from message action
-  useEffect(() => {
-    const handler = () => setShowUpdateDialog(true);
-    window.addEventListener("openUpdateDialog", handler);
-    return () => window.removeEventListener("openUpdateDialog", handler);
-  }, []);
-
+  // 更新弹窗由全局宿主 `UpdateDialogHost`（挂载在 `Provider`）统一渲染与监听，
+  // 本页只负责派发 `openUpdateDialog` 事件。早先本地挂了一份 `UpdateDialog` +
+  // 监听，导致消息中心的「立即更新」在非设置页时无人接收 —— 按钮点了没反应。
   const platformInfo = (() => {
     // Android 的 WebView UA 含 "Linux"，必须先判移动端，否则会误报成 Linux。
     if (isAndroidApp()) return "Android";
@@ -1315,7 +1310,7 @@ export default function SettingsPage() {
               <GlassButton
                 variant="primary"
                 fullWidth
-                onPress={() => setShowUpdateDialog(true)}
+                onPress={openUpdateDialog}
                 startContent={
                   <svg
                     className="w-4 h-4"
@@ -1800,14 +1795,6 @@ export default function SettingsPage() {
           </GlassAlertDialog.Container>
         </GlassAlertDialog.Backdrop>
       </GlassAlertDialog>
-
-      {/* Update Dialog（桌面走 Tauri updater，Android 下载 APK 交给系统安装器） */}
-      {supportsUpdateChecks && (
-        <UpdateDialog
-          isOpen={showUpdateDialog}
-          onOpenChange={setShowUpdateDialog}
-        />
-      )}
     </div>
   );
 }

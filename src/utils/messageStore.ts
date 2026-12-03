@@ -2,9 +2,57 @@ export type MessageType = "info" | "warn" | "urgent";
 
 export interface AppMessageAction {
   label: string;
-  onClick: () => void | Promise<void>;
+  /**
+   * 动作标识，**优先使用它**。
+   *
+   * 消息会被 `persist()` 写进 `sessionStorage`，而 `JSON.stringify` 丢弃函数，
+   * 于是读回来的消息只剩 `label`/`variant` —— 按钮还在，点了什么都不发生。
+   * 这正是"消息里『立即更新』点了没反应"的根因：那类消息在会话恢复后
+   * (`load()`) 变成了没有 `onClick` 的僵尸按钮。
+   *
+   * 所以动作必须写成**可序列化的 id**，真正的实现注册在
+   * `registerMessageAction()` 的注册表里；`MessageCard` 渲染时按 id 解析。
+   */
+  actionId?: string;
+  /** 内联处理函数：仅对**当次会话内**新加的消息有效（不会被持久化）。 */
+  onClick?: () => void | Promise<void>;
   variant?: "primary" | "secondary" | "danger";
   loadingLabel?: string;
+}
+
+/**
+ * 动作注册表：`actionId` → 处理函数。
+ *
+ * 注册表在模块层存活，因此哪怕消息是从 `sessionStorage` 读回来的旧条目，
+ * 只要对应功能模块已加载（并在挂载时注册过），按钮就依旧可点。
+ */
+const ACTION_HANDLERS = new Map<string, () => void | Promise<void>>();
+
+/** 注册一个可持久化的消息动作，返回注销函数。 */
+export function registerMessageAction(
+  actionId: string,
+  handler: () => void | Promise<void>,
+): () => void {
+  ACTION_HANDLERS.set(actionId, handler);
+  return () => {
+    if (ACTION_HANDLERS.get(actionId) === handler) {
+      ACTION_HANDLERS.delete(actionId);
+    }
+  };
+}
+
+/**
+ * 解析一个动作最终要调用的函数。
+ *
+ * 内联 `onClick` 优先（当次会话语义更具体），其次查注册表，都没有则返回
+ * `null` —— 调用方**不应再渲染这个按钮**，而不是渲染一个点了没反应的死按钮。
+ */
+export function resolveMessageAction(
+  action: AppMessageAction,
+): (() => void | Promise<void>) | null {
+  if (typeof action.onClick === "function") return action.onClick;
+  if (action.actionId) return ACTION_HANDLERS.get(action.actionId) ?? null;
+  return null;
 }
 
 export interface AppMessage {

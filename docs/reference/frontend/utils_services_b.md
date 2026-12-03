@@ -47,14 +47,16 @@
 | `cancelDownload` | updateService.ts:1415 | 中止当前下载、调用 `cancel_download` 停止后端下载，复位进度并收尾更新任务 |
 | `hasPendingAndroidApk` | updateService.ts:1433 | Android 且上一次尝试已下载 APK 时为 true（供对话框切换成「重新安装」） |
 | `retryAndroidInstall` | updateService.ts:1444 | 用缓存的 `lastAndroidApkPath` 重新调用 `plugin:apk-installer|install_apk`，免去重新下载整个 APK |
-| `openUpdateDialog` | updateService.ts:1468 | 派发 `window` 自定义事件 `openUpdateDialog` |
+| `openUpdateDialog` | updateService.ts:1468 | 派发 `window` 自定义事件 `openUpdateDialog`（由全局宿主 `UpdateDialogHost` 监听） |
+| `UPDATE_NOW_ACTION_ID`（export） | updateService.ts:1473 | 更新通知动作 id 常量 `"app-update:open-dialog"` |
+| 动作注册 | updateService.ts:1477 | 模块加载时 `registerMessageAction(UPDATE_NOW_ACTION_ID, openUpdateDialog)`——消息可能来自会话恢复，此时内联 `onClick` 已被 `JSON.stringify` 丢弃，只剩这个 id |
 | `subscribeUpdateState` | updateService.ts:1481 | 注册状态监听，返回退订函数 |
 | `subscribeDownloadProgress` | updateService.ts:1488 | 与 `subscribeUpdateState` 共用监听器 |
 | `RemoteVersionState` | updateService.ts:1496 | 遗留接口：远程版本状态（`version/date/body/checked/loading/error/hasUpdate`） |
 | `getRemoteVersion` | updateService.ts:1523 | 返回模块内 `remoteState` 快照 |
 | `subscribeRemoteVersion` | updateService.ts:1527 | 注册 `remoteListeners`，返回退订函数 |
 | `fetchRemoteVersion` | updateService.ts:1534 | 防重入拉取：`checkForUpdate()` 后写入 `remoteState` 并广播；失败置 `error=true` |
-| `addUpdateMessage` | updateService.ts:1572 | 向 messageStore 添加**更新通知**（「有新版本」这种可回看消息，不是进度），动作派发 `openUpdateDialog` 事件 |
+| `addUpdateMessage` | updateService.ts:1572 | 向 messageStore 添加**更新通知**（「有新版本」这种可回看消息，不是进度），动作用可序列化的 `actionId: UPDATE_NOW_ACTION_ID`（并附内联 `onClick`），派发 `openUpdateDialog` 事件打开全局更新弹窗 |
 | `checkAndNotify` | updateService.ts:1599 | `initializeChannel()` + `checkForUpdate()`，有更新则 `addUpdateMessage` |
 | `updateTaskId` / `ensureUpdateTask` | updateService.ts:1619 / 1622 | 更新下载在后台任务中心里的那一条任务（`kind: "app-update"`，带取消回调）；**取代**了已删除的 `addProgressMessage` |
 | `progressUpdateTask` / `finishUpdateTask` | updateService.ts:1635 / 1643 | 推进 / 收尾该任务（按字节上报，速度与 ETA 由 `taskStore` 统一计算） |

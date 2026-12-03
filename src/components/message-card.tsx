@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { cn } from "@/lib/cn";
 import type { AppMessage } from "@/utils/messageStore";
-import { removeMessage, markRead } from "@/utils/messageStore";
+import { removeMessage, markRead, resolveMessageAction } from "@/utils/messageStore";
 
 type VisualType = "info" | "warn" | "urgent";
 
@@ -88,18 +88,33 @@ export function MessageCard({
   const [loadingAction, setLoadingAction] = useState<string | null>(null);
   const [bodyExpanded, setBodyExpanded] = useState(!compact);
 
+  /**
+   * 先解析再渲染：解析不到处理函数（既没有内联 `onClick`、注册表里也没这个
+   * `actionId`）的动作用于**不可点击的旧存量消息**，直接不渲染。
+   *
+   * 早先这里无条件渲染 `msg.actions`，于是会话恢复后从 `sessionStorage` 读回的
+   * 更新通知会显示一个"立即更新"按钮 —— 函数已经被 `JSON.stringify` 丢弃，
+   * 点下去只走了 `Promise.resolve(undefined)`，看起来就是按钮完全没反应。
+   */
+  const actions = (msg.actions ?? [])
+    .map((action) => ({ action, handler: resolveMessageAction(action) }))
+    .filter(
+      (entry): entry is typeof entry & { handler: () => void | Promise<void> } =>
+        entry.handler !== null,
+    );
+
   return (
     <div
       className={cn(
         "group flex gap-3 p-3 rounded-xl transition-all duration-200",
-        msg.actions ? "cursor-default" : "cursor-pointer",
+        actions.length > 0 ? "cursor-default" : "cursor-pointer",
         compact
           ? "border-0 bg-transparent"
           : cn("border", msg.read ? s.cardRead : cn("ring-1", s.card)),
       )}
       onClick={() => {
         if (onOpen) onOpen();
-        else if (!msg.read && !msg.actions) markRead(msg.id);
+        else if (!msg.read && actions.length === 0) markRead(msg.id);
       }}
     >
       <TypeIcon type={msg.type} />
@@ -127,9 +142,9 @@ export function MessageCard({
         )}
         <p className="text-[10px] text-muted/60 mt-1">{timeAgo(msg.timestamp, t)}</p>
 
-        {msg.actions && msg.actions.length > 0 && (
+        {actions.length > 0 && (
           <div className="flex gap-2 mt-2">
-            {msg.actions.map((action, i) => {
+            {actions.map(({ action, handler }, i) => {
               const isLoading = loadingAction === action.label;
               const btnVariant = action.variant ?? "primary";
               return (
@@ -140,7 +155,7 @@ export function MessageCard({
                   onClick={(e) => {
                     e.stopPropagation();
                     setLoadingAction(action.label);
-                    Promise.resolve(action.onClick()).finally(() => {
+                    Promise.resolve(handler()).finally(() => {
                       setLoadingAction(null);
                     });
                   }}

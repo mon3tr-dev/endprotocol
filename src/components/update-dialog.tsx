@@ -276,7 +276,15 @@ export function UpdateDialog({ isOpen, onOpenChange }: UpdateDialogProps) {
       // Allow closing during download (download continues in background)
       onOpenChange(o);
     }}>
-      <GlassModal.Backdrop variant="blur" className="z-[100]">
+      {/*
+       * `z-[10010]`：这个弹窗的入口之一是**消息中心的「立即更新」按钮**，
+       * 而消息面板比常规弹层都高 —— `AppInfoDrawer` 是 `z-[200]`/`[210]`，
+       * 标题栏的未读气泡 `MessageCard` 是 `z-[10005]`（portal 到 body）。
+       * 早先这里写 `z-[100]`，于是从消息里点开更新弹窗时，弹窗确实挂载了、
+       * 也渲染了，但整块被消息面板盖在后面 —— 用户看到的仍是"点了没反应"。
+       * 必须高于上述两者，才能保证从消息入口打开时可见可点。
+       */}
+      <GlassModal.Backdrop variant="blur" className="z-[10010]">
         <GlassModal.Container size="xl" placement="center" scroll="outside">
           <GlassModal.Dialog className="border border-separator/60 p-0">
             <GlassModal.Header className="relative px-8 pt-5 pb-3">

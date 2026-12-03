@@ -2,7 +2,7 @@ import { check, type Update } from "@tauri-apps/plugin-updater";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import i18n from "@/i18n";
-import { addMessage, removeMessagesByTag, type AppMessage } from "./messageStore";
+import { addMessage, registerMessageAction, removeMessagesByTag, type AppMessage } from "./messageStore";
 import {
   beginTask,
   finishTask,
@@ -1469,6 +1469,13 @@ export function openUpdateDialog(): void {
   window.dispatchEvent(new CustomEvent("openUpdateDialog"));
 }
 
+/** 更新通知动作 id：`MessageCard` 按它查注册表，历史消息也不会失效。 */
+export const UPDATE_NOW_ACTION_ID = "app-update:open-dialog";
+
+// 注册在模块加载时完成一次即可：消息可能来自会话恢复（`load()`），
+// 那时内联 `onClick` 早已被 `JSON.stringify` 丢掉，只剩这个 id。
+registerMessageAction(UPDATE_NOW_ACTION_ID, openUpdateDialog);
+
 // ============================================================================
 // Subscription System
 // ============================================================================
@@ -1588,9 +1595,10 @@ export function addUpdateMessage(info: UpdateInfo): AppMessage {
       {
         label: i18n.t("settings.update.update_now"),
         variant: "primary",
-        onClick: () => {
-          window.dispatchEvent(new CustomEvent("openUpdateDialog"));
-        },
+        // 用可序列化的 id 而非内联函数：消息会被写进 sessionStorage，
+        // 函数存不下来，重启后读回的按钮就会变成"点了没反应"。
+        actionId: UPDATE_NOW_ACTION_ID,
+        onClick: openUpdateDialog,
       },
     ],
   });

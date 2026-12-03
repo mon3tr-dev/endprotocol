@@ -5,7 +5,7 @@
 ## `src/pages/settings.tsx`
 **文件职责**：应用「设置」路由页（`/settings`）的全部 UI 与状态管理。呈现通用偏好、外观、开发者模式开关、更新与关于信息，并负责把偏好写入配置服务（`configService`）或后端状态，附带三个确认对话框与更新对话框；Windows 额外显示游戏启动设置卡，macOS/Linux 隐藏该卡。
 **导出**：`export default function SettingsPage()`（settings.tsx:43），仅此一个导出。
-**主要依赖**：`react-i18next`（`useTranslation`）、`@/components/ui/glass`（GlassAlertDialog/GlassButton/GlassCard/GlassSelect/GlassSkeleton/GlassSwitch）、`@/components/game-launch-settings`（`GameLaunchSettings`）、`@/components/appearance-settings`（`AppearanceSettings`）、`react`（useState/useEffect/useRef/useCallback）、`react-dom`（`createPortal`）、`@/utils/appInfoService`（`getAppVersion`/`getTauriVersionSafe`/`getAppIdentifier`，永不 reject，IPC 失败时退回构建期常量）、`@/utils/configService`（`getConfig`/`setConfig`）、`@/utils/roleDetailService`、`@/utils/trayService`（`setTrayUser`）、`@/components/ui/settings-row`（`SettingsDivider`）、`@/utils/updateService`（`fetchRemoteVersion`/`getRemoteVersion`/`subscribeRemoteVersion`/`getChannel`/`setChannel`/`getSource`/`setSource`/`initializeChannel`）、`@/components/ui/global-alert`（`pushGlobalAlert`）、`@/components/update-dialog`（`UpdateDialog`）、`@/utils/platform`（`isWindowsPlatform`）。
+**主要依赖**：`react-i18next`（`useTranslation`）、`@/components/ui/glass`（GlassAlertDialog/GlassButton/GlassCard/GlassSelect/GlassSkeleton/GlassSwitch）、`@/components/game-launch-settings`（`GameLaunchSettings`）、`@/components/appearance-settings`（`AppearanceSettings`）、`react`（useState/useEffect/useRef/useCallback）、`react-dom`（`createPortal`）、`@/utils/appInfoService`（`getAppVersion`/`getTauriVersionSafe`/`getAppIdentifier`，永不 reject，IPC 失败时退回构建期常量）、`@/utils/configService`（`getConfig`/`setConfig`）、`@/utils/roleDetailService`、`@/utils/trayService`（`setTrayUser`）、`@/components/ui/settings-row`（`SettingsDivider`）、`@/utils/updateService`（`fetchRemoteVersion`/`getRemoteVersion`/`subscribeRemoteVersion`/`getChannel`/`setChannel`/`getSource`/`setSource`/`initializeChannel`）、`@/components/ui/global-alert`（`pushGlobalAlert`）、`@/utils/platform`（`isWindowsPlatform`）。**注意：本页不再 import `@/components/update-dialog`** —— 更新弹窗由全局 `UpdateDialogHost` 承担，本页只通过 `updateService.openUpdateDialog()` 派发事件。
 
 > 托盘相关的 `invoke`（`set_tray_user`/`update_tray_user_data`）与 `roleDataService.queryData` 组装已迁到 `@/utils/trayService`（见 [utils_services_a.md](utils_services_a.md)），本文件因此不再直接依赖 `@tauri-apps/api/core` 与 `@/utils/roleDataService`；账号列表只在 `loadConfig` 里动态 `import("@/utils/accountService")`。
 
@@ -57,7 +57,7 @@
 | settings.tsx:209-228 | 开发者模式：`handleDevModeToggle`（开启先弹警告）与 `confirmDevMode`，均派发 `developerModeChange` 自定义事件 |
 | settings.tsx:230-262 | `handleCheckUpdate`：拉取远端版本并用 `pushGlobalAlert` 反馈三种结果 |
 | settings.tsx:264-326 | 更新通道/更新源切换与二次确认：`handleChannelChange`、`handleSourceChange`、`confirmPreviewChannel`、`confirmGithubSource`（stable→preview、mirror→github 各需确认） |
-| settings.tsx:328-333 | effect：监听全局 `openUpdateDialog` 事件以打开更新对话框 |
+| settings.tsx:328-333 | ≈ 更新弹窗入口的注释说明（**无本地监听器**）。弹窗由全局 `UpdateDialogHost`（`provider.tsx`）渲染与监听；本页只调 `updateService.openUpdateDialog()` 派发事件 |
 | settings.tsx:335-341 | `platformInfo` IIFE：按 UA 推断 Windows x64 / macOS / Linux |
 | settings.tsx:343-352 | 页头（`settings.title` + `common.managePreferences`） |
 | settings.tsx:355-675 | 通用设置卡 `#settings-general`：加载骨架屏 375-416；语言下拉 420-521（按钮 + portal 菜单）；切换刷新 525-549；懒加载 553-575；Wiki 预加载 579-603；关闭行为 608-647；托盘用户 652-672。**代理设置已迁出**至独立「网络」卡 |
@@ -71,19 +71,19 @@
 | settings.tsx:1428-1460 | 开发者模式警告对话框（`GlassAlertDialog`） |
 | settings.tsx:1462-1528 | 测试版通道警告对话框（内容为内联中英双语） |
 | settings.tsx:1530-1601 | GitHub 源警告对话框（内容为内联中英双语） |
-| settings.tsx:1664-1671 | `<UpdateDialog>` 更新安装对话框（`supportsUpdateChecks` 门控，桌面与 Android 均挂载） |
+| — | **不再在本页挂载 `<UpdateDialog>`**：弹窗由全局宿主 `UpdateDialogHost`（`provider.tsx` → `components/update-dialog-host.tsx`）统一渲染，本页离开/卸载都不影响消息中心的「立即更新」入口 |
 
 ### 组件与函数清单
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `SettingsPage`（default） | settings.tsx:43 | 页面根组件，返回 7 张卡片 + 3 个警告对话框 + `UpdateDialog`。**平台门控**：`supportsLauncher`（仅 Windows）隐藏「游戏启动」卡；`supportsTray` 隐藏移动端托盘项；`supportsUpdater` 为 `!isMobileApp()`（Tauri updater 装包能力，仅桌面），`supportsUpdateChecks` 为 `supportsUpdater || isAndroidApp()`；更新通道与**更新源**都按 `supportsUpdateChecks` 显示——Android 也能选 GitHub / 镜像源（下载 APK 后通过系统安装器要求用户确认），只有 iOS 隐藏更新入口；`UpdateDialog` 同样按 `supportsUpdateChecks` 挂载 |
+| `SettingsPage`（default） | settings.tsx:43 | 页面根组件，返回 7 张卡片 + 3 个警告对话框（更新弹窗由全局 `UpdateDialogHost` 渲染，不在此处）。**平台门控**：`supportsLauncher`（仅 Windows）隐藏「游戏启动」卡；`supportsTray` 隐藏移动端托盘项；`supportsUpdater` 为 `!isMobileApp()`（Tauri updater 装包能力，仅桌面），`supportsUpdateChecks` 为 `supportsUpdater \|\| isAndroidApp()`；更新通道与**更新源**都按 `supportsUpdateChecks` 显示——Android 也能选 GitHub / 镜像源（下载 APK 后通过系统安装器要求用户确认），只有 iOS 隐藏更新入口 |
 | `languages` | settings.tsx:83-86 | 语言选项常量：`{key:"en",label:"English"}`、`{key:"zh",label:"简体中文"}` |
 | `refreshOnSwitch` 等偏好 state | settings.tsx:55-59 | `refreshOnSwitch`、`lazyLoadEnabled`、`wikiDetailPreload`、`closeAction`、`trayUserRoleId`（代理配置已不在本文件，见 `NetworkSettings`） |
 | `accounts` | settings.tsx:60-62 | 托盘角色下拉用的账号列表（id/nickname/avatar） |
 | `developerMode` / `showDevWarning` | settings.tsx:64-65 | 开发者模式开关与警告弹窗可见性 |
 | `isConfigLoading` / `appVersion` / `tauriVersion` / `appId` | settings.tsx:66-69 | 加载态与应用元信息（经 `@/utils/appInfoService` 读取，取不到时用 Vite `define` 注入的构建期常量，卡片不会停在 `...`） |
 | `isCheckingUpdate` / `remoteVersion` / `updateChannel` / `updateSource` | settings.tsx:70-74 | 更新检查状态、远端版本状态、通道与来源 |
-| `showUpdateDialog` / `showPreviewWarning` / `showGithubWarning` / `pendingChannel` / `pendingSource` | settings.tsx:75-81 | 对话框可见性与待确认的通道/来源 |
+| `showPreviewWarning` / `showGithubWarning` / `pendingChannel` / `pendingSource` | settings.tsx 状态区 | 警告对话框可见性与待确认的通道/来源（更新弹窗自身的可见性已移交全局宿主，本页不再持有） |
 | `isLangDropdownOpen` / `langDropdownPos` + 三个 ref | settings.tsx:46-54 | 语言下拉的开关、portal 定位与 DOM 引用 |
 | `loadConfig`（effect 内部 async） | settings.tsx:89-142 | `Promise.all` 读 9 项（版本/标识符三项走 `@/utils/appInfoService`，失败不 reject）；随后动态 import 账号、初始化更新通道/来源 |
 | 初始化 effect | settings.tsx:88-156 | 调 `loadConfig`，完成后 `fetchRemoteVersion()`；订阅远端版本并清理 |
@@ -101,7 +101,7 @@
 | `handleSourceChange` | settings.tsx:282-298 | mirror→github 先挂起 `pendingSource` 并弹警告，否则直接 `setSource` |
 | `confirmPreviewChannel` | settings.tsx:300-312 | 确认后执行 `setChannel(pendingChannel)` 并清空挂起值 |
 | `confirmGithubSource` | settings.tsx:314-326 | 确认后执行 `setSource(pendingSource)` 并清空挂起值 |
-| `openUpdateDialog` effect | settings.tsx:328-333 | 监听全局 `openUpdateDialog` 事件打开更新对话框 |
+| ~~`openUpdateDialog` effect~~ | — | **已移除**：本页不再监听该事件，改由全局 `UpdateDialogHost` 监听（见 `components_settings_panels.md`） |
 | `platformInfo` | settings.tsx:335-341 | UA 推断平台字符串（Windows x64 / macOS / Linux / `navigator.platform`） |
 
 ### 设置项清单（对 settings.tsx 必填）
@@ -125,7 +125,7 @@
 - **invoke 命令名（经服务间接触发）**：`set_tray_user`、`update_tray_user_data`、`query_role_data`（`setTrayUser`→`refreshTrayUserData`→`roleDataService.queryData`）、`is_lazy_load_enabled` / `set_lazy_load_enabled`（roleDetailService）、`fetch_url`（updateService 内部拉取更新元数据）；代理相关命令全部由 `NetworkSettings` 经 `proxyService` 触发（见 `components_settings_panels.md`）。
 - **配置键**：`refresh_on_account_switch`、`wiki_detail_preload`、`close_action`、`tray_user_role_id`、`developer_mode`（本文件直接读写）；`update_channel`、`update_source`（经 updateService 间接读写）；委托组件另用 `proxy_config`、`app.language`、`theme_mode`、`theme_color`、`theme_custom_colors`、`bg_image_path`、`bg_image_opacity`、`bg_blur`。
 - **i18n key 前缀**：`settings.title`、`settings.nav.*`（`search_placeholder`/`clear`/`no_results`/`sections`/`search_hint`）、`common.managePreferences`、`settings.general.*`（含 `language`、`close_action*`、`tray_user*`、`refresh_on_switch*`、`lazy_load*`、`wiki_detail_preload*`、`title`）、`settings.network.*`（`title`/`desc`，网络卡标题）、`settings.game_launch.title`、`settings.appearance.title`、`settings.system_resource.title`、`settings.todo.title`、`settings.developer.*`（`title`/`enable`/`enable_desc`/`warning_*`）、`settings.update_channel.*`、`settings.update_source.*`、`settings.update.*`（`about_section`/`app_version`/`tauri_version`/`platform`/`latest_version`/`release_date`/`license*`/`open_source_credits`/`special_thanks`/`xel_launcher_desc`/`better_endfield_desc`）。
-- **窗口事件**：`openUpdateDialog`（监听，settings.tsx:331）、`developerModeChange`（派发两次，settings.tsx:216、:226，detail 为 `{enabled:boolean}`；`@/utils/logSettings` 监听后同步前后端日志级别，关闭时回到 INFO）。
+- **窗口事件**：`openUpdateDialog`（**仅派发**，由「更新到 vX」按钮经 `updateService.openUpdateDialog()` 触发；监听方是全局 `UpdateDialogHost`，不在本页）、`developerModeChange`（派发两次，settings.tsx:216、:226，detail 为 `{enabled:boolean}`；`@/utils/logSettings` 监听后同步前后端日志级别，关闭时回到 INFO）。
 - **DOM 锚点 id**：分区卡片 `settings-general`、`settings-network`、`settings-game-launch`、`settings-appearance`、`settings-system-resource`、`settings-todo`、`settings-developer`、`settings-about`；行级锚点见 [components_settings_panels.md](components_settings_panels.md) 各子组件的「DOM 锚点」小节。**这些 id 是 `settings-nav.tsx` 里 `buildSettingsSections()` 索引的唯一真值来源**——改 id 必须同步改索引，否则导航跳到空处。
 - 非持久化展示项：远端版本徽标、版本四宫格、发布日期、identifier、License、20 条开源致谢（内联数组）、2 条特别鸣谢（Xel-Launcher / Better-Endfield，内联数组，说明文案走 i18n）、GitHub/License 外链、「检查更新」与「更新到 vX」按钮。
 

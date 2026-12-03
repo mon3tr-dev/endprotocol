@@ -148,7 +148,7 @@
 | `download_android_apk` | commands/updater.rs:348 | `app: AppHandle`、`url: String` | `Result<String, String>` | Android：只接受本仓库 GitHub Release 与镜像 `updates.msk-network.cn/{stable,preview}/` 的 HTTPS APK，下载到应用私有缓存并支持取消；桌面/iOS 返回不支持错误 |
 | `get_android_abi` | commands/updater.rs:300 | 无 | `Option<String>` | Android：返回本安装包的 ABI（`arm64-v8a`/`x86_64`/…，由 `std::env::consts::ARCH` 映射）；其他平台返回 `None`。供前端按 ABI 选择拆分 APK |
 | `check_update_endpoint` | commands/updater.rs:58 | `app: AppHandle`、`endpoint: String` | `Result<Option<UpdateEndpointInfo>, String>` | 桌面：限定镜像/GitHub 清单，使用 updater 检查本机平台与版本；**移动端按 `#[cfg(not(desktop))]` 返回"Application updates are not available on this platform"**（updater 插件只在桌面编译）。`install_update_endpoint` 同此规则 |
-| `install_update_endpoint` | commands/updater.rs:73 | `app: AppHandle`、`endpoint: String` | `Result<(), String>` | 限定端点后流式下载到 temp 文件，下载循环中检查 `DOWNLOAD_CANCELLED` 取消标志并删除半成品，完成后用 `update.install()` 验签安装；emit `download-progress` |
+| `install_update_endpoint` | commands/updater.rs | `app: AppHandle`、`endpoint: String` | `Result<(), String>` | 限定端点后**8 片并行**下载到 temp 文件（`UPDATE_SLICE_COUNT`，不支持 Range 时回退单连接），分片内检查 `DOWNLOAD_CANCELLED` 取消标志并删除半成品，完成后用 `update.install()` 验签安装；进度由 250ms 轮询任务统一 emit `download-progress` |
 | `run_installer` | commands/updater.rs:260/280 | `app: AppHandle`、`path: String` | `Result<(), String>` | Windows：静默启动 NSIS 安装器并退出应用；非 Windows：返回不支持错误 |
 | `minimize_window` | commands/window.rs:33 | `app: AppHandle<R>` | `()`（无返回） | `app.get_window("main")` → `window.minimize()` |
 | `toggle_maximize_window` | commands/window.rs:40 | `app: AppHandle<R>` | `()`（无返回） | `is_maximized` → `maximize()` / `unmaximize()` |
@@ -1021,10 +1021,15 @@ Tauri 的 `emit` 每次调用就是一次 webview 的 `evaluate_script`：序列
 - 逻辑：仅允许稳定/预览镜像、GitHub latest 或指定版本 Release 清单；通过 updater builder 检查本机目标与更新版本。`date` 字段将插件的 `OffsetDateTime` 格式化为 RFC 3339（`time` crate，Cargo.toml 显式依赖 `time 0.3 + formatting`）——直接 `to_string()` 产出的是 `"2026-11-01 10:09:39.585 +00:00:00"` 空格分隔格式，JS `new Date()` 解析为 Invalid Date。
 
 ### `install_update_endpoint`
-- 位置：updater.rs:73（async）
+- 位置：updater.rs（async）
 - 参数：`app: AppHandle`、`endpoint: String`
 - 返回：`Result<(), String>`
-- 逻辑：启动前复位取消标志；仅允许受限端点；流式下载更新包到 temp 文件，下载循环每 chunk 检查 `DOWNLOAD_CANCELLED`，检测到取消则删除半成品并返回错误；完成后读字节并用 `update.install(bytes)` 验签安装；期间 `app.emit("download-progress", {downloaded, total})`。
+- 逻辑：启动前复位取消标志；仅允许受限端点；**默认按 8 片并行下载**更新包（`UPDATE_SLICE_COUNT = 8`，常量写死、不读配置、不暴露给设置页），复用 [`utils/slice_download.rs`](utils.md#src-tauriutilslice_downloadrs) 的 `download_sliced_with`，取消判定走本模块的 `update_download_cancelled`（各模块取消标志本是各自的 `static`，引擎因此用函数指针参数化）。
+- 进度：分片任务只把真实新增字节累加进共享 `Arc<AtomicU64>`；另一个 `tokio::spawn` 的轮询任务每 250ms 统一 emit 一次 `download-progress`（`{downloaded,total}`），避免 8 个分片各自高频 emit 造成事件风暴。分片结束 `abort()` 该任务并补发一次终值。
+- 退路：`Ok(None)`（服务端不支持 `Range`／包太小）或分片失败时，清掉 `*<PART_SUFFIX><n>` 残留后走 `sequential_download_update`（原单连接流式下载），两条路径共用同一组进度计数器，前端不区分。
+- 完成：读字节并用 `update.install(bytes)` 验签安装；取消时删除半成品并返回错误。
+
+> **为什么固定 8 片**：更新包单连接常跑不满带宽。分片数做常量而非配置项，避免每台机器各自调参；引擎自身的 `min_slice_bytes` 已下调到 1 MiB（默认 4 MiB 会让几十 MB 的包只切出 5~6 片，凑不满 8）。
 
 ### `run_installer`
 - 位置：updater.rs:260（windows）/280（not-windows）（async）

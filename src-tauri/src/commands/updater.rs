@@ -1,7 +1,8 @@
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 use tauri::Emitter;
 #[cfg(target_os = "android")]
 use tauri::Manager;
@@ -12,6 +13,19 @@ use tauri_plugin_updater::{Updater, UpdaterExt};
 use crate::utils::capture;
 
 static DOWNLOAD_CANCELLED: AtomicBool = AtomicBool::new(false);
+
+/// 应用更新包固定按 **8 片并行**下载，不提供配置项。
+///
+/// 单连接往往跑不满带宽（更新包动辄几十到上百 MB），切成字节区间并行拉取能把
+/// 空闲带宽吃满。这里刻意常量化为 8：调用方、设置页、配置键都不暴露它，
+/// 避免「某台机器上一组数字」的调参负担。服务端不支持 `Range` 时引擎会自动
+/// 退回顺序单连接（见 `utils::slice_download`）。
+const UPDATE_SLICE_COUNT: usize = 8;
+
+/// 供分片引擎查询「本次更新下载是否已被取消」。
+fn update_download_cancelled() -> bool {
+    DOWNLOAD_CANCELLED.load(Ordering::SeqCst)
+}
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -105,16 +119,139 @@ pub async fn install_update_endpoint(
     // cancellation mid-download. The file is removed on cancel or failure.
     let download_url = update.download_url.clone();
     let version = update.version.clone();
+    let temp_path = std::env::temp_dir().join(format!("endprotocol-update-{version}"));
 
     let client = crate::utils::http_client::default_client();
-    let resp = capture::send_stream(&client, client.get(download_url.clone()))
+
+    // ---- 8 片并行下载 ----------------------------------------------------
+    // 分片任务把真实新增字节累加进这个共享计数器；UI 进度由一个轮询任务统一
+    // emit（250ms 一次），避免 8 个分片各自高频 emit 造成事件风暴。
+    let downloaded_counter = Arc::new(AtomicU64::new(0));
+    let total_counter = Arc::new(AtomicU64::new(0));
+
+    let progress_handle = {
+        let app = app.clone();
+        let counter = downloaded_counter.clone();
+        let totals = total_counter.clone();
+        tokio::spawn(async move {
+            loop {
+                let _ = app.emit(
+                    "download-progress",
+                    serde_json::json!({
+                        "downloaded": counter.load(Ordering::Relaxed),
+                        "total": totals.load(Ordering::Relaxed),
+                    }),
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            }
+        })
+    };
+
+    let url_str = download_url.to_string();
+    let temp_str = temp_path.to_string_lossy().into_owned();
+
+    let slice_result = crate::utils::slice_download::download_sliced_with(
+        &client,
+        &url_str,
+        &temp_str,
+        0, // 长度交给引擎探测（`Content-Range`）
+        downloaded_counter.clone(),
+        &DOWNLOAD_CANCELLED,
+        update_download_cancelled,
+        crate::utils::slice_download::SliceOptions {
+            slices_per_file: UPDATE_SLICE_COUNT,
+            // 更新包是一次性的临时文件，续传没有意义（且新版本号会换文件名）。
+            resume: false,
+            // 下调到 1 MiB：单包通常几十 MB，按默认 4 MiB 起步凑不满 8 片。
+            min_slice_bytes: 1024 * 1024,
+        },
+    )
+    .await;
+
+    // 停掉轮询任务，并补发一次终值
+    progress_handle.abort();
+
+    let sliced_ok = match &slice_result {
+        Ok(Some(outcome)) => {
+            total_counter.store(outcome.total, Ordering::SeqCst);
+            downloaded_counter.store(outcome.written, Ordering::SeqCst);
+            let _ = app.emit(
+                "download-progress",
+                serde_json::json!({
+                    "downloaded": outcome.written,
+                    "total": outcome.total,
+                }),
+            );
+            true
+        }
+        // Ok(None) = 不具备分片条件（不支持 Range / 太小），退回顺序下载。
+        Ok(None) => false,
+        Err(error) => {
+            // 取消要如实上报；其它错误退回顺序下载再试一次。
+            if error.contains("cancelled") {
+                let _ = fs::remove_file(&temp_path);
+                return Err(error.clone());
+            }
+            crate::log_warn!(
+                "[updater] sliced download failed ({}), falling back to sequential",
+                error
+            );
+            false
+        }
+    };
+
+    if !sliced_ok {
+        // 分片失败可能留下部分分片文件，清掉再走顺序下载。
+        for index in 0..crate::utils::slice_download::MAX_PART_INDEX {
+            let part = format!(
+                "{}{}{}",
+                temp_str,
+                crate::utils::slice_download::PART_SUFFIX,
+                index
+            );
+            let _ = fs::remove_file(part);
+        }
+        downloaded_counter.store(0, Ordering::SeqCst);
+        sequential_download_update(
+            &app,
+            &client,
+            &url_str,
+            &temp_path,
+            downloaded_counter.clone(),
+            total_counter.clone(),
+        )
+        .await?;
+    }
+
+    let bytes =
+        fs::read(&temp_path).map_err(|e| format!("Failed to read downloaded update: {}", e))?;
+    let _ = fs::remove_file(&temp_path);
+
+    update.install(bytes).map_err(|error| error.to_string())
+}
+
+/// 顺序（单连接）下载更新包：分片不可用时的退路。
+///
+/// `progress` 传入 `(已下载, 总长)` 的共享计数器，与分片路径共用一条进度通道，
+/// 因此前端无需区分本次走的是哪条路径。
+async fn sequential_download_update(
+    app: &tauri::AppHandle,
+    client: &reqwest::Client,
+    download_url: &str,
+    temp_path: &std::path::Path,
+    downloaded_counter: Arc<AtomicU64>,
+    total_counter: Arc<AtomicU64>,
+) -> Result<(), String> {
+    use futures_util::StreamExt;
+
+    let resp = capture::send_stream(client, client.get(download_url))
         .await
         .map_err(|e| format!("Failed to start download from '{}': {}", download_url, e))?;
 
     let total = resp.content_length().unwrap_or(0);
-    let temp_path = std::env::temp_dir().join(format!("endprotocol-update-{version}"));
+    total_counter.store(total, Ordering::SeqCst);
 
-    let mut file = fs::File::create(&temp_path).map_err(|e| {
+    let mut file = fs::File::create(temp_path).map_err(|e| {
         format!(
             "Failed to create temp file '{}': {}",
             temp_path.display(),
@@ -123,7 +260,6 @@ pub async fn install_update_endpoint(
     })?;
 
     let mut stream = resp.bytes_stream();
-    use futures_util::StreamExt;
     let mut downloaded: u64 = 0;
     let mut last_emit: u64 = 0;
 
@@ -131,7 +267,7 @@ pub async fn install_update_endpoint(
         // Honour cancellation requested via the `cancel_download` command.
         if DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
             drop(file);
-            let _ = fs::remove_file(&temp_path);
+            let _ = fs::remove_file(temp_path);
             return Err("Download cancelled".into());
         }
 
@@ -142,6 +278,7 @@ pub async fn install_update_endpoint(
 
         // Emit progress every ~256KB
         if downloaded - last_emit >= 256 * 1024 || downloaded == total {
+            downloaded_counter.store(downloaded, Ordering::SeqCst);
             let _ = app.emit(
                 "download-progress",
                 serde_json::json!({
@@ -155,13 +292,7 @@ pub async fn install_update_endpoint(
 
     file.flush()
         .map_err(|e| format!("Failed to flush file: {}", e))?;
-    drop(file);
-
-    let bytes =
-        fs::read(&temp_path).map_err(|e| format!("Failed to read downloaded update: {}", e))?;
-    let _ = fs::remove_file(&temp_path);
-
-    update.install(bytes).map_err(|error| error.to_string())
+    Ok(())
 }
 
 /// ç§»åŠ¨ç«¯ stubï¼šè‡ªæ›´æ–°ä¸å¯ç”¨ï¼Œè¿”å›žæ˜Žç¡®é”™è¯¯ï¼ˆå‰ç«¯åœ¨ç§»åŠ¨ç«¯ä¸ä¼šå±•ç¤ºæ›´æ–°å…¥å£ï¼‰ã€‚

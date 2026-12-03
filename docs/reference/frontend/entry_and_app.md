@@ -87,16 +87,16 @@
 **备注**：疑似死代码（未被任何入口 import），后续 Agent 若要清理可整体删除，但需先全局确认无引用。
 
 ## `src/provider.tsx`
-**职责**：应用级 UI 基础设施的组合层：最外层错误边界 + 崩溃/API 熔断提示宿主 + 全局弹窗宿主（全局 Alert、确认对话框），子内容包在其中。
+**职责**：应用级 UI 基础设施的组合层：最外层错误边界 + 崩溃/API 熔断提示宿主 + 全局弹窗宿主（全局 Alert、确认对话框、**应用更新弹窗**），子内容包在其中。
 **导出**：`Provider`（provider.tsx:11）。
-**主要依赖**：`@/components/ui/error-boundary`（ErrorBoundary）、`@/components/ui/global-error-fallback`（GlobalErrorFallback）、`@/components/ui/global-alert`（GlobalAlertHost）、`@/components/ui/confirm-dialog`（ConfirmDialogHost）、`@/components/crash-report-host`（CrashReportHost）。
+**主要依赖**：`@/components/ui/error-boundary`（ErrorBoundary）、`@/components/ui/global-error-fallback`（GlobalErrorFallback）、`@/components/ui/global-alert`（GlobalAlertHost）、`@/components/ui/confirm-dialog`（ConfirmDialogHost）、`@/components/crash-report-host`（CrashReportHost）、`@/components/update-dialog-host`（UpdateDialogHost）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
 | `ProviderProps`（接口） | provider.tsx:6 | `children: React.ReactNode` |
-| `Provider` | provider.tsx:11-25 | 结构：`ErrorBoundary(fallback=(error) => <GlobalErrorFallback error={error}/>)` 内依次渲染 `GlobalAlertHost`、`ConfirmDialogHost`、`CrashReportHost`、`children` |
+| `Provider` | provider.tsx:11-27 | 结构：`ErrorBoundary(fallback=(error) => <GlobalErrorFallback error={error}/>)` 内依次渲染 `GlobalAlertHost`、`ConfirmDialogHost`、`CrashReportHost`、`UpdateDialogHost`、`children` |
 
-**备注**：仅在 `main.tsx` 中被使用，包在 `BrowserRouter` 内、`App` 外。
+**备注**：仅在 `main.tsx` 中被使用，包在 `BrowserRouter` 内、`App` 外。**`UpdateDialogHost` 必须留在这一层**——消息中心的「立即更新」是全局入口，而设置页是路由懒加载、离开即卸载，挂在页面里的更新弹窗会让该按钮在非设置页时无人接收（见 [`components_settings_panels.md`](components_settings_panels.md#srccomponentsupdate-dialog-hosttsx)）。
 
 ## `src/i18n.ts`
 **职责**：初始化 i18next（绑定 react-i18next），静态打包 en/zh 两份翻译 JSON，并提供渲染前切换初始语言的函数。

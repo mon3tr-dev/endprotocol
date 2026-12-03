@@ -38,7 +38,8 @@ EndProtocol/
 ├── src/                           # ===== 前端源码 =====
 │   ├── main.tsx                   # 应用挂载、全局初始化、托盘事件
 │   ├── App.tsx                    # 路由表与登录态跳转
-│   ├── provider.tsx / i18n.ts     # 全局 Provider / i18n 初始化
+│   ├── provider.tsx / i18n.ts     # 全局 Provider（错误边界 + 全局弹窗宿主，含
+│   │                              #   UpdateDialogHost）/ i18n 初始化
 │   ├── tray-panel.tsx             # 托盘面板窗口入口
 │   ├── pages/                     # 13 个页面：dashboard、account、char-select、
 │   │                              #   characters、gacha-records、attendance、
