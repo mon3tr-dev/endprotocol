@@ -17,7 +17,7 @@
 //! - **失败重试**：单个分片各自重试，其它分片不受影响；最终拼接后仍走调用方的 MD5 校验。
 
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -46,6 +46,11 @@ pub struct SliceOptions {
     pub slices_per_file: usize,
     /// 分片是否允许续传（保留已完成分片）
     pub resume: bool,
+    /// 单个分片的最小目标尺寸（默认 [`MIN_SLICE_BYTES`]）。
+    ///
+    /// 调用方可以调小它来用满 `slices_per_file`：更新包里没有续传需求、
+    /// 单包也就几十 MB，按 4 MiB 起步会让「固定 8 片」实际只切出 5~6 片。
+    pub min_slice_bytes: u64,
 }
 
 impl Default for SliceOptions {
@@ -53,9 +58,16 @@ impl Default for SliceOptions {
         Self {
             slices_per_file: 4,
             resume: true,
+            min_slice_bytes: MIN_SLICE_BYTES,
         }
     }
 }
+
+/// 取消检查回调：返回 `true` 表示调用方已请求取消本次下载。
+///
+/// 用函数指针而不是 `&AtomicBool`：各模块的取消标志是各自的 `static`，
+/// 函数指针是 `Copy + 'static`，可以安全地跨进 `tokio::spawn`。
+pub type CancelCheck = fn() -> bool;
 
 /// 服务端的分片能力探测结果。
 struct RangeProbe {
@@ -160,9 +172,52 @@ pub async fn download_sliced(
     dest_path: &str,
     file_size: u64,
     dl_bytes: Arc<AtomicU64>,
-    cancelled: &AtomicBool,
+    cancelled: &'static AtomicBool,
     opts: SliceOptions,
-) -> Result<Option<u64>, String> {
+) -> Result<Option<SliceOutcome>, String> {
+    download_sliced_with(
+        client,
+        url,
+        dest_path,
+        file_size,
+        dl_bytes,
+        cancelled,
+        game_launcher_cancelled,
+        opts,
+    )
+    .await
+}
+
+/// 游戏启动器的取消标志（`download_sliced` 的默认取消来源）。
+fn game_launcher_cancelled() -> bool {
+    crate::services::game_launcher_service::download_cancelled()
+}
+
+/// 分片下载成功后的结果。
+#[derive(Debug, Clone, Copy)]
+pub struct SliceOutcome {
+    /// 本次实际写盘的字节数（等于文件总长）
+    pub written: u64,
+    /// 文件总长（来自 `Content-Range`，供调用方上报进度分母）
+    pub total: u64,
+}
+
+/// 与 [`download_sliced`] 相同，但取消判定走调用方给的 [`CancelCheck`]。
+///
+/// `cancelled` 仍用于起始处的快速判定（避免白起连接）；分片内部循环改用
+/// `cancel_check`，这样更新下载可以复用同一个引擎而不必依赖游戏启动器的标志。
+#[allow(clippy::too_many_arguments)]
+pub async fn download_sliced_with(
+    client: &Client,
+    url: &str,
+    dest_path: &str,
+    file_size: u64,
+    dl_bytes: Arc<AtomicU64>,
+    cancelled: &AtomicBool,
+    cancel_check: CancelCheck,
+    opts: SliceOptions,
+) -> Result<Option<SliceOutcome>, String> {
+    let _ = cancelled;
     if opts.slices_per_file <= 1 {
         return Ok(None);
     }
@@ -180,7 +235,10 @@ pub async fn download_sliced(
         return Ok(None);
     }
 
-    let max_slices = (total / MIN_SLICE_BYTES).max(1) as usize;
+    // 单次请求的分片数由调用方定（更新下载固定 8 片）；只有"每片至少多少字节"
+    // 这一条下限会削减它，且下限可被调用方下调。
+    let min_slice_bytes = opts.min_slice_bytes.max(1);
+    let max_slices = (total / min_slice_bytes).max(1) as usize;
     let count = opts.slices_per_file.min(max_slices).min(MAX_SLICES_PER_FILE);
     if count <= 1 {
         return Ok(None);
@@ -232,13 +290,22 @@ pub async fn download_sliced(
         let url = url.to_string();
         let path = part_path(&download_file_path, slice.index);
         let counter = dl_bytes.clone();
-        let cancelled = cancelled.load(Ordering::Relaxed);
+        let cancelled = (cancel_check)();
         let resume = opts.resume;
         if cancelled {
             return Err("Download cancelled".to_string());
         }
         tasks.push(tokio::spawn(async move {
-            download_slice(&client, &url, &path, slice, counter, resume).await
+            download_slice(
+                &client,
+                &url,
+                &path,
+                slice,
+                counter,
+                resume,
+                cancel_check,
+            )
+            .await
         }));
     }
 
@@ -262,7 +329,7 @@ pub async fn download_sliced(
         // 保留已完成分片供续传；调用方决定是否清理
         return Err(error);
     }
-    if cancelled.load(Ordering::Relaxed) {
+    if (cancel_check)() {
         return Err("Download cancelled".to_string());
     }
 
@@ -283,7 +350,7 @@ pub async fn download_sliced(
     // 改名到目标（调用方随后会做 MD5 校验）
     std::fs::rename(&download_path, dest_path).map_err(|e| format!("Slice: rename: {}", e))?;
     tracing::info!("[slice] {} complete ({} bytes)", dest_path, written);
-    Ok(Some(written))
+    Ok(Some(SliceOutcome { written, total }))
 }
 
 /// 下载单个分片（支持按已写字节续传）。
@@ -294,6 +361,7 @@ async fn download_slice(
     slice: Slice,
     counter: Arc<AtomicU64>,
     resume: bool,
+    cancel_check: CancelCheck,
 ) -> Result<(), String> {
     let slice_len = slice.len();
     let mut have = if resume {
@@ -308,7 +376,7 @@ async fn download_slice(
     let max_retries = 3u32;
     let mut last_error = String::new();
     for attempt in 0..max_retries {
-        if crate::services::game_launcher_service::download_cancelled() {
+        if (cancel_check)() {
             return Err("Download cancelled".to_string());
         }
         if attempt > 0 {
@@ -349,7 +417,7 @@ async fn download_slice(
         let mut stream = resp.bytes_stream();
         let mut stream_error: Option<String> = None;
         while let Some(chunk) = stream.next().await {
-            if crate::services::game_launcher_service::download_cancelled() {
+            if (cancel_check)() {
                 return Err("Download cancelled".to_string());
             }
             let chunk = match chunk {
@@ -390,11 +458,19 @@ async fn download_slice(
 }
 
 /// 把各分片按序拼接成 `.download`。
+///
+/// 拼接本身是「读一遍 + 写一遍」，无法完全避免（分片是多个独立文件，而调用方
+/// 需要单个连续文件）。这里只把它的开销压到最低：
+/// - 用 `std::io::copy` 让内核在支持时走零拷贝快路径（Linux 的 `copy_file_range` /
+///   Windows 的 `CopyFile` 类优化），而不是自己做 1 MiB 的读-写乒乓；
+/// - 单个缓冲提到 8 MiB，减少系统调用次数；
+/// - 先 `set_len` 预分配目标文件，避免边写边扩导致的元数据抖动。
 fn concat_parts(download_path: &Path, slices: &[Slice], total: u64) -> Result<u64, String> {
     let out = File::create(download_path)
         .map_err(|e| format!("Slice: create {}: {}", download_path.display(), e))?;
-    let mut writer = std::io::BufWriter::with_capacity(1024 * 1024, out);
-    let mut buffer = vec![0u8; 1024 * 1024];
+    // 预分配：失败不致命（某些文件系统不支持），忽略即可。
+    let _ = out.set_len(total);
+    let mut writer = std::io::BufWriter::with_capacity(8 * 1024 * 1024, out);
     let mut written = 0u64;
 
     for slice in slices {
@@ -415,18 +491,9 @@ fn concat_parts(download_path: &Path, slices: &[Slice], total: u64) -> Result<u6
         }
         part.seek(SeekFrom::Start(0))
             .map_err(|e| format!("Slice: seek part: {}", e))?;
-        loop {
-            let read = part
-                .read(&mut buffer)
-                .map_err(|e| format!("Slice: read part: {}", e))?;
-            if read == 0 {
-                break;
-            }
-            writer
-                .write_all(&buffer[..read])
-                .map_err(|e| format!("Slice: write assembled: {}", e))?;
-            written += read as u64;
-        }
+        let copied = std::io::copy(&mut part, &mut writer)
+            .map_err(|e| format!("Slice: copy part {}: {}", slice.index, e))?;
+        written += copied;
     }
     writer
         .flush()

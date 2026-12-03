@@ -28,7 +28,26 @@ const VERSION_TYPE: &str = "HDIFFSF20";
 /// 被取消时返回的错误前缀（调用方据此区分「用户取消」与「补丁损坏」）。
 pub const CANCELLED: &str = "hpatch: cancelled";
 /// 旧数据按块读入内存的粒度（cover 可能非顺序访问 base）。
+///
+/// **保持 4 MiB**：每个部署 worker 都各自持有一份这样的缓冲，8 MiB × 几十上百个
+/// worker 会直接吃掉数百 MB 到 1 GiB，在可用内存紧张的机器上触发换页——
+/// 换页比「多几次 read 系统调用」贵得多（实测 15 GB 机器、可用 3.7 GB 时，
+/// 从 4 MiB 放大到 8 MiB 反而让解压掉到 20 MB/s）。顺序段本来就已经退化成
+/// 纯 `read` 并吃到内核预读，块再大收益有限，不值得拿内存去换。
 const OLD_READ_CHUNK: usize = 4 * 1024 * 1024;
+
+/// 以「顺序扫描」提示打开 base 文件。
+///
+/// 补丁的 cover 多数是沿 base 向前顺序推进的，`FILE_FLAG_SEQUENTIAL_SCAN`
+/// 让内核按顺序预读并更早释放已读页；`hpatch` 的随机回跳比例很低，这个提示
+/// 几乎不会误伤。`hg_crypto::verify_md5` 已经这么做了，这里保持一致。
+fn open_base_for_sequential_read(path: &Path) -> std::io::Result<File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(target_os = "windows")]
+    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, 0x0800_0000);
+    options.open(path)
+}
 
 /// 解析后的 `HDIFFSF20` 头。
 #[derive(Debug, Clone, Default)]
@@ -398,7 +417,28 @@ where
 {
     let patch = std::fs::read(patch_path)
         .map_err(|e| format!("hpatch: 读取补丁失败 {}: {}", patch_path.display(), e))?;
-    let header = parse_header(&patch)?;
+    apply_patch_in_memory_to_file(&patch, old_path, out_path, cancelled, progress)
+}
+
+/// 与 [`apply_patch_files_with_progress`] 相同，但补丁数据由调用方**直接给出**，
+/// 不再从磁盘读取。
+///
+/// 差量包的解包阶段本来就要把每个 `_patch` 条目解密出来；先落盘、随后再
+/// `fs::read` 读回来等于把补丁数据在磁盘上多走一个来回。V2 差量包的补丁主体
+/// 就是数 GB 量级，这一进一出是纯粹的浪费。解包 worker 解密到内存后直接调
+/// 本函数即可，省掉「写 `.delta` → 读 `.delta`」两趟 IO。
+pub fn apply_patch_in_memory_to_file<C, P>(
+    patch: &[u8],
+    old_path: &Path,
+    out_path: &Path,
+    cancelled: C,
+    progress: P,
+) -> Result<(u64, String), String>
+where
+    C: Fn() -> bool,
+    P: Fn(u64, u64),
+{
+    let header = parse_header(patch)?;
     if !header.compress_type.is_empty() {
         return Err(format!(
             "hpatch: 暂不支持的压缩补丁 {}",
@@ -406,7 +446,7 @@ where
         ));
     }
 
-    let mut old = File::open(old_path)
+    let mut old = open_base_for_sequential_read(old_path)
         .map_err(|e| format!("hpatch: 打开 base 失败 {}: {}", old_path.display(), e))?;
     let old_len = old
         .metadata()
@@ -447,8 +487,8 @@ where
     let mut old_cursor: u64 = u64::MAX;
 
     while covers_left > 0 {
-        let (cover_size, _) = unpack_uint(&patch, &mut cursor, 0)?;
-        let (rle_size, _) = unpack_uint(&patch, &mut cursor, 0)?;
+        let (cover_size, _) = unpack_uint(patch, &mut cursor, 0)?;
+        let (rle_size, _) = unpack_uint(patch, &mut cursor, 0)?;
         let cover_size = cover_size as usize;
         let rle_size = rle_size as usize;
         if cover_size > step_mem || rle_size > step_mem {
@@ -463,7 +503,7 @@ where
         let rle_end = cursor + rle_size;
         cursor += rle_size;
 
-        let mut rle = Rle0::new(&patch, rle_begin, rle_end);
+        let mut rle = Rle0::new(patch, rle_begin, rle_end);
         let mut cpos = 0usize;
         while cpos < cover_blob.len() {
             let sign = cover_blob[cpos] >> 7;

@@ -26,11 +26,28 @@ use endprotocol_lib::services::game_launcher_service::GameLauncherService;
 async fn main() -> Result<(), String> {
     let install_path = std::env::args()
         .nth(1)
-        .ok_or_else(|| "用法: delta_update_probe <install_path>".to_string())?;
-    let channel = GameChannel::Official;
+        .ok_or_else(|| "用法: delta_update_probe <install_path> [channel]".to_string())?;
+    // 可选第二参数选择渠道（终末地/明日方舟共用这条链路）：
+    // 默认 `official`（终末地国服），明日方舟 B 服传 `arknights_bilibili`。
+    let channel = match std::env::args().nth(2).as_deref() {
+        None | Some("official") => GameChannel::Official,
+        Some("arknights") => GameChannel::Arknights,
+        Some("arknights_bilibili") => GameChannel::ArknightsBilibili,
+        Some(other) => return Err(format!("未知渠道: {other}")),
+    };
+
+    // 可选第三参数：部署 worker 数（默认 16，与 app 一致）。
+    // 用于基准测试扫描不同并发度下的吞吐，找出最优值。
+    let deploy_workers: usize = match std::env::args().nth(3) {
+        None => 16,
+        Some(raw) => raw
+            .parse()
+            .map_err(|_| format!("部署 worker 数必须是正整数: {raw}"))?,
+    };
 
     println!("== install path: {install_path}");
     println!("== channel: {channel:?}");
+    println!("== deploy workers: {deploy_workers}");
 
     let service = Arc::new(GameLauncherService::new());
     let status = service.check_status(&channel, &install_path).await?;
@@ -49,6 +66,18 @@ async fn main() -> Result<(), String> {
     let stages_cb = stages.clone();
     let last_emit = Arc::new(std::sync::Mutex::new(std::time::Instant::now()));
 
+    // 按 stage 累计耗时：用来判断「慢在解包、部署还是下载」。
+    // 记录 (stage, 进入时刻, 该 stage 内见过的最大进度值)，stage 变化时结算。
+    struct StageClock {
+        current: Option<(String, std::time::Instant, u64)>,
+        totals: Vec<(String, std::time::Duration, u64)>,
+    }
+    let clock = Arc::new(std::sync::Mutex::new(StageClock {
+        current: None,
+        totals: Vec::new(),
+    }));
+    let clock_cb = clock.clone();
+
     let progress = Arc::new(move |p: DownloadProgress| {
         if p.total > max_total_cb.load(Ordering::Relaxed) {
             max_total_cb.store(p.total, Ordering::Relaxed);
@@ -57,10 +86,27 @@ async fn main() -> Result<(), String> {
             let mut list = stages_cb.lock().unwrap();
             if list.last().map(|s| s != &p.stage).unwrap_or(true) {
                 list.push(p.stage.clone());
+            }
+        }
+        // 结算上一个 stage，并进入当前 stage
+        {
+            let mut c = clock_cb.lock().unwrap();
+            let switch = c
+                .current
+                .as_ref()
+                .map(|(s, _, _)| s != &p.stage)
+                .unwrap_or(true);
+            if switch {
+                if let Some((name, at, peak)) = c.current.take() {
+                    c.totals.push((name, at.elapsed(), peak));
+                }
+                c.current = Some((p.stage.clone(), std::time::Instant::now(), p.downloaded));
                 println!(
                     "[stage] {} (total={}, downloaded={}, files={}/{})",
                     p.stage, p.total, p.downloaded, p.file_index, p.file_count
                 );
+            } else if let Some((_, _, peak)) = c.current.as_mut() {
+                *peak = (*peak).max(p.downloaded);
             }
         }
         let mut last = last_emit.lock().unwrap();
@@ -75,9 +121,27 @@ async fn main() -> Result<(), String> {
 
     let started = std::time::Instant::now();
     let result = service
-        .install_or_update(&channel, &install_path, progress, 16, 16, true)
+        .install_or_update(&channel, &install_path, progress, 16, deploy_workers, true)
         .await;
     let elapsed = started.elapsed();
+
+    // 打印阶段耗时明细
+    {
+        let mut c = clock.lock().unwrap();
+        if let Some((name, at, peak)) = c.current.take() {
+            c.totals.push((name, at.elapsed(), peak));
+        }
+        println!();
+        println!("== stage breakdown ==");
+        for (name, took, peak) in &c.totals {
+            println!(
+                "  {:<16} {:>10.2?}   peak_progress={:.2} GiB",
+                name,
+                took,
+                *peak as f64 / 1073741824.0
+            );
+        }
+    }
 
     match result {
         Ok(version) => {

@@ -212,7 +212,48 @@
 - **部署热循环不加锁**：worker 每次取条目都要查「是否已出错」，该判断用无锁的 `AtomicBool`（`has_error`）而非每次都去 lock `first_error`；具体错误串仍然由 Mutex 保护，只在真正失败时写一次。
 - **整文件搬运不再重算 MD5**：`move_verified` 原实现 rename/复制之后把目标整读一遍算 MD5。该数据刚由解包器写出，且解包侧对每个产物路径做了唯一性检查（`seen_paths` 遇重复直接报错），本次部署内不可能被他人改写；调用方 `apply_delta_entry` 也已用 `size`+`md5` 判定过条目。实测（本机 NVMe，13.6 GiB 样本）这次重复整读耗时 **24.5 秒**，现已去掉，只保留一次 `stat` 长度校验（挡住复制被截断这类真 IO 故障）。内容正确性仍由部署末尾的 `reconcile_with_manifest` 与用户发起的「校验完整性」兜底。
 - **只解需要的**：`extract_delta_entries` 只解收集到的条目（实测 532 条），而非整包全摊。
-- **并行**：解包与部署各用 `available_parallelism` 个线程（上限 16）；每个 worker 各自打开一份 `MultipartZipReader` + `ZipArchive`，无共享游标。部署并发安全依据：索引内目标路径唯一，且补丁 base 与目标集合交集为空（295 补丁 / 283 base 实测）。
+- **解包阶段就地打补丁（免落盘）**：小补丁（≤ `DELTA_INLINE_PATCH_MAX` = 8 MiB、且补丁链只有**单段**）在解包 worker 内解密到内存后**直接**调 `hpatch::apply_patch_in_memory_to_file` 生成目标文件，不再「写进 `.delta` → 部署时 `fs::read` 读回来」走两趟磁盘。大补丁与多段链仍落盘，由部署阶段处理。两类条目的分流点在 `plan_delta_tasks` / `DeltaTask`（`Skip` / `InlinePatch` / `ExtractPatch` / `Verbatim`）。
+  - 已内联的条目由 `DeltaExtractOutcome.inlined` 带回部署阶段并**跳过 apply 主分支**（否则它会去找一个从未落盘的补丁文件而报「补丁缺失」），但仍参与 base 引用计数释放与进度累计。
+  - 内存受**全局预算**约束：`apply_inline_delta` 开工前先向 `try_reserve_inline_memory` 申请额度（按可用内存 15%，夹在 24 MiB–512 MiB），申请不到就退回落盘路径，避免并发内联把内存打穿。
+- **并发按 CPU 与可用内存自适应**：`resolve_deploy_workers` 取 `min(用户请求, 逻辑核×2, 可用内存×35% ÷ 每 worker 常驻 9 MiB)`，下限 2。`MAX_DEPLOY_WORKERS`(128) 只是**硬上限**，`install_preload` 不再写死 128。
+  - 依据：实测 15 GB 机器、可用 3.7 GB 时，开满 128 worker（每个持有 8 MiB base 缓冲）会触发换页，解压速度反而塌到 **20 MB/s**。`OLD_READ_CHUNK` 因此**保持 4 MiB**（不放大到 8 MiB）。
+- **按体积降序调度（LPT）**：解包与部署都先把待处理条目按体积从大到小排序再取号。按中央目录顺序取号时，大条目一旦排在尾部，最后只剩一两个 worker 在啃 GB 级文件，其余空转——这正是「后半段速度突然掉下来」的来源。
+  - 解包侧的排序键**不是 zip 条目体积**，而是 `delta_zip_entry_cost` 给出的**真实 IO 开销**（内联补丁 = `base_size + size`，落盘条目 = zip 体积）。原因见下节「解包进度的真实口径」。
+  - 部署侧的排序有两个键：先按「是否被别的条目当作 base 读过」升序（false 优先），再按体积降序。索引里存在 `base_file == 另一个条目的 name` 的自覆盖形态（实测明日方舟 79.0.0→80.0.0 有 1463 条），这类路径既是某条目的产物、又是另一条的 base；把会被当 base 的目标压到队尾，可避免「A 已把 base 覆盖掉、B 才去读」。
+- **并行**：解包与部署各用 `resolve_deploy_workers` 个线程；每个 worker 各自打开一份 `MultipartZipReader` + `ZipArchive`，无共享游标。部署并发安全依据：索引内目标路径唯一；补丁 base 与目标集合的交集实测为「只有自覆盖（base == 自己），没有跨条目依赖」。
+- **包内控制/元数据文件永远解出来**：`game_files`、`verify_files`、`delete_files.txt`、`package_files`、`patch.json` 既不在 `wanted`（`patch.json` 不描述它们）、也不在游戏清单里（清单不自引用自己）。早期实现只按 `wanted` 过滤，把这批整条丢掉了，实测后果：
+  - `delete_files.txt` 缺失 → **412 个旧文件没人删**（约 350 MiB 残留，`Bundles/xxx.<hash>.ab` 被重命名成 `Bundles/xxx.ab`，旧的带 hash 版本留着）；
+  - `game_files` 缺失 → 安装目录停在旧版 **16 B** 占位壳（新版是 2.3 MB 的加密 NDJSON）；
+  - `verify_files` 缺失 → 停在旧版 378 KB（新版 1.4 MB）。
+  名单定义在 `DELTA_ARCHIVE_METADATA`；`game_files` / `verify_files` 解出来后由 `place_archive_control_files` **铺到安装目录**（它们在 `is_archive_control_file` 里不算控制文件，不会被 `apply_extracted_files` 跳过），其余只作包内元数据。
+- **只读目标文件也能替换**：`replace_file` 先试一次 `rename`，失败且目标带只读位时清掉只读再试。Windows 上 `MoveFileEx` 覆盖只读文件返回 `os error 5 (Access is denied)`——从备份盘/别的机器拷来的安装目录、杀软加固、镜像还原都会带上只读位，旧实现会让**整次更新**在第一个这种文件上失败（实测明日方舟 79.0.0→80.0.0 在 `ark_odc_act53side_main.ab` 上挂掉）。
+
+- **实测（2026-12-03，明日方舟 B 服 79.0.0 → 80.0.0，可信）**：`applying` **47–52 s** 完成 **真实 IO 33.26 GiB**（`applying total` = 33.26 GiB，与解包声明一致，无跳过/降级）。场景是 13989 条索引、4586 条已满足、9403 条待处理（8929 内联补丁 + 474 落盘）。全程下载只用了预下载复用的 2 个分卷（1242908876 B），没有额外流量。
+  - **旧数字（勿引用）**：曾在一台 NVMe 机器上得到「`applying` 4.83 GiB / 11.1 s（约 445 MB/s）、三年于官方」，但**该测试无效**——测试目录的大文件已是 1.7.2，被探测阶段判为「已满足」而跳过，实际工作量比 `extract` 声明的少了约 3.2 GiB。同机官方启动器解压 8.6 GiB 用时 63 s（约 140 MB/s）本身可信，但两者**不可直接比较**。
+  - **判断测试是否可信的方法**：核对 `applying total` 与 `[v2] extracting ... bytes of real work planned` 是否相等。不相等说明有条目被跳过或降级。
+  - **另一类陷阱**：`Verbatim` 整文件走同卷 `rename` 零拷贝，会让吞吐虚高到 GB/s 级，那只反映文件系统元数据速度，不反映解压/打补丁能力。
+
+#### 解包进度的真实口径（「卡在 99% 不动」的根因）
+`extract_delta_entries` 的进度分母**不能是 zip 条目体积**。小补丁（≤ 8 MiB）走内联打补丁：zip 里只有几十字节的补丁数据，worker 却要**整读一遍 base、再整写一遍目标文件**。
+
+实测（明日方舟 79.0.0→80.0.0，13989 条）：
+
+| 类别 | 条目数 | zip 体积 | 真实 IO |
+|---|---|---|---|
+| 内联补丁 | 8929 | 0.15 GiB | 30.84 GiB（读 base 15.4 + 写目标 15.4） |
+| 解包落盘 | 474 | 0.90 GiB | 0.90 GiB |
+
+按 zip 体积算分母时，占全场 **97%** 的工作在进度条上只值 **0.49%**：进度会在大头开始**之前**就冲到 99%，之后长时间纹丝不动。按当前 LPT（zip 体积降序）实测：进度到 99.0% 时真实进度只有 **25.7%**（还剩 23.6 GiB），99.9% 时是 30.3%。
+
+修复后口径统一在 `delta_zip_entry_cost`：
+- 内联补丁：`base_size + size`（与 `apply_inline_delta` 记账的 credit **同源**）；
+- 落盘条目：zip 条目体积（与写入循环的字节数一致）。
+
+于是 `downloaded` 最终正好等于 `total`，进度与耗时成正比。
+
+#### 解包与部署之间的进度连续性
+两段原本各用各的分母：解包结束把进度顶到 100%，部署又从 0 重新开始（产物全是同卷 `rename`，几秒走完），界面会先「100%」再「0%」再跳完。
+现在 `install_from_delta_archive` 把两段合成一把尺子：`extract_done`（解包实际字节）+ `estimate_apply_work_bytes`（apply 还要写出的字节）= `combined_total`，apply 阶段以 `extract_done` 为基准往后推进，`downloaded` 全程单调递增。
 
 #### 部署第二阶段（apply）的进度口径与性能
 `apply_delta_entries` 把「探测阶段判定不满足」的条目并行应用。两个曾影响观感与耗时的点：

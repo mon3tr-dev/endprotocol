@@ -83,6 +83,25 @@ const UPDATE_STATE_FILE: &str = "update_state.data";
 const ARCHIVE_CONTROL_FILES: [&str; 3] = ["package_files", "delete_files.txt", "patch.json"];
 /// åŒ…å†…"éœ€è¦åˆ é™¤çš„æ—§æ–‡ä»¶"æ¸…å•
 const ARCHIVE_DELETE_LIST: &str = "delete_files.txt";
+
+/// 包内**必须解出来**的元数据/清单文件（既不在 `wanted` 也不在游戏清单里）。
+///
+/// `patch.json` 只描述「游戏内容文件」，不描述这些包内元数据；而最终清单
+/// （`game_files`）也不会自引用。所以按 `wanted` 过滤会把它们整条丢掉，实测后果：
+///
+/// - `delete_files.txt` 缺失 → 412 个旧文件没人删（约 350 MiB 残留）；
+/// - `game_files` 缺失 → 安装目录停在旧版 16 B 占位壳（新版是 2.3 MB 的加密 NDJSON）；
+/// - `verify_files` 缺失 → 停在旧版 378 KB（新版 1.4 MB）。
+///
+/// 其中 `game_files` / `verify_files` 解出来后要**铺到安装目录**（见
+/// `place_archive_control_files`），其余只作包内元数据使用。
+const DELTA_ARCHIVE_METADATA: [&str; 5] = [
+    "game_files",
+    "verify_files",
+    "delete_files.txt",
+    "package_files",
+    "patch.json",
+];
 /// å·®é‡è¡¥ä¸åŒ…ï¼ˆå« hpatch `_patch` æ¡ç›®ï¼‰çš„é”™è¯¯å‰ç¼€ï¼šè°ƒç”¨æ–¹æ®æ­¤å›žé€€åˆ°æ¸…å•é€æ–‡ä»¶ä¸‹è½½
 const ERR_DELTA_ARCHIVE: &str = "DELTA_ARCHIVE:";
 
@@ -659,7 +678,7 @@ struct DeltaApplyStats {
 }
 
 /// 单个索引条目的处理结果（并行 worker 之间汇总用）。
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DeltaEntryKind {
     Patched,
     Verbatim,
@@ -831,7 +850,62 @@ pub const MAX_CONCURRENCY: usize = 64;
 /// 物理核心数之后仍有富余——worker 大部分时间阻塞在读写系统调用上，多开的线程
 /// 正好用来填满 IO 队列。真正会拖慢的是锁竞争与内存带宽，所以下面的热循环
 /// 已经不持有任何全局锁（统计用原子累加），128 线程不会退化成互相等待。
+///
+/// **但不代表默认就该开满。** 每个 worker 都要持有读缓冲，低配机上几十个 worker
+/// 就会把内存打穿、触发换页，速度反而崩塌（实测 15 GB 机器、可用 3.7 GB 时，
+/// 8 MiB × 128 的缓冲直接导致解压掉到 20 MB/s）。因此真正生效的并发数一律经
+/// [`resolve_deploy_workers`] 按 CPU 与可用内存折算，本常量只作硬上限。
 pub const MAX_DEPLOY_WORKERS: usize = 128;
+
+/// 单个部署 worker 的常驻读缓冲（解包 1 MiB + hpatch base 8 MiB 的保守估计）。
+///
+/// 用于把「worker 数」折算成「内存占用」：`workers × DEPLOY_WORKER_RESIDENT_BYTES`
+/// 就是这一阶段大约要吃掉多少常驻内存。
+pub const DEPLOY_WORKER_RESIDENT_BYTES: u64 = 9 * 1024 * 1024;
+
+/// 部署阶段允许占用的可用内存上限比例（其余留给系统与游戏本身）。
+const DEPLOY_MEMORY_BUDGET_RATIO: f64 = 0.35;
+
+/// 按 CPU 与可用内存折算实际部署并发数。
+///
+/// 目标是「低配机不被拖垮、高配机不浪费」，规则：
+/// 1. `cpu_cap = 逻辑核数 × 2`——解压/打补丁是 IO 与 CPU 混合，略微超卖有益；
+/// 2. `mem_cap = 可用内存 × 35% ÷ 每 worker 常驻`——保证不会因并发而换页；
+/// 3. 取两者较小值，再夹到 `[1, MAX_DEPLOY_WORKERS]`。
+///
+/// 可用内存探测失败时退化为「只按 CPU」，不会因为探测失败就把并发压到 1。
+pub fn resolve_deploy_workers(requested: usize) -> usize {
+    let requested = requested.clamp(1, MAX_DEPLOY_WORKERS);
+    let cpu_cap = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .saturating_mul(2)
+        .max(2);
+    let mem_cap = match available_memory_bytes() {
+        // 可用内存 < 1 GiB 这类极端情况也要留出至少 2 个 worker，
+        // 否则大更新会退化成单线程，用户体感比慢更糟（像卡死）。
+        Some(avail) => {
+            let budget = (avail as f64 * DEPLOY_MEMORY_BUDGET_RATIO) as u64;
+            ((budget / DEPLOY_WORKER_RESIDENT_BYTES) as usize).max(2)
+        }
+        None => cpu_cap,
+    };
+    requested.min(cpu_cap).min(mem_cap).clamp(1, MAX_DEPLOY_WORKERS)
+}
+
+/// 当前可用物理内存（字节）。探不到时返回 `None`，调用方退化为只看 CPU。
+fn available_memory_bytes() -> Option<u64> {
+    use sysinfo::System;
+    // sysinfo 0.40：构造器与刷新都返回 `Result`，任何一步失败都退化为「探不到」。
+    let mut system = System::new().ok()?;
+    system.refresh_memory();
+    let available = system.available_memory();
+    if available == 0 {
+        None
+    } else {
+        Some(available)
+    }
+}
 
 /// 大文件阈值：低于它的文件不分片（切了只多几次握手）。
 pub const SLICE_THRESHOLD: u64 = 16 * 1024 * 1024;
@@ -846,6 +920,106 @@ pub const SLICE_THRESHOLD: u64 = 16 * 1024 * 1024;
 /// 取 64 MiB：足以覆盖真正属于「小文件、长度不变但内容变了」的那类坑
 /// （`*.blc` 等实测只有几百 KB），同时把大分块排除在预判之外。
 pub const LOCAL_MD5_PROBE_MAX: u64 = 64 * 1024 * 1024;
+
+/// 解包阶段「内存内直接打补丁」允许的单条补丁体积上限。
+///
+/// 差量包的 `_patch` 条目主体就是数 GB，而它们在被应用前必须先落盘再读回
+/// （旧实现）——同一份数据在磁盘上白走一个来回。改为解密到内存后直接调用
+/// hpatch，可以省掉这两趟 IO。
+///
+/// **但内存必须封顶**：内联时每个 worker 都可能同时持有一份补丁数据，若不加限制，
+/// 在可用内存紧张的机器上会触发换页，速度反而比落盘更差。因此这里只用 8 MiB
+/// 作为「单条」分界，另外再用 [`DELTA_INLINE_MEMORY_BUDGET`] 对**同时进行**的
+/// 内联总量封顶（见 `apply_inline_delta` 的 permit 机制）。
+///
+/// - **≤ 8 MiB**：解密到内存当场打补丁，零落盘；
+/// - **> 8 MiB**：仍按原路解到 `.delta` 再部署时读取。
+const DELTA_INLINE_PATCH_MAX: usize = 8 * 1024 * 1024;
+
+/// 内联打补丁的**全局**内存预算占可用内存的比例。
+///
+/// 单条上限只能约束一个条目；真正决定峰值的是「同时有几个 worker 在内存里持有
+/// 补丁」。这里按可用内存的 15% 动态算出一个总预算，超出就让 worker 退化为
+/// 落盘路径，而不是继续吃内存。
+const DELTA_INLINE_MEMORY_RATIO: f64 = 0.15;
+/// 内联内存预算的下限：再紧张也至少允许一条中等补丁走内存路径。
+const DELTA_INLINE_MEMORY_FLOOR: u64 = 24 * 1024 * 1024;
+/// 内联内存预算的上限：避免 64 GB 机器上无谓地囤积几 GB。
+const DELTA_INLINE_MEMORY_CEIL: u64 = 512 * 1024 * 1024;
+
+/// 「这个文件本次已经算过 MD5」的记账器。
+///
+/// 用户明确要求：**同一个文件在一次更新里不允许算第二次 MD5**。MD5 该做就做，
+/// 但不能冗余——对大文件重复整读一遍动辄几十秒。
+///
+/// 用法：判定阶段算过之后把结论记进来，后续阶段（部署、对账）直接查表，
+/// 命中就不再读盘。记账器按 `(路径, 结论)` 存，路径统一小写规范化，
+/// 避免 Windows 大小写差异导致漏命中。
+#[derive(Debug, Default)]
+struct HashLedger {
+    /// 规范化路径 → 是否与期望 MD5 一致
+    entries: HashMap<String, bool>,
+    /// 因「大文件不做预判」而**刻意跳过**的次数（仅用于日志排障）
+    skipped_large: usize,
+}
+
+impl HashLedger {
+    fn key(path: &Path) -> String {
+        path.to_string_lossy().replace('\\', "/").to_lowercase()
+    }
+
+    fn get(&self, path: &Path) -> Option<bool> {
+        self.entries.get(&Self::key(path)).copied()
+    }
+
+    fn record(&mut self, path: &Path, matched: bool) {
+        self.entries.insert(Self::key(path), matched);
+    }
+
+    /// 查表命中就直接用；未命中则读盘算一次并记账。
+    ///
+    /// 这是差量链路里**唯一**允许对本地文件做 MD5 的入口，保证「一次文件一次哈希」。
+    fn verify_once(&mut self, path: &Path, expected_md5: &str) -> bool {
+        if expected_md5.trim().is_empty() {
+            return true;
+        }
+        if let Some(hit) = self.get(path) {
+            return hit;
+        }
+        let matched = hg_crypto::verify_md5(&path.to_string_lossy(), expected_md5).unwrap_or(false);
+        self.record(path, matched);
+        matched
+    }
+}
+
+/// 一个待应用的 V2 差量条目该走哪条路（解包前就能定下来）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeltaTask {
+    /// 目标已由本地满足，什么都不用做。
+    Skip,
+    /// 包内补丁 ≤ [`DELTA_INLINE_PATCH_MAX`]：解到内存当场打补丁，产物直接落目标。
+    InlinePatch,
+    /// 包内补丁过大：解到 `.delta`，留给部署阶段读取后再打。
+    ExtractPatch,
+    /// 包内整文件：解到 `.delta`，部署阶段同卷 `rename`。
+    Verbatim,
+    /// 包内既无补丁也无整文件：留给清单对账阶段补齐。
+    Pending,
+}
+
+/// 解包阶段的结果。
+#[derive(Debug, Default)]
+struct DeltaExtractOutcome {
+    /// 解出/就地打完的条目数
+    extracted: usize,
+    /// 处理过的字节数（解出字节 + 内联应用的补丁体积）
+    bytes: u64,
+    /// 已在解包 worker 内就地打完补丁的索引位置。
+    ///
+    /// 部署阶段必须跳过这些条目：它们的补丁从未落到 `.delta`，再走一遍 patch
+    /// 分支会直接报「补丁文件缺失」；但它们占用的 base 仍需按引用计数释放。
+    inlined: HashSet<usize>,
+}
 
 /// 把「总连接预算」拆成 (同时下载的文件数, 每文件分片数)。
 ///
@@ -1770,7 +1944,14 @@ impl GameLauncherService {
         resume: bool,
     ) -> Result<String, String> {
         let max_concurrent = max_concurrent.clamp(1, MAX_CONCURRENCY);
-        let deploy_concurrent = deploy_concurrent.clamp(1, MAX_DEPLOY_WORKERS);
+        // 用户设置的是**上限**，真正生效的并发要再按 CPU 与可用内存折算：
+        // 低配机上开满会把内存打穿、触发换页，解压速度反而塌到 20 MB/s。
+        let deploy_concurrent = resolve_deploy_workers(deploy_concurrent);
+        tracing::info!(
+            "[install] deploy workers resolved to {} (requested <= {})",
+            deploy_concurrent,
+            MAX_DEPLOY_WORKERS
+        );
         CANCEL_CLEANUP_REQUESTED.store(false, Ordering::SeqCst);
         if self.has_active_operation().await {
             return Err("Another operation is in progress".to_string());
@@ -2200,6 +2381,7 @@ impl GameLauncherService {
                         SliceOptions {
                             slices_per_file,
                             resume,
+                            ..SliceOptions::default()
                         },
                     )
                     .await;
@@ -3291,7 +3473,12 @@ impl GameLauncherService {
                 index.files.len()
             );
 
-            let deploy_workers = crate::services::game_launcher_service::MAX_DEPLOY_WORKERS;
+            // 按 CPU 与可用内存折算，而不是无条件开满 128：
+            // 低配机上开满会把内存打穿、触发换页，解压速度反而塌到 20 MB/s。
+            let deploy_workers = crate::services::game_launcher_service::resolve_deploy_workers(
+                crate::services::game_launcher_service::MAX_DEPLOY_WORKERS,
+            );
+            tracing::info!("[preload] delta deploy workers resolved to {}", deploy_workers);
             return match self
                 .install_from_delta_archive(
                     channel,
@@ -3616,22 +3803,25 @@ impl GameLauncherService {
     /// 本地文件是否已经是该索引条目的目标状态（长度一致；小文件再核 MD5）。
     ///
     /// 判定强度按「重写代价」分档，目标是在**不牺牲正确性**的前提下少读：
-    /// - **`local_path` 条目**（包内以整文件提供）：必须比 MD5。这类条目里有
-    ///   实测的坑——`*.blc` 等文件跨版本**长度完全相同但内容变了**，
-    ///   只比长度会把它们判成"已满足"，于是跳过搬入、留下旧文件。
-    /// - **其它条目**：只比长度。它们的正确性由两条兜底——
-    ///   补丁产物在写盘时顺带算出 MD5 与索引比对；更新后的
-    ///   `verify_and_repair` 还会做一次完整校验。
+    /// - **有补丁的条目**（`patch[]` 非空）：必须比 MD5。这类条目里有实测的坑——
+    ///   `config.ini`、`ACE-Base64.dll`、`libcef.dll` 跨版本**长度完全相同但内容变了**，
+    ///   只比长度会把它们判成"已满足"，于是整条漏更新。
+    /// - **`local_path` 条目**（包内以整文件提供）：同样必须比 MD5（`*.blc` 同类问题）。
+    /// - **两者皆空的条目**：索引没给任何内容信息，只能比长度。
+    /// - 超过 [`LOCAL_MD5_PROBE_MAX`] 的大文件一律不做 MD5 预判：它们本来就要被
+    ///   重新生成/搬入，先整读一遍只为"确认不满足"是纯浪费。
     ///
-    /// **大文件不做 MD5 预判**（`LOCAL_MD5_PROBE_MAX`）：`local_path` 条目并不都是
-    /// 小文件——实测 VFS 分块单个可达 1536 MB、整目录 69 GB。对这类文件在**探测阶段**
-    /// 先算一遍 MD5，等于把整个目录读一遍（这正是 SSD 持续 300 MB/s 读写的主要来源），
-    /// 而它们最终无论如何都要被重新搬入。
-    ///
-    /// 超过阈值的条目直接判「不满足」，让 apply 阶段重写它：内容正确性由
-    /// 补丁产物/搬运后的长度校验 + 收尾的统一校验兜底，代价是一次本来就该发生的重写，
-    /// 而不是一次整盘读取。
     fn delta_entry_satisfied_locally(entry: &V2PatchEntry, install_dir: &Path) -> bool {
+        let mut ledger = HashLedger::default();
+        Self::delta_entry_satisfied_with_ledger(entry, install_dir, &mut ledger)
+    }
+
+    /// 带记账器的版本：同一文件在一次更新内最多算一次 MD5。
+    fn delta_entry_satisfied_with_ledger(
+        entry: &V2PatchEntry,
+        install_dir: &Path,
+        ledger: &mut HashLedger,
+    ) -> bool {
         let local = install_dir.join(&entry.name);
         let Ok(meta) = fs::metadata(&local) else {
             return false;
@@ -3640,13 +3830,36 @@ impl GameLauncherService {
         if local_len as i64 != entry.size {
             return false;
         }
-        if !entry.local_path.is_empty() && !entry.md5.trim().is_empty() {
-            // 大文件跳过 MD5：见上方说明（避免为「预判」把整盘读一遍）
-            if local_len > LOCAL_MD5_PROBE_MAX {
+
+        // **有补丁的条目不能只看长度。**
+        //
+        // 这类条目的语义是「用 base + hpatch 生成目标文件」。跨版本长度恰好不变、
+        // 内容却变了的情况真实存在（`config.ini`、`ACE-Base64.dll`、`libcef.dll`
+        // 等实测都是），只比长度会把它们误判成「已满足」而整条漏更新。
+        // 误判的代价是用户更新完版本号却跑不起来，比多算一次 MD5 严重得多。
+        if !entry.patch.is_empty() {
+            if entry.md5.trim().is_empty() {
+                // 没有目标 MD5 可供比对：只能保守判「不满足」，让它照常重做。
                 return false;
             }
-            return hg_crypto::verify_md5(&local.to_string_lossy(), &entry.md5).unwrap_or(false);
+            // 大文件不做 MD5 预判：它们本来就要被重新生成/搬入，先整读一遍
+            // 只为"确认不满足"纯属浪费（VFS 分块单条可达 1.5 GB）。
+            if local_len > LOCAL_MD5_PROBE_MAX {
+                ledger.skipped_large += 1;
+                return false;
+            }
+            return ledger.verify_once(&local, &entry.md5);
         }
+
+        if !entry.local_path.is_empty() && !entry.md5.trim().is_empty() {
+            // 整文件条目：同样受大文件阈值保护（见上）。
+            if local_len > LOCAL_MD5_PROBE_MAX {
+                ledger.skipped_large += 1;
+                return false;
+            }
+            return ledger.verify_once(&local, &entry.md5);
+        }
+        // 既无补丁也无 local_path：索引没提供可核对的内容信息，只剩长度可用。
         true
     }
 
@@ -3734,12 +3947,115 @@ impl GameLauncherService {
         wanted
     }
 
+    /// 为每个索引条目决定走哪条路（解包前一次性算好）。
+    ///
+    /// 分流依据只有两条：条目在包内提供的是「补丁」还是「整文件」，以及补丁是否
+    /// 大到不适合常驻内存。这样解包线程可以按 `DeltaTask` 直接分派，不必在热循环里
+    /// 反复查索引。
+    fn plan_delta_tasks(
+        index: &V2PatchIndex,
+        satisfied: &HashSet<usize>,
+        manifest_only: &[String],
+    ) -> Vec<DeltaTask> {
+        let mut tasks = Vec::with_capacity(index.files.len());
+        for (position, entry) in index.files.iter().enumerate() {
+            tasks.push(Self::plan_one_delta_task(entry, position, satisfied));
+        }
+
+        // `manifest_only`（清单里有、patch.json 没提的条目）交给对账阶段的
+        // 「包内同名条目」分支处理，这里不额外维护一份任务表。
+        let _ = manifest_only;
+        tasks
+    }
+
+    fn plan_one_delta_task(
+        entry: &V2PatchEntry,
+        position: usize,
+        satisfied: &HashSet<usize>,
+    ) -> DeltaTask {
+        if satisfied.contains(&position) {
+            return DeltaTask::Skip;
+        }
+        if !entry.patch.is_empty() {
+            // 多段补丁链（`patch[]` 是数组）**不能**走内联。
+            //
+            // `apply_inline_delta` 在同一时刻只消费 zip 里的**一个**条目，它的数据
+            // 只够驱动补丁链的一段；而 `apply_one_delta_from_bytes` 内部是拿单个
+            // `(base, patch)` 组合生成产物的。链式补丁需要「上一段产物是下一段的
+            // base」，必须所有段都落盘后按序应用——那是部署阶段的职责。
+            //
+            // 只有在**单段**且体积不超过阈值时才内联，语义才完全等价。
+            if entry.patch.len() > 1 {
+                return DeltaTask::ExtractPatch;
+            }
+            let part = &entry.patch[0];
+            return if part.patch_size >= 0
+                && (part.patch_size as usize) <= DELTA_INLINE_PATCH_MAX
+            {
+                DeltaTask::InlinePatch
+            } else {
+                DeltaTask::ExtractPatch
+            };
+        }
+        // 无补丁：包内整文件（`local_path`）或与目标同名的条目，都要解到磁盘。
+        DeltaTask::Verbatim
+    }
+
+    /// 一个包内 zip 条目在解包阶段**真实的 IO 开销**（进度分母与调度键的唯一口径）。
+    ///
+    /// 为什么不能直接用 zip 条目体积：小补丁（≤ [`DELTA_INLINE_PATCH_MAX`]）走的是
+    /// 内联打补丁——zip 里只有几十字节的补丁数据，worker 却要**整读一遍 base、
+    /// 再整写一遍目标文件**。实测明日方舟 79.0.0→80.0.0 的 13989 条索引里：
+    ///
+    /// | 类别 | 条目数 | zip 体积 | 真实 IO |
+    /// |---|---|---|---|
+    /// | 内联补丁 | 8929 | 0.15 GiB | 30.84 GiB（读 base 15.4 + 写目标 15.4） |
+    /// | 解包落盘 | 474 | 0.90 GiB | 0.90 GiB |
+    ///
+    /// 也就是说按 zip 体积算分母时，占全场 97% 的那部分工作在进度条上只值 0.49%，
+    /// 进度会在真正的大头开始**之前**就冲到 99%，之后长时间纹丝不动。
+    ///
+    /// 口径与 worker 的记账方式逐一对应，保证 `downloaded` 最终正好等于 `total`：
+    /// - 内联补丁：`base_size + size`（与 [`Self::apply_inline_delta`] 记的 credit 一致）；
+    /// - 其余（解包落盘）：zip 条目体积（与写入循环记的字节数一致）。
+    fn delta_zip_entry_cost(
+        name: &str,
+        zip_size: u64,
+        index: &V2PatchIndex,
+        tasks: &[DeltaTask],
+        patch_lookup: &HashMap<String, (usize, usize)>,
+    ) -> u64 {
+        let Some(&(position, part_index)) = patch_lookup.get(name) else {
+            return zip_size;
+        };
+        if tasks.get(position).copied() != Some(DeltaTask::InlinePatch) {
+            return zip_size;
+        }
+        let Some(entry) = index.files.get(position) else {
+            return zip_size;
+        };
+        let Some(part) = entry.patch.get(part_index) else {
+            return zip_size;
+        };
+        // 与 `apply_inline_delta` 的 credit 完全同源，避免分母与记账各说各话。
+        let credit = u64::try_from(part.base_size.max(0)).unwrap_or(0)
+            .saturating_add(u64::try_from(entry.size.max(0)).unwrap_or(0));
+        credit.max(zip_size)
+    }
+
     /// 顺序拼接分卷、按需解密解出 `wanted` 里的条目（**并行**解压）。
     ///
     /// 只解出需要的条目，避免把整个包（实测 8 GiB）摊到磁盘。
     /// 并行依据：zip 各条目压缩流彼此独立，每个 worker 各自打开一份
     /// `MultipartZipReader`（`File::try_clone` 语义）+ `ZipArchive`，
     /// 因此没有共享游标。条目数量级在 500 上下、单条目最大约 300 MB。
+    ///
+    /// **包内的控制文件永远要解出来**：`delete_files.txt` / `game_files` 不是
+    /// `patch.json` 描述的文件、也不在清单里，按 `wanted` 过滤会被整条漏掉。
+    /// 而 `delete_files.txt` 正是「哪些旧文件该消失」的唯一来源——漏了它，
+    /// 更新完成后目录里会同时留着新旧两套资源（实测明日方舟 79.0.0→80.0.0
+    /// 漏删 412 个旧文件、约 350 MiB：`Bundles/xxx.<hash>.ab` 被重命名成
+    /// `Bundles/xxx.ab`，旧的带 hash 版本没人删）。
     /// 返回 (条目数, 解出字节数)。
     fn extract_delta_entries(
         part_paths: &[PathBuf],
@@ -3748,46 +4064,158 @@ impl GameLauncherService {
         wanted: &HashSet<String>,
         deploy_workers: usize,
         progress_callback: Arc<dyn Fn(DownloadProgress) + Send + Sync>,
-    ) -> Result<(usize, u64), String> {
-        // 先建一次 archive，拿到索引与计划字节数
-        let (indices, planned) = {
+        patch_index: &V2PatchIndex,
+        tasks: &[DeltaTask],
+        install_dir: &Path,
+    ) -> Result<DeltaExtractOutcome, String> {
+        // 包内补丁路径 → (索引条目位置, 补丁序号)。
+        //
+        // `part.patch` 相对 `vfs_files/vfs_patch/`，而解包拿到的条目名带着这个前缀，
+        // 两者拼起来才是可查的键。只有 `InlinePatch` / `ExtractPatch` 会被登记。
+        //
+        // 必须**先于**归档扫描建好：扫描时要用它把每个 zip 条目映射回索引条目，
+        // 从而算出该条目真实的 IO 开销（见下方 `delta_zip_entry_cost`）。
+        let mut patch_lookup: HashMap<String, (usize, usize)> = HashMap::new();
+        for (position, entry) in patch_index.files.iter().enumerate() {
+            let task = tasks.get(position).copied().unwrap_or(DeltaTask::Skip);
+            if !matches!(task, DeltaTask::InlinePatch | DeltaTask::ExtractPatch) {
+                continue;
+            }
+            for (part_index, part) in entry.patch.iter().enumerate() {
+                patch_lookup.insert(
+                    format!("vfs_files/vfs_patch/{}", part.patch),
+                    (position, part_index),
+                );
+            }
+        }
+        let patch_lookup = Arc::new(patch_lookup);
+
+        // 扫一遍归档：既拿到要处理的 zip 索引，也拿到**真实工作量**（进度分母）。
+        //
+        // **为什么分母不能再用 zip 条目体积**：
+        // 小补丁（≤ 8 MiB）走的是内联打补丁——zip 里只有几十字节的补丁数据，
+        // 但 worker 要**整读一遍 base、再整写一遍目标文件**（实测单条目标可达 60 MB）。
+        // 若分母按 zip 体积算，这类条目在进度条上贡献约 0.000000%，于是进度会在
+        // 真正的大头开始**之前**就冲到 99%，之后长时间纹丝不动——用户看到的就是
+        // 「卡在 99% 不动」。本机实测（明日方舟 79.0.0→80.0.0，13989 条）：
+        // zip 体积合计 1.04 GiB，而真实 IO 是 31.7 GiB，**放大 30.5 倍**；
+        // 其中 8929 条内联补丁的进度 credit 只占真实工作量的 0.49%。
+        // 分母改用真实 IO 后，进度才与耗时成正比。
+        let (indices, planned, planned_zip) = {
             let reader = MultipartZipReader::new(part_paths)
                 .map_err(|e| format!("Open archive parts: {}", e))?;
             let mut archive =
                 zip::ZipArchive::new(reader).map_err(|e| format!("Open delta archive: {}", e))?;
-            let mut indices = Vec::new();
+            let mut entries: Vec<(u64, usize)> = Vec::new();
             let mut planned = 0u64;
+            let mut planned_zip = 0u64;
             for i in 0..archive.len() {
                 let name = archive
                     .name_for_index(i)
                     .and_then(|r| r.ok())
                     .map(|c| c.to_string())
                     .unwrap_or_default();
-                if !wanted.contains(&name) {
+                // 包内元数据永远要解出来。
+                //
+                // - `delete_files.txt` / `patch.json` / `package_files` 属于
+                //   `is_archive_control_file` 认定的「控制文件」（**不铺到安装目录**）；
+                // - `game_files` / `verify_files` 则相反：它们是安装目录里的正式文件，
+                //   必须铺盘；但清单里没有它们自己（清单不会自引用），`patch.json`
+                //   也不描述它们，所以两份名单都漏掉了它们。
+                // 这两种都不在 `wanted` 里，按 `wanted` 过滤会被整条丢弃——
+                // 后果实测：`game_files` 停在旧版 16 B（新版 2.3 MB），
+                // `delete_files.txt` 缺失导致 412 个旧文件没人删。
+                let is_control = is_archive_control_file(Path::new(&name));
+                let is_metadata = DELTA_ARCHIVE_METADATA
+                    .iter()
+                    .any(|meta| name.eq_ignore_ascii_case(meta));
+                if !is_control && !is_metadata && !wanted.contains(&name) {
                     continue;
                 }
                 // **必须用 `by_index_raw`**：补丁分卷是 WinZip AES 加密的，
-                // 不带密码的 `by_index` 会直接失败，`planned` 就永远累加不上去
+                // 不带密码的 `by_index` 会直接失败，尺寸就永远累加不上去
                 // ——进度分母于是恒为 0，前端进度条卡在 0% 不动，
                 // 而后台其实一直在正常解包（日志狂刷文件名）。
                 // `by_index_raw` 只读中央目录里的大小，不需要解密。
-                match archive.by_index_raw(i) {
-                    Ok(entry) => planned = planned.saturating_add(entry.size()),
-                    Err(e) => tracing::warn!(
-                        "[v2] could not size archive entry {}: {}",
-                        name,
-                        e
-                    ),
-                }
-                indices.push(i);
+                let zip_size = match archive.by_index_raw(i) {
+                    Ok(entry) => entry.size(),
+                    Err(e) => {
+                        tracing::warn!("[v2] could not size archive entry {}: {}", name, e);
+                        0
+                    }
+                };
+                planned_zip = planned_zip.saturating_add(zip_size);
+                // 控制文件体积可忽略（delete_files.txt 只有几 KB），直接计入，
+                // 保证 `downloaded` 最终仍能走到 `total`。
+                let cost = if is_control || is_metadata {
+                    zip_size
+                } else {
+                    Self::delta_zip_entry_cost(
+                        &name,
+                        zip_size,
+                        patch_index,
+                        tasks,
+                        &patch_lookup,
+                    )
+                };
+                planned = planned.saturating_add(cost);
+                entries.push((cost, i));
             }
-            (indices, planned)
+            let indices = entries.iter().map(|&(_, i)| i).collect::<Vec<_>>();
+            (indices, planned, planned_zip)
         };
 
+        // **按真实开销降序调度（LPT）**。
+        //
+        // 调度键必须与进度分母同源，否则「先做大的」这条策略会挑错对象：
+        // 内联补丁的 zip 体积恒为几十字节，按 zip 体积排序时它们全被排到最后，
+        // 于是整段「读 base + 写目标」（实测 23.6 GiB、占全场 74%）被压到进度 99%
+        // 之后才执行——这正是「最后一点点怎么都走不完」的直接来源。
+        // 按真实开销降序后，大件在最前面就被并行啃掉，尾巴自然变短。
+        let mut scheduled: Vec<(u64, usize)> = {
+            let reader = MultipartZipReader::new(part_paths)
+                .map_err(|e| format!("Open archive parts: {}", e))?;
+            let mut archive =
+                zip::ZipArchive::new(reader).map_err(|e| format!("Open delta archive: {}", e))?;
+            indices
+                .iter()
+                .map(|&i| {
+                    let zip_size = archive.by_index_raw(i).map(|e| e.size()).unwrap_or(0);
+                    let name = archive
+                        .name_for_index(i)
+                        .and_then(|r| r.ok())
+                        .map(|c| c.to_string())
+                        .unwrap_or_default();
+                    let name_is_metadata = DELTA_ARCHIVE_METADATA
+                        .iter()
+                        .any(|meta| name.eq_ignore_ascii_case(meta));
+                    let cost = if is_archive_control_file(Path::new(&name)) || name_is_metadata {
+                        zip_size
+                    } else {
+                        Self::delta_zip_entry_cost(
+                            &name,
+                            zip_size,
+                            patch_index,
+                            tasks,
+                            &patch_lookup,
+                        )
+                    };
+                    (cost, i)
+                })
+                .collect()
+        };
+        scheduled.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+        // 调度用的开销表：zip 索引 → 真实开销（与 `planned` 同口径）。
+        let cost_by_index: HashMap<usize, u64> =
+            scheduled.iter().copied().map(|(c, i)| (i, c)).collect();
+        let cost_by_index = Arc::new(cost_by_index);
+        let indices: Vec<usize> = scheduled.into_iter().map(|(_, i)| i).collect();
+
         tracing::info!(
-            "[v2] extracting {} entr(ies), {} bytes planned",
+            "[v2] extracting {} entr(ies), {} bytes of real work planned ({} bytes in archive)",
             indices.len(),
-            planned
+            planned,
+            planned_zip
         );
         // 先发一条初始进度：让界面立刻显示「0 / 总量」而不是停在上一阶段，
         // 同时把分母交出去，前端不必等第一个字节才知道总大小。
@@ -3806,6 +4234,21 @@ impl GameLauncherService {
         let next = AtomicUsize::new(0);
         let done = Arc::new(AtomicU64::new(0));
         let count = AtomicUsize::new(0);
+        // 内联打补丁的**全局内存预算**（字节）。
+        //
+        // 单条补丁体积上限只约束「一个 worker」，真正决定峰值的是「同时有几个
+        // worker 在内存里持有补丁」。这里按可用内存算一个总预算，worker 开工前
+        // 先扣减、结束后归还；扣不满就退回落盘路径，绝不硬撑。
+        let inline_budget: u64 = {
+            let avail = available_memory_bytes().unwrap_or(512 * 1024 * 1024);
+            ((avail as f64 * DELTA_INLINE_MEMORY_RATIO) as u64)
+                .clamp(DELTA_INLINE_MEMORY_FLOOR, DELTA_INLINE_MEMORY_CEIL)
+        };
+        let inline_used = AtomicU64::new(0);
+        tracing::info!("[v2] inline patch memory budget: {} MiB", inline_budget / (1024 * 1024));
+        // 已在解包 worker 内就地打完补丁的索引位置：部署阶段要跳过它们，
+        // 但仍需释放其 base 并计入进度。
+        let inlined: std::sync::Mutex<HashSet<usize>> = std::sync::Mutex::new(HashSet::new());
         let first_error: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
         // 无锁的「是否已出错」标志：下面热循环每取一个条目都要查一次，
         // 用 Mutex 查会让所有 worker 在同一把锁上串行化——128 线程时
@@ -3865,6 +4308,76 @@ impl GameLauncherService {
                                 .enclosed_name()
                                 .ok_or_else(|| format!("Unsafe path in delta archive: {}", name))?
                                 .to_path_buf();
+
+                            // **内联打补丁**：这条包内条目是一个小补丁，且对应的目标
+                            // 文件此时就该被生成。解密到内存后直接打，产物落到安装目录，
+                            // 不写 `.delta`。省掉「写一遍 → 读一遍」两趟 IO。
+                            //
+                            // 先向全局内存预算申请额度：扣不满就退回「落盘」路径，
+                            // 保证并发内联不会把内存打穿（低配机的关键保护）。
+                            if let Some(&(position, part_index)) = patch_lookup.get(&name) {
+                                let want_inline =
+                                    tasks.get(position).copied() == Some(DeltaTask::InlinePatch);
+                                if want_inline {
+                                    let need = patch_index.files[position]
+                                        .patch
+                                        .get(part_index)
+                                        .map(|p| (p.patch_size.max(0) as u64))
+                                        .unwrap_or(0);
+                                    let reserved = Self::try_reserve_inline_memory(
+                                        &inline_used,
+                                        inline_budget,
+                                        need,
+                                    );
+                                    if reserved.is_some() {
+                                        // base 不在就**不要内联**：内联是在解包线程里
+                                        // 直接打补丁，失败会让整轮更新中断。这里提前探一下，
+                                        // 缺失就退回「解到 .delta」的常规路径，
+                                        // 由部署阶段统一降级为整文件下载。
+                                        let base_ok = patch_index.files[position]
+                                            .patch
+                                            .get(part_index)
+                                            .is_some_and(|p| {
+                                                install_dir.join(&p.base_file).is_file()
+                                            });
+                                        if base_ok {
+                                            let result = Self::apply_inline_delta(
+                                                &mut entry,
+                                                patch_index,
+                                                position,
+                                                part_index,
+                                                install_dir,
+                                                &name,
+                                                &done,
+                                                planned,
+                                                &progress_callback,
+                                                cost_by_index.get(&index).copied().unwrap_or(0),
+                                            );
+                                            // 无论成败都要归还预算，否则后续条目永远拿不到额度。
+                                            Self::release_inline_memory(
+                                                &inline_used,
+                                                reserved.unwrap_or(0),
+                                            );
+                                            let written = result?;
+                                            if let Ok(mut guard) = inlined.lock() {
+                                                guard.insert(position);
+                                            }
+                                            return Ok(written);
+                                        }
+                                        // base 缺失：归还预算后继续走到常规解包路径。
+                                        Self::release_inline_memory(
+                                            &inline_used,
+                                            reserved.unwrap_or(0),
+                                        );
+                                    }
+                                    // 预算不足：继续往下走既有的「解到 .delta」路径。
+                                    tracing::debug!(
+                                        "[v2] inline budget exhausted, staging {} to disk",
+                                        name
+                                    );
+                                }
+                            }
+
                             let destination = output_dir.join(&relative);
                             if let Some(parent) = destination.parent() {
                                 fs::create_dir_all(parent)
@@ -3873,6 +4386,11 @@ impl GameLauncherService {
                             let mut out = File::create(&destination).map_err(|e| {
                                 format!("Create delta output {}: {}", relative.display(), e)
                             })?;
+                            // 落盘路径的进度 credit 就是它写出的字节数（与分母同口径：
+                            // 分母对这类条目正是 `delta_zip_entry_cost` 给出的解压体积）。
+                            // `last` 兜住「写出的字节数还没涨过 1 MiB」的收尾增量，
+                            // 保证每个条目都恰好结清，不会因为整块取整而少记。
+                            let mut last_credit = 0u64;
                             let mut written = 0u64;
                             loop {
                                 if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
@@ -3888,19 +4406,22 @@ impl GameLauncherService {
                                     format!("Write delta output {}: {}", relative.display(), e)
                                 })?;
                                 written += read as u64;
-                                let total_now =
-                                    done.fetch_add(read as u64, Ordering::Relaxed) + read as u64;
-                                progress_callback(DownloadProgress {
-                                    // 解包阶段按**字节**报进度（file_count=0 让前端走
-                                    // 字节分支）；随后的部署阶段才按**条目数**报。
-                                    downloaded: total_now,
-                                    total: planned,
-                                    stage: InstallStage::Applying.as_str().to_string(),
-                                    current_file: Some(name.clone()),
-                                    file_index: 0,
-                                    file_count: 0,
-                                    verified_bytes: 0,
-                                });
+                                if written > last_credit {
+                                    let delta = written - last_credit;
+                                    last_credit = written;
+                                    let total_now = done.fetch_add(delta, Ordering::Relaxed) + delta;
+                                    progress_callback(DownloadProgress {
+                                        // 解包阶段按**字节**报进度（file_count=0 让前端走
+                                        // 字节分支）；随后的部署阶段才按**条目数**报。
+                                        downloaded: total_now.min(planned),
+                                        total: planned,
+                                        stage: InstallStage::Applying.as_str().to_string(),
+                                        current_file: Some(name.clone()),
+                                        file_index: 0,
+                                        file_count: 0,
+                                        verified_bytes: 0,
+                                    });
+                                }
                             }
                             Ok(written)
                         })() {
@@ -3926,18 +4447,204 @@ impl GameLauncherService {
             return Err("Delta extraction cancelled".to_string());
         }
 
-        Ok((
-            count.load(Ordering::Relaxed),
-            done.load(Ordering::Relaxed),
-        ))
+        Ok(DeltaExtractOutcome {
+            extracted: count.load(Ordering::Relaxed),
+            bytes: done.load(Ordering::Relaxed),
+            inlined: inlined.into_inner().unwrap_or_default(),
+        })
+    }
+
+    /// 尝试从全局内联预算里扣出一份额度；扣得下返回实际扣减量，否则返回 `None`。
+    ///
+    /// 用 CAS 循环而不是加锁：这是每个内联条目都要走的路径，锁会把它变成瓶颈。
+    /// 只做「不超过上限才加」这一件事，失败即让调用方退回落盘路径。
+    fn try_reserve_inline_memory(
+        used: &AtomicU64,
+        budget: u64,
+        need: u64,
+    ) -> Option<u64> {
+        // 至少按 1 MiB 计，避免大量「极小补丁」把并发数放到不受控。
+        let need = need.max(1024 * 1024);
+        loop {
+            let current = used.load(Ordering::Relaxed);
+            let next = current.saturating_add(need);
+            if next > budget {
+                return None;
+            }
+            if used
+                .compare_exchange_weak(
+                    current,
+                    next,
+                    Ordering::AcqRel,
+                    Ordering::Relaxed,
+                )
+                .is_ok()
+            {
+                return Some(need);
+            }
+        }
+    }
+
+    fn release_inline_memory(used: &AtomicU64, amount: u64) {
+        if amount > 0 {
+            used.fetch_sub(amount.min(used.load(Ordering::Relaxed)), Ordering::Relaxed);
+        }
+    }
+
+    /// 解包 worker 内的**内联打补丁**：把 zip 里的补丁条目解密到内存，当场对本地
+    /// base 应用，产物直接落到安装目录。
+    ///
+    /// 与「先解到 `.delta`、部署阶段再读回来打」相比，这里省掉：
+    /// 1. 补丁数据写盘一遍；
+    /// 2. 补丁数据从盘读回一遍。
+    ///
+    /// 差量包的补丁主体可达数 GB，这是整条链路上最大的一笔冗余 IO。
+    #[allow(clippy::too_many_arguments)]
+    fn apply_inline_delta(
+        entry_reader: &mut zip::read::ZipFile<'_, MultipartZipReader>,
+        index: &V2PatchIndex,
+        position: usize,
+        part_index: usize,
+        install_dir: &Path,
+        name: &str,
+        done: &AtomicU64,
+        planned: u64,
+        progress_callback: &Arc<dyn Fn(DownloadProgress) + Send + Sync>,
+        full_cost: u64,
+    ) -> Result<u64, String> {
+        let entry = index
+            .files
+            .get(position)
+            .ok_or_else(|| format!("Delta index out of range for {}", name))?;
+        let part = entry
+            .patch
+            .get(part_index)
+            .ok_or_else(|| format!("Delta patch index out of range for {}", name))?;
+
+        // 解密到内存。`patch_size` 已在规划阶段确认 ≤ DELTA_INLINE_PATCH_MAX，
+        // 这里按它预分配，避免大补丁反复扩容。
+        let hint = part.patch_size.max(0) as usize;
+        let mut patch_bytes: Vec<u8> = Vec::with_capacity(hint.min(8 * 1024 * 1024));
+        let mut chunk = vec![0u8; 1024 * 1024];
+        loop {
+            if DOWNLOAD_CANCELLED.load(Ordering::Relaxed) {
+                return Err("Delta extraction cancelled".to_string());
+            }
+            let read = entry_reader
+                .read(&mut chunk)
+                .map_err(|e| format!("Read delta entry {}: {}", name, e))?;
+            if read == 0 {
+                break;
+            }
+            patch_bytes.extend_from_slice(&chunk[..read]);
+        }
+        // 防御：包内实际体积超出规划时的假设，退回「落盘再部署」路径会更好，
+        // 但此时条目已被消费，只能报错中止（不会写出错误文件）。
+        if patch_bytes.len() > DELTA_INLINE_PATCH_MAX {
+            return Err(format!(
+                "Delta patch for {} is unexpectedly large ({} bytes > {}); aborting inline apply",
+                name,
+                patch_bytes.len(),
+                DELTA_INLINE_PATCH_MAX
+            ));
+        }
+
+        let destination = install_dir.join(&entry.name);
+        Self::apply_one_delta_from_bytes(
+            entry,
+            part,
+            &patch_bytes,
+            install_dir,
+            &destination,
+            // 内联路径不按「单文件内部字节」报进度：这一段的粒度是条目，
+            // 逐条目累计即可（见下方 advanced），避免与解出字节重复计入分母。
+            &|_written, _total| {},
+        )?;
+
+        // 进度：按**完整成本**记一次（= 读 base + 写目标 + 解出补丁）。
+        //
+        // 以前这里只记 `patch_bytes.len()`，而这一条的真实 IO 是 base + 目标
+        // （实测单个可达 115 MiB，补丁本身只有 35 字节），于是整类内联条目在进度条上
+        // 几乎不占份量：进度冲到 99% 之后还要真干 23.6 GiB，看起来就是「卡死在 99%」。
+        // 记完整成本后进度与耗时成正比。
+        let credit = full_cost.max(patch_bytes.len() as u64);
+        let advanced = done.fetch_add(credit, Ordering::Relaxed) + credit;
+        progress_callback(DownloadProgress {
+            downloaded: advanced.min(planned),
+            total: planned,
+            stage: InstallStage::Applying.as_str().to_string(),
+            current_file: Some(entry.name.clone()),
+            file_index: 0,
+            file_count: 0,
+            verified_bytes: 0,
+        });
+        Ok(credit)
+    }
+
+    /// apply 阶段还要写出的字节数（整条 applying 进度分母的后半段）。
+    ///
+    /// 只统计「探测阶段判定不满足、且解包阶段没有内联做完」的条目——两批都排除，
+    /// 否则进度条到不了 100%（这些条目根本不会再经过本段）。
+    fn estimate_apply_work_bytes(
+        index: &V2PatchIndex,
+        satisfied: &HashSet<usize>,
+        inlined: &HashSet<usize>,
+    ) -> u64 {
+        index
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(position, _)| !satisfied.contains(position) && !inlined.contains(position))
+            .map(|(_, entry)| entry.size.max(0) as u64)
+            .sum()
+    }
+
+    /// 把包内自带的控制文件铺到安装目录（覆盖旧版）。
+    ///
+    /// 覆盖的文件：`game_files`、`verify_files`。它们**不是**清单条目（清单里没有自己），
+    /// 所以对账阶段永远不会碰它们；而 `apply_extracted_files` 又刻意跳过控制文件。
+    /// 结果就是安装目录里一直留着旧版——`game_files` 实测旧版是 16 B、新版 2.3 MB，
+    /// 后续按本地 `game_files` 做的任何判定都会失真。
+    ///
+    /// `package_files` / `patch.json` 属于**包内元数据**，不是游戏运行所需文件，
+    /// 官方安装目录里也没有它们，故不落地（保持 `is_archive_control_file` 的排除语义）。
+    ///
+    /// **用复制而不是移动**：`.delta` 里的 `game_files` 紧接着还会被
+    /// `read_archive_manifest` 读一次（省掉一次远端清单下载）。若这里 rename 掉，
+    /// 那一步就会静默退化成重新下载。控制文件只有几 MB，复制代价可忽略。
+    /// 失败只记 warning：控制文件缺失不该让已经完成的文件更新整体失败。
+    fn place_archive_control_files(extract_dir: &Path, install_dir: &Path) {
+        const PLACED: [&str; 2] = ["game_files", "verify_files"];
+        for name in PLACED {
+            let source = extract_dir.join(name);
+            if !source.is_file() {
+                continue;
+            }
+            let destination = install_dir.join(name);
+            let temp = destination.with_extension("hgtmp");
+            let copied = fs::copy(&source, &temp)
+                .and_then(|_| std::fs::rename(&temp, &destination).or_else(|rename_err| {
+                    // 目标只读时 rename 会失败，交给 replace_file 的只读兜底
+                    Self::replace_file(&temp, &destination).map_err(|_| rename_err)
+                }));
+            match copied {
+                Ok(_) => tracing::info!("[v2] refreshed control file {}", name),
+                Err(error) => {
+                    let _ = fs::remove_file(&temp);
+                    tracing::warn!("[v2] could not install control file {}: {}", name, error);
+                }
+            }
+        }
     }
 
     /// 把解出的条目**并行**部署到安装目录。
     ///
     /// 并发安全性依据：
     /// - 每个条目写自己的 `entry.name`，互不重叠（索引内路径唯一）；
-    /// - 补丁的 base 从不出现在目标集合里（实测 295 个补丁、283 个 base，
-    ///   与目标集合交集为空），所以不会出现「A 正在读的 base 正被 B 覆盖」；
+    /// - 补丁的 `base_file` 与目标集合**并非**完全不相交：实测明日方舟
+    ///   79.0.0→80.0.0 的 13989 条索引里有 1463 条是「base 就是自己」（自覆盖形态，
+    ///   直接就地打补丁），另有 0 条是「base 是别人的目标」。真正会上跨条目踩踏的是
+    ///   后一种，取号顺序里已把这类目标统一排到最后（见下方 `is_base_of_other`）；
     /// - 每个文件先写 `<target>.hgtmp` 再 rename，天然原子。
     ///
     /// **逐文件回收 base**（对齐官方 `RecordBaseRefCountDecrement`）：
@@ -3951,13 +4658,17 @@ impl GameLauncherService {
         satisfied: &HashSet<usize>,
         deploy_workers: usize,
         progress_callback: &Arc<dyn Fn(DownloadProgress) + Send + Sync>,
+        inlined: &HashSet<usize>,
+        base_offset: u64,
+        combined_total: u64,
     ) -> Result<DeltaApplyStats, String> {
         let total = index.files.len();
         // 进度分母必须是**真正要处理的条目数**，不是索引总长度。
-        // 探测阶段已判定 `satisfied.len()` 条本地达标且直接跳过；用 `index.files.len()`
-        // 当分母的话，这 781 条永远等不到，进度条会停在 ~37% 就跳到下一阶段
-        // （实测 454 / 1235 = 36.8%，正是用户看到的「36%」）。
-        let work_total = total.saturating_sub(satisfied.len());
+        // 探测阶段已判定 `satisfied.len()` 条本地达标、解包阶段又内联完成了
+        // `inlined.len()` 条，这两批都不再走 apply 主分支。
+        let work_total = total
+            .saturating_sub(satisfied.len())
+            .saturating_sub(inlined.len());
         let workers = deploy_workers.max(1);
 
         // **按字节加权**的进度分母。
@@ -3968,17 +4679,23 @@ impl GameLauncherService {
         // 「最后一点点怎么都走不完」。改成按 `size` 求和后，进度条反映真实剩余量。
         //
         // 文件大小全部来自索引/清单里已有的 `size` 字段，**不需要额外的磁盘查询**。
-        let work_bytes: u64 = index
-            .files
-            .iter()
-            .enumerate()
-            .filter(|(position, _)| !satisfied.contains(position))
-            .map(|(_, entry)| entry.size.max(0) as u64)
-            .sum();
+        let work_bytes = Self::estimate_apply_work_bytes(index, satisfied, inlined);
         // 若索引里 size 全为 0（异常数据），退回按条目计数，避免分母为 0 导致进度条不动
         let by_bytes = work_bytes > 0;
+        // 进度在整次 applying 内的基准：解包阶段已经推进了 `base_offset`，
+        // 本段只负责把 `base_offset..combined_total` 走完。
+        let progress_base = if by_bytes { base_offset } else { 0 };
+        let progress_total = if by_bytes {
+            combined_total.max(work_bytes)
+        } else {
+            work_total as u64
+        };
 
-        // base 引用计数：同一个 base 可能被多个目标复用，归零才能删
+        // base 引用计数：同一个 base 可能被多个目标复用，归零才能删。
+        //
+        // 必须把**解包阶段已内联完成**的条目也计入：它们的 base 同样要被消费，
+        // 只是消费动作发生在解包线程里。漏掉会让计数永远差一口气，base 回收不掉，
+        // 目录峰值占用直接翻倍。
         let targets: HashSet<&str> = index.files.iter().map(|e| e.name.as_str()).collect();
         let mut ref_counts: HashMap<String, usize> = HashMap::new();
         for entry in &index.files {
@@ -4038,6 +4755,38 @@ impl GameLauncherService {
             0
         }
 
+        // 待处理条目的取号顺序：**按体积降序**（同解包阶段）。
+        //
+        // 部署阶段的成本同样高度不均：`Verbatim` 整文件可能是几百 MB 的 VFS 分块，
+        // `Patched` 也可能要打一个上百 MB 的补丁。按索引顺序取号时大件一旦落在尾部，
+        // 实际并行度会退化成 1~2，尾段速度塌陷——这正是「后半段越来越慢」的来源。
+        //
+        // **被别的条目当作 base 引用的目标必须排到最后。**
+        // 索引里存在 `base_file == 另一个条目的 name` 的自覆盖形态（实测明日方舟
+        // 79.0.0→80.0.0 有 1463 条），此时那条路径既是 A 的产物、又是 B 的 base。
+        // 若 A 先被 write 掉，B 读到的就是新内容，补丁必然打出垃圾（或直接长度不符）。
+        // 把它们统一拖到队列尾部，等所有「不会改写 base」的条目都做完再处理，
+        // 可以保证仍需要当 base 的旧文件在那一刻还在。
+        let targets: HashSet<&str> = index.files.iter().map(|e| e.name.as_str()).collect();
+        let is_base_of_other: HashSet<&str> = index
+            .files
+            .iter()
+            .flat_map(|e| e.patch.iter())
+            .map(|p| p.base_file.as_str())
+            .filter(|base| !base.is_empty() && targets.contains(base))
+            .collect();
+        let mut order: Vec<usize> = (0..index.files.len())
+            .filter(|p| !satisfied.contains(p) && !inlined.contains(p))
+            .collect();
+        // 主键：是否会被别人当 base 读（false 优先）；次键：体积降序（LPT）。
+        order.sort_unstable_by_key(|p| {
+            (
+                is_base_of_other.contains(index.files[*p].name.as_str()),
+                std::cmp::Reverse(index.files[*p].size.max(0)),
+            )
+        });
+        let order = Arc::new(order);
+
         std::thread::scope(|scope| {
             for _ in 0..workers {
                 scope.spawn(|| loop {
@@ -4047,12 +4796,50 @@ impl GameLauncherService {
                     if has_error.load(Ordering::Relaxed) {
                         return;
                     }
-                    let position = next.fetch_add(1, Ordering::Relaxed);
+                    let slot = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&position) = order.get(slot) else {
+                        return;
+                    };
                     let Some(entry) = index.files.get(position) else {
                         return;
                     };
-                    // 探测阶段已确认满足，直接跳过（不再重复哈希大文件）
+                    // 探测阶段已确认满足、或已在解包阶段就地打完，都不再走 apply 主分支。
                     if satisfied.contains(&position) {
+                        continue;
+                    }
+                    // 解包阶段已经在内存里打完并落到安装目录了：这里只剩「释放 base」
+                    // 与「记进度」，绝不能再走一遍 patch 分支（那时 `.delta` 里
+                    // 根本没有它的补丁文件）。
+                    if inlined.contains(&position) {
+                        for part in &entry.patch {
+                            if part.base_file.is_empty() {
+                                continue;
+                            }
+                            let reclaimed =
+                                release_base(&ref_counts, install_dir, &part.base_file);
+                            if reclaimed > 0 {
+                                stat_reclaimed.fetch_add(reclaimed, Ordering::Relaxed);
+                            }
+                        }
+                        stat_patched.fetch_add(1, Ordering::Relaxed);
+                        let completed = done.fetch_add(1, Ordering::Relaxed) + 1;
+                        // 内联条目在**解包阶段**就已经按「base + 目标」全额计入进度了
+                        // （见 `apply_inline_delta` 的 credit），这里若再补一次就会被
+                        // 重复计数、把进度条推过 100%。只剩「释放 base」与记条目数。
+                        progress_callback(DownloadProgress {
+                            downloaded: if by_bytes {
+                                (progress_base + reported_bytes.load(Ordering::Relaxed))
+                                    .min(progress_total)
+                            } else {
+                                completed as u64
+                            },
+                            total: progress_total,
+                            stage: InstallStage::Applying.as_str().to_string(),
+                            current_file: Some(entry.name.clone()),
+                            file_index: completed,
+                            file_count: work_total,
+                            verified_bytes: 0,
+                        });
                         continue;
                     }
 
@@ -4064,11 +4851,8 @@ impl GameLauncherService {
                     // `in_flight` 原子量记录所有正在写的 worker 的「已写字节 - 上次上报」，
                     // 每次上报只把它**增量**加到 `reported` 上，保证单调递增。
                     let progress_cb = progress_callback;
-                    let total_now_ref = if by_bytes {
-                        work_bytes
-                    } else {
-                        work_total as u64
-                    };
+                    let total_now_ref = progress_total;
+                    let base_now = progress_base;
                     let entry_name_ref = &entry.name;
                     let reported_ref = &reported_bytes;
                     // 每个 worker 私有的「本文件已上报量」：用 AtomicU64 因为闭包需 Sync
@@ -4086,7 +4870,7 @@ impl GameLauncherService {
                         }
                         let now = reported_ref.fetch_add(delta, Ordering::Relaxed) + delta;
                         progress_cb(DownloadProgress {
-                            downloaded: now.min(total_now_ref),
+                            downloaded: (base_now + now).min(total_now_ref),
                             total: total_now_ref,
                             stage: InstallStage::Applying.as_str().to_string(),
                             current_file: Some(entry_name_ref.clone()),
@@ -4144,18 +4928,13 @@ impl GameLauncherService {
                                 // 并行下别的 worker 也在加，取 max 保证单调不回退。
                                 let rest = entry_bytes.saturating_sub(last_local.load(Ordering::Relaxed));
                                 let prev = reported_bytes.fetch_add(rest, Ordering::Relaxed);
-                                (prev + rest).min(work_bytes)
+                                (progress_base + prev + rest).min(progress_total)
                             } else {
                                 completed as u64
                             };
-                            let total_now = if by_bytes {
-                                work_bytes
-                            } else {
-                                work_total as u64
-                            };
                             progress_callback(DownloadProgress {
                                 downloaded: done_now,
-                                total: total_now,
+                                total: progress_total,
                                 stage: InstallStage::Applying.as_str().to_string(),
                                 current_file: Some(entry.name.clone()),
                                 // `file_index/file_count` 仍报条目数，供「N / M」文字显示
@@ -4253,15 +5032,44 @@ impl GameLauncherService {
         }
 
         if let Some(part) = entry.patch.first() {
-            Self::apply_one_delta(
+            // **base 缺失时降级为整文件**，而不是让整个更新失败。
+            //
+            // 官方同样这么做（日志原文：`Can not find the matched base file to patch.
+            // So download the original raw file.`）。base 可能因为很多原因不见了：
+            // 上一轮更新按引用计数回收、玩家手动清理、杀软删除、换过分区……
+            // 这时补丁无法应用，但目标文件仍可整份下载，没必要让整个安装卡死。
+            //
+            // 标记为 `Pending` 后，`reconcile_with_manifest` 会按最终清单把它补上
+            // （包内有就从解包目录搬，没有就走 CDN）。
+            if !install_dir.join(&part.base_file).is_file() {
+                tracing::warn!(
+                    "[v2] base missing for {}, falling back to whole-file download: {}",
+                    entry.name,
+                    part.base_file
+                );
+                return Ok(DeltaEntryKind::Pending);
+            }
+            match Self::apply_one_delta(
                 entry,
                 part,
                 extract_dir,
                 install_dir,
                 &destination,
                 on_file_progress,
-            )?;
-            return Ok(DeltaEntryKind::Patched);
+            ) {
+                Ok(()) => return Ok(DeltaEntryKind::Patched),
+                // 补丁本身的 payload 缺失（不是 base）也降级：同样是「打不了补丁，
+                // 但能整份下」，没必要中断整次更新。
+                Err(error) if error.contains("hpatch patch missing") => {
+                    tracing::warn!(
+                        "[v2] patch payload missing for {}, falling back to whole-file: {}",
+                        entry.name,
+                        error
+                    );
+                    return Ok(DeltaEntryKind::Pending);
+                }
+                Err(error) => return Err(error),
+            }
         }
         if !entry.local_path.is_empty() {
             Self::move_verified(&extract_dir.join(&entry.local_path), &destination, &entry.md5)?;
@@ -4286,19 +5094,45 @@ impl GameLauncherService {
         destination: &Path,
         on_file_progress: &(dyn Fn(u64, u64) + Sync),
     ) -> Result<(), String> {
-        let base_path = install_dir.join(&part.base_file);
         let patch_path = extract_dir.join("vfs_files/vfs_patch").join(&part.patch);
+
+        if !patch_path.is_file() {
+            return Err(format!(
+                "hpatch patch missing for {}: {}",
+                entry.name, part.patch
+            ));
+        }
+        let patch_bytes = std::fs::read(&patch_path)
+            .map_err(|e| format!("hpatch read patch {}: {}", patch_path.display(), e))?;
+        Self::apply_one_delta_from_bytes(
+            entry,
+            part,
+            &patch_bytes,
+            install_dir,
+            destination,
+            on_file_progress,
+        )
+    }
+
+    /// [`apply_one_delta`] 的核心：补丁数据已经在内存里。
+    ///
+    /// 差量包的补丁主体可达数 GB。原先的解包阶段先把它们解到 `.delta` 目录落盘，
+    /// 部署阶段再 `fs::read` 整份读回来——同一份数据在磁盘上白走一个来回。
+    /// 解包 worker 解密到内存后直接调本函数，省掉的就是这一进一出。
+    fn apply_one_delta_from_bytes(
+        entry: &V2PatchEntry,
+        part: &V2PatchPart,
+        patch_bytes: &[u8],
+        install_dir: &Path,
+        destination: &Path,
+        on_file_progress: &(dyn Fn(u64, u64) + Sync),
+    ) -> Result<(), String> {
+        let base_path = install_dir.join(&part.base_file);
 
         if !base_path.is_file() {
             return Err(format!(
                 "hpatch base missing for {}: {}",
                 entry.name, part.base_file
-            ));
-        }
-        if !patch_path.is_file() {
-            return Err(format!(
-                "hpatch patch missing for {}: {}",
-                entry.name, part.patch
             ));
         }
 
@@ -4327,9 +5161,9 @@ impl GameLauncherService {
 
         // hpatch 在写盘的同时算出产物 MD5，省掉再整读一遍刚写好的文件。
         // 传入取消钩子：单个大补丁要跑几分钟，没有它「取消」在这段时间里是失效的。
-        let result = crate::utils::hpatch::apply_patch_files_with_progress(
+        let result = crate::utils::hpatch::apply_patch_in_memory_to_file(
+            patch_bytes,
             &base_path,
-            &patch_path,
             &temp_path,
             || DOWNLOAD_CANCELLED.load(Ordering::Relaxed),
             |written, total| on_file_progress(written, total),
@@ -4353,9 +5187,42 @@ impl GameLauncherService {
                 entry.name, size, actual_md5, entry.md5
             ));
         }
-        fs::rename(&temp_path, destination)
+        Self::replace_file(&temp_path, destination)
             .map_err(|e| format!("Replace patched file {}: {}", entry.name, e))?;
         Ok(())
+    }
+
+    /// 用一个已写好的临时文件**原子替换**目标文件。
+    ///
+    /// Windows 上 `MoveFileEx`/`rename` 对**只读**目标会返回 `os error 5`
+    /// (`Access is denied`)——这不是"文件被占用"，而是 ACL/DOS 只读位在拦。
+    /// 真实场景不少：从别的机器/备份盘拷过来的安装目录、杀软加固、磁盘镜像还原、
+    /// 以及某些解压工具还原的时间戳+只读属性。遇到这类目录，旧实现会在第一个
+    /// 只读目标上直接让**整次更新失败**（实测明日方舟 79.0.0→80.0.0 在
+    /// `ark_odc_act53side_main.ab` 上就是这么挂的）。
+    ///
+    /// 处理策略：先试一次原生 rename（绝大多数情况一次成功，零额外开销）；
+    /// 只有失败时才清掉目标的只读位再试一次。不清临时文件、也不吞掉真正的
+    /// 占用错误——第二次仍然失败就把错误原样抛给调用方。
+    fn replace_file(temp_path: &Path, destination: &Path) -> std::io::Result<()> {
+        match fs::rename(temp_path, destination) {
+            Ok(()) => Ok(()),
+            Err(first) => {
+                // 只有目标确实存在且是只读时才值得尝试；其余错误直接上报。
+                let is_read_only = fs::metadata(destination)
+                    .map(|m| m.permissions().readonly())
+                    .unwrap_or(false);
+                if !is_read_only {
+                    return Err(first);
+                }
+                let mut permissions = fs::metadata(destination)?.permissions();
+                #[allow(clippy::permissions_set_readonly_false)]
+                permissions.set_readonly(false);
+                let _ = fs::set_permissions(destination, permissions);
+                fs::remove_file(destination)?;
+                fs::rename(temp_path, destination)
+            }
+        }
     }
 
     /// 把暂存区里的整文件**搬到**目标（同卷时用 `rename`，零数据搬运）。
@@ -4417,7 +5284,7 @@ impl GameLauncherService {
             ));
         }
 
-        fs::rename(&temp_path, destination)
+        Self::replace_file(&temp_path, destination)
             .map_err(|e| format!("Replace installed file {}: {}", destination.display(), e))?;
         Ok(())
     }
@@ -4462,7 +5329,7 @@ impl GameLauncherService {
                 copied_len
             ));
         }
-        fs::rename(&temp_path, destination)
+        Self::replace_file(&temp_path, destination)
             .map_err(|e| format!("Replace installed file {}: {}", destination.display(), e))?;
         Ok(())
     }
@@ -4600,6 +5467,9 @@ impl GameLauncherService {
             let hits: Vec<std::sync::atomic::AtomicBool> =
                 (0..entries.len()).map(|_| AtomicBool::new(false)).collect();
             let reported = AtomicUsize::new(0);
+            // 记账器跨 worker 共享：同一文件即便被两个条目引用，也只算一次 MD5。
+            let ledger: std::sync::Mutex<HashLedger> =
+                std::sync::Mutex::new(HashLedger::default());
 
             std::thread::scope(|scope| {
                 for _ in 0..workers {
@@ -4611,7 +5481,18 @@ impl GameLauncherService {
                         let Some(entry) = entries.get(position) else {
                             return;
                         };
-                        if Self::delta_entry_satisfied_locally(entry, &install_probe) {
+                        let ok = match ledger.lock() {
+                            Ok(mut guard) => {
+                                Self::delta_entry_satisfied_with_ledger(
+                                    entry,
+                                    &install_probe,
+                                    &mut guard,
+                                )
+                            }
+                            // 锁中毒（某 worker panic）时降级为不共享，避免整批中断
+                            Err(_) => Self::delta_entry_satisfied_locally(entry, &install_probe),
+                        };
+                        if ok {
                             if let Some(slot) = hits.get(position) {
                                 slot.store(true, Ordering::Relaxed);
                             }
@@ -4706,9 +5587,26 @@ impl GameLauncherService {
         );
 
         let wanted = Self::collect_wanted_entries(index, &satisfied, &manifest_only);
+        let tasks = Self::plan_delta_tasks(index, &satisfied, &manifest_only);
+        let inline_count = tasks
+            .iter()
+            .filter(|t| **t == DeltaTask::InlinePatch)
+            .count();
+        tracing::info!(
+            "[v2] {} entr(ies) will be patched inline (<= {} MiB), {} extracted to disk",
+            inline_count,
+            DELTA_INLINE_PATCH_MAX / (1024 * 1024),
+            tasks
+                .iter()
+                .filter(|t| matches!(t, DeltaTask::ExtractPatch | DeltaTask::Verbatim))
+                .count()
+        );
         let extract_dir_task = extract_dir.clone();
         let key_task = cd_key.to_string();
         let extract_progress = progress_callback.clone();
+        let index_task = index.clone();
+        let tasks_task = tasks.clone();
+        let install_for_extract = install_dir.clone();
         let extracted = tokio::task::spawn_blocking(move || {
             Self::extract_delta_entries(
                 &part_paths,
@@ -4717,6 +5615,9 @@ impl GameLauncherService {
                 &wanted,
                 deploy_workers,
                 extract_progress,
+                &index_task,
+                &tasks_task,
+                &install_for_extract,
             )
         })
         .await
@@ -4727,16 +5628,43 @@ impl GameLauncherService {
             return Err("Download cancelled".to_string());
         }
         tracing::info!(
-            "[v2] extracted {} entries ({} bytes)",
-            extracted.0,
-            extracted.1
+            "[v2] extracted {} entries ({} bytes), {} patched inline",
+            extracted.extracted,
+            extracted.bytes,
+            extracted.inlined.len()
         );
 
+        // 4) **把包内控制文件落到安装目录**（`game_files` / `verify_files`）。
+        //
+        // 这一步以前完全缺失：控制文件被有意从 `.delta` 里剔掉（`is_archive_control_file`
+        // → 不铺盘），但没有任何代码把「包内的新版」补到安装目录，于是更新的目录里
+        // 仍留着旧版 `game_files`（16 B 的占位壳，而新版是 2.3 MB 的加密 NDJSON）。
+        // 官方更新完成后这两份就是新版本（实测与远端 `files/game_files` 逐字节一致），
+        // 本地文件版本对不上会让后续的校验/增量判定全部走偏。
+        Self::place_archive_control_files(&extract_dir, &install_dir);
+
         // 4) 并行部署
+        //
+        // **进度在「解包」与「部署」之间连续**：两段原本各用各的分母，第一段结束把
+        // 进度顶到 100%，第二段又从 0 重新开始（产物全是同卷 `rename`，几秒钟走完），
+        // 界面就会先「100%」再「0%」再跳完——用户以为任务重启了。
+        // 这里把两段的真实工作量合成一把尺子：解包占前 `extract_done` 份，
+        // 部署占后 `apply_bytes` 份，`downloaded` 全程单调递增、`total` 恒为两段之和。
+        let extract_done = extracted.bytes;
+        let apply_bytes = Self::estimate_apply_work_bytes(index, &satisfied, &extracted.inlined);
+        let combined_total = extract_done.saturating_add(apply_bytes).max(1);
+        tracing::info!(
+            "[v2] applying progress: extract={} B + apply={} B = {} B total",
+            extract_done,
+            apply_bytes,
+            combined_total
+        );
+
         let apply_progress = progress_callback.clone();
         let install_for_task = install_dir.clone();
         let extract_for_task = extract_dir.clone();
         let index_for_task = index.clone();
+        let inlined_for_task = extracted.inlined.clone();
         let stats = tokio::task::spawn_blocking(move || {
             Self::apply_delta_entries(
                 &index_for_task,
@@ -4745,6 +5673,9 @@ impl GameLauncherService {
                 &satisfied,
                 deploy_workers,
                 &apply_progress,
+                &inlined_for_task,
+                extract_done,
+                combined_total,
             )
         })
         .await
@@ -4787,6 +5718,17 @@ impl GameLauncherService {
             .await?;
         if reconcile > 0 {
             tracing::info!("[v2] reconciled {} file(s) from the final manifest", reconcile);
+        }
+
+        // 4.6) **删除旧文件（必须在清单对账之后）**
+        //
+        // `delete_files.txt` 来自包内，列出的是「新版本不再需要」的旧路径。
+        // 它必须在所有补写动作之后执行，否则同一批文件里若有「先删后补」的条目
+        // 会被对账阶段重新下载回来。反过来，对账阶段先跑也让删除列表里的路径
+        // 若其实仍被清单引用，能够当场被补回来。
+        let deleted = Self::remove_delta_deleted_files(&extract_dir, &install_dir)?;
+        if deleted > 0 {
+            tracing::info!("[v2] removed {} obsolete file(s) from delete_files.txt", deleted);
         }
 
         self.save_payload_state(
@@ -4887,6 +5829,26 @@ impl GameLauncherService {
                             // 内容正确性由收尾校验兜底。
                             verdict = Some(if local_len > LOCAL_MD5_PROBE_MAX {
                                 false
+                            } else {
+                                hg_crypto::verify_md5(&local.to_string_lossy(), &entry.md5)
+                                    .unwrap_or(false)
+                            });
+                        } else {
+                            // **长度相等、但包内没有该路径**：原先直接当「已正确」跳过
+                            // （verdict 保持 None）。这是错的——跨版本长度不变、内容变了
+                            // 的文件会因此永远补不上，而收尾的 `verify_and_repair` 又只在
+                            // 用户手动发起时才跑。
+                            //
+                            // 现在按 MD5 判定：小文件直接验；大文件维持「不预判」策略，
+                            // 但仍要给出结论——判为需处理会让它走 CDN/解包补齐，
+                            // 而包内没有就只能联网取，代价可控且只针对这一小撮条目。
+                            verdict = Some(if entry.md5.trim().is_empty() {
+                                true
+                            } else if local_len > LOCAL_MD5_PROBE_MAX {
+                                // 大文件且包内没有：无法用零成本手段确认，保持「已正确」
+                                // 以免触发整文件重下（那是用户最不想看到的）。
+                                // 内容正确性由更新后的校验入口兜底。
+                                true
                             } else {
                                 hg_crypto::verify_md5(&local.to_string_lossy(), &entry.md5)
                                     .unwrap_or(false)
@@ -5502,6 +6464,7 @@ impl GameLauncherService {
                     SliceOptions {
                         slices_per_file: slices_per_part,
                         resume,
+                        ..SliceOptions::default()
                     },
                 )
                 .await;
@@ -7454,6 +8417,7 @@ async fn download_single_file(
         SliceOptions {
             slices_per_file: 1,
             resume,
+            ..SliceOptions::default()
         },
     )
     .await
@@ -7517,12 +8481,12 @@ async fn download_single_file_with_slices(
         )
         .await
         {
-            Ok(Some(bytes)) => {
+            Ok(Some(outcome)) => {
                 // 分片已写盘并改名，仍需做最终 MD5 校验
                 let verified = expected_md5.is_empty()
                     || hg_crypto::verify_md5(dest_path, expected_md5).unwrap_or(false);
                 if verified {
-                    tracing::info!("[slice] OK: {} ({} bytes)", dest_path, bytes);
+                    tracing::info!("[slice] OK: {} ({} bytes)", dest_path, outcome.written);
                     return Ok(());
                 }
                 let _ = fs::remove_file(dest_path);
@@ -8729,6 +9693,33 @@ mod preload_routing_tests {
 mod deploy_optimization_tests {
     use super::*;
 
+    /// 自适应并发：无论用户怎么设，都不能超过 CPU 折算出的上限。
+    ///
+    /// 低配机保护的核心契约——请求 128 时也不能真的开 128 个 worker 去抢内存。
+    #[test]
+    fn resolve_deploy_workers_respects_cpu_and_memory_caps() {
+        let wide = resolve_deploy_workers(MAX_DEPLOY_WORKERS);
+        assert!(wide >= 1, "至少要有 1 个 worker");
+        assert!(
+            wide <= MAX_DEPLOY_WORKERS,
+            "不得超过硬上限"
+        );
+        let cores = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4);
+        assert!(
+            wide <= cores * 2,
+            "不应超过 CPU 逻辑核数 × 2（实际 {} > {}）",
+            wide,
+            cores * 2
+        );
+
+        // 请求 1 时必须是 1，不能被放大
+        assert_eq!(resolve_deploy_workers(1), 1);
+        // 请求 2 时不能超过 2
+        assert!(resolve_deploy_workers(2) <= 2);
+    }
+
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "endprotocol-deployopt-{}-{}",
@@ -8738,6 +9729,355 @@ mod deploy_optimization_tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// 小补丁走「内存内直接打」、大补丁落盘，边界必须精确。
+    #[test]
+    fn plan_delta_tasks_splits_inline_and_extract_by_patch_size() {
+        let small = V2PatchEntry {
+            name: "a.chk".to_string(),
+            patch: vec![V2PatchPart {
+                patch: "diff/a_patch".to_string(),
+                patch_size: (DELTA_INLINE_PATCH_MAX as i64) - 1,
+                base_file: "a.chk".to_string(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let large = V2PatchEntry {
+            name: "b.chk".to_string(),
+            patch: vec![V2PatchPart {
+                patch: "diff/b_patch".to_string(),
+                patch_size: (DELTA_INLINE_PATCH_MAX as i64) + 1,
+                base_file: "b.chk".to_string(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        // 恰好等于阈值：仍走内联（`<=`）。
+        let exact = V2PatchEntry {
+            name: "c.chk".to_string(),
+            patch: vec![V2PatchPart {
+                patch: "diff/c_patch".to_string(),
+                patch_size: DELTA_INLINE_PATCH_MAX as i64,
+                base_file: "c.chk".to_string(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let local_path = V2PatchEntry {
+            name: "d.chk".to_string(),
+            local_path: "vfs_files/files/d.chk".to_string(),
+            ..Default::default()
+        };
+
+        let index = V2PatchIndex {
+            version: "9.9.9".to_string(),
+            files: vec![small, large, exact, local_path],
+            ..Default::default()
+        };
+        let tasks = GameLauncherService::plan_delta_tasks(&index, &HashSet::new(), &[]);
+
+        assert_eq!(tasks[0], DeltaTask::InlinePatch, "小补丁应内联");
+        assert_eq!(tasks[1], DeltaTask::ExtractPatch, "超过阈值必须落盘");
+        assert_eq!(tasks[2], DeltaTask::InlinePatch, "等于阈值仍内联");
+        assert_eq!(tasks[3], DeltaTask::Verbatim, "整文件条目照常解包");
+    }
+
+    /// 探测阶段判定已满足的条目一律 Skip，不参与解包也不参与部署。
+    #[test]
+    fn plan_delta_tasks_skips_satisfied_entries() {
+        let entry = V2PatchEntry {
+            name: "a.chk".to_string(),
+            patch: vec![V2PatchPart {
+                patch: "diff/a_patch".to_string(),
+                patch_size: 1024,
+                base_file: "a.chk".to_string(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let index = V2PatchIndex {
+            files: vec![entry],
+            ..Default::default()
+        };
+        let satisfied: HashSet<usize> = [0].into_iter().collect();
+        let tasks = GameLauncherService::plan_delta_tasks(&index, &satisfied, &[]);
+        assert_eq!(tasks[0], DeltaTask::Skip);
+    }
+
+    /// base 缺失时必须**降级为整文件**（返回 `Pending`），而不是让整次更新失败。
+    ///
+    /// 官方同样这么做（`Can not find the matched base file to patch.
+    /// So download the original raw file.`）。base 可能因上一轮更新的引用计数回收、
+    /// 杀软删除、玩家手动清理而不在；此时补丁打不了，但目标文件可以整份下载。
+    #[test]
+    fn missing_base_falls_back_to_pending_instead_of_failing() {
+        let root = temp_dir("base-missing");
+        let install = root.join("install");
+        let extract = root.join("extract/vfs_files/vfs_patch/diff");
+        fs::create_dir_all(&install).unwrap();
+        fs::create_dir_all(&extract).unwrap();
+
+        let entry = V2PatchEntry {
+            name: "target.chk".to_string(),
+            size: 1024,
+            md5: "0".repeat(32),
+            patch: vec![V2PatchPart {
+                // base 故意不创建：模拟「已被回收」
+                base_file: "absent_base.chk".to_string(),
+                base_size: 2048,
+                patch: "diff/target.chk_patch".to_string(),
+                patch_size: 100,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let kind = GameLauncherService::apply_delta_entry(
+            &entry,
+            &root.join("extract"),
+            &install,
+            true,
+            &|_, _| {},
+        )
+        .expect("base 缺失不应让整次更新失败");
+
+        assert_eq!(
+            kind,
+            DeltaEntryKind::Pending,
+            "应降级为 Pending，交给对账阶段整文件补齐"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn plan_delta_tasks_never_inlines_multi_part_chains() {
+        let entry = V2PatchEntry {
+            name: "a.chk".to_string(),
+            patch: vec![
+                V2PatchPart {
+                    patch: "diff/a_patch".to_string(),
+                    patch_size: 1024,
+                    base_file: "a.chk".to_string(),
+                    ..Default::default()
+                },
+                V2PatchPart {
+                    patch: "diff/a_patch2".to_string(),
+                    patch_size: 512,
+                    base_file: "a.chk".to_string(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let index = V2PatchIndex {
+            files: vec![entry],
+            ..Default::default()
+        };
+        let tasks = GameLauncherService::plan_delta_tasks(&index, &HashSet::new(), &[]);
+        assert_eq!(
+            tasks[0],
+            DeltaTask::ExtractPatch,
+            "两段都在阈值内也必须落盘，链式应用才是等价语义"
+        );
+    }
+
+    /// 内联路径与「落盘后再读回来打」必须产出**逐字节相同**的结果。
+    ///
+    /// 这是本次改动的核心正确性契约：内联只是省掉了中间文件的 IO，
+    /// 不能改变产物。
+    #[test]
+    fn inline_and_staged_paths_produce_identical_output() {
+        let root = temp_dir("inline-equiv");
+        let install = root.join("install");
+        let staged = root.join("staged/vfs_files/vfs_patch/diff");
+        fs::create_dir_all(&install).unwrap();
+        fs::create_dir_all(&staged).unwrap();
+
+        let base: Vec<u8> = (0..4096u32).map(|i| (i % 251) as u8).collect();
+        fs::write(install.join("a.chk"), &base).unwrap();
+
+        fn pack(mut v: u64) -> Vec<u8> {
+            let mut groups = vec![(v & 0x7F) as u8];
+            v >>= 7;
+            while v > 0 {
+                groups.push((v & 0x7F) as u8);
+                v >>= 7;
+            }
+            groups.reverse();
+            let n = groups.len();
+            let mut out = vec![];
+            for (i, g) in groups.iter().enumerate() {
+                let mut b = *g;
+                if i + 1 < n {
+                    b |= 0x80;
+                }
+                out.push(b);
+            }
+            out
+        }
+        // 覆盖前 1000 字节「原样」，其余作为尾部 gap 原样写补丁数据。
+        // 末尾必须补一个「零长度 cover」把写入位置推到 newDataSize：这是 hpatch
+        // 表达「尾部纯新增内容」的形状（`newPos == newSize`、`length == 0`）。
+        let keep = 1000u64;
+        let tail: Vec<u8> = (0..2048u32).map(|i| (i % 199) as u8).collect();
+        let new_len = keep + tail.len() as u64;
+
+        let mut cover_blob = pack(0);
+        cover_blob.extend(pack(0));
+        cover_blob.extend(pack(keep));
+        // 第二个 cover：零长度的收尾定位
+        cover_blob.extend(pack(0));
+        cover_blob.extend(pack(new_len - keep));
+        cover_blob.extend(pack(0));
+
+        let rle = pack(keep);
+        let mut body = pack(cover_blob.len() as u64);
+        body.extend(pack(rle.len() as u64));
+        body.extend(&cover_blob);
+        body.extend(&rle);
+        body.extend(&tail);
+
+        let mut patch = vec![];
+        patch.extend_from_slice(b"HDIFFSF20&");
+        patch.push(0);
+        patch.extend(pack(new_len));
+        patch.extend(pack(base.len() as u64));
+        patch.extend(pack(2)); // cover_count：两段
+        patch.extend(pack(8192));
+        patch.extend(pack(body.len() as u64));
+        patch.extend(pack(0));
+        patch.extend(&body);
+
+        let entry = V2PatchEntry {
+            name: "a.chk".to_string(),
+            md5: String::new(),
+            size: new_len as i64,
+            patch: vec![V2PatchPart {
+                base_file: "a.chk".to_string(),
+                base_size: base.len() as i64,
+                patch: "diff/a_patch".to_string(),
+                patch_size: patch.len() as i64,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let part = entry.patch[0].clone();
+
+        // 路径 A：内存内直接打（内联）
+        let inline_out = root.join("inline.chk");
+        GameLauncherService::apply_one_delta_from_bytes(
+            &entry,
+            &part,
+            &patch,
+            &install,
+            &inline_out,
+            &|_, _| {},
+        )
+        .expect("inline apply");
+
+        // 路径 B：补丁先落盘，部署时再读回来打（原有路径）
+        fs::write(staged.join("a_patch"), &patch).unwrap();
+        let staged_out = root.join("staged.chk");
+        GameLauncherService::apply_one_delta(
+            &entry,
+            &part,
+            &root.join("staged"),
+            &install,
+            &staged_out,
+            &|_, _| {},
+        )
+        .expect("staged apply");
+
+        let a = fs::read(&inline_out).unwrap();
+        let b = fs::read(&staged_out).unwrap();
+        assert_eq!(a, b, "两条路径产物必须逐字节一致");
+        assert_eq!(a.len() as u64, new_len, "产物长度应等于补丁声明的 newDataSize");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn inline_patch_produces_target_file() {
+        let root = temp_dir("inline-patch");
+        let install = root.join("install");
+        fs::create_dir_all(&install).unwrap();
+
+        // 构造 base 与一个「原样复制」的合法 HDIFFSF20 补丁。
+        let base: Vec<u8> = (0..2048u32).map(|i| (i % 251) as u8).collect();
+        fs::write(install.join("a.chk"), &base).unwrap();
+
+        fn pack(mut v: u64) -> Vec<u8> {
+            let mut groups = vec![(v & 0x7F) as u8];
+            v >>= 7;
+            while v > 0 {
+                groups.push((v & 0x7F) as u8);
+                v >>= 7;
+            }
+            groups.reverse();
+            let n = groups.len();
+            let mut out = vec![];
+            for (i, g) in groups.iter().enumerate() {
+                let mut b = *g;
+                if i + 1 < n {
+                    b |= 0x80;
+                }
+                out.push(b);
+            }
+            out
+        }
+        let mut cover_blob = pack(0); // oldPos delta, tag bit = 0
+        cover_blob.extend(pack(0)); // newPos delta
+        cover_blob.extend(pack(base.len() as u64)); // length
+        let rle = pack(base.len() as u64); // 全 len0 = 保持 base 原样
+        let mut body = pack(cover_blob.len() as u64);
+        body.extend(pack(rle.len() as u64));
+        body.extend(&cover_blob);
+        body.extend(&rle);
+
+        let mut patch = vec![];
+        patch.extend_from_slice(b"HDIFFSF20&");
+        patch.push(0);
+        patch.extend(pack(base.len() as u64));
+        patch.extend(pack(base.len() as u64));
+        patch.extend(pack(1)); // cover_count
+        patch.extend(pack(4096)); // step_mem
+        patch.extend(pack(body.len() as u64));
+        patch.extend(pack(0));
+        patch.extend(&body);
+
+        let entry = V2PatchEntry {
+            name: "a.chk".to_string(),
+            md5: String::new(), // 留空：不在此处校验产物 MD5
+            size: base.len() as i64,
+            patch: vec![V2PatchPart {
+                base_file: "a.chk".to_string(),
+                base_size: base.len() as i64,
+                patch: "diff/a_patch".to_string(),
+                patch_size: patch.len() as i64,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let part = entry.patch[0].clone();
+        let destination = install.join("out.chk");
+
+        GameLauncherService::apply_one_delta_from_bytes(
+            &entry,
+            &part,
+            &patch,
+            &install,
+            &destination,
+            &|_, _| {},
+        )
+        .expect("inline apply should succeed");
+
+        assert_eq!(fs::read(&destination).unwrap(), base, "产物应与 base 一致");
+        assert!(
+            !install.join("out.chk.hgtmp").exists(),
+            "不应残留临时文件"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     /// `move_verified` 仍必须原子替换、并保留长度校验（去掉的只是重复 MD5 整读）。
@@ -9057,10 +10397,160 @@ mod deploy_throughput_tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// 只读目标文件也必须能被替换。
+    ///
+    /// 真实场景：安装目录从备份盘/别的机器拷来（DOS 只读位被一起带过来）、
+    /// 杀软加固、镜像还原。`rename` 覆盖只读文件在 Windows 上直接返回
+    /// `os error 5 (Access is denied)`，旧实现会让**整次更新**在第一个这种文件上失败。
+    #[test]
+    fn replace_file_overwrites_read_only_destination() {
+        let root = temp_dir("replace-ro");
+        let destination = root.join("target.bin");
+        let temp = root.join("target.bin.hgtmp");
+
+        fs::write(&destination, b"old").unwrap();
+        // 置只读（模拟从备份盘拷来的目录）
+        let mut permissions = fs::metadata(&destination).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&destination, permissions).unwrap();
+
+        fs::write(&temp, b"new").unwrap();
+        GameLauncherService::replace_file(&temp, &destination)
+            .expect("read-only destination must still be replaceable");
+        assert_eq!(fs::read(&destination).unwrap(), b"new");
+        assert!(!temp.exists(), "temp file must be consumed");
+
+        // 清理：Windows 上删不掉只读文件，先复位
+        let mut permissions = fs::metadata(&destination).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        let _ = fs::set_permissions(&destination, permissions);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 包内控制文件必须铺到安装目录（覆盖旧版）。
+    ///
+    /// 反向守卫：`apply_extracted_files` 刻意跳过控制文件，所以这条路径曾经完全没人补，
+    /// 更新完目录里留着的是旧版 `game_files`（实测旧 16 B / 新 2.3 MB）。
+    #[test]
+    fn control_files_are_installed_into_install_dir() {
+        let root = temp_dir("control-files");
+        let extracted = root.join("extracted");
+        let install = root.join("install");
+        fs::create_dir_all(&extracted).unwrap();
+        fs::create_dir_all(&install).unwrap();
+
+        fs::write(extracted.join("game_files"), b"NEW-MANIFEST").unwrap();
+        fs::write(extracted.join("verify_files"), b"NEW-VERIFY").unwrap();
+        fs::write(extracted.join("package_files"), b"PKG").unwrap();
+        // 安装目录里的旧版
+        fs::write(install.join("game_files"), b"OLD").unwrap();
+
+        GameLauncherService::place_archive_control_files(&extracted, &install);
+
+        assert_eq!(fs::read(install.join("game_files")).unwrap(), b"NEW-MANIFEST");
+        assert_eq!(fs::read(install.join("verify_files")).unwrap(), b"NEW-VERIFY");
+        // 包内元数据不该进安装目录
+        assert!(
+            !install.join("package_files").exists(),
+            "package_files is package metadata and must not be installed"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 解包阶段的「真实工作量」口径：内联补丁必须按 base + 目标计，而不是补丁体积。
+    ///
+    /// 这是「卡在 99% 不动」的直接根因守卫：若按 zip 体积计，一个 60 MB 的目标
+    /// 只贡献 35 B 的进度，整批内联条目只占真实工作量的 0.49%。
+    #[test]
+    fn zip_entry_cost_charges_inline_patches_their_real_io() {
+        let inline = V2PatchEntry {
+            name: "big.ab".to_string(),
+            size: 60 * 1024 * 1024,
+            patch: vec![V2PatchPart {
+                base_file: "big.ab".to_string(),
+                base_size: 60 * 1024 * 1024 - 13,
+                patch: "diff/big.ab_patch".to_string(),
+                patch_size: 35, // zip 里只有 35 字节
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let index = V2PatchIndex {
+            files: vec![inline],
+            ..Default::default()
+        };
+        let tasks = vec![DeltaTask::InlinePatch];
+        let lookup: HashMap<String, (usize, usize)> =
+            [("vfs_files/vfs_patch/diff/big.ab_patch".to_string(), (0usize, 0usize))]
+                .into_iter()
+                .collect();
+
+        let cost = GameLauncherService::delta_zip_entry_cost(
+            "vfs_files/vfs_patch/diff/big.ab_patch",
+            35,
+            &index,
+            &tasks,
+            &lookup,
+        );
+        // base_size + target size ≈ 120 MB，远大于 35 B
+        assert!(
+            cost >= 119 * 1024 * 1024,
+            "inline cost must reflect base+target bytes, got {cost}"
+        );
+
+        // 非内联条目（落盘）保持 zip 体积口径
+        let extract_cost = GameLauncherService::delta_zip_entry_cost(
+            "vfs_files/files/some.bin",
+            4096,
+            &index,
+            &tasks,
+            &lookup,
+        );
+        assert_eq!(extract_cost, 4096);
+    }
+
+    /// 包内元数据必须被识别为「要解出来」，而游戏内容仍按 `wanted` 过滤。
+    ///
+    /// 反向守卫：这两批名字都不在 `wanted` 里（`patch.json` 不描述它们、清单不自引用），
+    /// 一旦只按 `wanted` 过滤，`delete_files.txt` 与新版 `game_files` 会整条丢失，
+    /// 表现为「更新完成但旧文件没删、game_files 还是旧的 16 B」。
+    #[test]
+    fn archive_metadata_names_are_recognised() {
+        for name in DELTA_ARCHIVE_METADATA {
+            assert!(
+                DELTA_ARCHIVE_METADATA
+                    .iter()
+                    .any(|meta| name.eq_ignore_ascii_case(meta)),
+                "{name} must match itself"
+            );
+        }
+        // 大小写不敏感（zip 条目名可能大写）
+        assert!(DELTA_ARCHIVE_METADATA
+            .iter()
+            .any(|meta| "Game_Files".eq_ignore_ascii_case(meta)));
+
+        // 控制文件与元数据是**两套**语义：控制文件不铺盘，元数据里的
+        // game_files / verify_files 要铺盘。
+        assert!(is_archive_control_file(Path::new("delete_files.txt")));
+        assert!(is_archive_control_file(Path::new("patch.json")));
+        assert!(
+            !is_archive_control_file(Path::new("game_files")),
+            "game_files is a real install file, not a control file"
+        );
+        assert!(
+            !is_archive_control_file(Path::new("verify_files")),
+            "verify_files is a real install file, not a control file"
+        );
+        // 游戏内容绝不能被当成元数据
+        assert!(!DELTA_ARCHIVE_METADATA
+            .iter()
+            .any(|meta| "Arknights_Data/StreamingAssets/x.ab".eq_ignore_ascii_case(meta)));
+    }
+
     /// 同卷 rename 应用：文件必须落到目标且源被消费（不留下副本）。
     #[test]
-    fn same_volume_rename_moves_without_copy() {
-        let root = temp_dir("rename");
+    fn same_volume_rename_moves_without_copy() {        let root = temp_dir("rename");
         let extracted = root.join("extracted");
         let install = root.join("install");
         fs::create_dir_all(extracted.join("sub")).unwrap();

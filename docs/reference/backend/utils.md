@@ -33,6 +33,8 @@
 | `Rle0::add(&mut self, out, out_pos, size)` | — | 就地施加游程；控制字节与数据字节共用同一游标，严格按 C 的 goto 顺序消费。`len0` 用尽后必须重置 `need_decode0=true` 再读 `lenv`（否则多 step 大补丁会错位） |
 | `apply_patch_in_memory(old: &[u8], patch: &[u8]) -> Result<Vec<u8>, String>` | — | 全内存合成，适合中小文件与单测 |
 | `apply_patch_files(old_path, patch_path, out_path) -> Result<u64, String>` | — | 文件版：按块 `seek+read` 取 base、流式写出目标，适用于 GB 级文件；调用方负责把它写进暂存区再原子替换 |
+| `apply_patch_files_with_progress<C,P>(old, patch, out, cancelled, progress)` | — | 文件版 + 取消钩子 + 单文件内部进度（每 4 MiB 回调 `(written,total)`）。内部先 `fs::read` 补丁再转调 `apply_patch_in_memory_to_file` |
+| `apply_patch_in_memory_to_file<C,P>(patch_bytes, old, out, cancelled, progress)` | — | **补丁已在内存**的版本。解包 worker 解密出 `_patch` 后可直接调用，省掉「先落盘、再 `fs::read` 读回」两趟 IO（差量包补丁主体可达数 GB）。返回值仍为 `(写入字节数, 产物 MD5)` |
 
 **备注**：
 - 语义对齐 HDiffPatch `libHDiffPatch/HPatch/patch.c` 的 `getSingleCompressedDiffInfo` / `_patch_single_stream_loop` / `_rle0_decoder_add` / `addData`。
@@ -91,6 +93,32 @@
 **备注**：解密目标为 CDN 上的加密资源（`game_files` 清单）与本地加密 `config.ini`；哈希校验贯穿下载、落盘、备份全流程。密钥/IV 硬编码在源码中，属逆向常量。
 
 ---
+
+## `src-tauri/src/utils/slice_download.rs`
+**职责**：**单文件字节区间（Range）并行下载引擎**。"多线程下载"若只按文件并发，当更新包/补丁是少量超大文件时单连接跑不满带宽；本模块把单个文件切成若干字节区间并行拉取，与按文件并发叠加。消费方有两个：游戏更新（`game_launcher_service::download_single_file_with_slices`）与应用自更新（`commands/updater.rs::install_update_endpoint`，固定 8 片）。
+**导出**：`PART_SUFFIX`、`MAX_PART_INDEX`、`SliceOptions`、`SliceOutcome`、`CancelCheck`、`download_sliced`、`download_sliced_with`。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `PART_SUFFIX` / `MAX_PART_INDEX` | slice_download.rs | 分片文件后缀 `.part`（拼成 `<dest>.download.part<N>`）与清理时扫描的最大序号，供调用方清残留 |
+| `SliceOptions` | slice_download.rs | `slices_per_file`（1 = 不分片）、`resume`（保留已完成分片以便续传）、**`min_slice_bytes`**（单分片最小目标尺寸，默认 `MIN_SLICE_BYTES = 4 MiB`，可下调以凑满片数） |
+| `SliceOutcome` | slice_download.rs | `written`（实际写盘字节）与 **`total`**（`Content-Range` 探测出的文件总长，供调用方上报进度分母） |
+| `CancelCheck` | slice_download.rs | `type CancelCheck = fn() -> bool`。用**函数指针**而非 `&AtomicBool`：各模块的取消标志是各自的 `static`，函数指针 `Copy + 'static` 可安全跨进 `tokio::spawn` |
+| `download_sliced` | slice_download.rs | 旧入口，取消判定固定取 `game_launcher_service::download_cancelled()`；内部转调 `download_sliced_with` |
+| `download_sliced_with` | slice_download.rs | 主入口，取消判定由调用方的 `CancelCheck` 决定。先 `probe_range`（`bytes=0-0` 探 206 + `Content-Range`），不支持则返回 `Ok(None)` 让调用方回退顺序下载；`Ok(Some(SliceOutcome))` 表示分片完成并已改名落盘 |
+| `probe_range` / `parse_content_range_total` | slice_download.rs | 能力探测与 `bytes 0-0/12345` 总长解析 |
+| `plan_slices` | slice_download.rs | 把 `[0,total)` 均分为 `count` 段，余数摊到前几片，保证**连续、无重叠、全覆盖**（单测断言） |
+| `download_slice` | slice_download.rs | 单分片下载：按已写字节 `Range` 续传、每分片独立 3 次重试、写盘前 `min` 截断防越界；循环内用 `cancel_check` 判取消 |
+| `concat_parts` | slice_download.rs | 顺序拼接各分片为 `<dest>.download`，并断言每片长度与合计等于 `total` |
+
+**备注**：
+- **进度语义**：`dl_bytes` 只累加**真实新增**字节；续传复用的历史字节在开始时一次性计入，避免与调用方的回退逻辑打架。
+- `min_slice_bytes` 于 2026-11 引入：`slices_per_file` 只是上限，"每片至少多少字节"会进一步削减片数。更新包通常几十 MB，按默认 4 MiB 起步只切出 5~6 片，因此 `updater.rs` 显式下调到 1 MiB 才能用满固定 8 片。
+- 调用方仍负责**最终完整性校验**（游戏走 MD5，应用更新走 Tauri 签名验签）；引擎自身只保证字节数与总长一致。
+- 失败策略：`Ok(None)` = 不具备分片条件，调用方回退顺序下载；`Err` = 分片失败（保留已完成分片供续传），取消则返回含 `cancelled` 的错误串。
+
+---
+
 
 ## `src-tauri/src/utils/http_client.rs`
 **职责**：创建统一配置的 `reqwest::Client`（全局 30 秒超时），并维护一个全局代理配置缓存，使设置页保存的 `proxy_config` 对所有 HTTP 请求即时生效。**同时负责 Android 的 TLS 根证书策略**（见下）。
