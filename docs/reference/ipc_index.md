@@ -161,6 +161,7 @@
 | `show_main_window` | [src-tauri/src/commands/tray.rs:78](backend/commands.md) | [src/components/tray-panel.tsx](../../src/components/tray-panel.tsx) |
 | `show_tray_panel` | [src-tauri/src/commands/tray.rs:66](backend/commands.md) | — |
 | `steam_shortcut_defaults` | [src-tauri/src/commands/startup.rs:323](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
+| `repair_steam_playtime` | [src-tauri/src/commands/startup.rs:382](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `sync_gacha_records` | [src-tauri/src/commands/gacha.rs:195](backend/commands.md) | [src/pages/gacha-records.tsx](../../src/pages/gacha-records.tsx) |
 | `sync_weapon_gacha_records` | [src-tauri/src/commands/gacha.rs:276](backend/commands.md) | [src/pages/gacha-records.tsx](../../src/pages/gacha-records.tsx) |
 | `test_proxy_connection` | [src-tauri/src/commands/proxy.rs:29](backend/commands.md) | [src/utils/proxyService.ts](../../src/utils/proxyService.ts) |

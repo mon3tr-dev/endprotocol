@@ -346,6 +346,7 @@ pub fn run() {
             commands::startup::pick_steam_icon_source,
             commands::startup::extract_steam_icon,
             commands::startup::add_steam_shortcut,
+            commands::startup::repair_steam_playtime,
         ])
         // 页面加载钩子：把子 Webview（in-app browser）的加载事件桥接成
         // `browser://page-load` 事件发给前端。JS 侧 Webview 类没有

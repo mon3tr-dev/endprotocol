@@ -370,6 +370,42 @@ pub fn steam_shortcut_defaults(
     })
 }
 
+/// 修复 Steam「非 Steam 游戏」条目的时长。
+///
+/// 背景：Steam 把第三方条目的时长写进 `localconfig.vdf` 的**有符号** appid 键
+/// （如 `-580271994`），而库界面按**无符号**值（`3714695302`）读取，于是条目
+/// 明明玩过却显示没有时长。本命令把有符号键里的分钟数同步进无符号键，两个键
+/// 都保留，Steam 下次照旧累加、界面也能读到。
+///
+/// 必须先完全退出 Steam：Steam 运行中会在退出时用内存数据覆盖该文件。
+/// 只改本地 VDF，不动 Steam 程序，也不伪造任何在线数据。
+#[tauri::command]
+pub fn repair_steam_playtime(
+    config_service: State<'_, Arc<Mutex<ConfigService>>>,
+    game: Option<String>,
+) -> Result<Vec<crate::utils::steam::SteamPlaytimeFix>, String> {
+    let game = parse_game_param(game.as_deref());
+    let exe_path = ensure_main_exe_path(config_service.inner())?;
+    let stored_name = config_service
+        .lock()
+        .map_err(|error| error.to_string())?
+        .get::<String>(STEAM_SHORTCUT_NAME_KEY)
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| default_steam_name(game));
+
+    // 我们自己的条目按 exe + 显示名算 id；蒸汽库里已有的条目按名字逐个尝试。
+    let mut candidates: Vec<(String, u32)> = Vec::new();
+    let app_id = crate::utils::steam::shortcut_app_id(&exe_path, &stored_name);
+    candidates.push((stored_name.clone(), app_id));
+    if stored_name != default_steam_name(game) {
+        let default_name = default_steam_name(game);
+        let default_id = crate::utils::steam::shortcut_app_id(&exe_path, &default_name);
+        candidates.push((default_name, default_id));
+    }
+
+    crate::utils::steam::repair_shortcut_playtime(&candidates)
+}
+
 /// 选择图标图片（`.ico` / `.png` / `.exe`）。取消返回 `None`。
 /// 桌面走 rfd 原生对话框；移动端 rfd 无法编译，返回明确错误。
 #[cfg(desktop)]

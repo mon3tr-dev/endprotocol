@@ -22,6 +22,7 @@ import {
   getSteamShortcutDefaults,
   pickSteamIcon,
   pickSteamIconSource,
+  repairSteamPlaytime,
   syncSilentLaunchConfig,
   type LauncherGame,
 } from "@/utils/launcherService";
@@ -825,6 +826,7 @@ export function SteamShortcutModal({ onClose }: { onClose: () => void }) {
   const [startMenuCount, setStartMenuCount] = useState(0);
   const [isElevated, setIsElevated] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [repairing, setRepairing] = useState(false);
 
   useEffect(() => {
     // 外层 QuickLaunchModal 也监听 window 的 Escape；跳过顶层交互，避免一次按键关掉两层弹窗。
@@ -895,6 +897,43 @@ export function SteamShortcutModal({ onClose }: { onClose: () => void }) {
         body: String(error),
         tag: "quick-launch-steam",
       });
+    }
+  };
+
+  const handleRepairPlaytime = async () => {
+    setRepairing(true);
+    try {
+      const fixes = await repairSteamPlaytime(game);
+      const minutes = fixes.reduce((sum, fix) => sum + fix.minutes, 0);
+      if (fixes.length === 0) {
+        addMessage({
+          type: "warn",
+          title: t("settings.game_launch.steam_playtime_none_title"),
+          body: t("settings.game_launch.steam_playtime_none_body"),
+          tag: "quick-launch-steam",
+        });
+        return;
+      }
+      addMessage({
+        type: "info",
+        title: fixes.some((fix) => fix.changed)
+          ? t("settings.game_launch.steam_playtime_fixed_title")
+          : t("settings.game_launch.steam_playtime_ok_title"),
+        body: t("settings.game_launch.steam_playtime_result", {
+          count: fixes.length,
+          minutes,
+        }),
+        tag: "quick-launch-steam",
+      });
+    } catch (error) {
+      addMessage({
+        type: "warn",
+        title: t("settings.game_launch.steam_playtime_error"),
+        body: String(error),
+        tag: "quick-launch-steam",
+      });
+    } finally {
+      setRepairing(false);
     }
   };
 
@@ -1035,6 +1074,30 @@ export function SteamShortcutModal({ onClose }: { onClose: () => void }) {
                       <GlassSwitch.Thumb />
                     </GlassSwitch.Control>
                   </GlassSwitch>
+                </div>
+
+                <SettingsDivider />
+
+                <div className="space-y-2">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="min-w-0 space-y-1">
+                      <p className="text-sm font-medium text-foreground">
+                        {t("settings.game_launch.steam_playtime_title")}
+                      </p>
+                      <p className="text-xs text-muted">
+                        {t("settings.game_launch.steam_playtime_desc")}
+                      </p>
+                    </div>
+                    <GlassButton
+                      variant="tertiary"
+                      size="sm"
+                      onPress={handleRepairPlaytime}
+                      isDisabled={loading || busy}
+                      isLoading={repairing}
+                    >
+                      {t("settings.game_launch.steam_playtime_repair")}
+                    </GlassButton>
+                  </div>
                 </div>
 
                 <SettingsDivider />

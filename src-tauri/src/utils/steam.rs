@@ -403,6 +403,457 @@ impl<'a> Parser<'a> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 第三方条目时长修复（localconfig.vdf）
+// ---------------------------------------------------------------------------
+//
+// 背景（本机 Steam userdata 实测）：Steam 把「非 Steam 游戏」的时长写成两处，
+// **同一个 32 位 appid 用了两种写法**：
+//
+//   "3714695302"   { "BadgeData" "020000000804" }      ← 无符号：只有徽章数据
+//   "-580271994"   { "Playtime" "10" ... }             ← 有符号 int32：真正的时长
+//
+// 3714695302 − 2^32 = −580271994。Steam 库界面按无符号值查，只读到 BadgeData，
+// 于是显示「没有时长」；真正累计的分钟数孤零零地留在相邻的有符号键里。
+// 三个历史 id（2645246539 / 3288050142 / 3714695302）全部是这种分裂形态。
+//
+// 修复 = 把有符号键里的时长搬到无符号键下，**两边都保留**（Steam 下次仍按
+// 有符号键累加，界面按无符号键读取，两边各取所需）。这是纯本地 VDF 数据修复，
+// 不碰 Steam 程序、不注入、不伪造在线数据。
+
+/// 一条第三方条目的时长修复结果。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SteamPlaytimeFix {
+    /// 条目显示名。
+    pub name: String,
+    /// 无符号 appid（Steam 界面 / 库缓存使用的那个）。
+    pub app_id: u32,
+    /// 有符号 int32（VDF 里以小数字符串形式存储、Steam 实际累加的那个）。
+    pub signed_app_id: i32,
+    /// 修复前从有符号键读到的累计分钟数。
+    pub minutes: u64,
+    /// 本次是否真的写了文件。
+    pub changed: bool,
+}
+
+/// 把当前账户 `localconfig.vdf` 里「时长被写进有符号键」的第三方条目，
+/// 按 `name → 有符号 id` 映射同步到对应的无符号键下。
+///
+/// `shortcuts` 是"显示名 + 我们算出的 appid"清单（来自 `shortcuts.vdf`，见
+/// [`add_shortcut`] 的 `steam_app_id`），这样不必去猜本地配置里哪个键属于谁。
+///
+/// 幂等：已同步过的条目返回 `changed: false`，不会重复写文件。
+/// **必须完全退出 Steam 再调用**，否则 Steam 退出时会用内存数据覆盖。
+#[cfg(target_os = "windows")]
+pub fn repair_shortcut_playtime(
+    shortcuts: &[(String, u32)],
+) -> Result<Vec<SteamPlaytimeFix>, String> {
+    if steam_running() {
+        return Err(
+            "Steam is still running. Quit Steam completely (including the tray icon) and try again."
+                .to_string(),
+        );
+    }
+
+    let steam_root = find_steam_root().ok_or_else(|| {
+        "Steam installation was not found. Make sure Steam is installed.".to_string()
+    })?;
+    let localconfig = find_localconfig_file(&steam_root)?;
+    let text = fs::read_to_string(&localconfig)
+        .map_err(|error| format!("Could not read {}: {error}", localconfig.display()))?;
+
+    let mut results = Vec::new();
+    let mut updated = text.clone();
+    for (name, app_id) in shortcuts {
+        // 只有置了 bit 31 的第三方 id 才会出现有符号/无符号两套写法。
+        if app_id & 0x8000_0000 == 0 {
+            continue;
+        }
+        let signed = *app_id as i32;
+        let Some(minutes) = read_playtime_minutes(&text, signed) else {
+            continue;
+        };
+        let changed = write_playtime_minutes(&mut updated, *app_id, minutes);
+        results.push(SteamPlaytimeFix {
+            name: name.clone(),
+            app_id: *app_id,
+            signed_app_id: signed,
+            minutes,
+            changed,
+        });
+    }
+
+    if updated != text {
+        write_text_atomically(&localconfig, &updated)?;
+    }
+
+    Ok(results)
+}
+
+/// 不需要 Steam 数据也能提前判断的「这个 appid 会不会踩到分裂」检查。
+///
+/// 置了 bit 31 的 id 才会被拆成有符号/无符号两个键；界面上显示整数的 id
+/// （真正发行的 Steam 游戏）不会。
+pub fn has_split_app_id(app_id: u32) -> bool {
+    app_id & 0x8000_0000 != 0
+}
+
+/// 由 exe + 显示名算出 Steam 给这条第三方条目分配的 appid。
+pub fn shortcut_app_id(exe_path: &Path, name: &str) -> u32 {
+    let exe = format!("\"{}\"", exe_path.display());
+    steam_app_id(&exe, name)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn repair_shortcut_playtime(
+    _shortcuts: &[(String, u32)],
+) -> Result<Vec<SteamPlaytimeFix>, String> {
+    Err("Steam playtime repair is only available on Windows.".to_string())
+}
+
+/// 在 localconfig.vdf 里找到某个 appid 对应的条目块读时长。
+///
+/// Steam 把非 Steam 条目的 id 写成有符号 int32（如 `-580271994`）。
+fn read_playtime_minutes(text: &str, app_id: i32) -> Option<u64> {
+    let (start, end) = find_app_block(text, app_id)?;
+    read_playtime_minutes_in_block(&text[start..end])
+}
+
+/// 确保无符号 appid 的块里也有同样的 `Playtime`；返回是否真的改了文本。
+fn write_playtime_minutes(text: &mut String, app_id: u32, minutes: u64) -> bool {
+    let unsigned = app_id as i64;
+    match find_app_block(text, unsigned) {
+        Some((start, end)) => {
+            // 块已存在：有 Playtime 就对齐，没有就补一行。
+            let block = &text[start..end];
+            if let Some(existing) = read_playtime_minutes_in_block(block) {
+                if existing == minutes {
+                    return false;
+                }
+                let replaced = replace_playtime_in_block(block, minutes);
+                text.replace_range(start..end, &replaced);
+                return true;
+            }
+            let inserted = insert_playtime_in_block(block, minutes);
+            text.replace_range(start..end, &inserted);
+            true
+        }
+        None => {
+            // 块不存在：整块补在 `"apps"` 的末尾，保持缩进与现有条目一致。
+            let Some(insert_at) = apps_block_end(text) else {
+                return false;
+            };
+            let entry = format_app_block(unsigned.to_string().as_str(), minutes);
+            text.insert_str(insert_at, &entry);
+            true
+        }
+    }
+}
+
+/// 定位 `"<app_id>"` 块的 `{` 之后到匹配 `}` 之前的字节区间。
+fn find_app_block(text: &str, app_id: impl std::fmt::Display) -> Option<(usize, usize)> {
+    let needle = format!("\"{app_id}\"");
+    let mut search_from = 0usize;
+    while let Some(offset) = text[search_from..].find(&needle) {
+        let key_end = search_from + offset + needle.len();
+        let after = &text[key_end..];
+        let open = after.find('{')?;
+        // `"appid"` 与 `{` 之间只允许空白，否则不是键。
+        if !after[..open].trim().is_empty() {
+            search_from = key_end;
+            continue;
+        }
+        let open_at = key_end + open;
+        let close_at = matching_brace(text, open_at)?;
+        return Some((open_at + 1, close_at));
+    }
+    None
+}
+
+/// 从 `open`（指向 `{`）出发找配对的 `}`，跳过 VDF 里的引号字符串。
+fn matching_brace(text: &str, open: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut depth = 0usize;
+    let mut index = open;
+    let mut in_string = false;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if in_string {
+            if byte == b'"' {
+                in_string = false;
+            }
+        } else if byte == b'"' {
+            in_string = true;
+        } else if byte == b'{' {
+            depth += 1;
+        } else if byte == b'}' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(index);
+            }
+        }
+        index += 1;
+    }
+    None
+}
+
+fn read_playtime_minutes_in_block(block: &str) -> Option<u64> {
+    let marker = "\"Playtime\"";
+    let index = block.find(marker)?;
+    let rest = &block[index + marker.len()..];
+    let quote_start = rest.find('"')?;
+    let rest = &rest[quote_start + 1..];
+    let quote_end = rest.find('"')?;
+    rest[..quote_end].trim().parse::<u64>().ok()
+}
+
+fn replace_playtime_in_block(block: &str, minutes: u64) -> String {
+    let marker = "\"Playtime\"";
+    let Some(index) = block.find(marker) else {
+        return block.to_string();
+    };
+    let rest = &block[index + marker.len()..];
+    let Some(quote_start) = rest.find('"') else {
+        return block.to_string();
+    };
+    let value_start = index + marker.len() + quote_start + 1;
+    let after = &block[value_start..];
+    let Some(quote_end) = after.find('"') else {
+        return block.to_string();
+    };
+    let mut out = String::with_capacity(block.len() + 8);
+    out.push_str(&block[..value_start]);
+    out.push_str(&minutes.to_string());
+    out.push_str(&block[value_start + quote_end..]);
+    out
+}
+
+fn insert_playtime_in_block(block: &str, minutes: u64) -> String {
+    // 沿用块内第一条子条目的缩进；空块回退到两个制表符。
+    let indent = block
+        .lines()
+        .find(|line| line.trim_start().starts_with('"'))
+        .map(|line| &line[..line.len() - line.trim_start().len()])
+        .unwrap_or("\t\t");
+    let mut out = String::with_capacity(block.len() + 32);
+    out.push('\n');
+    out.push_str(indent);
+    out.push_str(&format!("\"Playtime\"\t\t\"{minutes}\""));
+    out.push_str(block);
+    out
+}
+
+/// `"apps"` 块的 `}` 位置（把新条目插在它前面，缩进与现有条目一致）。
+fn apps_block_end(text: &str) -> Option<usize> {
+    let needle = "\"apps\"";
+    let index = text.find(needle)?;
+    let after = &text[index + needle.len()..];
+    let open = after.find('{')?;
+    matching_brace(text, index + needle.len() + open)
+}
+
+fn format_app_block(app_id: &str, minutes: u64) -> String {
+    format!("\t\t\t\t\t\"{app_id}\"\n\t\t\t\t\t{{\n\t\t\t\t\t\t\"Playtime\"\t\t\"{minutes}\"\n\t\t\t\t\t}}\n")
+}
+
+fn write_text_atomically(path: &Path, text: &str) -> Result<(), String> {
+    let backup = path.with_extension("vdf.bak");
+    fs::copy(path, &backup)
+        .map_err(|error| format!("Could not back up {}: {error}", path.display()))?;
+    let temp_path = path.with_extension("vdf.tmp");
+    fs::write(&temp_path, text.as_bytes())
+        .map_err(|error| format!("Could not write {}: {error}", temp_path.display()))?;
+    fs::rename(&temp_path, path).map_err(|error| {
+        let _ = fs::remove_file(&temp_path);
+        format!("Could not replace {}: {error}", path.display())
+    })
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod localconfig_tests {
+    use super::*;
+
+    /// 与本机实测一致的分裂形态：无符号键只有 BadgeData，时长在有符号键里。
+    const SAMPLE: &str = "\"UserLocalConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"apps\"\n\t\t\t\t{\n\t\t\t\t\t\"730\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"Playtime\"\t\t\"44468\"\n\t\t\t\t\t}\n\t\t\t\t\t\"3714695302\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"BadgeData\"\t\t\"020000000804\"\n\t\t\t\t\t}\n\t\t\t\t\t\"-580271994\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"Playtime2wks\"\t\t\"10\"\n\t\t\t\t\t\t\"Playtime\"\t\t\"10\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n";
+
+    #[test]
+    fn reads_playtime_from_the_signed_block_only() {
+        assert_eq!(read_playtime_minutes(SAMPLE, -580271994), Some(10));
+        // 无符号块里没有 Playtime —— 这正是界面读不到的原因。
+        assert_eq!(
+            read_playtime_minutes_in_block(
+                &SAMPLE[find_app_block(SAMPLE, 3714695302u32).unwrap().0
+                    ..find_app_block(SAMPLE, 3714695302u32).unwrap().1]
+            ),
+            None
+        );
+        // 普通游戏 id 不受影响。
+        assert_eq!(read_playtime_minutes(SAMPLE, 730), Some(44468));
+    }
+
+    #[test]
+    fn copies_playtime_into_the_unsigned_block_and_keeps_the_original() {
+        let mut text = SAMPLE.to_string();
+        assert!(write_playtime_minutes(&mut text, 3714695302, 10));
+
+        // 无符号块现在能读到 10 分钟。
+        let (start, end) = find_app_block(&text, 3714695302u32).expect("unsigned block");
+        assert_eq!(read_playtime_minutes_in_block(&text[start..end]), Some(10));
+        // 有符号块原样保留（Steam 下次仍按它累加）。
+        assert_eq!(read_playtime_minutes(&text, -580271994), Some(10));
+        // 其它条目没被动过。
+        assert_eq!(read_playtime_minutes(&text, 730), Some(44468));
+        // 结构仍然配对。
+        assert!(matching_brace(&text, text.find("\"UserLocalConfigStore\"").unwrap()).is_some());
+    }
+
+    #[test]
+    fn writing_twice_is_idempotent() {
+        let mut text = SAMPLE.to_string();
+        assert!(write_playtime_minutes(&mut text, 3714695302, 10));
+        let once = text.clone();
+        assert!(!write_playtime_minutes(&mut text, 3714695302, 10));
+        assert_eq!(text, once);
+    }
+
+    #[test]
+    fn updates_an_existing_but_stale_unsigned_playtime() {
+        let stale = SAMPLE.replace(
+            "\"3714695302\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"BadgeData\"\t\t\"020000000804\"",
+            "\"3714695302\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"BadgeData\"\t\t\"020000000804\"\n\t\t\t\t\t\t\"Playtime\"\t\t\"3\"",
+        );
+        let mut text = stale.clone();
+        assert!(write_playtime_minutes(&mut text, 3714695302, 10));
+        let (start, end) = find_app_block(&text, 3714695302u32).expect("unsigned block");
+        assert_eq!(read_playtime_minutes_in_block(&text[start..end]), Some(10));
+        // 没有写出第二个 Playtime 键。
+        assert_eq!(
+            text.matches("\"Playtime\"").count(),
+            stale.matches("\"Playtime\"").count()
+        );
+    }
+
+    #[test]
+    fn creates_the_unsigned_block_when_steam_never_wrote_it() {
+        let without_unsigned = SAMPLE.replace(
+            "\t\t\t\t\t\"3714695302\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"BadgeData\"\t\t\"020000000804\"\n\t\t\t\t\t}\n",
+            "",
+        );
+        assert!(!without_unsigned.contains("\"3714695302\""));
+        let mut text = without_unsigned;
+        assert!(write_playtime_minutes(&mut text, 3714695302, 10));
+        let (start, end) = find_app_block(&text, 3714695302u32).expect("created block");
+        assert_eq!(read_playtime_minutes_in_block(&text[start..end]), Some(10));
+    }
+
+    #[test]
+    fn only_shortcut_ids_are_split() {
+        assert!(has_split_app_id(3714695302));
+        assert!(has_split_app_id(3288050142));
+        assert!(!has_split_app_id(730));
+        assert!(!has_split_app_id(1973530));
+    }
+
+    /// 真机回归：指向一份真实的 `localconfig.vdf` 副本跑一遍完整的「读有符号 →
+    /// 写无符号」流程。默认跳过，需要显式给路径：
+    ///
+    /// ```text
+    /// set EP_LOCALCONFIG=<copy of localconfig.vdf>
+    /// cargo test --lib localconfig_tests::real_file -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore = "needs EP_LOCALCONFIG pointing at a localconfig.vdf copy"]
+    fn real_file_round_trip() {
+        let Ok(path) = std::env::var("EP_LOCALCONFIG") else {
+            return;
+        };
+        let original = std::fs::read_to_string(&path).expect("read localconfig");
+        let mut text = original.clone();
+
+        // 找一个「有符号键有 Playtime、无符号键没有」的真实分裂条目来验证。
+        let mut exercised = 0usize;
+        for (line_index, line) in original.lines().enumerate() {
+            let _ = line_index;
+            let trimmed = line.trim();
+            let Some(rest) = trimmed.strip_suffix('"') else {
+                continue;
+            };
+            let Some(body) = rest.strip_prefix('"') else {
+                continue;
+            };
+            let Ok(signed) = body.parse::<i32>() else {
+                continue;
+            };
+            if signed >= 0 {
+                continue;
+            }
+            let Some(minutes) = read_playtime_minutes(&original, signed) else {
+                continue;
+            };
+            let unsigned = signed as u32;
+            let before = find_app_block(&text, unsigned as i64)
+                .and_then(|(start, end)| read_playtime_minutes_in_block(&text[start..end]));
+            if before == Some(minutes) {
+                continue;
+            }
+            assert!(
+                write_playtime_minutes(&mut text, unsigned, minutes),
+                "unsigned block should be written for {unsigned}"
+            );
+            let after = find_app_block(&text, unsigned as i64)
+                .and_then(|(start, end)| read_playtime_minutes_in_block(&text[start..end]));
+            assert_eq!(after, Some(minutes), "unsigned block must carry {minutes}");
+            // 有符号块与其它条目保持原样。
+            assert_eq!(read_playtime_minutes(&text, signed), Some(minutes));
+            exercised += 1;
+            println!("exercised signed={signed} unsigned={unsigned} minutes={minutes}");
+        }
+
+        assert!(exercised > 0, "expected at least one split shortcut entry");
+        // 整体结构仍然配对，且 Playtime 键只增不减（只补不删）。
+        assert!(matching_brace(&text, text.find("\"UserLocalConfigStore\"").unwrap()).is_some());
+        assert!(text.matches("\"Playtime\"").count() >= original.matches("\"Playtime\"").count());
+
+        // 幂等：第二次不应再改任何东西。
+        let snapshot = text.clone();
+        for signed in [-580271994i32, -1649720757, -1006917154] {
+            if let Some(minutes) = read_playtime_minutes(&snapshot, signed) {
+                assert!(!write_playtime_minutes(&mut text, signed as u32, minutes));
+            }
+        }
+        assert_eq!(text, snapshot);
+    }
+}
+
+/// `steam.exe` 是否正在运行（运行中写入会被 Steam 退出时覆盖）。
+#[cfg(target_os = "windows")]
+fn steam_running() -> bool {
+    crate::utils::process::exists_once("steam.exe")
+}
+
+#[cfg(target_os = "windows")]
+fn find_localconfig_file(steam_root: &Path) -> Result<PathBuf, String> {
+    let userdata = steam_root.join("userdata");
+    let mut found: Vec<(SystemTime, PathBuf)> = Vec::new();
+    let entries = fs::read_dir(&userdata)
+        .map_err(|error| format!("Could not read {}: {error}", userdata.display()))?;
+    for entry in entries.flatten() {
+        let candidate = entry.path().join("config").join("localconfig.vdf");
+        if candidate.is_file() {
+            found.push((modified_time(&candidate), candidate));
+        }
+    }
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found
+        .into_iter()
+        .map(|(_, path)| path)
+        .next()
+        .ok_or_else(|| {
+            "Steam localconfig.vdf was not found. Sign in to Steam at least once.".to_string()
+        })
+}
+
+/// 读一个 int32 字段（兼容 Steam 把它写成 `-580271994` 这类有符号值）。
 fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)

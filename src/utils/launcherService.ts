@@ -516,6 +516,33 @@ export async function addSteamShortcut(
   });
 }
 
+/** 一条第三方条目的时长修复结果（对应后端 `SteamPlaytimeFix`）。 */
+export interface SteamPlaytimeFix {
+  /** 条目显示名。 */
+  name: string;
+  /** 无符号 appid（Steam 界面读取的那个）。 */
+  app_id: number;
+  /** 有符号 int32（Steam 实际累加时长的那个）。 */
+  signed_app_id: number;
+  /** 读到/写入的累计分钟数。 */
+  minutes: number;
+  /** 本次是否真的写了文件。 */
+  changed: boolean;
+}
+
+/**
+ * 修复 Steam「非 Steam 游戏」条目的时长。
+ *
+ * Steam 把第三方条目的时长写进 `localconfig.vdf` 的**有符号** appid 键，
+ * 而库界面按**无符号**值读取，于是玩过却显示没有时长。该调用把有符号键里的
+ * 分钟数同步进无符号键（两边都保留）。**必须先完全退出 Steam**。
+ */
+export async function repairSteamPlaytime(
+  game: LauncherGame,
+): Promise<SteamPlaytimeFix[]> {
+  return invoke<SteamPlaytimeFix[]>("repair_steam_playtime", { game });
+}
+
 export async function browseFolder(): Promise<string | null> {
   return invoke<string | null>("launcher_browse_folder");
 }

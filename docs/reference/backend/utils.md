@@ -543,8 +543,8 @@
 ---
 
 ## `src-tauri/src/utils/steam.rs`
-**职责**：Steam 第三方游戏（非 Steam 快捷方式）注入与 Overlay 权限辅助（Windows 专用，约 800 行，含二进制 VDF 单元测试）。直接读写当前账户的 `userdata/<accountId>/config/shortcuts.vdf`（二进制 VDF）：按显示名匹配已有条目，命中则更新、否则追加。显示名、图标与启动选项全部由调用方传入（见 `SteamShortcut`）。另外提供「以管理员身份运行」`.lnk` 的创建与改写，以及「开始」菜单 Steam 快捷方式的发现。
-**导出**：`TYPE_OBJECT`、`SteamShortcut`、`add_shortcut`、`steam_root`、`create_elevated_shortcut`、`find_start_menu_steam_shortcuts`、`elevate_shortcuts`；私有：`VdfValue`、`ShortcutsFile`、`upsert_shortcut`、`field_string`、`set_string`、`set_i32`、`next_entry_index`、`steam_app_id`、`parse_shortcuts`、`encode_shortcuts`、`write_value`、`write_cstring`、`Parser`、`write_atomically`、`collect_steam_shortcuts`、`mark_shortcut_as_admin`、`run_powershell`、`powershell_literal`、`find_steam_root`、`read_registry_string`、`wide`、`find_shortcuts_file`、`modified_time`（注册表/路径/快捷方式相关均仅 Windows）。
+**职责**：Steam 第三方游戏（非 Steam 快捷方式）注入、**第三方条目时长修复**与 Overlay 权限辅助（Windows 专用，约 1340 行，含二进制 VDF 与文本 VDF 单元测试）。直接读写当前账户的 `userdata/<accountId>/config/shortcuts.vdf`（二进制 VDF）：按显示名匹配已有条目，命中则更新、否则追加。显示名、图标与启动选项全部由调用方传入（见 `SteamShortcut`）。另外提供 `localconfig.vdf`（文本 VDF）里的第三方条目时长修复、「以管理员身份运行」`.lnk` 的创建与改写，以及「开始」菜单 Steam 快捷方式的发现。
+**导出**：`TYPE_OBJECT`、`SteamShortcut`、`SteamPlaytimeFix`、`add_shortcut`、`steam_root`、`repair_shortcut_playtime`、`has_split_app_id`、`shortcut_app_id`、`create_elevated_shortcut`、`find_start_menu_steam_shortcuts`、`elevate_shortcuts`；私有：`VdfValue`、`ShortcutsFile`、`upsert_shortcut`、`field_string`、`set_string`、`set_i32`、`next_entry_index`、`steam_app_id`、`parse_shortcuts`、`encode_shortcuts`、`write_value`、`write_cstring`、`Parser`、`write_atomically`、`collect_steam_shortcuts`、`mark_shortcut_as_admin`、`run_powershell`、`powershell_literal`、`find_steam_root`、`read_registry_string`、`wide`、`find_shortcuts_file`、`find_localconfig_file`、`modified_time`、`steam_running`、`read_playtime_minutes`、`read_playtime_minutes_in_block`、`write_playtime_minutes`、`replace_playtime_in_block`、`insert_playtime_in_block`、`find_app_block`、`matching_brace`、`apps_block_end`、`format_app_block`、`write_text_atomically`（注册表/路径/快捷方式相关均仅 Windows）。
 **主要依赖**：`std::fs`、`std::path`、`std::time`、`base64`、`windows_sys::Win32::System::Registry`（仅 Windows）。
 
 | 符号 | 位置 | 说明 |
@@ -568,8 +568,23 @@
 | `run_powershell` | :628 | `-NoProfile -STA -NonInteractive -EncodedCommand` 执行脚本（隐藏窗口），失败时把 stderr/stdout 作为错误详情 |
 | `find_steam_root` | :681 | 依次尝试注册表 `HKCU\Software\Valve\Steam\SteamPath`、`HKLM\SOFTWARE\WOW6432Node\Valve\Steam\InstallPath`、`HKLM\SOFTWARE\Valve\Steam\InstallPath`，再回退 `%ProgramFiles(x86)%\Steam` / `%ProgramFiles%\Steam`；要求存在 `userdata` 目录 |
 | `find_shortcuts_file` | :787 | 枚举 `userdata/<纯数字账户>/config`，取最近修改的 `shortcuts.vdf`；不存在时取最近修改的 `config` 目录并以其下路径作为新文件 |
+| `SteamPlaytimeFix` | :424 | 一条第三方条目的修复结果：`name`、`app_id`（无符号）、`signed_app_id`（i32）、`minutes`、`changed` |
+| `repair_shortcut_playtime(shortcuts)` | :447 | 入参是 `(显示名, appid)` 清单。**Steam 运行中直接返回 `Err`**；定位 `userdata/<id>/config/localconfig.vdf` → 读文本 → 对每个 `bit31` id 从**有符号**键读 `Playtime`、写进**无符号**键 → 有变化才 `write_text_atomically`（先滚 `.vdf.bak`）。幂等：已同步的条目 `changed: false` 且不写盘；非 Windows 返回 `Err` |
+| `has_split_app_id` / `shortcut_app_id` | :517 / :524 | 前者判断 id 是否置了 bit 31（只有这类 id 才会被拆成有符号/无符号两个键）；后者由 `exe + 显示名` 算出 `steam_app_id` |
+| `find_localconfig_file` | :522 | 枚举 `userdata/*/config/localconfig.vdf`，取最近修改的一份 |
+| `steam_running` | :517 | `process::exists_once("steam.exe")`，作为写盘前置条件 |
+| `read_playtime_minutes` / `write_playtime_minutes` | :526 / :532 | 文本 VDF 读/写：`find_app_block` 用引号感知的 `matching_brace` 定位 `"<appid>" { … }`；写时分「块已存在且有 Playtime → 替换值」「块存在但缺 Playtime → 按块内缩进插入」「块不存在 → 在 `"apps"` 末尾补整块」三种情况 |
+| `write_text_atomically` | :668 | 先 `copy` 出 `localconfig.vdf.bak`，再写 `.vdf.tmp` 后 `rename` 覆盖 |
 
 **备注**：**允许 Steam 运行期间写入**（旧实现会拒绝）——Steam 退出时会用内存数据覆盖 `shortcuts.vdf`，因此命令层在成功提示中要求用户完全退出并重启 Steam；`appid` 以 i32 位模式写入。多账户时只写最近修改的账户目录。图标字段只接受文件路径，默认值由 `commands/startup.rs` 配合 `utils/game_icon` 生成 `.ico`。
+
+**时长修复的成因（本机实测，改动前必读）**：Steam 给非 Steam 条目算出的 id 置了 bit 31，同一个 32 位值在
+`localconfig.vdf` 里被写成**两个键**——无符号键 `"3714695302"` 只有 `BadgeData`，有符号键 `"-580271994"`
+才带 `Playtime`。库界面按无符号值查，于是玩过却显示没有时长。本机三个历史 id（`2645246539` /
+`3288050142` / `3714695302`）3/3 都是这个形态，分别对应 189 / 118 / 10 分钟。修复只做「有符号 → 无符号」
+单向同步，**两个键都保留**（Steam 仍按有符号键累加，界面按无符号键读取）。这是纯本地 VDF 数据修复：
+不碰 Steam 程序、不注入、不伪造在线数据；非 Steam 条目的时长本来也只存在本地，不会出现在个人资料或动态里。
+真实 `localconfig.vdf` 的端到端回归用 `EP_LOCALCONFIG=<副本路径> cargo test --lib localconfig_tests::real_file_round_trip -- --ignored` 跑。
 
 ---
 
