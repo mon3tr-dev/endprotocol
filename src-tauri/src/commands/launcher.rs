@@ -1073,10 +1073,18 @@ fn same_install_root(exe_path: &std::path::Path, install_path: &str) -> bool {
     false
 }
 
-/// èŽ·å–æ¸¸æˆç´¯è®¡è¿è¡Œæ—¶é•¿å¿«ç…§ï¼ˆä»…ç»Ÿè®¡æœ¬è½¯ä»¶è¿è¡ŒæœŸé—´ï¼‰ã€‚
+/// 获取某个游戏的累计运行时长快照（仅统计本软件运行期间）。
+///
+/// `game` 取 `endfield` / `arknights`（缺省或非法一律按终末地处理）。两个游戏
+/// **各计各的**：各自的进程探测、各自的会话、各自的总时长键，所以必须带上游戏名，
+/// 不能像旧实现那样返回一个「本机游戏时长合计」。
 #[tauri::command]
-pub fn launcher_get_game_playtime() -> GamePlaytime {
-    crate::utils::game_playtime::snapshot()
+pub fn launcher_get_game_playtime(game: Option<String>) -> GamePlaytime {
+    let game = game
+        .as_deref()
+        .and_then(crate::utils::game_playtime::PlaytimeGame::parse)
+        .unwrap_or(crate::utils::game_playtime::PlaytimeGame::Endfield);
+    crate::utils::game_playtime::snapshot(game)
 }
 
 /// ç»“æŸæ¸¸æˆè¿›ç¨‹ã€‚

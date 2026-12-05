@@ -200,13 +200,15 @@ export interface DiskSpace {
   free: number;
 }
 
-/** 游戏运行时长快照（仅统计 EndProtocol 运行期间） */
+/** 单个游戏的运行时长快照（仅统计 EndProtocol 运行期间） */
 export interface GamePlaytime {
-  /** 已累计的总时长（不含当前会话），秒 */
+  /** 所属游戏：`endfield` / `arknights` */
+  game: LauncherGame;
+  /** 该游戏已累计的总时长（不含当前会话），秒 */
   total_seconds: number;
-  /** 当前会话已运行时长（未运行时为 0），秒 */
+  /** 该游戏当前会话已运行时长（未运行时为 0），秒 */
   session_seconds: number;
-  /** 游戏进程当前是否在运行 */
+  /** 该游戏的进程当前是否在运行 */
   running: boolean;
 }
 
@@ -589,8 +591,16 @@ export async function killGame(channel: GameChannel): Promise<boolean> {
   });
 }
 
-export async function getGamePlaytime(): Promise<GamePlaytime> {
-  return invoke<GamePlaytime>("launcher_get_game_playtime");
+/**
+ * 读取某个游戏的累计运行时长快照（`launcher_get_game_playtime`）。
+ *
+ * 后端按游戏各计各的：每个游戏一条会话、一个总时长键，所以**必须传游戏名**。
+ * 两个游戏同时运行也互不影响。
+ */
+export async function getGamePlaytime(
+  game: LauncherGame,
+): Promise<GamePlaytime> {
+  return invoke<GamePlaytime>("launcher_get_game_playtime", { game });
 }
 
 export async function detectChannel(

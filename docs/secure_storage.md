@@ -109,7 +109,7 @@
 `system_resource_defaults_version`、`card_startup_tasks`、`tray_user_info`、
 `tray_user_role_id`、`skland_games_cache`、`update_channel`、`update_source`、
 `cache_mode`、`cache_max_entries`、`cache_max_size_mb`、`capture_autostart`、
-`game_playtime_total_seconds`、`log_level`
+`game_playtime_total_seconds`、`game_playtime_total_seconds_arknights`、`log_level`
 
 ## 4. 新增机密字段的流程
 

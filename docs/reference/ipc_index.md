@@ -108,7 +108,7 @@
 | `launcher_get_background_image` | [src-tauri/src/commands/launcher.rs:473](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `launcher_get_banners` | [src-tauri/src/commands/launcher.rs:440](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `launcher_get_disk_space` | [src-tauri/src/commands/launcher.rs:745](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
-| `launcher_get_game_playtime` | [src-tauri/src/commands/launcher.rs:930](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
+| `launcher_get_game_playtime` | [src-tauri/src/commands/launcher.rs:1082](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `launcher_get_notice_content` | [src-tauri/src/commands/launcher.rs:462](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `launcher_get_payload_state` | [src-tauri/src/commands/launcher.rs:377](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `launcher_get_process_read_bytes` | [src-tauri/src/commands/launcher.rs:106](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |

@@ -18,7 +18,7 @@
 ---
 
 ## `src-tauri/src/lib.rs`
-**职责**：应用核心装配点。入口首先截获已有提权 helper，安装全局 panic hook，再由单实例插件处理后续启动请求。`--silent` 分支不创建 WebView、不注册完整应用插件和业务服务，只初始化配置、单实例和图标托盘；普通分支才初始化完整服务并动态创建主窗口/托盘面板。桌面完整模式管理 PP-OCRv5 OCR 服务，但模型仅在 Gallery 首次请求时下载/初始化。游戏启动继续复用 `launcher_start_game`。两种模式都在 setup 中保存 `AppHandle` 供崩溃广播，并调用 `utils::game_playtime::init()` 启动游戏在线时长统计，在 `RunEvent::Exit` 时 `utils::game_playtime::finalize()` 落盘。
+**职责**：应用核心装配点。入口首先截获已有提权 helper，安装全局 panic hook，再由单实例插件处理后续启动请求。`--silent` 分支不创建 WebView、不注册完整应用插件和业务服务，只初始化配置、单实例和图标托盘；普通分支才初始化完整服务并动态创建主窗口/托盘面板。桌面完整模式管理 PP-OCRv5 OCR 服务，但模型仅在 Gallery 首次请求时下载/初始化。游戏启动继续复用 `launcher_start_game`。桌面完整模式在 setup 中保存 `AppHandle` 供崩溃广播，并调用 `utils::game_playtime::init()` 启动游戏在线时长统计（**两个游戏各计各的**），在 `RunEvent::Exit` 时 `utils::game_playtime::finalize()` 落盘。
 **移动端（Android/iOS）分支**：桌面专属能力全部经 `cfg(desktop)` / `cfg(mobile)` 门控——单实例插件与 updater 插件不注册、devdeck 不注册（desktop+debug）、`create_full_windows`（动态建窗）跳过（主窗口由 `tauri.android.conf.json` 静态创建）、`game_playtime` 不启动；setup 最先注入 `utils::paths` 的数据目录覆盖值（Android 无 HOME/XDG，`dirs` 全返回 None），随后初始化日志（桌面在 `run()` 早期完成）。日志/托盘/单实例的桌面专属依赖见 Cargo.toml 的 target 段。
 **导出**：`pub fn run()`（唯一公开项）；其余为私有模块声明。
 **主要依赖**：`commands`、`models`、`services`、`tray`、`utils` 模块；`services::{account_service, avatar_cache_service, config_service, gacha_service, game_launcher_service, network_service, skland_service}`；`tauri`、`tokio::sync::Mutex`、`std::sync::Arc`。

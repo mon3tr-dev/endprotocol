@@ -2,7 +2,7 @@
 
 > 逐行精读源码生成。行号仅用于快速定位，可能滞后于当前代码（本文件已在多处漂移，例如 `ButtonProgressRing` 实际在 110 行），定位符号时请以符号名为准。
 
-**文件职责**：Windows 游戏启动器主操作面板，聚合「定位游戏目录 → 检测渠道 → 安装/更新/校验/修复/预载 → 启动/停止游戏 → 切换渠道」全流程，并提供下载进度浮层、确认对话框、磁盘空间预检、累计游戏运行时长徽章与设置入口。仅 Windows 的 dashboard 游戏模式会挂载该组件；Linux/macOS 不显示游戏入口。渠道列表同时承载《明日方舟：终末地》与《明日方舟》，按 `GAME_ORDER` / `GAME_CHANNELS` 分组渲染。
+**文件职责**：Windows 游戏启动器主操作面板，聚合「定位游戏目录 → 检测渠道 → 安装/更新/校验/修复/预载 → 启动/停止游戏 → 切换渠道」全流程，并提供下载进度浮层、确认对话框、磁盘空间预检、**按游戏分别统计**的累计运行时长徽章与设置入口。仅 Windows 的 dashboard 游戏模式会挂载该组件；Linux/macOS 不显示游戏入口。渠道列表同时承载《明日方舟：终末地》与《明日方舟》，按 `GAME_ORDER` / `GAME_CHANNELS` 分组渲染。
 
 **导出**：`GameActionPanel`（接受可选 props `game`，见下）；类型 `GameActionPanelProps`。
 
@@ -18,7 +18,7 @@
 | 70–90 | 4 个 localStorage 键常量（70–73）+ 面板统一按钮风格常量 `PILL_BASE`/`PILL_INTERACTIVE`/`PILL_TEXT`（106–110：底色走 `.lg-media-chip` 玻璃，文字白色系；**边缘只用玻璃层的 `--lg-edge-layers` 柔光带，不写 `border` 宽度类**——`.lg-hairline` 只设 `border-color`、不产生边框，配上 `border` 才会出现那道 1px 硬边高光，与左下 banner 的柔和过渡不一致，且 1px 实线 + 圆角 + `backdrop-filter` 会让圆角裁剪出锯齿；交互态在 `PILL_INTERACTIVE` 上叠加 `lg-media-chip-interactive`（给媒体层胶囊设 1.08/0.94 两档提亮强度）+ `lg-glass-interactive`（把 brightness 加在 `::before` 玻璃层上）——**宿主不得带 `filter`**，否则按钮一悬停就从毛玻璃退化成半透明色，理由见 [types_locales_styles.md](types_locales_styles.md) 的「backdrop root 约束」） |
 | 93–347 | 本文件内部工具与子组件：`formatEta`(93)、`ButtonProgressRing`(110)、`DownloadArrowIcon`(183，下载/安装中按钮里的「下落箭头」图标)、`ProgressFlyout`(211)、`DownloadProgressBody`(236)、`DiskSpaceBar`(284) || 349–3131 | `GameActionPanel` 组件声明与 30+ 个 useState / useRef 初始化（含 `dx11`、`carouselIndex` 状态，与设置页同步） |
 | 301–387 | 确认对话框状态、`activeOp`/`progress`/`preparing`/`switching`/`switchProgress`/`switchTarget` 派生值 |
-| 340–440 | 渠道持久化、状态查询 `checkStatus`、渠道自动检测 effect、静默刷新 `refreshStatus`、游戏运行 3 秒轮询；累计时长 5 秒轮询 `refreshPlaytime`（平滑补间见 `ElapsedTime`） |
+| 340–440 | 渠道持久化、状态查询 `checkStatus`、渠道自动检测 effect、静默刷新 `refreshStatus`、游戏运行 3 秒轮询；本游戏累计时长 5 秒轮询 `refreshPlaytime`（按 `game` 重建，切换游戏先清空，平滑补间见 `ElapsedTime`） |
 | 441–545 | 进度事件订阅 effect（下载/校验/预下载/切换速度计算、完成态清理） |
 | 548–588 | 菜单浮层外部点击/滚动关闭 effect |
 | 590–980 | 业务处理器：定位、安装、渠道选择、渠道切换、启动、更新、校验、取消、预下载确认/开始/取消、杀进程 |
@@ -102,8 +102,8 @@
 
 `handleLocate` / `handleInstall` / `handleStart`（选目录后的识别）与 `handleChannelSelected`（渠道选择框）都走同一条落盘路径；`handleConfirmSwitch`（换服）同理。`restoreLaunchConfig` 与 `syncSilentLaunchConfig` 各自再加一道「渠道属于该游戏」的校验，挡住外来渠道在配置往返中混进分区。
 
-**累计游戏运行时长（401–407, 549–561, 1664–1676）**
-后端在 EndProtocol 运行期间统计游戏在线时长。前端 `refreshPlaytime`（549）挂载时调用并每 5 秒轮询 `getGamePlaytime`，写入 `playtime` 快照（`GamePlaytime {total_seconds, session_seconds, running}`，`total_seconds` 不含当前会话）；派生值 `playtimeTotal = total_seconds + session_seconds`（405–407）即快照时刻的累计总时长。展示由 `@/components/ui/elapsed-time` 的 `ElapsedTime` 承担：组件内部用 `requestAnimationFrame` 按真实流逝时间推算秒数，仅在跨越整秒时更新 state（避免每帧重渲染），并按位渲染 `h:mm:ss`，某一位变化时该位单独播放上滑淡入（`.elapsed-digit`，CSS 定义在 `src/styles/globals.css`），因此每秒是「一位平滑滚动」而非整串硬跳；新快照到达时以已展示秒数为下限重新锚定，**数字只会前进不会回退**；`prefers-reduced-motion` 下退化为逐秒切换。`handleKill`（1238）杀进程后同步刷新。徽章位于操作行内、开始游戏按钮左侧（`flyoutRef` 容器首个子元素），仅以时钟图标 + `ElapsedTime` 显示累计总时长文本（**无文字标签、不展示本次会话**），并随运行实时增长；仅 `isInstalled && playtime` 时渲染。`running` 传参取自 `gameRunning`（3 秒轮询的运行态），而非 `playtime.running`（5 秒轮询），以便启动/停止后更快切换补间。**已移除**旧的 `playtimeTick` 每秒整数自增与 `formatPlaytime` 文本格式化函数。
+**本游戏累计运行时长（477, 599–604, 795–810, 2455–2482）**
+后端在 EndProtocol 运行期间统计游戏在线时长，**两个游戏分别计时**（终末地与明日方舟各自一条会话、各自一个总时长键；同时开两个游戏互不影响，旧版本「本机时长合计」的单键统计已废止）。前端 `refreshPlaytime`（796–802）依赖 `[game]`，切换游戏时会重建：先把 `playtime` 置 `null`（上一个游戏的时长不能留在新游戏的面板上），再立即拉一次并每 5 秒轮询 `getGamePlaytime(game)`，写入该游戏的 `playtime` 快照（`GamePlaytime {game, total_seconds, session_seconds, running}`，`total_seconds` 不含当前会话）；派生值 `playtimeTotal = total_seconds + session_seconds`（602–604）即快照时刻的累计总时长。展示由 `@/components/ui/elapsed-time` 的 `ElapsedTime` 承担：组件内部用 `requestAnimationFrame` 按真实流逝时间推算秒数，仅在跨越整秒时更新 state（避免每帧重渲染），并按位渲染 `h:mm:ss`，某一位变化时该位单独播放上滑淡入（`.elapsed-digit`，CSS 定义在 `src/styles/globals.css`），因此每秒是「一位平滑滚动」而非整串硬跳；新快照到达时以已展示秒数为下限重新锚定，**数字只会前进不会回退**；`prefers-reduced-motion` 下退化为逐秒切换。`handleKill` 杀进程后同步刷新。徽章位于操作行内、开始游戏按钮左侧（`flyoutRef` 容器首个子元素），仅以时钟图标 + `ElapsedTime` 显示该游戏累计总时长文本（**无文字标签、不展示本次会话**），`title` 为 `launcher.playtime_tooltip`（带游戏名，说明仅在软件运行期间统计且两游戏分别计时），并随运行实时增长；仅 `isInstalled && playtime` 时渲染。`running` 传参取自 `gameRunning`（3 秒轮询的运行态），而非 `playtime.running`（5 秒轮询），以便启动/停止后更快切换补间。**已移除**旧的 `playtimeTick` 每秒整数自增与 `formatPlaytime` 文本格式化函数。
 
 **进度事件与速度计算（441–545）**
 `onLauncherProgress`：`stage === "preloading"` 时只写 `preloadProgress` 并用 `speedRef` 差分算预下载速度；其余事件先清 `preloadProgress`，再写入 `localActiveOp`（`downloading`/`repairing` 算下载速度——采样窗口 1 秒并对窗口均值做指数平滑，见「速度采样与数字节流」、`verifying` 用 `getProcessReadBytes` 差分算校验速度、`completed`/`error` 清空并 500ms 后 `refreshStatus`）。`onSwitchProgress`：切换阶段同理（同样 1 秒窗口 + 平滑）。清理时解除两订阅。
@@ -257,7 +257,7 @@
    - `launcher_start_game`（635）
    - `launcher_browse_folder`（427、470、613、2410）
    - `launcher_check_game_running`（272）
-   - `launcher_get_game_playtime`（531）
+   - `launcher_get_game_playtime`（798，经 `getGamePlaytime(game)`，按游戏查询）
    - `launcher_kill_game`（1222，经 `killGame`；失败时按 token 弹提示）
    - `launcher_detect_channel`（231、433、476、619）
    - `launcher_scan_install_dir`（532）

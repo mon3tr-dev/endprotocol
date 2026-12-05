@@ -1037,6 +1037,7 @@
     "select_channel_desc": "请选择要安装的游戏区服版本",
     "game_group_endfield": "明日方舟：终末地",
     "game_group_arknights": "明日方舟",
+    "playtime_tooltip": "{{game}} · 累计运行时长（仅在 EndProtocol 运行期间统计，两个游戏分别计时）",
     "select_game_title": "切换游戏",
     "game_not_configured_hint": "该游戏还没有设置安装目录",
     "no_announcements": "暂无公告",

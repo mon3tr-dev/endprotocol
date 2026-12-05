@@ -114,7 +114,7 @@
 | `launcher_detect_channel` | commands/launcher.rs:770 | `install_path: String` | `Result<Option<String>, String>` | 按游戏分派：终末地用特征 DLL（hgsdk.dll / PCGameSDK.dll / gfsdk.dll 等），明日方舟读 `config.ini` 的 `channel`；纯本地不联网 |
 | `launcher_check_executable` | commands/launcher.rs:845 | `install_path: String`、`channel: String` | `Result<bool, String>` | `parse_channel` + `GameChannel::executable_name` + `Path::exists` |
 | `launcher_check_game_running` | commands/launcher.rs:853 | `channel: String` | `Result<bool, String>` | `parse_channel` + `utils::process::is_process_running`（同名进程需有顶层窗口或在 90 秒启动宽限内，排除无窗口挂起残留）；游戏面板每 3 秒轮询 |
-| `launcher_get_game_playtime` | commands/launcher.rs:860 | 无 | `GamePlaytime`（同步返回） | `utils::game_playtime::snapshot`（累计总时长 + 实时会话 + 运行态） |
+| `launcher_get_game_playtime` | commands/launcher.rs:1082 | `game: Option<String>` | `GamePlaytime`（同步返回） | `utils::game_playtime::snapshot`（按游戏：累计总时长 + 实时会话 + 运行态，两游戏各计各的） |
 | `launcher_kill_game` | commands/launcher.rs:873 | `channel: String` | `Result<bool, String>`（失败为 `<token>: <detail>`） | `spawn_blocking` + `process::exists_once`（单次快照预检）→ `official_launcher::kill_game_process`：就地 `process::terminate_processes`（原生快照 + `TerminateProcess`，含子进程树），`AccessDenied`/`StillRunning` 才 runas 重启自身跑 `--endfield-kill-helper`（提权终止） |
 | `launcher_switch_channel` | commands/launcher.rs:912 | `service`、`from_channel`、`to_channel`、`install_path`、`app: AppHandle` | `Result<String, String>` | `GameLauncherService::switch_channel` |
 | `get_backend_logs` | commands/logs.rs:4 | 无 | `Vec<LogEntry>` | `utils::logger::get_logger().get_recent_logs()` |
@@ -863,7 +863,7 @@ Tauri 的 `emit` 每次调用就是一次 webview 的 `evaluate_script`：序列
 - 位置：launcher.rs:853（异步）；参数：`channel: String`；返回：`Result<bool, String>`；逻辑：`parse_channel` → `utils::process::is_process_running(ch.process_name())`（进程快照取得同名 PID，任一 PID 拥有顶层窗口或在 90 秒启动宽限内才视为运行中；无窗口的崩溃/挂起残留返回 false）。前端游戏面板每 3 秒调用；快照与窗口判定在 `spawn_blocking` 中执行，不阻塞 Tauri 主线程。
 
 ### `launcher_get_game_playtime`
-- 位置：launcher.rs:860（同步）；参数：无；返回：`GamePlaytime`（`{ total_seconds, session_seconds, running }`）；逻辑：`utils::game_playtime::snapshot()`，返回累计总时长（不含当前会话）+ 当前会话时长 + 运行态。由后台探测任务 `utils::game_playtime` 维护，仅在 EndProtocol 运行期间统计。
+- 位置：launcher.rs:1082（同步）；参数：`game: Option<String>`（`endfield` / `arknights`，缺省或非法一律按终末地处理）；返回：`GamePlaytime`（`{ game, total_seconds, session_seconds, running }`）；逻辑：`game` 经 `utils::game_playtime::PlaytimeGame::parse` 解析后调 `utils::game_playtime::snapshot(game)`，返回**该游戏**的累计总时长（不含当前会话）+ 当前会话时长 + 运行态。由后台探测任务 `utils::game_playtime` 维护，仅在 EndProtocol 运行期间统计；**两个游戏各计各的**（各自会话、各自总时长键），所以必须传游戏名。
 
 ### `launcher_kill_game`
 - 位置：launcher.rs:873（async）

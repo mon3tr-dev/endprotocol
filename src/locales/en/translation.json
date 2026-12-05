@@ -1037,6 +1037,7 @@
     "select_channel_desc": "Choose the game channel version to install",
     "game_group_endfield": "Arknights: Endfield",
     "game_group_arknights": "Arknights",
+    "playtime_tooltip": "{{game}} · Total playtime (tracked only while EndProtocol runs; each game is counted separately)",
     "select_game_title": "Switch game",
     "game_not_configured_hint": "This game has no install folder yet",
     "no_announcements": "No announcements",

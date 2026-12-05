@@ -792,16 +792,18 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
     return () => window.removeEventListener(GAME_LAUNCH_SYNC_EVENT, sync);
   }, []);
 
-  // Poll accumulated playtime (tracked by the backend while EndProtocol runs)
+  // Poll this game's accumulated playtime (each game is tracked separately by the backend)
   const refreshPlaytime = useCallback(async () => {
     try {
-      setPlaytime(await getGamePlaytime());
+      setPlaytime(await getGamePlaytime(game));
     } catch {
       // 后端不可用时保留上一次快照
     }
-  }, []);
+  }, [game]);
 
   useEffect(() => {
+    // 切换游戏时先清空：上一个游戏的时长不能留在新游戏的面板上。
+    setPlaytime(null);
     refreshPlaytime();
     const timer = setInterval(refreshPlaytime, 5000);
     return () => clearInterval(timer);
@@ -2450,10 +2452,13 @@ export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {})
         className="relative flex flex-wrap items-center justify-end gap-2 lg:inline-flex lg:flex-nowrap"
         ref={flyoutRef}
       >
-        {/* 累计游戏运行时长（后端在 EndProtocol 运行期间统计），位于开始游戏按钮左侧 */}
+        {/* 本游戏累计运行时长（后端按游戏分别计时），位于开始游戏按钮左侧 */}
         {isInstalled && playtime && (
           <div
             className={`${PILL_BASE} ${PILL_TEXT} gap-1.5 px-4 tabular-nums`}
+            title={t("launcher.playtime_tooltip", {
+              game: t(`game.${game}`),
+            })}
           >
             <svg
               className="w-3.5 h-3.5"
