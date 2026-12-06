@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tauri::Emitter;
 #[cfg(target_os = "android")]
 use tauri::Manager;
-// updater æ’ä»¶åªåœ¨æ¡Œé¢ç›®æ ‡ç¼–è¯‘ï¼ˆè§ Cargo.tomlï¼‰ï¼›ç§»åŠ¨ç«¯ç›¸å…³å‘½ä»¤è¿”å›žæ˜Žç¡®é”™è¯¯ã€‚
+// updater 插件只在桌面目标编译（见 Cargo.toml）；移动端相关命令返回明确错误。
 #[cfg(desktop)]
 use tauri_plugin_updater::{Updater, UpdaterExt};
 
@@ -35,7 +35,7 @@ pub struct UpdateEndpointInfo {
     body: Option<String>,
 }
 
-/// åº”ç”¨è‡ªæ›´æ–°ï¼ˆä»…æ¡Œé¢ï¼‰ï¼šç§»åŠ¨ç«¯åˆ†å‘æ¸ é“ä¸èµ° updater æ’ä»¶ã€‚
+/// 应用自更新（仅桌面）：移动端分发渠道不走 updater 插件。
 #[cfg(desktop)]
 fn updater_for_endpoint(app: &tauri::AppHandle, endpoint: &str) -> Result<Updater, String> {
     const MIRROR_STABLE: &str = "https://updates.msk-network.cn/stable/latest.json";
@@ -74,7 +74,7 @@ fn updater_for_endpoint(app: &tauri::AppHandle, endpoint: &str) -> Result<Update
         .map_err(|error| error.to_string())
 }
 
-/// æ£€æŸ¥æŒ‡å®šæ›´æ–°æºæ˜¯å¦æœ‰æ–°ç‰ˆæœ¬ï¼ˆä»…æ¡Œé¢ï¼‰ã€‚
+/// 检查指定更新源是否有新版本（仅桌面）。
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn check_update_endpoint(
@@ -86,9 +86,9 @@ pub async fn check_update_endpoint(
 
     Ok(update.map(|update| UpdateEndpointInfo {
         version: update.version.to_string(),
-        // `OffsetDateTime::to_string()` äº§å‡º "2026-11-01 10:09:39.585 +00:00:00"ï¼ˆç©ºæ ¼åˆ†éš”ã€
-        // å…¨é‡åç§»ï¼‰ï¼ŒJS çš„ `new Date()` è§£æžä¸äº†ï¼Œå‰ç«¯ä¼šæ˜¾ç¤º Invalid Dateã€‚
-        // åºåˆ—åŒ–ä¸º RFC 3339ï¼ˆ"...T...Z"ï¼‰ï¼Œä¸Ž latest.json çš„ pub_date æ ¼å¼ä¸€è‡´ã€‚
+        // `OffsetDateTime::to_string()` 产出 "2026-11-01 10:09:39.585 +00:00:00"（空格分隔、
+        // 全量偏移），JS 的 `new Date()` 解析不了，前端会显示 Invalid Date。
+        // 序列化为 RFC 3339（"...T...Z"），与 latest.json 的 pub_date 格式一致。
         date: update.date.map(|date| {
             date.format(&time::format_description::well_known::Rfc3339)
                 .unwrap_or_else(|_| date.to_string())
@@ -97,7 +97,7 @@ pub async fn check_update_endpoint(
     }))
 }
 
-/// ä¸‹è½½å¹¶å®‰è£…æŒ‡å®šæ›´æ–°æºçš„æ›´æ–°åŒ…ï¼ˆä»…æ¡Œé¢ï¼‰ã€‚
+/// 下载并安装指定更新源的更新包（仅桌面）。
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn install_update_endpoint(
@@ -295,7 +295,7 @@ async fn sequential_download_update(
     Ok(())
 }
 
-/// ç§»åŠ¨ç«¯ stubï¼šè‡ªæ›´æ–°ä¸å¯ç”¨ï¼Œè¿”å›žæ˜Žç¡®é”™è¯¯ï¼ˆå‰ç«¯åœ¨ç§»åŠ¨ç«¯ä¸ä¼šå±•ç¤ºæ›´æ–°å…¥å£ï¼‰ã€‚
+/// 移动端 stub：自更新不可用，返回明确错误（前端在移动端不会展示更新入口）。
 #[cfg(not(desktop))]
 #[tauri::command]
 pub async fn check_update_endpoint(
@@ -305,7 +305,7 @@ pub async fn check_update_endpoint(
     Err("Application updates are not available on this platform".to_string())
 }
 
-/// ç§»åŠ¨ç«¯ stubï¼šè‡ªæ›´æ–°ä¸å¯ç”¨ï¼Œè¿”å›žæ˜Žç¡®é”™è¯¯ã€‚
+/// 移动端 stub：自更新不可用，返回明确错误。
 #[cfg(not(desktop))]
 #[tauri::command]
 pub async fn install_update_endpoint(

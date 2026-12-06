@@ -7,8 +7,8 @@ use crate::services::skland_service::SklandService;
 use crate::utils::{capture, AppError};
 use crate::{log_debug, log_error, log_info, log_warn};
 
-/// æ‡’åŠ è½½æœ¬åœ°åŒ–ï¼šç™»è®° URL å¯¹åº”çš„ç¼“å­˜ç±»åž‹ï¼›è‹¥å›¾ç‰‡å·²ç¼“å­˜åœ¨æœ¬åœ°åˆ™æ›¿æ¢ä¸ºæœ¬åœ°è·¯å¾„ï¼Œ
-/// å¦åˆ™ä¿ç•™è¿œç¨‹ URLï¼ˆç”±å‰ç«¯æŒ‰éœ€ä¸‹è½½ï¼‰ã€‚
+/// 懒加载本地化：登记 URL 对应的缓存类型；若图片已缓存在本地则替换为本地路径，
+/// 否则保留远程 URL（由前端按需下载）。
 fn localize_or_keep(url: &mut String, image_cache: &ImageCacheService, image_type: ImageType) {
     if url.is_empty() || url.starts_with("http://asset.localhost") {
         return;
@@ -19,7 +19,7 @@ fn localize_or_keep(url: &mut String, image_cache: &ImageCacheService, image_typ
     }
 }
 
-/// ç”¨äºŽé¢„åŠ è½½çš„è§’è‰²ä¿¡æ¯
+/// 用于预加载的角色信息
 pub struct PreloadRoleInfo {
     pub role_id: String,
     pub server_id: String,
@@ -43,7 +43,7 @@ impl CharDetailService {
         }
     }
 
-    /// èŽ·å–è§’è‰²è¯¦æƒ…ï¼ˆå¸¦ç¼“å­˜ï¼‰
+    /// 获取角色详情（带缓存）
     pub async fn get_with_cache(
         &self,
         role_id: &str,
@@ -81,7 +81,7 @@ impl CharDetailService {
         }
     }
 
-    /// é¢„åŠ è½½æ‰€æœ‰è§’è‰²è¯¦æƒ…
+    /// 预加载所有角色详情
     pub async fn preload_all(&self, role_infos: &[PreloadRoleInfo]) -> Result<(), AppError> {
         log_info!("Preloading all character details...");
 
@@ -123,7 +123,7 @@ impl CharDetailService {
         Ok(())
     }
 
-    /// ä¿ç•™æŒ‡å®šè§’è‰²çš„è¯¦æƒ…ç¼“å­˜ï¼Œæ¸…é™¤å…¶ä»–æ‰€æœ‰
+    /// 保留指定角色的详情缓存，清除其他所有
     pub fn retain_only(&self, role_id: Option<String>) {
         let mut cache = self.cache.lock().unwrap();
         let mut processed = self.processed_cache.lock().unwrap();
@@ -148,7 +148,7 @@ impl CharDetailService {
         );
     }
 
-    /// ç§»é™¤æŒ‡å®šè§’è‰²çš„ç¼“å­˜
+    /// 移除指定角色的缓存
     pub fn remove(&self, role_id: &str) {
         {
             let mut cache = self.cache.lock().unwrap();
@@ -161,9 +161,9 @@ impl CharDetailService {
         log_debug!("Released char detail cache for role: {}", role_id);
     }
 
-    /// èŽ·å–å¤„ç†åŽçš„è§’è‰²è¯¦æƒ…ï¼ˆåŒ…å«å›¾ç‰‡æœ¬åœ°ç¼“å­˜æ›¿æ¢ï¼‰
+    /// 获取处理后的角色详情（包含图片本地缓存替换）
     ///
-    /// å¤„ç†åŽçš„ç»“æžœä¼šè¢«ç¼“å­˜åˆ° processed_cacheï¼ŒåŽç»­è°ƒç”¨è·³è¿‡å›¾ç‰‡å¤„ç†å’Œåºåˆ—åŒ–ã€‚
+    /// 处理后的结果会被缓存到 processed_cache，后续调用跳过图片处理和序列化。
     pub async fn get_processed(
         &self,
         role_id: &str,
@@ -211,8 +211,8 @@ impl CharDetailService {
         Ok(json_value)
     }
 
-    /// å¤„ç†è§’è‰²è¯¦æƒ…ä¸­çš„æ‰€æœ‰å›¾ç‰‡URLï¼š
-    /// å·²ç¼“å­˜çš„æ›¿æ¢ä¸ºæœ¬åœ°è·¯å¾„ï¼Œæœªç¼“å­˜çš„ä¿ç•™è¿œç¨‹URLç”±å‰ç«¯æŒ‰éœ€ä¸‹è½½ï¼ˆæ‡’åŠ è½½ï¼‰ã€‚
+    /// 处理角色详情中的所有图片URL：
+    /// 已缓存的替换为本地路径，未缓存的保留远程URL由前端按需下载（懒加载）。
     async fn process_images(
         &self,
         detail: &mut CharDetailData,
@@ -331,7 +331,7 @@ impl CharDetailService {
                     ImageType::EquipIcon,
                 )
                 .await;
-                // Cache gem icon from weapon (ä¿æŒçŽ°æœ‰ç›®å½•è§£æžæœºåˆ¶)
+                // Cache gem icon from weapon (保持现有目录解析机制)
                 Self::cache_gem_icon(
                     &image_cache,
                     &self.skland_service,
@@ -667,7 +667,7 @@ impl CharDetailService {
         }
     }
 
-    /// Cache domain settlement officer avatars (officerCharAvatar) - æ‡’åŠ è½½
+    /// Cache domain settlement officer avatars (officerCharAvatar) - 懒加载
     async fn cache_domain_avatars(
         image_cache: &ImageCacheService,
         domain: &mut Option<serde_json::Value>,
@@ -706,7 +706,7 @@ impl CharDetailService {
         }
     }
 
-    /// Cache achievement medal icons (initIcon, reforge2Icon, reforge3Icon, platedIcon) - æ‡’åŠ è½½
+    /// Cache achievement medal icons (initIcon, reforge2Icon, reforge3Icon, platedIcon) - 懒加载
     async fn cache_achieve_icons(
         image_cache: &ImageCacheService,
         achieve: &mut Option<serde_json::Value>,
