@@ -19,7 +19,7 @@
 
 ## `src-tauri/src/lib.rs`
 **职责**：应用核心装配点。入口首先截获已有提权 helper，安装全局 panic hook，再由单实例插件处理后续启动请求。`--silent` 分支不创建 WebView、不注册完整应用插件和业务服务，只初始化配置、单实例和图标托盘；普通分支才初始化完整服务并动态创建主窗口/托盘面板。桌面完整模式管理 PP-OCRv5 OCR 服务，但模型仅在 Gallery 首次请求时下载/初始化。游戏启动继续复用 `launcher_start_game`。桌面完整模式在 setup 中保存 `AppHandle` 供崩溃广播，并调用 `utils::game_playtime::init()` 启动游戏在线时长统计（**两个游戏各计各的**），在 `RunEvent::Exit` 时 `utils::game_playtime::finalize()` 落盘。
-**移动端（Android/iOS）分支**：桌面专属能力全部经 `cfg(desktop)` / `cfg(mobile)` 门控——单实例插件与 updater 插件不注册、devdeck 不注册（desktop+debug）、`create_full_windows`（动态建窗）跳过（主窗口由 `tauri.android.conf.json` 静态创建）、`game_playtime` 不启动；setup 最先注入 `utils::paths` 的数据目录覆盖值（Android 无 HOME/XDG，`dirs` 全返回 None），随后初始化日志（桌面在 `run()` 早期完成）。日志/托盘/单实例的桌面专属依赖见 Cargo.toml 的 target 段。
+**移动端（Android/iOS）分支**：桌面专属能力全部经 `cfg(desktop)` / `cfg(mobile)` 门控——单实例插件与 updater 插件不注册、`create_full_windows`（动态建窗）跳过（主窗口由 `tauri.android.conf.json` 静态创建）、`game_playtime` 不启动；setup 最先注入 `utils::paths` 的数据目录覆盖值（Android 无 HOME/XDG，`dirs` 全返回 None），随后初始化日志（桌面在 `run()` 早期完成）。日志/托盘/单实例的桌面专属依赖见 Cargo.toml 的 target 段。
 **导出**：`pub fn run()`（唯一公开项）；其余为私有模块声明。
 **主要依赖**：`commands`、`models`、`services`、`tray`、`utils` 模块；`services::{account_service, avatar_cache_service, config_service, gacha_service, game_launcher_service, network_service, skland_service}`；`tauri`、`tokio::sync::Mutex`、`std::sync::Arc`。
 
@@ -83,7 +83,6 @@
 | `tauri_plugin_fs` | lib.rs:130 | 仅完整模式；**未授予任何 `fs:*` 权限**（见文末异常） |
 | `tauri_plugin_apk_installer` | lib.rs:133 | 跨平台注册，Android 用 `src-tauri/plugins/apk-installer` Kotlin 插件打开受限缓存 APK；`apk-installer:default` 只在 `capabilities/android.json` 授予 |
 | `tauri_plugin_safe_area` | lib.rs:137 | 跨平台注册，Android 用 `src-tauri/plugins/safe-area` Kotlin 插件读系统栏 inset（`env(safe-area-inset-*)` 在 Android WebView 里恒为 0）；`safe-area:default` 在 `capabilities/android.json` 授予 |
-| `tauri_plugin_devdeck` | lib.rs:147 | **仅桌面 + debug**（`#[cfg(all(desktop, debug_assertions))]`；依赖同样只在桌面目标编译） |
 
 **稳定命令行参数**：`--game <endfield\|arknights>` 选择要启动的游戏（缺省终末地）；`--silent` 单独出现时不启动应用、不创建窗口/托盘/驻守进程，直接退出；`--silent --launch-game` 启动一个**不可见驻守实例**（无窗口、无托盘、不计时、不注册单实例插件）并启动 config 中配置的游戏，每 2 秒探测该渠道对应的游戏进程（终末地 `Endfield.exe` / 明日方舟 `Arknights.exe`），游戏退出（或 120 秒内未检测到游戏进程）后退出；仅 `--launch-game` 时以正常完整模式启动应用并一并启动游戏；`--dx11` 仅与 `--launch-game` 组合生效——存在时给游戏进程追加 `-force-d3d11`，不存在时使用应用内设置 `launcher_dx11`（默认 false）。完整模式注册单实例插件，因此同时只允许一个主实例；驻守实例彼此独立，且不受主实例或其它驻守实例启停影响。第二实例按普通启动方式转发给主实例并显示主窗口（`--dx11` 随请求转发）。debug 模式优先使用配置的 Vite `devUrl`；若开发服务器未运行，则在同一进程内注册自定义协议 `endprotocol`（Windows 为 `http://endprotocol.localhost`，其余平台为 `endprotocol://localhost`），由 `asset_resolver()` 回退读取 `frontendDist` 中构建好的文件（注册于 `register_dev_asset_protocol`），二者均不可用时返回明确错误。注意不能用 `tauri://localhost` / `http://tauri.localhost`：dev 构建不含内嵌资源，Tauri 协议处理器会直接报 `asset not found`。
 
@@ -251,7 +250,7 @@
 | `dependencies.tauri-plugin-single-instance` | :53 | `2`，第二实例参数转发；Windows 命名互斥体按登录会话命名空间隔离 |
 | `dependencies.rfd` | Cargo.toml（桌面 target 段） | `0.18`，原生文件对话框（游戏目录与用户选定的快捷方式保存位置）；**仅桌面目标编译**（Android 无实现，无法构建），`commands/launcher.rs` / `commands/startup.rs` 的对话框命令在移动端提供返回明确错误的 stub |
 | `target.x86_64-pc-windows-msvc.rustflags` | :57-58 | 意图是 `-fuse-ld=lld`（lld 链接器）——**该 key 在 Cargo.toml 中无效**，见文末异常 |
-| `target.'cfg(not(any(android,ios)))'.dependencies` | Cargo.toml 末段 | **桌面专属依赖**（Android/iOS 不编译）：`tauri`（补 `tray-icon` + `unstable` feature）、`reqwest`（补 `native-tls`，维持 Windows SChannel）、`tauri-plugin-single-instance`（插件 crate 级不支持移动端）、`tauri-plugin-updater`、`tauri-plugin-devdeck`（debug 监视器）、`rfd`。同包在公共段与桌面段重复声明时 feature 按目标合并 |
+| `target.'cfg(not(any(android,ios)))'.dependencies` | Cargo.toml 末段 | **桌面专属依赖**（Android/iOS 不编译）：`tauri`（补 `tray-icon` + `unstable` feature）、`reqwest`（补 `native-tls`，维持 Windows SChannel）、`tauri-plugin-single-instance`（插件 crate 级不支持移动端）、`tauri-plugin-updater`、`rfd`。同包在公共段与桌面段重复声明时 feature 按目标合并 |
 | `target.'cfg(target_os = "android")'.dependencies` | Cargo.toml | **Android 专属**：`rustls` + `webpki-roots`。用于在 `utils/http_client.rs` 里显式构造使用内置根证书的 `rustls::ClientConfig`，绕开 `rustls-platform-verifier`（reqwest 0.13 rustls 后端的固定依赖，在 Android 上未初始化会 panic） |
 | `profile.dev.debug` | :64 | `"line-tables-only"` — **在 workspace 中被忽略**（见异常） |
 | `profile.dev.incremental` | :65 | `true` — 同上 |

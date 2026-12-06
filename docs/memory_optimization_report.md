@@ -3,6 +3,11 @@
 > 采样环境：Windows，debug 构建（`target/debug/endprotocol.exe`），前端为 `vite build` 生产产物（`--mode production` + `VITE_DEV_DECK=1`）。
 > 采样时间：2026-11-06。
 > 所有数字均为实测，脚本与原始 CSV 见文末「复现方式」。
+>
+> ⚠️ **度量设施已移除**：`tauri-plugin-devdeck` 后来从 crates.io 与 npm **下架**（目前两者均 404，其 GitHub 仓库也已删除），
+> 导致 CI 上 `cargo build` 直接失败（`no matching package named 'tauri-plugin-devdeck' found`）。
+> 该插件只用于本报告的采样，已于 2026-12-06 从依赖、`lib.rs` 注册、capabilities 与前端入口中整体移除。
+> 本文中与 devdeck 相关的描述保留为**历史记录**，不代表当前代码。
 
 ---
 

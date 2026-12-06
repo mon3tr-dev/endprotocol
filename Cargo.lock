@@ -1180,11 +1180,10 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
- "sysinfo 0.40.1",
+ "sysinfo",
  "tauri",
  "tauri-build",
  "tauri-plugin-apk-installer",
- "tauri-plugin-devdeck",
  "tauri-plugin-fs",
  "tauri-plugin-opener",
  "tauri-plugin-process",
@@ -4712,20 +4711,6 @@ dependencies = [
 
 [[package]]
 name = "sysinfo"
-version = "0.38.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92ab6a2f8bfe508deb3c6406578252e491d299cbbf3bc0529ecc3313aee4a52f"
-dependencies = [
- "libc",
- "memchr",
- "ntapi",
- "objc2-core-foundation",
- "objc2-io-kit",
- "windows",
-]
-
-[[package]]
-name = "sysinfo"
 version = "0.40.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e8a3edbe0394ce115f3917a00349dd242be09eb5a091ed509eaf67b55cfb8a8"
@@ -4980,19 +4965,6 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-plugin",
-]
-
-[[package]]
-name = "tauri-plugin-devdeck"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5788519cddb040e0678378581b5475d91d9e61b917ea56949e8d420ff0f583f"
-dependencies = [
- "serde_json",
- "sysinfo 0.38.4",
- "tauri",
- "tauri-plugin",
- "tokio",
 ]
 
 [[package]]

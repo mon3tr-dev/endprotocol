@@ -90,12 +90,9 @@ windows-native-keyring-store = "1.1"
 # - single-instance：不支持移动端（crate 级 cfg(not(android, ios))，init 不存在）
 # - updater：自更新（移动端分发渠道更新不走此插件）
 # - rfd：原生文件对话框（Android 无实现，无法编译）
-# - devdeck：开发期内存/CPU 监视器（创建独立监视窗口；运行时注册由 lib.rs 的
-#   `#[cfg(all(debug_assertions, desktop))]` 门控，release 不注册、零开销）
 tauri = { version = "~2.12", features = ["tray-icon"] }
 reqwest = { version = "0.13", features = ["native-tls"] }
 tauri-plugin-single-instance = "~2.5"
-tauri-plugin-devdeck = "1.0.0"
 rfd = "0.18"
 # Desktop OCR: CPU-only ONNX Runtime. Pin the runtime binding and image decoder
 # because they are part of the model's preprocessing and deployment contract.

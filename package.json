@@ -48,7 +48,6 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "6.2.1",
     "tailwindcss": "4.3.5",
-    "tauri-plugin-devdeck": "^1.0.0",
     "typescript": "7.0.2",
     "vite": "8.3.6",
     "vite-tsconfig-paths": "^6.1.1"

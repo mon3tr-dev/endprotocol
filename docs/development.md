@@ -217,7 +217,7 @@ $env:NDK_HOME="$env:ANDROID_HOME\ndk\30.0.16248370"
 | **系统栏 inset（状态栏 / 手势条）** | `env(safe-area-inset-*)` 直接可用 | **`env()` 恒为 0** —— wry 的 Android WebView 从不把系统栏 inset 告诉页面（wry 0.57 无 safe-area 通路，`WryActivity` 也从不调用 `setDecorFitsSystemWindows(false)`）。Android 15+ 强制 edge-to-edge，WebView 排在状态栏之下，于是 `env()` 报 0 **而状态栏就压在页面上**。改由 `tauri-plugin-safe-area` 读原生 inset，前端写入 `--safe-area-*`（见下方说明） |
 | TLS | reqwest `native-tls`（SChannel） | reqwest 默认 rustls，但**必须显式改用内置根证书**（见下方说明）：reqwest 0.13 的 rustls 后端固定依赖 `rustls-platform-verifier`，该 crate 在 Android 上要求注入 Kotlin 组件并显式初始化，否则首次 HTTPS 握手会在 tokio worker 里 panic |
 
-**桌面专属依赖**集中在 `src-tauri/Cargo.toml` 的 `[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]`：`tauri`（tray-icon + unstable feature）、`tauri-plugin-single-instance`、`tauri-plugin-updater`、`tauri-plugin-devdeck`、`rfd`、reqwest `native-tls`。移动端不编译这些 crate，对应命令在 `commands/` 内提供返回明确错误的 stub。
+**桌面专属依赖**集中在 `src-tauri/Cargo.toml` 的 `[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]`：`tauri`（tray-icon + unstable feature）、`tauri-plugin-single-instance`、`tauri-plugin-updater`、`rfd`、reqwest `native-tls`。移动端不编译这些 crate，对应命令在 `commands/` 内提供返回明确错误的 stub。
 
 #### Android 系统栏 inset：`env()` 不可用，必须走原生插件
 
@@ -335,7 +335,7 @@ webpki-roots = "0.26"
 ### Tauri 插件
 
 - 全平台：`tauri-plugin-process`、`tauri-plugin-opener`、`tauri-plugin-fs`
-- 仅桌面（`cfg(not(any(target_os = "android", target_os = "ios")))`）：`tauri-plugin-updater`、`tauri-plugin-single-instance`、`tauri-plugin-devdeck`（debug）
+- 仅桌面（`cfg(not(any(target_os = "android", target_os = "ios")))`）：`tauri-plugin-updater`、`tauri-plugin-single-instance`
 
 ---
 

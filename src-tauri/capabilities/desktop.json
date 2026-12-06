@@ -7,12 +7,10 @@
   ],
   "windows": [
     "main",
-    "tray-panel",
-    "devdeck"
+    "tray-panel"
   ],
   "permissions": [
     "updater:default",
-    "devdeck:default",
     "opener:allow-open-path",
     "process:allow-restart"
   ]
