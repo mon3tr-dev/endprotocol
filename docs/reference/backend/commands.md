@@ -43,6 +43,13 @@
 | `get_arknights_attendance` | commands/arknights.rs:60 | `state`、`role_id: String` | `Result<serde_json::Value, String>` | `AccountService::get_arknights_attendance` → `ArknightsService::attendance_status`（`GET /api/v1/game/attendance?gameId=1&uid=`）。返回体在原始字段外多三项后端算好的 `hasToday` / `todayIndex` / `tomorrowIndex` |
 | `do_batch_attendance` | commands/arknights.rs:118 | `state`、`role_ids: Vec<String>` | `Result<Vec<BatchAttendanceItem>, String>` | **批量签到**：逐个调 `AccountService::do_attendance_for_role`（其内部按角色 `app` 自动分流明日方舟/终末地）。串行执行、每角色独立持锁；单个失败不打断整批，逐条返回 `{roleId, ok, alreadySigned, error}` |
 | `do_arknights_attendance` | commands/arknights.rs:81 | `state`、`role_id: String` | `Result<serde_json::Value, String>` | `AccountService::do_arknights_attendance` → `ArknightsService::do_attendance`（`POST /api/v1/game/attendance`，body `{gameId: 1, uid}`）。返回 `ArknightsAttendanceResult`（`awards[]` + `tomorrowAwards[]`，全补好 `resource.icon`）；今天已签到时 `alreadySigned = true` + 空 `awards`，不报错 |
+| `get_skland_feed` | commands/feed.rs:24 | `state`、`user_id: String`、`game_id: Option<i32>`、`cate_id: Option<i32>`、`sort: Option<String>`、`page_token: Option<String>`、`page_size: Option<i32>`、`list_id: Option<String>` | `Result<FeedPage, String>` | `AccountService::skland_credentials_for_feed`（按需刷新 cred）→ `FeedService::fetch_feed`（`GET /api/v2/rec/index`）。**一次推荐会话 = 一个 `list_id`**：下拉刷新传 `None` 新生成，翻页必须复用同一个值；`pageToken` 首屏传空串。服务端可能返回多于 `pageSize` 的条目（混入运营内容） |
+| `get_skland_feed_item` | commands/feed.rs:60 | `state`、`user_id: String`、`item_id: String` | `Result<FeedItemDetail, String>` | `FeedService::fetch_item_detail`（`GET /api/v2/item?id=&teenager=0`）。比列表项多 `document`（正文富文本）与 `hotComment` |
+| `get_skland_feed_comments` | commands/feed.rs:86 | `state`、`user_id: String`、`item_id: String`、`page_token: Option<String>`、`page_size: Option<i32>`、`list_id: Option<String>` | `Result<FeedCommentPage, String>` | `FeedService::fetch_comments`（`GET /api/v2/comment/list-by-item?sortType=hot`）。`listId` 同一详情页内翻页必须复用；返回含 `total` |
+| `get_skland_feed_games` | commands/feed.rs:126 | `state`、`user_id: String` | `Result<Vec<FeedGameEntry>, String>` | `FeedService::fetch_games`（`GET /api/v1/game`）。返回 6 个游戏 + 首页 Tab（关注/推荐/版区）；推荐流筛选用 `gameId` |
+| `like_skland_feed_item` | commands/feed.rs:158 | `state`、`user_id: String`、`item_id: String` | `Result<(), String>` | **写**：`FeedService::toggle_like`（`POST /api/v1/action/item/like`，body `{itemId}`）。**toggle 语义**（再调一次=取消），响应只回 `{code:0}` 不含新状态 |
+| `collect_skland_feed_item` | commands/feed.rs:186 | `state`、`user_id: String`、`item_id: String` | `Result<(), String>` | **写**：`FeedService::toggle_collect`（`POST /api/v1/action/trigger`，body `{action:21, objectId}`）。同样 toggle |
+| `submit_skland_feed_comment` | commands/feed.rs:214 | `state`、`user_id: String`、`item_id: String`、`text: String` | `Result<FeedComment, String>` | **写**：`FeedService::submit_comment`（`POST /api/v2/comment/submit`）。用 `comment_document(text)` 构造富文本块；返回新评论对象 |
 | `capture_start` | commands/capture.rs:3 | 无 | `Result<CaptureStatus, String>` | `utils::capture::start` |
 | `capture_stop` | commands/capture.rs:8 | 无 | `Result<CaptureStatus, String>` | `utils::capture::stop` |
 | `capture_status` | commands/capture.rs:13 | 无 | `Result<CaptureStatus, String>` | `utils::capture::status` |
@@ -1113,9 +1120,76 @@ Tauri 的 `emit` 每次调用就是一次 webview 的 `evaluate_script`：序列
 
 ---
 
+## src-tauri/src/commands/feed.rs
+
+森空岛首页媒体推送（推荐流）的 **只读** 命令层。端点与字段来源见
+[`docs/feed_api.md`](../../../docs/feed_api.md)（由 Android 客户端抓包反推）。
+
+> **只读是刻意的**：点赞 `POST /api/v1/action/item/like`、收藏
+> `POST /api/v1/action/trigger`（`action=21`）、发评论 `POST /api/v2/comment/submit`
+> 在抓包里只验证了**正向**语义；取消点赞 / 取消收藏 / 关注 / 回复评论 / 删除评论的
+> 码值未经验证，贸然实现会误改用户数据。补齐清单见 `feed_api.md` §9。
+
+### `get_skland_feed`
+- 位置：feed.rs:24（async）
+- 参数：`state: State<'_, Arc<Mutex<AccountService>>>`、`user_id: String`、`game_id: Option<i32>`（默认 `0` = 全部游戏）、`cate_id: Option<i32>`（默认 `0`）、`sort: Option<String>`（`"recommend"` / `"hot"`，默认 recommend）、`page_token: Option<String>`（首屏空）、`page_size: Option<i32>`（默认 10，上限 20）、`list_id: Option<String>`
+- 返回：`Result<FeedPage, String>` —— `{list, pageToken, pageSize, hasMore, track:{requestId}}`
+- 逻辑：先 `state.lock().await` 取凭据（**锁只包住取凭据，网络请求前已放开**），再 `FeedService::fetch_feed`
+- 关键点：`data.track.requestId` 是**埋点会话 ID**（客户端会把它塞进 `impression`/`click` 事件的 `item_request_id`），模型里保留但不上报埋点
+- 前端调用方：`src/utils/feedService.ts`（`fetchSklandFeed`）→ `src/pages/media-feed.tsx`
+
+### `get_skland_feed_item`
+- 位置：feed.rs:60（async）
+- 参数：`state`、`user_id: String`、`item_id: String`
+- 返回：`Result<FeedItemDetail, String>`
+- 逻辑：`FeedService::fetch_item_detail`（`GET /api/v2/item?id={}&teenager=0`）
+- 前端调用方：`src/utils/feedService.ts`（`fetchSklandFeedItem`）
+
+### `get_skland_feed_comments`
+- 位置：feed.rs:86（async）
+- 参数：`state`、`user_id: String`、`item_id: String`、`page_token: Option<String>`、`page_size: Option<i32>`、`list_id: Option<String>`
+- 返回：`Result<FeedCommentPage, String>` —— 含 `total`
+- 逻辑：`FeedService::fetch_comments`（`GET /api/v2/comment/list-by-item?itemId=&sortType=hot&pageToken=&pageSize=&listId=`）
+- 前端调用方：`src/utils/feedService.ts`（`fetchSklandFeedComments`）
+
+### `get_skland_feed_games`
+- 位置：feed.rs:118（async）
+- 参数：`state`、`user_id: String`
+- 返回：`Result<Vec<FeedGameEntry>, String>`
+- 逻辑：`FeedService::fetch_games`（`GET /api/v1/game`），只取 `data.list[].game`
+- 前端调用方：`src/utils/feedService.ts`（`fetchSklandFeedGames`）
+
+### `like_skland_feed_item`
+- 位置：feed.rs:158（async）
+- 参数：`state`、`user_id: String`、`item_id: String`
+- 返回：`Result<(), String>`
+- 逻辑：`FeedService::toggle_like`（`POST /api/v1/action/item/like`，body `{"itemId":"…"}`）
+- ⚠️ **toggle**：同一 itemId 再调一次就是取消，所以没有「是否点赞」参数。成功只回 `{code:0}`，新状态由前端翻转（前端用乐观更新 + 失败回滚）
+- ⚠️ 产生**真实**点赞，仅由用户点击触发
+- 前端调用方：`src/utils/feedService.ts`（`likeSklandFeedItem`）
+
+### `collect_skland_feed_item`
+- 位置：feed.rs:186（async）
+- 参数：`state`、`user_id: String`、`item_id: String`
+- 返回：`Result<(), String>`
+- 逻辑：`FeedService::toggle_collect`（`POST /api/v1/action/trigger`，body `{"action":21,"objectId":"…"}`）
+- `action=21` 是抓包实测的收藏码值（`ACTION_COLLECT` 常量）；其它码值未验证，不要猜
+- 前端调用方：`src/utils/feedService.ts`（`collectSklandFeedItem`）
+
+### `submit_skland_feed_comment`
+- 位置：feed.rs:214（async）
+- 参数：`state`、`user_id: String`、`item_id: String`、`text: String`
+- 返回：`Result<FeedComment, String>`（新建的评论，含 `id` / `createdAtTs`）
+- 逻辑：`FeedService::submit_comment` → 用 `comment_document(text)` 构造类 Notion 富文本块 （`replyToObjectKind: "item"`）→ `POST /api/v2/comment/submit`
+- 只支持**纯文本**：加粗/表情/@提及 无抓包样本，未实现
+- ⚠️ **公开发言**，文本立即出现在森空岛并被审核
+- 前端调用方：`src/utils/feedService.ts`（`submitSklandFeedComment`）
+
+---
+
 ## 汇总
 
-- 命令总数：**139**（account 24、launcher 28、capture 7、gacha 7、tray 8、updater 11、image 6、config 8、proxy 6、window 6、card_config 3、attendance 2、color_picker 2、logs 2、system_resource 1、browser 5、diagnostics 6、startup 7；`mod.rs` 0。源码 143 处注解，`capture_screen`/`finish_screen_pick`/`download_android_apk`/`run_installer`/`save_tab_snapshot` 各含一对 `cfg` 门控版本，按名去重计；`install_apk` 由独立 Tauri 插件注册）。
+- 命令总数：**143**（account 24、launcher 28、capture 7、gacha 7、tray 8、updater 11、image 6、config 8、proxy 6、window 6、card_config 3、attendance 2、color_picker 2、logs 2、system_resource 1、browser 5、diagnostics 6、startup 7、**feed 7**；`mod.rs` 0。源码 143 处注解，`capture_screen`/`finish_screen_pick`/`download_android_apk`/`run_installer`/`save_tab_snapshot` 各含一对 `cfg` 门控版本，按名去重计；`install_apk` 由独立 Tauri 插件注册）。
 - 事件 emit：`launcher-progress`（launcher.rs）、`download-progress`（updater.rs）。
 - 关键配置键：`account_token_*`（含 `cred`/`token`/`hytoken`/`device_token`/`roles[]`/`user_info`；`roles[]` 内含 `bindingUid` 与 `u8Authorized`）、`selected_account_id`、`card_settings.{card_id}`、`tray_user_info`、`proxy_config`（代理设置，写入后同步刷新全局代理缓存），以及前端侧的 `system_resource_defaults` / `todo_lists` / `todo_defaults`（经 config 命令读写）；相关本地文件：`gacha_avatar_map.json`、`total.json`、`backgrounds/bg.webp`。
 - 主要状态（managed state）：`Arc<std::sync::Mutex<ConfigService>>`（config/tray/proxy 直接用）、`Arc<tokio::sync::Mutex<AccountService>>`（account/attendance/card_config/gacha）、`Arc<GachaService>`、`Arc<GameLauncherService>`（无外层锁，长任务由内部 `write_gate` 串行）、`Arc<std::sync::Mutex<SystemResourceService>>`（见 `lib.rs` 的 `setup`）。

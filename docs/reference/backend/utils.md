@@ -685,3 +685,38 @@
 4. **hg_crypto 的测试 `test_decrypt_roundtrip_key_iv` 只断言常量长度**（hg_crypto.rs:126-130），并未真正验证解密逻辑；AES key/IV 为明文硬编码（逆向常量）。
 5. **`read_entries` 为全文件顺序扫描**（capture.rs:256-267），大会话下分页读取开销 O(文件行数）；单行 JSON 解析失败会被静默丢弃，可能导致 `total` 与前端可见条目不一致。
 
+## `src-tauri/src/utils/media_proxy.rs`
+**职责**：为森空岛 CDN 提供媒体代理协议 `skland-media`，解决 HLS 的 CORS 限制。
+
+**端点来源**：`utils/media_proxy.rs`。
+
+| 符号 | 说明 |
+| --- | --- |
+| `MEDIA_SCHEME` | `"skland-media"` |
+| `uses_localhost_wrapper()` | 平台判定：Windows/Android → `http://<scheme>.localhost/…`，其余 → `<scheme>://localhost/…` |
+| `proxy_url(original)` | 生成**平台相关**的代理 URL（见备注，拼错会导致请求根本到不了处理器） |
+| `extract_target(uri)` | 按 URL 查询参数取 `?u=` 目标（不用 `split("u=")` 截断） |
+| `needs_proxy(url)` | 仅 `skland-vod.hycdn.cn` 等白名单域名需要代理 |
+| `register(builder)` | 注册异步 URI 协议，透传 `Range` 请求头 |
+| `is_allowed(raw)` | 白名单校验（`skland-vod.hycdn.cn` / `bbs.hycdn.cn` / `zonai.skland.com`，仅 http(s)） |
+| `rewrite_playlist(text, base)` | 重写 m3u8 里的分片/密钥 URL（相对路径先 `base.join` 成绝对） |
+
+**备注**：
+- ⚠️ **代理 URL 的形态取决于平台**：WebView2 / Android WebView 不支持非标准协议，wry 把自定义协议
+  包装成 `http(s)://<scheme>.localhost/<path>`；macOS / Linux(WebKitGTK) 才是 `<scheme>://localhost/<path>`。
+  所以 `proxy_url` 返回的是 `http://skland-media.localhost/fetch?u=…`（Windows/Android）或
+  `skland-media://localhost/fetch?u=…`（其余）。
+  **写成 `skland-media://fetch?u=…` 时 WebView2 完全不拦截**，请求直接失败、处理器一次都不会被调用 ——
+  这就是「推流页视频一直不播、日志里没有任何 `[media-proxy]` 记录」的根因。
+  前端 `hls-video.tsx` 的 `PROXY_ORIGIN` 必须与这里保持一致。
+- **为什么必须代理**：实测 CDN 只对 `Origin: https://game.skland.com` 回 `Access-Control-Allow-Origin`；
+  对本应用 WebView origin 一律不回。hls.js 用 XHR 拉 m3u8/分片 → 被同源策略拦掉 →
+  「视频加载出错」。图片走 `<img>` 的 no-cors 不受此限，所以只有视频失败。
+- 代理请求统一带 `Referer` + `Origin: https://game.skland.com`，并补 `Access-Control-Allow-Origin: *` 回给 WebView。
+- **`Range` 必须透传**：`<video>` 拖进度条、分片缓冲都靠它。响应要带回上游的
+  `Content-Range` / `Accept-Ranges` / `Content-Length`，否则 206 响应会被播放器判为无效、直接放弃播放。
+- **m3u8 必须重写**：分片是相对路径，不重写的话分片仍走原域名、重新被 CORS 拦住。
+  同时处理 `#EXT-X-KEY` / `#EXT-X-MAP` 的 `URI="…"`。清单重写后长度变了，
+  所以 `Content-Length` 要按**重写后**的字节数重新算（不能用上游那个）。
+- **安全**：域名白名单 + 仅 http(s)，否则会变成开放的 SSRF 入口。
+- 注册点：`lib.rs` 的 `register_dev_asset_protocol(builder)` 之后。

@@ -3,7 +3,17 @@
 > 逐文件精读源码生成。行号基于当前工作区版本，仅用于快速定位。
 
 ## `src/layouts/dashboard.tsx`
-**职责**：全局仪表板外壳布局。根据 `launcherMode` 切换两种完全不同的渲染分支：Windows 上的 `game`（游戏启动器全屏背景 + 顶部中央背景模式悬浮切换器 + 底部公告/轮播 + 游戏操作面板）与 `data`（侧边栏 + 可滚动内容区，包裹所有业务页面）。同时负责加载背景媒体与公告数据、在游戏/数据模式间挂起与恢复内置浏览器；非 Windows 平台固定使用 data 模式且不请求启动器公告/背景。
+**职责**：全局仪表板外壳布局。根据 `launcherMode` 切换**三个**前台：
+
+- `game`（Windows）：游戏启动器全屏背景 + 顶部中央背景模式悬浮切换器 + 底部公告/轮播 + 游戏操作面板；
+- `data`：侧边栏 + 可滚动内容区，包裹所有业务页面；
+- `skland`：森空岛媒体推送整页（直接渲染 `pages/media-feed.tsx`）。
+
+同时负责加载背景媒体与公告数据、在游戏/数据模式间挂起与恢复内置浏览器；非 Windows 平台固定使用 data 模式且不请求启动器公告/背景。
+
+⚠️ **`skland` 分支不渲染 `Sidebar`**（推流页需要整窗宽度：详情左栏 46% + 右栏评论并排，侧栏再占 288px 会明显拥挤），
+也**不挂 `frost-with-sidebar`**（没有侧栏就不该有侧栏那半条横向磨砂）。
+标题栏与窄屏顶栏保留（窗口拖拽/关闭按钮、返回、消息入口不能丢），退出推流走标题栏的模式拨杆。
 
 **导出**：`export default function DashboardLayout`（默认导出，React 组件，接收 `{ children }`）。
 
@@ -342,6 +352,66 @@
 - i18n：`sidebar.gamedata`、`gamedata_page.*`（chapter_type_*/state_*/max_kills/medal_progress/bank_invest=投资系统/relics=解锁道具/bossrush_name/not_played=暂无记录 等；`bp_level`、`cleared_at`、`not_cleared` 已不再被本页使用）。
 - ⚠️ 77 个活动条目几乎都是 `0/total`（未复刻/未开放），页面靠分组 + 时间倒序让「最近有进度」的排前；这是数据源特性，不是 bug。
 - ⚠️ **章节行的窄屏堆叠不能「优化」回单行**：封面按 1002:180 原比例，宽度一旦只给 1/3，高度就锁死在 `宽 ÷ 5.57`。Android 内容区 379px 时 1/3 宽只有 126px → 封面高 **22.6px**，整行连同状态一起被压成 **44.5px** 的细缝（用户报的「封面样式不对、每张卡太小」）。窄屏改成 `flex-col` + 封面 `w-full` 后，封面 377×67.7、行高 **112px**；`sm:w-1/3` 的桌面行为必须保持原样（实测 55.8px，与改动前逐像素一致）。
+
+## `src/pages/media-feed.tsx`
+**职责**：森空岛首页媒体推送（推荐流）的**只读**浏览页。页头（`PageHeader` + 刷新按钮 + 多账户下拉）→ 游戏筛选胶囊（全部/明日方舟/来自星尘/终末地/泡姆泡姆/纳斯特港/开拓芯，取 `gameId`）→ **响应式网格**（`grid-cols-2 sm:grid-cols-3 lg:grid-cols-4`，桌面一行四个；卡片是**竖版**：上方 `aspect-[4/5]` 封面，下方标题两行/作者/游戏标签/**可点击的点赞与收藏**/评论数/相对时间，材质 `.lg-material`）。**左右结构在详情弹窗里**（左媒体 / 右文字与评论；左栏的图片与视频已合并进同一个 `MediaPager`）→ 触底 `IntersectionObserver`（`rootMargin: 600px`）自动翻页 → 点卡片开详情弹窗（`GlassModalCompound`：图集走 `ImagePager` **一次一张翻页**、点开进 `ImageViewer` 可缩放/拖拽/旋转、视频走 `HlsVideo` 播放、正文富文本段落、点赞/收藏/评论合计、6 种态度点赞细分、热门评论、评论列表 + 分页）。
+
+**导出**：`export default function MediaFeedPage`；文件内 `FeedCard`（网格单元）、`FeedDetailModal`（详情弹窗）、`newSessionId`、`useRelativeTime`、`useCompactCount`、`MEDIA_BADGE_CLASS`。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `GAME_ALL` | media-feed.tsx:38 | `0` = 全部游戏（首页「推荐」Tab 的 `gameId`） |
+| `newSessionId()` | media-feed.tsx:41 | 生成 `list_id`（`crypto.randomUUID()`，老内核走 `Math.random` 兜底） |
+| `useRelativeTime()` | media-feed.tsx:51 | 秒级字符串时间戳 → 「刚刚 / N 分钟前 / N 小时前 / N 天前」（i18n） |
+| `useCompactCount()` | media-feed.tsx:76 | `19248 → 1.9万`（中文）/ `19.2k`（英文） |
+| `FeedCard` | media-feed.tsx:183 | **竖版**网格单元：上封面 `aspect-[4/5]` + 下文字与互动。根元素是 `role="button"` 的 `<div>`，因为内含点赞/收藏两个真按钮（`<button>` 不能嵌 `<button>`） |
+| `ActionButton` | media-feed.tsx:117 | 列表内的点赞/收藏按钮：`aria-pressed` 表达选中态，`stopPropagation` 防止触发「打开详情」 |
+| `EntryPatch` | media-feed.tsx:44 | 互动状态补丁 `{like?, collect?, commentDelta?}`：详情弹窗 → 列表的回写通道 |
+| `MEDIA_BADGE_CLASS` | media-feed.tsx:95 | 封面角标（视频/多图）。**刻意不用玻璃**：卡片已是 `.lg-material`（自带模糊），再叠 `backdrop-filter` 就违反「互为祖先不得超过一层」的约束，故用 `bg-black/55` 纯色 |
+| `FeedDetailModal` | media-feed.tsx:229 | 详情弹窗；进页时并拉 `item` + `comment`（第一页），`listIdRef` 记住本次会话 |
+| `listIdRef` | media-feed.tsx:253 | **同一详情页内评论翻页必须复用**的 `listId` |
+| `pageTokenRef` | media-feed.tsx:600 | 推荐流翻页游标 |
+| `listIdRef`（页面级） | media-feed.tsx:601 | 推荐流会话 ID：**刷新换新、翻页复用** |
+| `sentinelRef` | media-feed.tsx:602 | 触底哨兵（`IntersectionObserver`） |
+
+**备注**：
+- **没有路由**：`/media-feed` 已从 `App.tsx` 的 `ROUTES` 与路由表移除。本页由**标题栏三态拨杆**的
+  `skland` 模式驱动（`stores/launcherMode.ts` 的 `LauncherViewMode`），在 `layouts/dashboard.tsx`
+  的 SKLAND MODE 分支里直接渲染 —— 因此**不出现在侧栏 nav / 移动端「更多工具」里**（用户要求单独显示）。
+- 数据全部来自 `feedService`（4 个只读命令），端点与字段见 [docs/feed_api.md](../../../docs/feed_api.md)。
+- **`list_id` / `listId` 是「会话」而不是「翻页游标」**：下拉刷新必须换新 UUID（新推荐会话），翻页必须复用同一个。两者混用会让服务端把翻页当成新会话，表现为「翻来翻去都是第一页」。
+- **材质全部走 Liquid Glass 设计系统**（`styles/globals.css`）：卡片 `.lg-material`（内容层）、筛选胶囊/刷新 `.lg-control`（功能层，hover/按压提亮走 `.lg-glass-interactive` 作用在 `::before` 上，**不能**挂在宿主元素——宿主带 `filter` 会变成 backdrop root，模糊当场失效）、详情里的次级块与评论行 `.lg-material-row`、态度标签 `.lg-tag`。封面角标是唯一例外（纯色，理由见 `MEDIA_BADGE_CLASS`）。
+- **网格断点用 `lg`（1024px）而不是 `xl`（1280px）**：桌面端侧边栏占 ~240px，窗口 1280 时内容区只剩 ~1000px，用 `xl` 会在常见窗口尺寸下退回三列，无法稳定「一行四个」。
+- **左栏媒体合并翻页**：图片与视频由 `buildMediaItems` 合成一条序列，交给 `MediaPager`。
+  这样视频不再单独占一块（否则视频帖左栏明显更高、弹窗高度随内容跳动）。
+  图片按**自然尺寸封顶**（`max-h` + `object-contain`）：小图不放大、竖图不裁切，
+  加载中用服务端 `width/height` 预留 `aspect-ratio`，切换时不跳高度。
+- **视频帖不显示封面图**：`buildMediaItems` / `viewerImages` 会把与 `video.cover`
+  同一张的图从图集里剔除，点开视频帖直接落在播放器上。
+- 视频地址经媒体代理协议播放（CDN 只对 `game.skland.com` 回 CORS 头，hls.js 的 XHR 会被拦），详见 `ui_components.md` 与后端 `utils/media_proxy.rs`。
+  ⚠️ 代理 URL 的**形态与平台相关**：Windows/Android 必须是 `http://skland-media.localhost/fetch?u=…`，
+  macOS/Linux 才是 `skland-media://localhost/fetch?u=…`。写成后者时 WebView2 根本不拦截，
+  表现为「视频永远不播、后端一条 `[media-proxy]` 日志都没有」—— 这是推流页视频放不出来的根因。
+- **详情弹窗是左右两栏**（`wide:flex-row`）：左 `wide:w-[46%]` 放图集翻页器/视频/态度标签，右 `flex-1` 放作者/正文/互动/热评/评论列表；窄屏（`narrow:`）退回上下堆叠。
+  右栏内部再分两层：**可滚动区**（作者→评论列表）+ **固定的评论输入框**，否则评论一多输入框会被推出视口。
+  ⚠️ `GlassModal.Body` 自带 `overflow-y-auto`，此处必须 `wide:overflow-visible` —— 两层 overflow-auto 嵌套会让内层 `flex-1` 拿不到受限高度，底部输入框被裁掉一半。
+- ⚠️ **详情 effect 的依赖只能有 `itemId`**，不能放 `entry` 对象：点赞/收藏会 `setEntries`，传进来的 `entry` 换了新引用但内容没变，effect 会重跑 → 正文被清空 → 闪一下「加载正文」。
+- **可写**：列表卡片与详情弹窗都有点赞/收藏（toggle，乐观更新 + 失败回滚），详情弹窗可发评论。
+  三者都会在森空岛账号上产生真实副作用，仅由用户点击触发。`docs/feed_api.md` §9 列了「取消点赞 / 取消收藏 / 关注 / 回复 / 删除」等未验证接口 —— 抓包里只有正向操作，取消类码值未知，贸然实现会误改用户数据。
+- 视频走 `HlsVideo`（`components/ui/hls-video.tsx`，hls.js）：WebView2 / Android WebView 都不保证原生支持 HLS，统一用 hls.js，仅 `canPlayType('application/vnd.apple.mpegurl')` 为真时才直连。`auth_key` 过期会触发 fatal error，组件回退到封面且不重试（重试必然还是 403；重新打开详情会拿到新签名）。
+- 去重：翻页合并时按 `item.id` 过滤重复（服务端偶尔重复塞同一条运营内容）。
+- **图标一律用 morphicons，不用 emoji / 字符画**：点赞 `HeartIcon`、收藏 `BookmarkIcon`、
+  评论 `CommentIcon`、翻页 `ChevronLeftIcon`/`ChevronRightIcon`、播放 `PlayIcon`，
+  全部来自 `components/ui/app-icon.tsx`（`createMorphIcon` 包装 lucide 图标节点）。
+- **推流页不显示侧边栏**：`layouts/dashboard.tsx` 的 SKLAND MODE 分支不再渲染 `Sidebar`
+  与 `frost-with-sidebar` 磨砂层（没有侧栏就不该有侧栏那半条横向磨砂）；
+  标题栏保留（窗口拖拽/关闭按钮不可丢），退出推流走标题栏的模式拨杆。
+- **标题 / 副标题 / 筛选条随内容一起滚走**，不做固定头部：早期是「外层
+  `flex h-full flex-col` + 头部固定 + 内层 `flex-1 overflow-y-auto`」，标题永远钉在顶上、
+  内容区只剩半屏。现在整页由外层 `<main>`（`layouts/dashboard.tsx`）滚动，本页
+  **不再套第二层 `overflow-y-auto`** —— 两层嵌套时外层先按内容高度撑开并裁剪，
+  内层 `flex-1` 拿不到受限高度，底部内容会被切掉且出现两条滚动条。
+- i18n：`sidebar.mediafeed`、`media_feed_page.*`（title/subtitle/refresh/retry/loading_*/badge_*/label_*/attitude_*/time_*/game_*/readonly_notice/prev_item/next_item/goto_item/image_failed 等）、`image_viewer.*`（查看器按钮与提示）。
 
 ## `src/pages/todo.tsx`
 **职责**：To-Do 独立页面。左侧为列表管理（搜索、新建、拖拽排序、分组、复制、删除、设置），右侧为当前列表的完整编辑器（`TodoDetail`，与卡片/弹窗共用）；支持模板新建与 Markdown/JSON 导入导出；以 URL 查询参数 `?list=<id>` 记录当前列表。

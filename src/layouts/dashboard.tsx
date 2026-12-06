@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import clsx from "clsx";
 import { CustomTitlebar } from "@/components/custom-titlebar";
 import { Sidebar } from "@/components/dashboard-sidebar";
+import MediaFeedPage from "@/pages/media-feed";
 import { MobileBottomNav } from "@/components/mobile-bottom-nav";
 import {
   HomeIcon,
@@ -343,6 +344,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   }, []);
 
   const isGameMode = viewMode === "game";
+  const isSklandMode = viewMode === "skland";
 
   // ========== 页面层（整页推移用） ==========
   //
@@ -395,6 +397,44 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     // `pageDataVersion`：初次拉到页面数据后 bump，让这里重算出带背景/公告的页
     // （缓存此时是模块级 Map，读取不进依赖，必须有这个版本号触发）。
   }, [push, pushProgress, activeGame, bgMediaMode, pageDataVersion]);
+
+  // ========== SKLAND MODE（森空岛媒体推送，独立整页） ==========
+  //
+  // 与仪表板**平级**的第三个前台：只由标题栏拨杆进入，**不进侧栏 nav**。
+  //
+  // ⚠️ 这里**不渲染侧边栏**：推流页是内容浏览型前台，图片/视频需要整窗宽度
+  // （46% 的左栏 + 右栏评论并排在侧栏占掉 288px 后会明显拥挤）。退出推流
+  // 走标题栏的模式拨杆（拨回「数据」），导航能力不依赖侧栏。
+  // 标题栏本体也保留：窗口按钮与拖拽区不可丢（丢了窗口就没法拖动/关闭）。
+  //
+  // 结构：背景层 + 磨砂层（只保留标题栏那条遮罩）+ 标题栏 + main。
+  if (isSklandMode) {
+    return (
+      <div className="relative flex flex-col h-screen">
+        <div className="dashboard-background" aria-hidden="true" />
+        {/* 不传 frost-with-sidebar：没有侧栏就不该有侧栏那半条横向磨砂，
+            否则左侧会多出一片没有内容、只有磨砂的空带。 */}
+        <div className="frost-main" aria-hidden="true" />
+        <div className="dashboard-veil" aria-hidden="true" />
+
+        <div className="hidden wide:block">
+          <CustomTitlebar />
+        </div>
+        {/* 窄屏顶栏保留：它提供「返回」与消息入口，且不是侧边栏形态。 */}
+        <MobileTopBar onOpenDrawer={() => setMobileOpen(true)} />
+
+        <div className="relative z-10 flex flex-1 flex-col overflow-hidden min-w-0">
+          {/* 整页由这里滚动：推流页的标题/副标题/筛选条都在 `<main>` 里，
+              滚动时一起被划走（页面内部**不再**套第二层 overflow-y-auto）。 */}
+          <main className="flex-1 overflow-y-auto overflow-x-hidden scroll-touch p-3 sm:p-4 lg:p-8 lg:pt-6 pb-28 wide:pb-8">
+            <MediaFeedPage />
+          </main>
+        </div>
+
+        <MobileBottomNav game={activeGameAccountGame} />
+      </div>
+    );
+  }
 
   // ========== GAME MODE ==========
   if (isGameMode) {

@@ -658,3 +658,24 @@
 | `BUILD_APP_VERSION` / `BUILD_TAURI_VERSION` / `BUILD_IDENTIFIER`（私有） | appInfoService.ts:18-24 | 构建期常量，读取失败时为 `"unknown"` |
 
 **备注**：三个函数约定**永不 reject、永不返回空串**，调用方可以放心放进 `Promise.all`。常量由 `vite.config.ts` 注入（读 `package.json`、`Cargo.lock`、`src-tauri/tauri.conf.json`，读取失败退化为 `"unknown"`，不让构建失败），类型声明在 `src/vite-env.d.ts`。调用方：`src/pages/settings.tsx`（版本四宫格与 identifier）、`src/utils/updateService.ts`（更新检查比较本地版本，原先直接 `import("@tauri-apps/api/app").getVersion()`，失败会让整条更新链路报错）。无新增 IPC 命令。
+
+## `src/utils/feedService.ts`
+**职责**：森空岛首页媒体推送（推荐流）的前端封装。读：`get_skland_feed` / `get_skland_feed_item` / `get_skland_feed_comments` / `get_skland_feed_games`；写：`like_skland_feed_item` / `collect_skland_feed_item` / `submit_skland_feed_comment`。端点与字段见 [docs/feed_api.md](../../../docs/feed_api.md)。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `FeedSort` | feedService.ts:24 | `"recommend"` \| `"hot"`（`hot` 未在抓包中验证，按官方取值约定实现） |
+| `fetchSklandFeed(options)` | feedService.ts:57 | → `FeedPage \| null`。`pageToken` 首屏不传；`listId` **刷新时传 `undefined`（后端新生成）、翻页时必须复用** |
+| `fetchSklandFeedItem(userId, itemId)` | feedService.ts:95 | → `FeedItemDetail \| null`（正文 + 热评） |
+| `fetchSklandFeedComments(options)` | feedService.ts:135 | → `FeedCommentPage \| null`；`listId` 同一详情页内翻页复用 |
+| `fetchSklandFeedGames(userId)` | feedService.ts:161 | → `FeedGameEntry[]`（失败返回 `[]`） |
+| `likeSklandFeedItem(userId, itemId)` | feedService.ts:186 | **写**，toggle → `boolean`（失败 `false`） |
+| `collectSklandFeedItem(userId, itemId)` | feedService.ts:205 | **写**，toggle → `boolean` |
+| `submitSklandFeedComment(userId, itemId, text)` | feedService.ts:228 | **写** → `FeedComment \| null` |
+
+**备注**：
+- 失败约定：列表类返回 `null`，让调用方能区分「加载失败」与「到底了（`hasMore=false`）」；游戏列表返回 `[]`。统一 `logError(..., "FeedService")`。
+- **写操作是 toggle**（`like`/`collect`）：同一 id 再调一次就是取消，接口不回新状态，调用方用乐观更新 + 失败回滚维护本地状态。
+- 写操作产生真实副作用（点赞、收藏、公开发言），只能由用户点击触发。
+- 类型定义在 `src/types/feed.ts`（`FeedPage` / `FeedItem` / `FeedItemRts` / `FeedDocument` / `toCount` / `feedThumbnailUrl` / `documentParagraphs` 等）。
+

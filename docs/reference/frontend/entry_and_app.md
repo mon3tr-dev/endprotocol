@@ -42,7 +42,7 @@
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `ROUTES` | App.tsx:21 | 白名单路由数组 `["/", "/settings", "/account", "/characters", "/medals", "/attendance", "/gacha", "/todo", "/domain", "/spaceship", "/recruitment", "/building", "/game-data", "/developer"]`，用于校验可恢复路径 |
+| `ROUTES` | App.tsx:21 | 白名单路由数组 `["/", "/settings", "/account", "/characters", "/medals", "/attendance", "/gacha", "/todo", "/domain", "/spaceship", "/recruitment", "/building", "/game-data", "/media-feed", "/developer"]`，用于校验可恢复路径 |
 | `DashboardPage`/`SettingsPage`/`DeveloperPage`/`AccountPage`/`CharactersPage`/`MedalsPage`/`AttendancePage`/`GachaRecordsPage`/`TodoPage`/`DomainPage` | App.tsx:9-18 | 由 `React.lazy(() => import("@/pages/..."))` 创建的路由级懒加载组件，仅在访问对应路由时拉取分包 |
 | `RouteRestore` | App.tsx:21-42 | 无 UI 组件。首次 effect 读取 `last_route`，若在白名单内且与当前路径不同则 `navigate(savedPath, { replace: true })`；`restored` ref 防止恢复前就覆盖保存；路径变化后写回 `setConfig("last_route", pathname)` |
 | `UpdateChecker` | App.tsx:44-54 | 无 UI 组件。用 `notified` ref 保证 `checkAndNotify()` 仅执行一次 |
@@ -64,7 +64,7 @@
 | 路由 `/developer` | App.tsx:130-137 | `DashboardLayout` 包 `DeveloperPage` |
 
 **备注**：
-- 路由表（path → 页面）：`/`→dashboard、`/settings`→settings、`/account`→account、`/characters`→characters、`/medals`→medals、`/attendance`→attendance、`/gacha`→gacha-records、`/todo`→todo、`/domain`→domain、`/spaceship`→spaceship、`/recruitment`→recruitment、`/building`→building、`/game-data`→game-data、`/developer`→developer；无 404/通配路由。
+- 路由表（path → 页面）：`/`→dashboard、`/settings`→settings、`/account`→account、`/characters`→characters、`/medals`→medals、`/attendance`→attendance、`/gacha`→gacha-records、`/todo`→todo、`/domain`→domain、`/spaceship`→spaceship、`/recruitment`→recruitment、`/building`→building、`/game-data`→game-data、`/media-feed`→media-feed、`/developer`→developer；无 404/通配路由。
 - 配置键 `last_route` 由 `RouteRestore` 读写；`ROUTES` 与上述路径必须同步维护。
 - 分包策略：页面为路由级懒加载（`React.lazy`），页面 `Suspense` 边界位于 `layouts/dashboard.tsx` 的 `<main>` 内，因此切换页面时侧边栏/标题栏保持挂载；第三方库由 `vite.config.ts` 的 `rolldownOptions.output.codeSplitting.groups` 拆分为 `vendor-react`/`vendor-echarts`/`vendor-zrender`/`vendor-i18n`/`vendor-ui`/`vendor-dnd`/`vendor-tauri` 等 chunk。
 - 分包约束：这些 chunk 之间不得存在回边，包归属用「包根锚定」判定（不能用宽泛子串匹配，它会命中 `@radix-ui/react-dom`）。出现 `Circular chunk:` 时 Rolldown 会重排模块顶层声明，导致 React 工厂变量在其模块求值前被写入、前端在 `main.tsx` 之前抛错，Splash 永远停在「正在启动…」——该症状只在 Linux 发行版复现。
@@ -349,15 +349,20 @@
 ⚠️ **不能让组件再存一份 `isOpen`**：图库自己 `setIsOpen(false)` 之后，store 的 `close()` 仍会 `emit()`；若订阅回调是「打开图库」，就会把刚关掉的图库立刻打开回来 —— 表现为**点一次关不掉、必须点两次**（第二次仅因 store 里已是 `false`、`close` 提前 return 才生效）。因此图库侧用 `useSyncExternalStore(subscribeScreenshotGallery, getScreenshotGalleryOpen)` 派生，关闭只调 `closeScreenshotGallery()`。
 
 ## `src/stores/launcherMode.ts`
-**职责**：启动器（launcher）相关的三组模块级可订阅 store：视图模式（data/game，localStorage 持久化）、背景媒体（内存态）、背景模式（video/image，localStorage 持久化）。
-**导出**：`LauncherViewMode`（:1）、`getLauncherMode`（:19）、`setLauncherMode`（:23）、`isGameMode`（:32）、`subscribeLauncherMode`（:36）、`LauncherBgMedia`（接口，:44）、`getLauncherBgMedia`（:56）、`setLauncherBgMedia`（:60）、`subscribeLauncherBgMedia`（:65）、`GameBgMode`（:73）、`getGameBgMode`（:91）、`setGameBgMode`（:95）、`subscribeGameBgMode`（:104）。
+**职责**：三组模块级可订阅 store：视图模式（**data/game/skland**，localStorage + 后端配置双持久化）、背景媒体（内存态）、背景模式（video/image，localStorage 持久化）。`skland` 是森空岛媒体推送前台，由标题栏三态拨杆进入，**不进侧栏 nav**。
+**导出**：`LauncherViewMode`（:1）、`getLauncherMode`（:19）、`setLauncherMode`（:23）、`isGameMode`（:32）、`subscribeLauncherMode`（:36）、`getPreviousLauncherMode`、`getModeSwitchSeq`、`LauncherBgMedia`（接口，:44）、`getLauncherBgMedia`（:56）、`setLauncherBgMedia`（:60）、`subscribeLauncherBgMedia`（:65）、`GameBgMode`（:73）、`getGameBgMode`（:91）、`setGameBgMode`（:95）、`subscribeGameBgMode`（:104）。
 **主要依赖**：`localStorage`（浏览器原生）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `LauncherViewMode` | launcherMode.ts:1 | `"data" \| "game"` |
+| `LauncherViewMode` | launcherMode.ts:12 | `"data" \| "game" \| "skland"`；`skland` = 森空岛媒体推送独立前台 |
+| `isViewMode` | launcherMode.ts:20 | 类型守卫，三个值都认 |
+| `normalizeMode` | launcherMode.ts:25 | `game` 在非 Windows 降级为 `data`；`skland` 全平台保留（只依赖森空岛账户） |
 | `STORAGE_KEY` | launcherMode.ts:3 | `"launcher_view_mode"` |
 | `currentMode` 初始化 | launcherMode.ts:5-11 | 从 localStorage 读取并校验，非法/异常回退 `"data"` |
+| `previousMode` | launcherMode.ts | **上一次**的模式，`applyMode` / `setLauncherMode` 里在切换前记录。标题栏拨杆的滑入动画用它当起点 —— 切模式会重建整个布局分支，组件内的 ref/state 在重建后是初值，`from` 会等于 `to`，动画退化成「原地播放」（观感即「惯性没了」） |
+| `modeSwitchSeq` | launcherMode.ts | 模式切换序号，每次真正换模式自增。标题栏拨杆拿它当 React `key` —— key 变了才重建 `::before`、重放挂载动画。**不能改用 `viewMode` 当 key**：那样「切过一次模式后再切游戏」也会重放一次动画 |
+| `getPreviousLauncherMode()` / `getModeSwitchSeq()` | launcherMode.ts | 上述两个状态的读取器（`custom-titlebar.tsx` 使用） |
 | `emit` | launcherMode.ts:15-17 | 通知 view mode 监听者 |
 | `getLauncherMode` | launcherMode.ts:19-21 | 读当前模式 |
 | `setLauncherMode` | launcherMode.ts:23-30 | 相同值直接 return；写内存 + localStorage（try/catch）+ emit |

@@ -1,0 +1,150 @@
+import type { FeedImage, FeedVideo } from "@/types/feed";
+
+/**
+ * 统一的「媒体项」—— 把图集的图片和视频合并成一条序列。
+ *
+ * # 为什么合并
+ *
+ * 原来图集走 `ImagePager`、视频单独放在左栏下方各占一块。视频帖（`viewKind=1`）
+ * 往往只有一条视频、没有图片，结果左栏下方空出一大块；而有图有视频的帖子
+ * 又要同时容纳两块媒体，把左栏撑得很长。合并成一条可翻页的序列后，
+ * **图与视频共享同一个舞台和同一套翻页控件**，高度稳定、不会忽高忽低。
+ *
+ * # 顺序与「视频封面不算图」
+ *
+ * 图片在前、视频在后。但视频帖的 `imageList` 里**往往只有一张视频封面**
+ * （`video.cover` 的同一条），把它当成图集第一张会出现「先看一张静态图，
+ * 再翻到视频」的割裂感。所以构建时把与视频封面同一张图跳过 ——
+ * 视频帖直接落在视频项上，符合「视频就是视频」的直觉。
+ */
+export type MediaItem =
+  | {
+      kind: "image";
+      key: string;
+      image: FeedImage;
+      /**
+       * 它在**查看器序列**（[`viewerImages`]，即剔除视频封面后的图片数组）
+       * 里的下标。大图查看器按这个下标取图，翻页器按它打开。
+       *
+       * ⚠️ 不能用 `imageList` 的原始下标：视频封面被剔除后两者会错位，
+       * 表现是「点第二张，放大的是第一张」。
+       */
+      imageIndex: number;
+    }
+  | { kind: "video"; key: string; video: FeedVideo };
+
+/**
+ * 详情/大图展示用的图片档位优先级。
+ *
+ * 森空岛的 `imageList[].url` 是**原图**（实测 4000×6000、单个 600KB+），
+ * 在 46% 宽的左栏里渲染原图既慢又没意义。`infos` 里预置了 CDN 缩放档位，
+ * 取 `fullScreen` 已经足够清晰（1404 宽），失败时回退原图。
+ */
+const PREVIEW_STYLE_ORDER = ["fullScreen", "fullScreenLandscape", "halfScreen"];
+
+/** 取适合弹窗内展示的图片地址（优先 CDN 的 `fullScreen` 档位）。 */
+export function preferredImageUrl(image: FeedImage): string {
+  for (const style of PREVIEW_STYLE_ORDER) {
+    const info = image.infos?.find((entry) => entry.style === style && entry.url);
+    if (info) return info.url;
+  }
+  return image.url;
+}
+
+/** 解析字符串宽高（服务端给的是字符串），解析不到按 0。 */
+function toSize(width?: string, height?: string) {
+  const w = Number.parseInt(String(width ?? ""), 10);
+  const h = Number.parseInt(String(height ?? ""), 10);
+  return {
+    width: Number.isFinite(w) && w > 0 ? w : 0,
+    height: Number.isFinite(h) && h > 0 ? h : 0,
+  };
+}
+
+/** 图片原始宽高。舞台按它预留比例，切换图片时不会跳动。 */
+export function imageSize(image: FeedImage) {
+  return toSize(image.width, image.height);
+}
+
+/** 视频封面（没有封面时为 null）。 */
+function videoCover(video: FeedVideo): FeedImage | null {
+  return video.cover ?? null;
+}
+
+/** 判断某张图是不是视频封面（id 或 URL 任一相同即算）。 */
+function isVideoCover(image: FeedImage, videos: FeedVideo[]): boolean {
+  return videos.some((video) => {
+    const cover = videoCover(video);
+    if (!cover) return false;
+    if (cover.id && image.id && cover.id === image.id) return true;
+    return Boolean(cover.url && image.url && cover.url === image.url);
+  });
+}
+
+/**
+ * 图集里**真正要展示**的图片（剔除被当成视频封面的那张）。
+ *
+ * 查看器与翻页器必须用同一份：翻页器给图片项算出的 `imageIndex` 就是这份
+ * 数组里的下标，查看器按下标取图。两处用不同来源（列表项 / 详情项）或
+ * 不同过滤规则时下标就会错位。
+ */
+export function viewerImages(
+  images: FeedImage[] | undefined,
+  videos: FeedVideo[] | undefined,
+): FeedImage[] {
+  const list = images ?? [];
+  const videoList = videos ?? [];
+  if (videoList.length === 0) return list;
+  // 视频帖里唯一那张图通常就是封面；剔掉后剩下的才是用户真正发的图集
+  const rest = list.filter((image) => !isVideoCover(image, videoList));
+  return rest.length > 0 ? rest : list;
+}
+
+export function buildMediaItems(
+  images: FeedImage[] | undefined,
+  videos: FeedVideo[] | undefined,
+): MediaItem[] {
+  const items: MediaItem[] = [];
+  const videoList = videos ?? [];
+
+  // 这里直接用 viewerImages 的结果：`imageIndex` 天然等于查看器数组的下标，
+  // 不需要在两处各维护一套「要不要剔除封面」的判断。
+  for (const [index, image] of viewerImages(images, videoList).entries()) {
+    items.push({
+      kind: "image",
+      key: `img-${image.id || image.url}-${index}`,
+      image,
+      imageIndex: index,
+    });
+  }
+
+  for (const [index, video] of videoList.entries()) {
+    items.push({
+      kind: "video",
+      key: `vid-${video.id || index}`,
+      video,
+    });
+  }
+
+  return items;
+}
+
+/** 视频的首选播放档位（优先 720P，其次第一档）。 */
+export function preferredVideoInfo(video: FeedVideo) {
+  return (
+    video.infos.find((info) => info.resolution.startsWith("720")) ??
+    video.infos[0]
+  );
+}
+
+/** 视频首选档位的宽高（用于给舞台预留比例）。 */
+export function videoSize(video: FeedVideo) {
+  const info = preferredVideoInfo(video);
+  return toSize(info?.width, info?.height);
+}
+
+/** 媒体项的封面图 URL（视频取它的 `cover`）。 */
+export function mediaThumbnail(item: MediaItem): string {
+  if (item.kind === "image") return item.image.url;
+  return item.video.cover?.url ?? "";
+}

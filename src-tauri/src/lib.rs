@@ -163,6 +163,14 @@ pub fn run() {
     #[cfg(all(desktop, debug_assertions))]
     let builder = register_dev_asset_protocol(builder);
 
+    // 森空岛媒体代理协议（skland-media://）。
+    //
+    // CDN 只对 `game.skland.com` 回 CORS 头，WebView 里 hls.js 用 XHR 拉
+    // m3u8/分片会被同源策略拦掉（图片走 no-cors 不受限，所以只有视频失败）。
+    // 经这个协议把媒体请求转给 Rust 发出，并重写清单里的分片地址。
+    // 详见 utils/media_proxy.rs。
+    let builder = utils::media_proxy::register(builder);
+
     // 开发构建下注册 devdeck（内存 / CPU / 资源泄漏监视器，独立窗口，Ctrl+Alt+M）。
     // release 不注册：不创建 deck 窗口、不采样进程，运行时零开销。
     #[cfg(all(desktop, debug_assertions))]
@@ -205,6 +213,15 @@ pub fn run() {
             commands::gacha::get_saved_weapon_gacha_records,
             // Arknights gacha（明日方舟寻访：cate 分类枚举）
             commands::gacha::get_arknights_gacha_categories,
+            // Skland media feed commands（森空岛首页媒体推送）
+            commands::feed::get_skland_feed,
+            commands::feed::get_skland_feed_item,
+            commands::feed::get_skland_feed_comments,
+            commands::feed::get_skland_feed_games,
+            // 写操作（会真实改变森空岛账号状态，仅由用户点击触发）
+            commands::feed::like_skland_feed_item,
+            commands::feed::collect_skland_feed_item,
+            commands::feed::submit_skland_feed_comment,
             // Account commands
             commands::account::get_accounts,
             commands::account::get_skland_accounts,

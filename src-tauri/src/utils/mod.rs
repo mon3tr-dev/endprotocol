@@ -10,6 +10,7 @@ pub mod hg_crypto;
 pub mod hpatch;
 pub mod http_client;
 pub mod logger;
+pub mod media_proxy;
 pub mod official_launcher;
 pub mod paths;
 pub mod process;

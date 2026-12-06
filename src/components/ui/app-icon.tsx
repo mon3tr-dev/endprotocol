@@ -19,6 +19,19 @@ import {
   AlertTriangle,
   Globe,
   LoaderCircle,
+  ZoomIn,
+  ZoomOut,
+  RotateCcw,
+  RotateCw,
+  Scan,
+  Play,
+  Pause,
+  Images,
+  MessageCircle,
+  Volume2,
+  VolumeX,
+  Maximize,
+  Minimize2,
 } from "lucide";
 import { createMorphIcon } from "@/components/morph-icon";
 import clsx from "clsx";
@@ -43,6 +56,27 @@ export const InfoIcon = createMorphIcon(Info);
 export const GlobeIcon = createMorphIcon(Globe);
 export const LoadingIcon = createMorphIcon(LoaderCircle);
 export const AlertTriangleIcon = createMorphIcon(AlertTriangle);
+
+/* ---------- 媒体查看器用（图片放大 / 旋转 / 翻页） ----------
+ *
+ * 这些图标原先在 `image-viewer.tsx` / `media-pager.tsx` 里是**字符画**
+ * （`−` `+` `↺` `↻` `⤢` `✕` `‹` `›` `▶`）。字符画在不同字体下宽度、
+ * 基线、粗细都不一致，按钮会看起来大小不齐；也不符合「图标一律走
+ * morphicons」的项目约定。统一改成真正的图标节点。
+ */
+export const ZoomInIcon = createMorphIcon(ZoomIn);
+export const ZoomOutIcon = createMorphIcon(ZoomOut);
+export const RotateIcon = createMorphIcon(RotateCw);
+export const RotateBackIcon = createMorphIcon(RotateCcw);
+export const ResetIcon = createMorphIcon(Scan);
+export const PlayIcon = createMorphIcon(Play);
+export const PauseIcon = createMorphIcon(Pause);
+export const VolumeOnIcon = createMorphIcon(Volume2);
+export const VolumeOffIcon = createMorphIcon(VolumeX);
+export const FullscreenIcon = createMorphIcon(Maximize);
+export const ExitFullscreenIcon = createMorphIcon(Minimize2);
+export const GalleryIcon = createMorphIcon(Images);
+export const CommentIcon = createMorphIcon(MessageCircle);
 
 export function StatusDot({
   tone = "default",

@@ -146,10 +146,11 @@
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `TitlebarBrand` | custom-titlebar.tsx:44 | 品牌区：应用图标 + 游戏标题 + 数据/游戏模式切换。props `game?: LauncherGame`（传了就钉死在那个游戏上，整页推移时旧页要显示旧游戏名；不传则跟随 store）。游戏名换游戏时经 `useSwitchTransition` 播一小段位移（只动 transform，不动 opacity——后者会让元素成为 backdrop root，毁掉自身与后代的玻璃） |
+| `TitlebarBrand` | custom-titlebar.tsx:44 | 品牌区：应用图标 + 游戏标题 + **三态**视图切换（数据/游戏/森空岛）。props `game?: LauncherGame`（传了就钉死在那个游戏上，整页推移时旧页要显示旧游戏名；不传则跟随 store）。游戏名换游戏时经 `useSwitchTransition` 播一小段位移（只动 transform，不动 opacity——后者会让元素成为 backdrop root，毁掉自身与后代的玻璃） |
 | `TitlebarControls` | custom-titlebar.tsx:180 | 右侧区：通知铃铛（含未读角标）+ 消息浮层（`createPortal(document.body)`）+ 窗口三键（**仅桌面渲染，`isMobileApp()` 时隐藏**——Android/iOS 没有窗口化概念，应用生命周期由系统管理）+ `<AppInfoDrawer>` + `<CloseConfirmDialog>`。**只渲染一份** |
 | `CustomTitlebar` | custom-titlebar.tsx:366 | 组合两者。props `game?`（钉住游戏）、`brandOnly?`（只渲染品牌区）、`controlsOnly?`（只渲染右侧区）、`className?`（外层 class）。`controlsOnly` 时不渲染 pl-5 左内边距与拖拽伸展条：右侧区贴右只占自身宽度，否则整宽的 drag region 会盖住页面层品牌区（模式拨杆点不动） |
 | 局部状态 | — | `TitlebarBrand`：`viewMode`、`followedGame`、`gameSwitch`（`{seq, direction}`）；`TitlebarControls`：`isMaximized`、`infoOpen`、`unreadCount`、`hasUrgent`、`showCloseConfirm`、`trayAvailable`（默认 `true`，由 `isTrayAvailable()` 回填）、`newMessage`、`flyoutOpen`（默认 `true`）；refs：`seenMessageIds`（已展示过的消息 id Set，初始为启动时队列内全部 id）、`flyoutTimer` |
+| `modeItems` / `activeIndex` / `prevIndex` | custom-titlebar.tsx | 视图拨杆的三项（数据/游戏/森空岛）、当前下标、**上一格下标**。后两者分别写进 CSS 变量 `--toggle-index` / `--toggle-from`；`prevIndex` 来自 store 的 `getPreviousLauncherMode()`（不能是组件 ref，原因见备注） |
 | 消息订阅 effect | — | `subscribeMessages`：仅在队首是**从未展示过的新消息**（`seenMessageIds` 中不存在）时弹出浮层并记录其 id；由于用 Set 判断「新增」，删除队首消息露出旧消息不会重复弹浮层。消息一律 5 秒后自动收起（2026-11 起消息里不再有需要常驻盯着的进度条目——长任务进度已迁到 `BackgroundTasksButton` 的任务面板）；浮层只保存消息 **id**，每次 store 变更都按 id 从 `getMessages()` 回填最新对象；若当前正在展示的消息已被从队列移除，则立即收起浮层；同时刷新 `unreadCount`、`hasUrgent` |
 | 定时器清理 effect | custom-titlebar.tsx:90-95 | 卸载时 `clearTimeout(flyoutTimer.current)` |
 | 视图模式订阅 effect | custom-titlebar.tsx:97-101 | `subscribeLauncherMode(() => setViewMode(getLauncherMode()))` |
@@ -170,7 +171,12 @@
 - **listen 事件**：`tauri://resize`、`tauri://move`、`window-close-requested`（原生窗口关闭且配置为询问时）。
 - 其它事件源：`subscribeMessages`、`subscribeLauncherMode`、`subscribeActiveGame`（均为前端 store 回调，非 Tauri event）。
 - 层级：标题栏 `titlebar-shell`；**消息浮层经 portal 渲染到 `document.body`、`fixed` + `z-[10005]`，高于任何 modal/抽屉/全屏遮罩（modal backdrop `z-[100]`~`z-[300]`、快选菜单 `z-[9999]`、取色器 `z-[10001]`），保证打开弹窗时依然可见**；抽屉 `z-[200]/[210]`（在 `AppInfoDrawer` 内）。
-- i18n key：`launcher.game_group_endfield` / `launcher.game_group_arknights`（游戏模式下按当前游戏取值）、`launcher.mode_data`、`launcher.mode_game`。
+- i18n key：`launcher.game_group_endfield` / `launcher.game_group_arknights`（游戏模式下按当前游戏取值）、`launcher.mode_data`、`launcher.mode_game`、`launcher.mode_skland`、`launcher.view_mode_aria`。
+- **视图拨杆是三态**（数据 / 游戏 / 森空岛）：项由 `modeItems` 算出，「游戏」只在 Windows 出现、「森空岛」全平台出现；项数经 CSS 变量 `--toggle-items` 传给样式，拨杆宽度与 `translateX(下标 × 100%)` 全靠它（见 `globals.css` 的 `.titlebar-mode-toggle::before`）。
+- ⚠️ **拨杆的惯性动画依赖两个外部状态，都不能退回组件内部**：
+  1. `--toggle-from`（动画起点）取 `getPreviousLauncherMode()` —— 切模式会重建整个布局分支，组件内的 ref/state 在重建后是初值，`from` 会等于 `to`，动画就变成「原地播放」，观感是**加速度/惯性没了**；
+  2. `ToggleGroup` 的 `key` 取 `getModeSwitchSeq()` —— 三个布局分支的根节点结构一致，React 会复用标题栏子树，不换 key 就不会重建 `::before`、挂载动画不重放，只靠 `transition` 兜底（自定义属性驱动的 `transform` 过渡在部分 WebView 上不跟手）。
+  不能改用 `viewMode` 当 key：那样「切过一次模式后再切游戏」也会重放一次动画，拨杆会凭空滑一下。
 - **玻璃材质一律走 `.titlebar-mode-toggle`（globals.css 定义）**：切换胶囊不再写 `bg-default-100/55` / `border-white/20`，玻璃底落在 `::after`（`::before` 被拨杆占用），与控制件 `.lg-control` 共用 `--lg-tint` / `--lg-alpha-control` / `--lg-blur` / `--lg-saturate`，随 theme 一起换深浅。铃铛与窗口三键的 hover 由 `.lg-hoverable` 提供，不再写 `hover:bg-white/10`。
 - **窗口三键那组胶囊只写 `lg-regular rounded-xl`，不写 `border border-separator/60`、也不写 `overflow-hidden`**：① 浅色主题下 `--separator` 接近白色，这圈 1px 实线压在任何背景上都是一道硬边高光，与游戏 HUD（左下 banner、操作胶囊）的柔和边缘不是一套语言；② `overflow-hidden` 的裁剪 + `border-radius` + `backdrop-filter` 在 WebView2 上会让圆角裁剪退化、边缘呈台阶状锯齿。去掉裁剪后三个子按钮各自的 `rounded-l-xl` / `rounded-r-xl` 仍让 hover 底色贴合胶囊两端，玻璃层是 `inset:0` + `border-radius: inherit`，形状不受影响。
 - 游戏模式切换仅在 Windows 显示；macOS/Linux 通过 `isWindowsPlatform()` 隐藏切换控件，模式 store 也会拒绝切换到游戏模式。

@@ -749,3 +749,132 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 8. **`GlassSelect` 关闭策略**：菜单打开时任意滚动（capture 阶段）都会关闭菜单（select.tsx:42）。
 9. **`Select` 静默不渲染**：未提供 `onValueChange`/`onChange` 时返回 `null`（select.tsx:148）。
 10. **`confirmDialog` 依赖 Host**：未挂载 `ConfirmDialogHost` 时永远 resolve `false`（confirm-dialog.tsx:18）。
+
+## `src/components/ui/media-pager.tsx`
+**职责**：媒体翻页器 —— **图片与视频共用同一个舞台**，一次只显示一项，左右滑动/箭头/圆点切换；图片可点开进 `ImageViewer`。
+
+**导出**：`MediaPager`（props: `items: MediaItem[]` / `onOpenImage(imageIndex)` / `alt`）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `STAGE_MAX_HEIGHT` / `IMAGE_MAX_HEIGHT` | media-pager.tsx:8-11 | 舞台与单图的高度上限（`min(56vh,620px)` / `min(52vh,580px)`） |
+| `SWIPE_SLOP` | media-pager.tsx:14 | 8px，判定「点击」还是「滑动」的阈值 |
+| `SWIPE_RATIO` | media-pager.tsx:16 | 0.16，触发翻页所需的横向位移占容器宽度比例 |
+| `PagerImage` | media-pager.tsx:约 40 | 单张图片，**走 `useCachedImage`**（不是裸 URL）；按自然尺寸封顶适配不同尺寸 |
+| `MediaPager` | media-pager.tsx:约 190 | 单张显示 + 滑动/箭头/圆点切换；视频项自行渲染 `HlsVideo` |
+
+**备注**：
+- **为什么把视频并进来**：原先视频单独占左栏下方一块，视频帖左栏很高、图片帖很矮，弹窗高度随内容跳动；两项媒体同时存在时左栏被撑得更长。合并后舞台统一，切图/切视频不改变布局。
+- **不同尺寸的图片**：舞台用「自然尺寸封顶 + `object-contain`」—— 小图（如 459×689）保持原尺寸不放大、不糊；大图（如 4000×6000）等比缩进 `max-h` 框内，不裁内容。加载中用服务端 `width/height` 先算 `aspect-ratio` 占位，切换时高度不跳。
+- 视频项**不接管指针事件**：否则点播放条、拖进度条会被当成翻页手势。
+- 视频的档位/时长移到底部与圆点同一行，不再单独占一块。
+- **视频帖不显示封面图**：`buildMediaItems` 会把与 `video.cover` 同一张的图从图集里剔除（见 `viewerImages`），点开视频帖直接落在播放器上。
+- 媒体序列由 `utils/feedMedia.ts` 的 `buildMediaItems` 生成（图片在前、视频在后）。
+- **不用 emoji / 字符画**：计数徽标用 `PlayIcon`，翻页用 `ChevronLeftIcon` / `ChevronRightIcon`（`components/ui/app-icon.tsx`）。
+- ⚠️ **本目录下所有图片都必须经 `useCachedImage`（后端 `download_image`）**，不能把 CDN 裸 URL 直接塞进 `<img>`：部分 WebView 环境下裸 URL 加载不出来，表现为「缩略图能看、放大一片黑」「主图正常、缩略图条全是裂图」。涉及 `PagerImage`、`ImageViewer` 主图与 `ThumbImage`、`HlsVideo` 的 `CachedPoster` / `poster`。
+
+## `src/utils/feedMedia.ts`
+**职责**：把图集与视频合并成统一的 `MediaItem[]` 序列，供 `MediaPager` 消费；并提供图片/视频的展示档位与尺寸解析。
+
+| 符号 | 说明 |
+| --- | --- |
+| `MediaItem` | 联合类型：`{kind:"image",image,imageIndex}` \| `{kind:"video",video}` |
+| `viewerImages(images, videos)` | **查看器序列**：剔除被当成视频封面的那张图（剔完为空则回退原数组） |
+| `buildMediaItems(images, videos)` | 图片在前、视频在后；图片项的 `imageIndex` 等于它在 `viewerImages` 里的下标 |
+| `preferredImageUrl(image)` | 弹窗内展示档位：`fullScreen` → `fullScreenLandscape` → `halfScreen` → 原图 |
+| `imageSize(image)` / `videoSize(video)` | 字符串宽高 → 数字（解析失败按 0），用于给舞台预留 `aspect-ratio` |
+| `preferredVideoInfo(video)` | 优先 720P，其次第一档 |
+| `mediaThumbnail(item)` | 图片取自身 URL，视频取 `cover` |
+
+> ⚠️ `imageIndex` **不能用 `imageList` 的原始下标**：视频封面被剔除后两者会错位，表现为「点第二张，放大的是第一张」。查看器与翻页器必须都取 `viewerImages` 的同一份结果。
+
+## `src/components/ui/image-viewer.tsx`
+**职责**：全屏图片查看器 —— 缩放（1x~8x）、拖拽平移、旋转（90° 步进）、多图翻页、**点空白关闭**。
+
+**导出**：`ImageViewer`（props: `images` / `index: number \| null` / `onIndexChange` / `onClose` / `alt`）、`ImageViewerImage`（接口）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `MIN_SCALE` / `MAX_SCALE` | image-viewer.tsx:7-8 | `1` / `8` |
+| `ZOOM_STEP` | image-viewer.tsx:10 | `1.25`，滚轮/按钮/捏合的单档倍率 |
+| `DOUBLE_CLICK_SCALE` | image-viewer.tsx:12 | `2.5`，双击放大目标 |
+| `ROTATE_STEP` | image-viewer.tsx:14 | `90`，每档旋转角度 |
+| `ThumbImage` | image-viewer.tsx:约 600 | 底部缩略图（走 `useCachedImage`，避免一排裂图） |
+| `clampOffset` | image-viewer.tsx:约 200 | **边界夹紧**：按「图片 contain 后的实际显示尺寸 × scale」，旋转 90/270 时宽高互换；`scale<=1` 直接归零 |
+| `applyScale` | image-viewer.tsx:约 175 | 夹到 [1,8]；缩回 1x 时位移归零 |
+| `zoomBy` | image-viewer.tsx:约 240 | 相对倍率缩放，并按新 scale 重新夹紧位移 |
+| `handleBlankClick` | image-viewer.tsx:约 280 | 点空白处关闭：根层 / 顶栏 / 舞台 / 居中层**各自**判 `target === currentTarget` |
+| `originRect`（prop） | image-viewer.tsx | 被点击那张大图的屏幕矩形，供入场 FLIP 动画用；`null` 时退化成默认的轻微放大 |
+| `activeOrigin` / `computedOriginRef` | image-viewer.tsx | 本次入场实际使用的起点矩形 / 上一次**算过**的起点（按引用比较）。点底部缩略图条会换一个新 `DOMRect`，从而重播动画；普通左右翻页起点不变，**不重播**（否则每翻一张都闪） |
+| `entryFrom` | image-viewer.tsx | 算出来的 `{x, y, scale}`，写进 `--viewer-from-x/y/scale` |
+
+**交互**：
+- 滚轮 / 双击 / 按钮 / 双指捏合 → 缩放；放大后可拖拽平移（`cursor: grab/grabbing`）
+- `←` `→` 翻页、`+` `-` 缩放、`R` 旋转、`0` 复位、`Esc` 关闭
+- 顶栏显示 `当前/总数` 与 `缩放% / 角度`；底部缩略图条可直达
+- **点图片以外的空白处关闭**
+
+**打开动画（FLIP）**：
+- 黑底用 `.viewer-shell-in` 快速浮现（`--lg-dur-base`，只动 opacity —— 查看器里外都没有 `backdrop-filter`，不存在破坏玻璃的问题）。
+- 图片用 `.viewer-image-in` 从**被点击的那张缩略图位置**长到最终位置：起点位移/缩放由 `useLayoutEffect` 量出来写进 CSS 变量，`transform-origin` 保持图片中心。
+- 用 `useLayoutEffect` 而不是 rAF/`useEffect`：它在 DOM 挂载后、**浏览器绘制前**同步跑完，算完立刻同步重渲染，第一帧画出来就是正确起点，不会先按默认缩放进场再跳一下。
+- 缩略图是 `object-cover`（裁切）、查看器是 `object-contain`（完整），所以起点缩放取两边的**几何平均**，只决定「从多大开始」；位移对准缩略图中心 —— 起点**位置**准确比尺寸重要。
+- ⚠️ **翻页不重播**：`computedOriginRef` 按 `DOMRect` **引用**判断「起点变了没有」，只有点缩略图条（每次传新矩形）或重新打开才会重算。
+
+**备注**：
+- **portal 到 `document.body`**：查看器必须盖在详情弹窗之上；留在弹窗 DOM 里会被父级 `overflow-y-auto` 裁剪，也会被父级 z-index 上下文限制（`z-[10020]`）。
+- ⚠️ **「点空白关闭」必须在每一层都判**：舞台与居中层都是 `w-full / h-full` 铺满的，点在图片旁边时命中的是**居中层**而不是根层；只在根层判断会出现「点空白没反应」。`ToolButton` 与缩略图按钮要 `stopPropagation`，否则点按钮会连着关窗。
+- **不同尺寸的图片**：`max-h-full max-w-full object-contain` + `width/height: auto` —— 小图按自然尺寸居中（不放大、不糊），大图等比缩到视口内（不裁切）；`clampOffset` 里同样按 `min(…, 1)` 不放大，小图的平移边界才正确。
+- 打开时锁 `body` 滚动（查看器全屏，背后不应还能滚）。
+- **拖拽中 `transition: none`**：否则位移滞后手指、感觉发黏。缩放/吸附才用过渡。
+- 关闭或切图时重置缩放/旋转/位移，避免下次打开还是歪的。
+- 双指捏合走 `touch` 事件而非 pointer events（多指时后者语义弱）。
+- **图标一律 morphicons**（`ZoomInIcon`/`ZoomOutIcon`/`RotateIcon`/`RotateBackIcon`/`ResetIcon`/`CloseIcon`/`ChevronLeftIcon`/`ChevronRightIcon`，见 `app-icon.tsx`），不用 `−` `+` `↺` `↻` `⤢` `✕` 这类字符画。
+
+## `src/components/ui/hls-video.tsx`
+**职责**：HLS（`.m3u8`）播放器封装，**自带一套自绘控件**（不使用浏览器原生 `controls`）。森空岛视频是 HLS + 带过期 `auth_key` 的签名地址；桌面 Tauri 用的是 WebView2、移动端是 Android WebView，**都不保证**原生支持 HLS，因此统一走 `hls.js`。
+
+**导出**：`HlsVideo`（props: `src` / `poster` / `className` / `autoPlay` / `loop`）、`CachedPoster`（文件内 `ControlButton`、`formatTime`）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `MEDIA_SCHEME` | hls-video.tsx:约 24 | `skland-media`，与 Rust 侧常量一致 |
+| `PROXY_ORIGIN` | hls-video.tsx:约 38 | **平台相关**的代理前缀（见下） |
+| `toProxyUrl(url)` | hls-video.tsx:约 57 | 把森空岛视频地址改写成 `${PROXY_ORIGIN}?u=<urlencoded>` |
+| `formatTime(seconds)` | hls-video.tsx:约 63 | 秒 → `m:ss` / `h:mm:ss`（未知时长给 `0:00`） |
+| `HlsVideo` | hls-video.tsx:约 125 | 播放器组件；失败或 `src` 为空时回退成 `poster` 图片 |
+| `failed` state | — | fatal 错误后置真 → 渲染 poster，**不重试** |
+| `ready` state | — | `onLoadedData` / `onPlaying` 后撤掉 `poster`，避免「声音在走、画面还是封面」 |
+| `playing` / `buffering` | — | 驱动中央大播放按钮 / 缓冲环 |
+| `currentTime` / `duration` / `buffered` | — | 驱动时间文本与进度条三段（已播放 / 已缓冲 / 底轨） |
+| `muted` / `volume` / `isFullscreen` | — | 驱动音量与全屏图标 |
+| `controlsVisible` + `hideTimerRef` | — | 鼠标静止 2.4s 后淡出控件与光标；**暂停时不隐藏**（否则找不到播放键） |
+| `scrubbingRef` | — | 拖进度条 / 键盘调进度期间为真，暂停 `timeupdate` 回写，避免手柄与播放头打架 |
+| `togglePlay` / `toggleMute` / `handleSeek` / `handleVolume` / `toggleFullscreen` | — | 各控制项的操作，末尾都会 `showControls()` 续命计时器 |
+
+**控件布局**：
+- 中央：缓冲时加载环 / 暂停时大号播放按钮（`h-12 w-12` 圆形半透明黑底）
+- 底部浮层：黑色**由下往上**渐变（`from-black/80 via-black/35 to-transparent`），保证白字在任何画面上可读
+  - 进度条：自绘轨道（`h-1` 圆角）+ 已缓冲段（`bg-white/40`）+ 已播放段（`bg-primary`）+ hover 出现的圆形手柄；上层盖一个**完全透明**的原生 `<input type=range>`，借它的键盘/无障碍语义
+  - 按钮行：播放/暂停、`当前 / 总时长`（`tabular-nums` 防抖）、静音 + 音量条、全屏
+- 音量条默认收起，hover 音量按钮或聚焦时展开（宽度过渡，不是 `display` 切换，保留可聚焦性）
+
+**备注**：
+- ⚠️ **代理 URL 的形态必须与平台一致**：WebView2 / Android WebView 不支持非标准协议，wry 把自定义协议包成
+  `http(s)://<scheme>.localhost/<path>`；只有 macOS / Linux(WebKitGTK) 是 `<scheme>://localhost/<path>`。
+  所以 `PROXY_ORIGIN` 是 `http://skland-media.localhost/fetch` 或 `skland-media://localhost/fetch`。
+  **写成 `skland-media://fetch?u=…` 时 WebView2 根本不拦截**，请求直接失败 —— 这就是「推流页视频一直不播、
+  后端一条 `[media-proxy]` 日志都没有」的根因。
+- **视频地址必须先过代理**：CDN 只对 `game.skland.com` 回 CORS 头，hls.js 用 XHR 拉 m3u8/分片会被同源策略拦掉（图片走 `<img>` 的 no-cors 不受限，所以曾经「图片能显示、视频加载出错」）。代理实现见 `src-tauri/src/utils/media_proxy.rs`。
+- **为什么不用原生 `controls`**：WebView2 是白色一条、Android WebView 又是另一套，与应用的玻璃语言不是一套，且无法表达「已缓冲段 / 加载环 / 静音」这些状态。自绘后两端一致。
+- ⚠️ **全屏尺寸必须写 CSS，不能用 `fullscreen:` 变体**：Tailwind v4 **没有**内置该变体（本项目只自定义了 `narrow` / `wide`），写了会被静默丢弃，全屏后仍是小尺寸加大片黑边。正解是 `globals.css` 的 `.hls-video-shell:fullscreen { width:100vw; height:100vh }` —— 全屏元素被提升到 top layer 后，祖先的 `overflow-hidden` / `max-height` 不再约束它，但**元素自身尺寸仍取原计算值**（推流页外层有 `aspect-ratio` + `max-height:52vh`），所以必须显式铺满。
+- ⚠️ **键盘监听要收窄到「焦点在壳内」**：`image-viewer.tsx` 同样在 `window` 上监听 keydown。若播放器允许「焦点在 body 也算」，查看器开着时按空格会让**背后**视频暂停/播放。所以守卫条件是 `shell.contains(document.activeElement)`，点画面时由 `handleStageClick` 主动 `focus()`。
+- 键盘：空格 / `K` 播放暂停、`←` `→` 退/进 5s、`M` 静音、`F` 全屏。
+- `enableWorker: false`：自定义协议 + worker 组合在部分 WebView 取不到数据。
+- 仅当 `video.canPlayType("application/vnd.apple.mpegurl")` 为真（Safari/iOS）时才直连 `<video src>`，其它一律 `new Hls(...)`。
+- 只对 `data.fatal === true` 的错误做回退：非 fatal（换码率、分片重试）交给 hls.js 自己恢复。
+- **`poster` 走 `useCachedImage`**：裸 CDN URL 塞进 `poster` 时 WebView 不带 Referer，封面会被 CDN 拒绝，表现为「视频没起来时只有一块黑」。
+- `auth_key` 过期 ⇒ 403 ⇒ fatal ⇒ 回退封面。重新打开详情页会拿到新签名地址，所以不做自动重试。
+- `maxBufferLength: 24`：点播场景给足缓冲，拖进度条时才不会反复重新请求。
+- `video.play()` 的 rejection 只记日志、**不当失败**：自动播放被浏览器策略拦下是正常情况，用户点一下就播。
+- hls.js 在 `vite.config.ts` 里单独拆成 `vendor-hls` 块（578 kB），只在打开媒体推送页时才加载。

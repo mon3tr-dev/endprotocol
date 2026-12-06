@@ -7,6 +7,7 @@ pub mod char_wiki_detail_service;
 pub mod config_service;
 pub mod cred_recovery;
 pub mod data_query;
+pub mod feed_service;
 pub mod gacha_service;
 pub mod game_launcher_service;
 pub mod network_service;

@@ -41,10 +41,11 @@ EndProtocol/
 │   ├── provider.tsx / i18n.ts     # 全局 Provider（错误边界 + 全局弹窗宿主，含
 │   │                              #   UpdateDialogHost）/ i18n 初始化
 │   ├── tray-panel.tsx             # 托盘面板窗口入口
-│   ├── pages/                     # 13 个页面：dashboard、account、char-select、
+│   ├── pages/                     # 14 个页面：dashboard、account、char-select、
 │   │                              #   characters、gacha-records、attendance、
 │   │                              #   medals、todo、settings、developer、
-│   │                              #   domain、spaceship、recruitment、building、game-data
+│   │                              #   domain、spaceship、recruitment、building、
+│   │                              #   game-data、media-feed
 │   ├── layouts/                   # dashboard / default 布局
 │   ├── components/
 │   │   ├── ui/                    # 37 个通用 UI 组件 + glass/（含 remote-thumb）

@@ -128,6 +128,9 @@ export default defineConfig(async () => ({
             { name: "vendor-ui", test: /[\\/]node_modules[\\/](?:\.pnpm[\\/][^\\/]+[\\/])?morphicons[\\/]/, priority: 10 },
             { name: "vendor-ui", test: /[\\/]node_modules[\\/](?:\.pnpm[\\/][^\\/]+[\\/])?@radix-ui[\\/]/, priority: 10 },
             { name: "vendor-ui", test: /[\\/]node_modules[\\/](?:\.pnpm[\\/][^\\/]+[\\/])?qrcode[\\/]/, priority: 10 },
+            // hls.js 只在森空岛媒体推送页用到（HLS 视频播放）。单独成块，
+            // 避免 8MB 的播放器进 vendor/主包、拖慢其它页面的首屏。
+            { name: "vendor-hls", test: /[\\/]node_modules[\\/](?:\.pnpm[\\/][^\\/]+[\\/])?hls\.js[\\/]/, priority: 10 },
           ],
         },
       },

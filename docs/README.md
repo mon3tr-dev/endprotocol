@@ -47,6 +47,7 @@
 | **公开招募卡片 / 独立页面（`/recruitment`，明日方舟：4 个招募位 + 倒计时）** | `src/components/cards/recruitment/`（含 `recruit-shared.ts`）、`src/pages/recruitment.tsx` | [cards_attendance_domain_spaceship.md](reference/frontend/cards_attendance_domain_spaceship.md)、[pages_core.md](reference/frontend/pages_core.md) |
 | **基地数据卡片 / 独立页面（`/building`，明日方舟：无人机/休息进度/设施）** | `src/components/cards/building/`（含 `building-shared.ts`）、`src/pages/building.tsx` | [cards_attendance_domain_spaceship.md](reference/frontend/cards_attendance_domain_spaceship.md)、[pages_core.md](reference/frontend/pages_core.md) |
 | **游戏数据页面（`/game-data`，明日方舟：章节/活动进度，页面专属无卡片）** | `src/pages/game-data.tsx`、`src/types/arknights.ts`、`src/utils/arknightsDataService.ts` | [pages_core.md](reference/frontend/pages_core.md)、[types_locales_styles.md](reference/frontend/types_locales_styles.md)、[utils_services_a.md](reference/frontend/utils_services_a.md) |
+| **森空岛媒体推送（首页推荐流：四列网格 + 竖版卡片 + 点赞/收藏/评论 + HLS 视频 + 图与视频合并翻页 + 大图查看器（缩放/拖拽/旋转）；由标题栏三态拨杆进入，**不进侧栏 nav**）** | `src/pages/media-feed.tsx`、`src/utils/feedService.ts`、`src/types/feed.ts`、`src/components/ui/hls-video.tsx`、`src/components/ui/media-pager.tsx`、`src/components/ui/image-viewer.tsx`、`src/utils/feedMedia.ts`、后端 `src-tauri/src/utils/media_proxy.rs`、`src/stores/launcherMode.ts`、后端 `src-tauri/src/services/feed_service.rs`、`models/feed.rs`、`commands/feed.rs`；命令 `get_skland_feed` / `get_skland_feed_item` / `get_skland_feed_comments` / `get_skland_feed_games` / `like_skland_feed_item` / `collect_skland_feed_item` / `submit_skland_feed_comment` | [feed_api.md](feed_api.md)（抓包逆向说明）、[services_skland.md](reference/backend/services_skland.md)、[commands.md](reference/backend/commands.md)、[pages_core.md](reference/frontend/pages_core.md)、[ui_components.md](reference/frontend/ui_components.md) |
 | 抽卡记录同步与统计（**终末地 + 明日方舟，两套 API 分流**） | `src/pages/gacha-records.tsx`、`services/gacha_service.rs`（终末地 `ef-webview`）、**`services/arknights_gacha_service.rs`（明日方舟 `ak-webview`）**、命令层唯一分流点 `commands/gacha.rs::lookup_role_owner`（`RoleOwner.game` → `is_arknights()`） | [pages_game_data.md](reference/frontend/pages_game_data.md)、[services_others.md](reference/backend/services_others.md)（含两套 API 差异对照表） |
 | 抽卡图表与逐池六星间隔统计 | `src/components/gacha-pity-chart.tsx`、`gacha-stat-charts.tsx`、`src/utils/gachaIntervals.ts` | [components_sidebar_charts.md](reference/frontend/components_sidebar_charts.md)、[utils_services_b.md](reference/frontend/utils_services_b.md) |
 | **抽卡趣味统计（卡片内一排标签：单抽出红 / 十连 N 红 / 十连公招紫色；同池且间隔 <1.5 秒视为一次连抽）** | `src/components/gacha-fun-stats.tsx`、`src/utils/gachaPulls.ts` | [components_sidebar_charts.md](reference/frontend/components_sidebar_charts.md)、[utils_services_b.md](reference/frontend/utils_services_b.md) |
@@ -76,7 +77,7 @@
 
 | 需求 | 位置 | 详细参考 |
 | --- | --- | --- |
-| **IPC 命令在哪定义 / 前端谁调用** | 生成的对照表 | [ipc_index.md](reference/ipc_index.md)（148 个命令全表） |
+| **IPC 命令在哪定义 / 前端谁调用** | 生成的对照表 | [ipc_index.md](reference/ipc_index.md)（164 个命令全表） |
 | 新增/修改一个 Tauri 命令 | `src-tauri/src/commands/`、`src-tauri/src/lib.rs` | [commands.md](reference/backend/commands.md)、[bootstrap.md](reference/backend/bootstrap.md)、[backend_development.md](backend_development.md) |
 | 错误类型与转换 | `src-tauri/src/utils/error.rs` | [utils.md](reference/backend/utils.md) |
 | 加密与签名（RSA/AES/DES/HMAC） | `src-tauri/src/utils/hg_crypto.rs`、`services/skland_service.rs` | [utils.md](reference/backend/utils.md)、[services_skland.md](reference/backend/services_skland.md) |
@@ -107,6 +108,7 @@
 | [card_development.md](card_development.md) | 卡片插件化开发完整指南（3 步新增卡片、meta 契约、最佳实践） |
 | [card_configuration.md](card_configuration.md) | 卡片配置存储结构、前后端 API、旧格式迁移 |
 | [secure_storage.md](secure_storage.md) | **机密存储**：OS 凭据库架构、**机密字段登记表**、新增机密字段的流程 |
+| [feed_api.md](feed_api.md) | **森空岛首页媒体推送（推荐流）逆向说明**：`rec/index` 分页与 `list_id` 会话、内容/评论数据结构、点赞·收藏·评论计数、埋点回传闭环（`track.requestId`）、未验证接口清单 |
 | [memory_optimization_report.md](memory_optimization_report.md) | **内存优化报告**：分进程基线、分层归因（Rust / renderer / JS 堆 / 系统资源）、优化项清单与风险等级、前后对比、回归验证、剩余风险 |
 
 ---

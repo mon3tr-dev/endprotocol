@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
@@ -26,6 +26,8 @@ import { getConfig } from "@/utils/configService";
 import { isTrayAvailable } from "@/utils/trayService";
 import {
   getLauncherMode,
+  getModeSwitchSeq,
+  getPreviousLauncherMode,
   setLauncherMode,
   subscribeLauncherMode,
   type LauncherViewMode,
@@ -66,6 +68,46 @@ export const TitlebarBrand = ({
     gameSwitch.seq,
     gameSwitch.direction,
   );
+
+  /**
+   * 视图拨杆的项。
+   *
+   * 「游戏」只在 Windows 出现 —— Android 没有启动器整页。
+   * 「森空岛」全平台可见：它是媒体推送，只依赖森空岛账户，与启动器无关。
+   */
+  const modeItems = useMemo(() => {
+    const items: Array<{ value: LauncherViewMode; labelKey: string }> = [
+      { value: "data", labelKey: "launcher.mode_data" },
+    ];
+    if (isWindowsPlatform()) {
+      items.push({ value: "game", labelKey: "launcher.mode_game" });
+    }
+    items.push({ value: "skland", labelKey: "launcher.mode_skland" });
+    return items;
+  }, []);
+
+  /** 当前选中项在 modeItems 里的下标 */
+  const activeIndex = Math.max(
+    0,
+    modeItems.findIndex((item) => item.value === viewMode),
+  );
+
+  /**
+   * 挂载动画的起点 = **上一次**选中的位置。
+   *
+   * ⚠️ 必须从 store 读，不能用组件内的 ref。
+   *
+   * 切模式会换掉整个布局分支（DATA ⇄ GAME ⇄ SKLAND），`TitlebarBrand`
+   * 因此每次切换都被重建：组件内的 ref/state 全部回到初值，「上一格位置」
+   * 就等于新位置，动画 from == to 变成零位移 —— 看起来就是滑块的惯性效果
+   * 没了（其实动画还在放，只是在原地放）。见 `getPreviousLauncherMode`。
+   */
+  const prevIndex = Math.max(
+    0,
+    modeItems.findIndex((item) => item.value === getPreviousLauncherMode()),
+  );
+  /** 模式切换序号：拨杆的 React key，变了才重放挂载动画 */
+  const modeSwitchSeq = getModeSwitchSeq();
 
   useEffect(() => {
     return subscribeLauncherMode(() => {
@@ -108,31 +150,65 @@ export const TitlebarBrand = ({
           : "ENDPROTOCOL"}
       </h1>
 
-      {isWindowsPlatform() && (
-        <ToggleGroup
-          type="single"
-          value={viewMode}
-          onValueChange={(value) => {
-            if (value) setLauncherMode(value as LauncherViewMode);
-          }}
-          aria-label={`${t("launcher.mode_data")} / ${t("launcher.mode_game")}`}
-          className={`titlebar-mode-toggle ml-2 relative grid h-7 w-[104px] grid-cols-2 rounded-full p-[3px] ${viewMode === "game" ? "is-game" : ""}`}
-          data-tauri-drag-region="false"
-        >
+      {/*
+       * 视图拨杆：数据 / 游戏 / 森空岛。
+       *
+       * 「游戏」只在 Windows 出现（Android 没有启动器整页）；「森空岛」
+       * 全平台可见 —— 它是独立的媒体推送前台，**不进侧栏 nav**。
+       * 项数变化时把 `--toggle-items` 一起传下去：拨杆宽度与滑块位移
+       * 全靠这个变量算（见 globals.css 的 .titlebar-mode-toggle::before）。
+       */}
+      <ToggleGroup
+        /*
+         * ⚠️ `key` 是**滑块惯性动画能否播放的关键**，不要删。
+         *
+         * 三个模式分支（DATA / GAME / SKLAND）的根节点都是同一个
+         * `<div className="relative flex flex-col h-screen">`，子元素的位置与
+         * 类型也一一对应 —— React 会**复用**标题栏这棵子树而不是重建它。
+         * 复用意味着挂载动画 `titlebar-knob-in` 只在应用启动时播过一次，
+         * 之后不再重放，只能靠 `transition` 兜底；而位移来自
+         * `--toggle-index` 这个自定义属性，部分 WebView 版本上自定义属性
+         * 驱动的 `transform` 过渡不跟手，观感就是「加速度/惯性没了」。
+         *
+         * key 用**模式切换序号**而不是 `viewMode`：只有真正换模式才重建。
+         * 用 `viewMode` 的话，「切过一次模式后再切游戏」让页面层重建时
+         * 也会重放一次挂载动画，凭空滑一下（切游戏不该动拨杆）。
+         */
+        key={modeSwitchSeq}
+        type="single"
+        value={viewMode}
+        onValueChange={(value) => {
+          if (value) setLauncherMode(value as LauncherViewMode);
+        }}
+        aria-label={t("launcher.view_mode_aria")}
+        className="titlebar-mode-toggle ml-2 relative grid h-7 grid-flow-col auto-cols-fr rounded-full p-[3px]"
+        style={
+          {
+            "--toggle-items": String(modeItems.length),
+            "--toggle-index": String(activeIndex),
+            /*
+             * 挂载动画的起点 = 上一次选中的位置。
+             *
+             * 标题栏在切模式时会被重建，`transition` 没机会播放，只能靠
+             * 一次性的 `animation`；而动画的 from 必须显式给出上一位置。
+             * 起点从 store 取（不是组件 ref）——重建后 ref 恒为初值，
+             * from 会等于 to，动画就退化成「原地播放」，观感即「没有惯性」。
+             */
+            "--toggle-from": String(prevIndex),
+          } as React.CSSProperties
+        }
+        data-tauri-drag-region="false"
+      >
+        {modeItems.map((item) => (
           <ToggleGroupItem
-            value="data"
-            className={`relative z-10 h-full w-full rounded-full px-1 text-[10px] font-medium data-[state=on]:bg-transparent data-[state=on]:text-primary-foreground ${viewMode === "data" ? "text-primary-foreground" : "adaptive-contrast-text"}`}
+            key={item.value}
+            value={item.value}
+            className={`relative z-10 h-full rounded-full px-2 text-[10px] font-medium whitespace-nowrap data-[state=on]:bg-transparent data-[state=on]:text-primary-foreground ${viewMode === item.value ? "text-primary-foreground" : "adaptive-contrast-text"}`}
           >
-            {t("launcher.mode_data")}
+            {t(item.labelKey)}
           </ToggleGroupItem>
-          <ToggleGroupItem
-            value="game"
-            className={`relative z-10 h-full w-full rounded-full px-1 text-[10px] font-medium data-[state=on]:bg-transparent data-[state=on]:text-primary-foreground ${viewMode === "game" ? "text-primary-foreground" : "adaptive-contrast-text"}`}
-          >
-            {t("launcher.mode_game")}
-          </ToggleGroupItem>
-        </ToggleGroup>
-      )}
+        ))}
+      </ToggleGroup>
     </div>
   );
 };

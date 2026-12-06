@@ -26,6 +26,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "2.1.1",
     "echarts": "^6.1.0",
+    "hls.js": "^1.7.4",
     "i18next": "^27.0.1",
     "lucide": "1.70.0",
     "morphicons": "^2.0.2",

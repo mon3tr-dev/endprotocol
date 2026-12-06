@@ -3486,6 +3486,22 @@ impl AccountService {
         self.skland_service.get_user_info(&cred, &token).await
     }
 
+    /// 获取森空岛推荐流所需的凭据（必要时先刷新 cred）
+    ///
+    /// 与 [`Self::get_skland_user_info`] 同一条凭据链路：`check_and_refresh_user_cred`
+    /// 负责在过期时用 hytoken 换新，随后读出 `account_token_{user_id}` 里的
+    /// `cred` / `token`。
+    ///
+    /// 单独开这个口子，是为了让推荐流命令不必把 `read_skland_credentials`
+    /// （私有）复制一份出来 —— 凭据读取只应该有一个实现。
+    pub async fn skland_credentials_for_feed(
+        &self,
+        user_id: &str,
+    ) -> Result<(String, String), AppError> {
+        self.check_and_refresh_user_cred(user_id).await?;
+        self.read_skland_credentials(user_id)
+    }
+
     /// 获取森空岛游戏列表（游戏图标等基础信息）
     /// `GET /web/v1/game` 与账户无关，因此统一缓存在配置项 `skland_games_cache` 中，
     /// 缓存有效期 [`SKLAND_GAMES_CACHE_TTL_SECS`]；过期后重新拉取，

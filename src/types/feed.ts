@@ -1,0 +1,431 @@
+/**
+ * 森空岛首页媒体推送（推荐流）的类型
+ *
+ * 与后端 `src-tauri/src/models/feed.rs` 一一对应（serde `camelCase`）。
+ * 字段来源见 `docs/feed_api.md`。
+ *
+ * # 注意服务端的「字符串数字」
+ *
+ * 森空岛的 ID / 计数 / 时间戳几乎都是**字符串**（`"liked": "19248"`、
+ * `"createdAtTs": "1796378027"`），而 `gameId` / `cateId` / `viewKind` 又是数字。
+ * 这里刻意保留原始类型，不在这里做转换 —— 需要数字时用 `toCount()` 显式转，
+ * 避免 `"19248" > "10000"` 这种字符串比较的坑。
+ */
+
+/** 图片的一个 CDN 缩放档位 */
+export interface FeedImageInfo {
+  url: string;
+  width: string;
+  height: string;
+  format: string;
+  kind: string;
+  /** `origin` / `halfScreen` / `fullScreen` / `thirdScreen` / `fullScreenLandscape` */
+  style: string;
+}
+
+/** 图片（cover / imageList / video.cover） */
+export interface FeedImage {
+  id: string;
+  url: string;
+  /** 字符串形式的宽/高/字节数 */
+  width: string;
+  height: string;
+  size: string;
+  format: string;
+  kind: string;
+  description: string;
+  infos: FeedImageInfo[];
+  isAIGC: boolean;
+}
+
+/** 视频的一档清晰度 */
+export interface FeedVideoInfo {
+  url: string;
+  /** 毫秒字符串 */
+  duration: string;
+  width: string;
+  height: string;
+  size: string;
+  format: string;
+  /** `1080P` / `720P` / `480P` */
+  resolution: string;
+}
+
+/** 视频。播放地址是带 auth_key 的 HLS（m3u8），会过期。 */
+export interface FeedVideo {
+  id: string;
+  cover?: FeedImage;
+  description: string;
+  status: string;
+  infos: FeedVideoInfo[];
+  isAIGC: boolean;
+}
+
+/** 富文本行内元素 */
+export interface FeedInlineElement {
+  bold: boolean;
+  italic: boolean;
+  strikeThrough: boolean;
+  underline: boolean;
+  color: string;
+  kind: string;
+  text: { text: string };
+}
+
+/** 富文本块内文本 */
+export interface FeedText {
+  inlineElements: FeedInlineElement[];
+  kind: string;
+}
+
+/** 富文本块 */
+export interface FeedBlock {
+  id: string;
+  parentId: string;
+  align: string;
+  /** `text` / `image` / …（目前只验证了 `text`） */
+  kind: string;
+  text: FeedText;
+}
+
+/** 正文富文本（类 Notion 块结构） */
+export interface FeedDocument {
+  id: string;
+  blockIds: string[];
+  blockMap: Record<string, FeedBlock>;
+  authorMap: unknown;
+  version: string;
+}
+
+/** 创作者身份标签 */
+export interface FeedCreatorIdentifier {
+  id: number;
+  name: string;
+  description: string;
+  status: number;
+}
+
+/** 分版区等级/积分 */
+export interface FeedScoreInfo {
+  gameId: number;
+  level: number;
+  iconUrl: string;
+  darkModeIconUrl: string;
+  checkedDays: number;
+  score: number;
+  gameName: string;
+  levelUrl: string;
+}
+
+/** 头像挂件 */
+export interface FeedPendant {
+  id: number;
+  iconUrl: string;
+  title: string;
+  description: string;
+}
+
+/** 作者 */
+export interface FeedUser {
+  id: string;
+  nickname: string;
+  profile: string;
+  avatarCode: number;
+  avatar: string;
+  backgroundCode: number;
+  isCreator: boolean;
+  status: number;
+  operationStatus: number;
+  identity: number;
+  kind: number;
+  latestIpLocation: string;
+  moderatorStatus: number;
+  gender: number;
+  birthday: string;
+  hgId: string;
+  showId?: string;
+  creatorIdentifiers: FeedCreatorIdentifier[];
+  scoreInfoList: FeedScoreInfo[];
+  pendant?: FeedPendant;
+  isModerator?: boolean;
+}
+
+/** 话题 / 活动标签 */
+export interface FeedTag {
+  id: number;
+  name: string;
+  description: string;
+  status: number;
+  cover: string;
+  publishAtTs: number;
+  createdAtTs: number;
+  updatedAtTs: number;
+  /** 1=游戏 2=活动 3=SideStory 4=干员 */
+  kind: number;
+  bulletinStatus: number;
+  isGameEvent: boolean;
+  defaultViewKind: number;
+}
+
+/** 内容主体 */
+export interface FeedItem {
+  id: string;
+  userId: string;
+  /** 数字：1=明日方舟 3=终末地 100/101=社区 */
+  gameId: number;
+  cateId: number;
+  /** 1=视频 2=图文 3=纯文字 */
+  viewKind: number;
+  origin: number;
+  repost: number;
+  source: string;
+  title: string;
+  cover?: FeedImage;
+  imageList: FeedImage[];
+  videoList: FeedVideo[];
+  /** 正文富文本（列表页通常为空，详情页才有） */
+  document?: FeedDocument;
+  caption: unknown[];
+  tagIds: number[];
+  status: number;
+  operationStatus: number;
+  auditStatus: number;
+  modifiable: number;
+  /** 秒级时间戳（字符串） */
+  createdAtTs: string;
+  updatedAtTs: string;
+  latestReplyAtTs: string;
+  firstIpLocation: string;
+  latestIpLocation: string;
+  moderatorRecommend: number;
+  downloadEnable: number;
+  publishedAtTs: string;
+  prePublishOn: boolean;
+  thumbnail: string;
+  isAIGCStatementOn: boolean;
+  contentCategoryId: number;
+}
+
+/** 我对内容的操作状态 */
+export interface FeedItemRel {
+  like: boolean;
+  collect: boolean;
+}
+
+/** 我与作者的关系 */
+export interface FeedUserRel {
+  follow: boolean;
+  fans: boolean;
+  black: boolean;
+  blacked: boolean;
+  blocked: boolean;
+  fansAtTs: number;
+}
+
+/** 一种「态度点赞」的计数 */
+export interface FeedAttitude {
+  /** `default` / `kiss` / `call` / `agree` / `cry` / `shock` */
+  id: string;
+  count: string;
+  weight: number;
+}
+
+/**
+ * 【点赞 / 收藏 / 评论 的计数】
+ *
+ * `liked` / `collected` / `commented` 都是字符串形式的数字。
+ * `liked` **不等于** `attitudes` 求和（实测 19248 vs 19243），两者独立统计。
+ */
+export interface FeedItemRts {
+  liked: string;
+  collected: string;
+  reposted: string;
+  commented: string;
+  attitudes: FeedAttitude[];
+}
+
+/** 内容可见性 / 评论开关 */
+export interface FeedItemConfig {
+  itemVisibility: number;
+  commentSubmission: number;
+}
+
+/** 推荐会话标识（埋点关联 ID） */
+export interface FeedTrack {
+  requestId: string;
+}
+
+/** 推荐流里的一条 */
+export interface FeedEntry {
+  item: FeedItem;
+  user: FeedUser;
+  tags: FeedTag[];
+  /** 我是否点过赞 / 收藏 */
+  itemRel: FeedItemRel;
+  userRel: FeedUserRel;
+  /** 互动计数 */
+  itemRts: FeedItemRts;
+  itemConfig: FeedItemConfig;
+  recommendationLabels?: unknown[];
+  nameCardsInfo?: unknown;
+}
+
+/** `get_skland_feed` 的返回 */
+export interface FeedPage {
+  list: FeedEntry[];
+  /** 下一页游标；空串表示没有下一页 */
+  pageToken: string;
+  pageSize: number;
+  hasMore: boolean;
+  track?: FeedTrack;
+}
+
+/** 评论的互动计数 */
+export interface FeedCommentRts {
+  liked: string;
+  commented: string;
+}
+
+/** 我对评论的操作状态 */
+export interface FeedCommentRelation {
+  like: boolean;
+  collect: boolean;
+}
+
+/** 评论主体 */
+export interface FeedComment {
+  id: string;
+  userId: string;
+  level: number;
+  itemId: string;
+  itemUserId: string;
+  parentId: string;
+  parentUserId: string;
+  replyToSubCommentId: string;
+  replyToSubCommentUserId: string;
+  document: FeedDocument;
+  caption: unknown[];
+  images: FeedImage[];
+  status: number;
+  operationStatus: number;
+  auditStatus: number;
+  sortWeight: number;
+  createdAtTs: string;
+  firstIp: string;
+  firstIpLocation: string;
+  firstLocale: string;
+}
+
+/** 评论列表里的一条 */
+export interface FeedCommentEntry {
+  comment: FeedComment;
+  user: FeedUser;
+  commentRts: FeedCommentRts;
+  commentRelation: FeedCommentRelation;
+  userRelation: FeedUserRel;
+  relatedItemState: { first: boolean; pinned: boolean };
+  relatedItemUserState: { like: boolean };
+  /** 楼中楼（抓包里全为空） */
+  subComments: FeedCommentEntry[];
+}
+
+/** `get_skland_feed_comments` 的返回 */
+export interface FeedCommentPage {
+  list: FeedCommentEntry[];
+  pageToken: string;
+  pageSize: number;
+  hasMore: boolean;
+  /** 评论总数（仅评论列表有） */
+  total: number;
+}
+
+/** 内容详情（比列表项多 document 与 hotComment） */
+export interface FeedItemDetail {
+  item: FeedItem;
+  user: FeedUser;
+  tags: FeedTag[];
+  itemRel: FeedItemRel;
+  userRel: FeedUserRel;
+  itemRts: FeedItemRts;
+  itemConfig: FeedItemConfig;
+  hotComment?: FeedCommentEntry;
+}
+
+/** 游戏基础信息 */
+export interface FeedGame {
+  gameId: number;
+  name: string;
+  iconUrl: string;
+  backgroundUrl: string;
+  description: string;
+}
+
+/** 游戏列表项 */
+export interface FeedGameEntry {
+  game: FeedGame;
+}
+
+/* ---------- 工具函数 ---------- */
+
+/**
+ * 字符串计数 → 数字。解析失败按 0 处理。
+ *
+ * 服务端返回的 `"19248"` 不能直接参与数值比较/格式化的混合运算。
+ */
+export function toCount(value: string | number | null | undefined): number {
+  if (typeof value === "number") return Number.isFinite(value) ? value : 0;
+  const parsed = Number.parseInt(String(value ?? "").trim(), 10);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/**
+ * 字符串时间戳（秒）→ 毫秒。
+ *
+ * 服务端的 `createdAtTs` 是**秒**，`Date` 要毫秒。
+ */
+export function toMillis(ts: string | number | null | undefined): number {
+  const seconds = toCount(ts);
+  return seconds > 0 ? seconds * 1000 : 0;
+}
+
+/** 推荐流里要展示的缩略图 URL：优先小尺寸档位，避免拉原图。 */
+export function feedThumbnailUrl(item: FeedItem): string {
+  const image = item.cover ?? item.imageList[0];
+  if (!image) return "";
+  for (const style of ["thirdScreen", "halfScreen"]) {
+    const info = image.infos?.find((i) => i.style === style && i.url);
+    if (info) return info.url;
+  }
+  return image.url;
+}
+
+/** 取富文本纯文本（段落数组）。 */
+export function documentParagraphs(doc?: FeedDocument | null): string[] {
+  if (!doc?.blockIds?.length) return [];
+  return doc.blockIds
+    .map((id) => doc.blockMap?.[id])
+    .filter((block): block is FeedBlock => Boolean(block) && block!.kind === "text")
+    .map((block) =>
+      (block.text?.inlineElements ?? [])
+        .filter((el) => el.kind === "text")
+        .map((el) => el.text?.text ?? "")
+        .join(""),
+    )
+    .filter((line) => line.trim().length > 0);
+}
+
+/** 评论正文纯文本。 */
+export function commentBodyText(comment?: FeedComment | null): string {
+  return documentParagraphs(comment?.document).join("\n");
+}
+
+/** `gameId` → i18n key 后缀（0=全部, 1=明日方舟, 3=终末地, 100/101=社区）。 */
+export const FEED_GAME_LABEL_KEY: Record<number, string> = {
+  0: "media_feed_page.game_all",
+  1: "media_feed_page.game_arknights",
+  2: "media_feed_page.game_exastris",
+  3: "media_feed_page.game_endfield",
+  4: "media_feed_page.game_popucom",
+  100: "media_feed_page.game_nast",
+  101: "media_feed_page.game_openup",
+};

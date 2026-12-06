@@ -456,6 +456,35 @@ derive 均为 `Serialize, Deserialize, Clone, Debug` + 容器 `rename_all = "cam
 
 ---
 
+## `src-tauri/src/models/feed.rs`
+
+森空岛首页媒体推送（推荐流）的模型。字段全部来自真实抓包，来源见
+[`docs/feed_api.md`](../../../docs/feed_api.md)。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `FeedPage` | feed.rs:34 | `GET /api/v2/rec/index` 的 `data`：`list` / `pageToken` / `pageSize` / `hasMore` / `track` |
+| `FeedTrack` | feed.rs:47 | `requestId` —— **埋点会话 ID**，与 `impression`/`click` 的 `item_request_id` 一致 |
+| `FeedEntry` | feed.rs:58 | 流里的一条：`item` / `user` / `tags` / `itemRel` / `userRel` / `itemRts` / `itemConfig` |
+| `FeedItem` | feed.rs:82 | 内容主体（35 字段）。`gameId`/`cateId`/`viewKind` 是**数字**，`createdAtTs` 等是**字符串** |
+| `FeedImage` | feed.rs:140 | 图片；`width`/`height`/`size` 是**字符串**；含 `infos[]` 缩放档位 |
+| `FeedImage::thumbnail_url` | feed.rs:157 | 取 `thirdScreen` → `halfScreen` → 原图，避免拉 4000×6000 |
+| `FeedVideo` / `FeedVideoInfo` | feed.rs:203 / feed.rs:228 | HLS（m3u8）+ `auth_key`，`duration` 是**毫秒字符串** |
+| `FeedUser` | feed.rs:245 | 作者（昵称/头像/挂件/版区等级） |
+| `FeedItemRel` | feed.rs:355 | **我**是否 `like` / `collect` |
+| `FeedItemRts` | feed.rs:382 | **点赞/收藏/评论计数**：`liked` / `collected` / `commented` 均为字符串；`attitudes[]` 是 6 种态度细分 |
+| `FeedAttitude` | feed.rs:396 | `default`/`kiss`/`call`/`agree`/`cry`/`shock` + `count` + `weight` |
+| `FeedDocument` / `FeedBlock` / `FeedText` | feed.rs:417 / 461 / 477 | 类 Notion 富文本；`document.plain_text()` 按 `blockIds` 顺序抽纯文本 |
+| `FeedItemDetail` | feed.rs:530 | `GET /api/v2/item` 的 `data`，比列表项多 `document` 与 `hotComment` |
+| `FeedCommentPage` / `FeedCommentEntry` / `FeedComment` | feed.rs:562 / 574 / 596 | `GET /api/v2/comment/list-by-item`；`total` 仅此处有 |
+| `FeedCommentRts` | feed.rs:643 | 评论的 `liked` / `commented`（字符串） |
+| `FeedComment::text` | feed.rs:632 | 评论正文纯文本（`document.to_text()`） |
+| `FeedGameList` / `FeedGame` / `FeedHomeTab` | feed.rs:684 / 706 / 728 | `GET /api/v1/game`：6 个游戏 + 首页 Tab（FOLLOW/RECOMMEND/GAME） |
+
+**约定**：全部结构体 `#[serde(rename_all = "camelCase", default)]` —— 任一字段缺失或类型不符都不该让整条内容反序列化失败（列表里一条坏数据不该白屏）。单元测试用真实抓包样本钉住了「字符串 vs 数字」的类型差异。
+
+---
+
 ## `src-tauri/src/models/gacha.rs`
 **职责**：抽卡（寻访）数据模型——ef-webview / ak-webview 两套抽卡记录 API 的响应结构、本地持久化记录文件结构、同步结果与进度事件。
 

@@ -1,0 +1,710 @@
+//! 森空岛首页媒体推送（推荐流）的数据模型
+//!
+//! 字段全部来自真实抓包（`GET /api/v2/rec/index`、`GET /api/v2/item`、
+//! `GET /api/v2/comment/list-by-item`），详见 `docs/feed_api.md`。
+//!
+//! # 反序列化约定
+//!
+//! 森空岛服务端有两处「反直觉」的类型，必须逐字段处理：
+//!
+//! 1. **几乎所有 ID / 计数 / 时间戳都是字符串**（`"id": "6539889"`、
+//!    `"liked": "19248"`、`"createdAtTs": "1796378027"`），但 `gameId` / `cateId`
+//!    / `viewKind` 又是数字。所以这里不整体 `rename_all` 成某种类型，而是让
+//!    serde 按字段声明走，字符串字段统一给 `String` + `#[serde(default)]`。
+//! 2. **图片的 `width` / `height` / `size` 也是字符串**（`"4000"`），不要当数字。
+//!
+//! 所有结构体都加了 `#[serde(default)]`：任何一个字段缺失/类型不符都不应该让
+//! 整条内容反序列化失败（列表里一条坏数据不该白屏）。可选字段用
+//! `Option<T>` + `skip_serializing_if`，前端拿到的 JSON 更干净。
+
+use serde::{Deserialize, Serialize};
+
+fn default_zero_i32() -> i32 {
+    0
+}
+
+/// `GET /api/v2/rec/index` 的 `data`
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedPage {
+    pub list: Vec<FeedEntry>,
+    /// 下一页游标；原样回传即可。空串表示没有下一页。
+    pub page_token: String,
+    pub page_size: i32,
+    pub has_more: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track: Option<FeedTrack>,
+}
+
+/// 一次「推荐会话」的标识。
+///
+/// `requestId` 会被客户端原样塞进埋点的 `item_request_id`，用于把
+/// 「这次给你排的顺序」和「你实际看了/点了哪些」关联起来训练推荐模型。
+/// EndProtocol 只读浏览时**保留**该字段（便于将来对齐），但**不上报埋点**。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedTrack {
+    pub request_id: String,
+}
+
+/// 推荐流里的一条内容。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedEntry {
+    pub item: FeedItem,
+    pub user: FeedUser,
+    pub tags: Vec<FeedTag>,
+    /// 我是否点过赞 / 收藏
+    pub item_rel: FeedItemRel,
+    pub user_rel: FeedUserRel,
+    /// 互动计数
+    pub item_rts: FeedItemRts,
+    pub item_config: FeedItemConfig,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recommendation_labels: Option<Vec<serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name_cards_info: Option<serde_json::Value>,
+}
+
+/// 内容主体。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedItem {
+    pub id: String,
+    pub user_id: String,
+    /// 数字：1=明日方舟 3=终末地 100/101=社区（见 `docs/feed_api.md` §5）
+    pub game_id: i32,
+    /// 分区 ID
+    pub cate_id: i32,
+    /// 1=视频 2=图文 3=纯文字
+    pub view_kind: i32,
+    pub origin: i32,
+    pub repost: i32,
+    pub source: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover: Option<FeedImage>,
+    pub image_list: Vec<FeedImage>,
+    pub video_list: Vec<FeedVideo>,
+    /// 正文富文本。**列表页通常为空**，详情页才有内容。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document: Option<FeedDocument>,
+    pub caption: Vec<serde_json::Value>,
+    pub tag_ids: Vec<i64>,
+    pub status: i32,
+    pub operation_status: i32,
+    pub audit_status: i32,
+    pub modifiable: i32,
+    /// 秒级时间戳（**字符串**）
+    pub created_at_ts: String,
+    pub updated_at_ts: String,
+    pub latest_reply_at_ts: String,
+    pub first_ip_location: String,
+    pub latest_ip_location: String,
+    pub moderator_recommend: i32,
+    pub download_enable: i32,
+    pub published_at_ts: String,
+    pub pre_publish_on: bool,
+    pub thumbnail: String,
+    pub is_aigc_statement_on: bool,
+    pub content_category_id: i32,
+}
+
+/// 图片（`cover` / `imageList[]` / `video.cover`）
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedImage {
+    pub id: String,
+    pub url: String,
+    /// **字符串**形式的宽/高/字节数
+    pub width: String,
+    pub height: String,
+    pub size: String,
+    pub format: String,
+    pub kind: String,
+    pub description: String,
+    /// 预置的 CDN 缩放档位（origin / halfScreen / fullScreen / thirdScreen / fullScreenLandscape）
+    pub infos: Vec<FeedImageInfo>,
+    pub is_aigc: bool,
+}
+
+impl FeedImage {
+    /// 取指定 `style` 的缩放 URL，缺失时回退到原图。
+    ///
+    /// 列表缩略图建议用 [`Self::thumbnail_url`]，避免拉 4000×6000 原图。
+    pub fn url_for_style(&self, style: &str) -> &str {
+        self.infos
+            .iter()
+            .find(|info| info.style == style && !info.url.is_empty())
+            .map(|info| info.url.as_str())
+            .unwrap_or(&self.url)
+    }
+
+    /// 列表缩略图：优先 `thirdScreen`（386×580），其次 `halfScreen`，最后原图。
+    pub fn thumbnail_url(&self) -> &str {
+        for style in ["thirdScreen", "halfScreen"] {
+            if let Some(info) = self
+                .infos
+                .iter()
+                .find(|i| i.style == style && !i.url.is_empty())
+            {
+                return &info.url;
+            }
+        }
+        &self.url
+    }
+}
+
+/// 图片的一个缩放档位
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedImageInfo {
+    pub url: String,
+    pub width: String,
+    pub height: String,
+    pub format: String,
+    pub kind: String,
+    /// `origin` / `halfScreen` / `fullScreen` / `thirdScreen` / `fullScreenLandscape`
+    pub style: String,
+}
+
+/// 视频。播放地址是带 `auth_key` 的 HLS（m3u8），**会过期**。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedVideo {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover: Option<FeedImage>,
+    pub description: String,
+    /// `transcoded` 等
+    pub status: String,
+    pub infos: Vec<FeedVideoInfo>,
+    pub is_aigc: bool,
+}
+
+impl FeedVideo {
+    /// 挑一档播放地址：优先 720P（体积/清晰度折中），其次第一档。
+    pub fn preferred_info(&self) -> Option<&FeedVideoInfo> {
+        self.infos
+            .iter()
+            .find(|info| info.resolution.starts_with("720"))
+            .or_else(|| self.infos.first())
+    }
+}
+
+/// 视频的一档清晰度
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedVideoInfo {
+    pub url: String,
+    /// **毫秒**字符串
+    pub duration: String,
+    pub width: String,
+    pub height: String,
+    pub size: String,
+    /// `m3u8`
+    pub format: String,
+    /// `1080P` / `720P` / `480P`
+    pub resolution: String,
+}
+
+/// 作者
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedUser {
+    pub id: String,
+    pub nickname: String,
+    pub profile: String,
+    pub avatar_code: i64,
+    pub avatar: String,
+    pub background_code: i64,
+    pub is_creator: bool,
+    pub status: i32,
+    pub operation_status: i32,
+    pub identity: i32,
+    pub kind: i32,
+    pub latest_ip_location: String,
+    pub moderator_status: i32,
+    pub gender: i32,
+    pub birthday: String,
+    pub hg_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_id: Option<String>,
+    pub creator_identifiers: Vec<FeedCreatorIdentifier>,
+    pub score_info_list: Vec<FeedScoreInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pendant: Option<FeedPendant>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_moderator: Option<bool>,
+}
+
+/// 创作者身份标签（COSER、满勤作者…）
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedCreatorIdentifier {
+    pub id: i64,
+    pub name: String,
+    pub description: String,
+    pub status: i32,
+}
+
+/// 分版区等级/积分
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedScoreInfo {
+    pub game_id: i32,
+    pub level: i32,
+    pub icon_url: String,
+    pub dark_mode_icon_url: String,
+    pub checked_days: i32,
+    pub score: i64,
+    pub game_name: String,
+    pub level_url: String,
+}
+
+/// 头像挂件
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedPendant {
+    pub id: i64,
+    pub icon_url: String,
+    pub title: String,
+    pub description: String,
+}
+
+/// 话题 / 活动标签
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedTag {
+    pub id: i64,
+    pub name: String,
+    pub description: String,
+    pub status: i32,
+    pub cover: String,
+    pub publish_at_ts: i64,
+    pub created_at_ts: i64,
+    pub updated_at_ts: i64,
+    /// 1=游戏 2=活动 3=SideStory 4=干员 …
+    pub kind: i32,
+    pub bulletin_status: i32,
+    pub is_game_event: bool,
+    pub default_view_kind: i32,
+}
+
+/// 我（当前账号）对这条内容的操作状态
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedItemRel {
+    pub like: bool,
+    pub collect: bool,
+}
+
+/// 我（当前账号）与作者的关系
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedUserRel {
+    pub follow: bool,
+    pub fans: bool,
+    pub black: bool,
+    pub blacked: bool,
+    pub blocked: bool,
+    pub fans_at_ts: i64,
+}
+
+/// 【点赞 / 收藏 / 评论 的计数与细分】
+///
+/// - `liked` / `collected` / `commented` 都是**字符串**形式的数字。
+/// - `liked` **不等于** `attitudes` 求和（实测 19248 vs 19243），两者独立统计；
+///   展示以 `liked` 为准。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedItemRts {
+    pub liked: String,
+    pub collected: String,
+    pub reposted: String,
+    pub commented: String,
+    pub attitudes: Vec<FeedAttitude>,
+}
+
+/// 6 种「态度点赞」的其中一种
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedAttitude {
+    /// `default` / `kiss` / `call` / `agree` / `cry` / `shock`
+    pub id: String,
+    pub count: String,
+    pub weight: i32,
+}
+
+/// 内容的可见性/评论开关
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedItemConfig {
+    #[serde(default = "default_zero_i32")]
+    pub item_visibility: i32,
+    #[serde(default = "default_zero_i32")]
+    pub comment_submission: i32,
+}
+
+/// 正文富文本（类 Notion 块结构）
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedDocument {
+    pub id: String,
+    pub block_ids: Vec<String>,
+    pub block_map: std::collections::HashMap<String, FeedBlock>,
+    pub author_map: serde_json::Value,
+    pub version: String,
+}
+
+impl FeedDocument {
+    /// 按 `blockIds` 顺序抽出纯文本段落。
+    ///
+    /// 只处理 `kind == "text"` 的块（抓包里详情/评论正文全是这种）。
+    /// 图片块、@提及、表情、链接块**未验证**，遇到时会被跳过而不是报错。
+    pub fn plain_text(&self) -> Vec<String> {
+        self.block_ids
+            .iter()
+            .filter_map(|id| self.block_map.get(id))
+            .filter(|block| block.kind == "text")
+            .map(|block| block.text.plain_text())
+            .filter(|line| !line.trim().is_empty())
+            .collect()
+    }
+
+    /// 全文拼接成一个字符串（段落间用换行）。
+    pub fn to_text(&self) -> String {
+        self.plain_text().join("\n")
+    }
+}
+
+/// 富文本块
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedBlock {
+    pub id: String,
+    pub parent_id: String,
+    pub align: String,
+    /// `text` / `image` / …（目前只验证了 `text`）
+    pub kind: String,
+    pub text: FeedText,
+}
+
+/// 块内文本
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedText {
+    pub inline_elements: Vec<FeedInlineElement>,
+    /// `body` / `caption` …
+    pub kind: String,
+}
+
+impl FeedText {
+    pub fn plain_text(&self) -> String {
+        self.inline_elements
+            .iter()
+            .filter(|el| el.kind == "text")
+            .map(|el| el.text.text.as_str())
+            .collect::<Vec<_>>()
+            .concat()
+    }
+}
+
+/// 行内元素（加粗/斜体/颜色 + 文本）
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedInlineElement {
+    pub bold: bool,
+    pub italic: bool,
+    pub strike_through: bool,
+    pub underline: bool,
+    pub color: String,
+    pub kind: String,
+    pub text: FeedInlineText,
+}
+
+/// 行内元素的文本载荷
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedInlineText {
+    pub text: String,
+}
+
+// ---------------------------------------------------------------------------
+// 详情
+// ---------------------------------------------------------------------------
+
+/// `GET /api/v2/item` 的 `data` —— 与列表项几乎一致，多出 `document` 与 `hotComment`
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedItemDetail {
+    pub item: FeedItem,
+    pub user: FeedUser,
+    pub tags: Vec<FeedTag>,
+    pub item_rel: FeedItemRel,
+    pub user_rel: FeedUserRel,
+    pub item_rts: FeedItemRts,
+    pub item_config: FeedItemConfig,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hot_comment: Option<FeedCommentEntry>,
+}
+
+impl FeedItemDetail {
+    /// 正文纯文本（段落数组）。列表页为空时返回空数组。
+    pub fn plain_text(&self) -> Vec<String> {
+        self.item
+            .document
+            .as_ref()
+            .map(|doc| doc.plain_text())
+            .unwrap_or_default()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 评论
+// ---------------------------------------------------------------------------
+
+/// `GET /api/v2/comment/list-by-item` 的 `data`
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedCommentPage {
+    pub list: Vec<FeedCommentEntry>,
+    pub page_token: String,
+    pub page_size: i32,
+    pub has_more: bool,
+    /// 评论总数（仅评论列表有）
+    pub total: i32,
+}
+
+/// 评论列表里的一条
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedCommentEntry {
+    pub comment: FeedComment,
+    pub user: FeedUser,
+    pub comment_rts: FeedCommentRts,
+    pub comment_relation: FeedCommentRelation,
+    pub user_relation: FeedUserRel,
+    pub related_item_state: FeedRelatedItemState,
+    pub related_item_user_state: FeedRelatedItemUserState,
+    /// 楼中楼（抓包里全为空，未验证）
+    pub sub_comments: Vec<FeedCommentEntry>,
+}
+
+/// 评论主体
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedComment {
+    pub id: String,
+    pub user_id: String,
+    pub level: i32,
+    pub item_id: String,
+    pub item_user_id: String,
+    pub parent_id: String,
+    pub parent_user_id: String,
+    pub reply_to_sub_comment_id: String,
+    pub reply_to_sub_comment_user_id: String,
+    pub document: FeedDocument,
+    pub caption: Vec<serde_json::Value>,
+    pub images: Vec<FeedImage>,
+    pub status: i32,
+    pub operation_status: i32,
+    pub audit_status: i32,
+    pub sort_weight: i32,
+    /// 秒级时间戳（**字符串**）
+    pub created_at_ts: String,
+    pub first_ip: String,
+    pub first_ip_location: String,
+    pub first_locale: String,
+}
+
+impl FeedComment {
+    /// 评论正文纯文本
+    pub fn text(&self) -> String {
+        self.document.to_text()
+    }
+}
+
+/// 评论的互动计数
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedCommentRts {
+    pub liked: String,
+    pub commented: String,
+}
+
+/// 我对评论的操作状态
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedCommentRelation {
+    pub like: bool,
+    pub collect: bool,
+}
+
+/// 是否首楼/置顶
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedRelatedItemState {
+    pub first: bool,
+    pub pinned: bool,
+}
+
+/// 我对该评论所属内容的状态
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedRelatedItemUserState {
+    pub like: bool,
+}
+
+// ---------------------------------------------------------------------------
+// 首页 Tab / 游戏
+// ---------------------------------------------------------------------------
+
+/// `GET /api/v1/game` 的 `data`（首页 Tab + 游戏列表）
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedGameList {
+    pub list: Vec<FeedGameEntry>,
+    pub home_tabs: Vec<FeedHomeTab>,
+}
+
+/// 游戏列表项
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedGameEntry {
+    pub game: FeedGame,
+}
+
+/// 游戏基础信息
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedGame {
+    pub game_id: i32,
+    pub name: String,
+    pub icon_url: String,
+    pub background_url: String,
+    pub description: String,
+}
+
+/// 首页 Tab（关注 / 推荐 / 版区）
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedHomeTab {
+    pub name: String,
+    /// `FOLLOW` / `RECOMMEND` / `GAME`
+    pub kind: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 回归：真实抓包（seq 234）里 `liked` / `createdAtTs` / 图片宽高都是**字符串**，
+    /// `gameId` / `cateId` / `viewKind` 是**数字**。这里用一份裁剪过的真实样本钉住类型。
+    #[test]
+    fn feed_entry_parses_real_capture_shape() {
+        let raw = r#"{
+            "item": {
+                "id": "6539889", "userId": "375344", "gameId": 1, "cateId": 32,
+                "viewKind": 2, "origin": 1, "repost": 1, "source": "",
+                "title": "包臀裙好显小肚子",
+                "cover": {
+                    "id": "6b1279957d601508626f3e7d",
+                    "url": "https://bbs.hycdn.cn/…orig.webp",
+                    "width": "4000", "height": "6000", "size": "637232",
+                    "format": "webp", "kind": "static", "description": "",
+                    "infos": [
+                        {"url": "https://bbs.hycdn.cn/…orig.webp", "width": "4000", "height": "6000", "format": "webp", "kind": "", "style": "origin"},
+                        {"url": "https://bbs.hycdn.cn/…third.webp", "width": "386", "height": "580", "format": "webp", "kind": "", "style": "thirdScreen"}
+                    ],
+                    "isAIGC": false
+                },
+                "imageList": [], "videoList": [], "caption": [], "tagIds": [474],
+                "status": 1, "operationStatus": 70, "auditStatus": 2, "modifiable": 1,
+                "createdAtTs": "1796378027", "updatedAtTs": "1796482096",
+                "latestReplyAtTs": "1796482094", "firstIpLocation": "中国",
+                "latestIpLocation": "中国", "moderatorRecommend": 1,
+                "downloadEnable": 1, "publishedAtTs": "1796378027",
+                "prePublishOn": false, "thumbnail": "https://bbs.hycdn.cn/…thumb.webp",
+                "isAIGCStatementOn": false, "contentCategoryId": 0
+            },
+            "user": {"id": "375344", "nickname": "粉粉", "profile": "…", "avatar": "https://…", "isCreator": true},
+            "tags": [{"id": 1646, "name": "星星不愿入睡", "kind": 3}],
+            "itemRel": {"like": false, "collect": false},
+            "userRel": {"follow": false, "fans": false, "black": false, "blacked": false, "blocked": false, "fansAtTs": 0},
+            "itemRts": {
+                "liked": "19248", "collected": "665", "reposted": "0", "commented": "131",
+                "attitudes": [{"id": "default", "count": "19232", "weight": 6}]
+            },
+            "itemConfig": {"itemVisibility": 2, "commentSubmission": 2}
+        }"#;
+
+        let entry: FeedEntry = serde_json::from_str(raw).expect("parse FeedEntry");
+
+        assert_eq!(entry.item.id, "6539889");
+        assert_eq!(entry.item.game_id, 1, "gameId 必须是数字");
+        assert_eq!(entry.item.cate_id, 32);
+        assert_eq!(entry.item.view_kind, 2);
+        assert_eq!(entry.item.created_at_ts, "1796378027", "时间戳是字符串");
+        assert_eq!(entry.item_rts.liked, "19248", "点赞数是字符串");
+        assert_eq!(entry.item_rts.commented, "131");
+        assert_eq!(entry.item_rts.attitudes.len(), 1);
+        assert_eq!(entry.item_rts.attitudes[0].id, "default");
+        assert!(!entry.item_rel.like);
+        assert_eq!(entry.user.nickname, "粉粉");
+        assert_eq!(entry.tags[0].id, 1646);
+
+        // 缩略图应挑 thirdScreen，而不是 4000×6000 原图
+        let cover = entry.item.cover.as_ref().expect("cover");
+        assert_eq!(cover.width, "4000", "图片宽高是字符串");
+        assert_eq!(cover.thumbnail_url(), "https://bbs.hycdn.cn/…third.webp");
+    }
+
+    /// 缺失字段不应导致整条失败（列表里一条坏数据不该白屏）。
+    #[test]
+    fn feed_entry_tolerates_missing_fields() {
+        let entry: FeedEntry = serde_json::from_str(r#"{"item":{"id":"1","title":"t"}}"#)
+            .expect("minimal entry should parse");
+        assert_eq!(entry.item.id, "1");
+        assert_eq!(entry.item.title, "t");
+        assert!(entry.item.image_list.is_empty());
+        assert!(entry.item_rts.liked.is_empty());
+    }
+
+    /// 富文本：按 `blockIds` 顺序抽纯文本。
+    #[test]
+    fn document_extracts_plain_text_in_block_order() {
+        let raw = r#"{
+            "id": "2_6PnQy1ttQjvDml6v7xx1",
+            "blockIds": ["b1", "b2"],
+            "blockMap": {
+                "b1": {"id":"b1","kind":"text","text":{"kind":"body","inlineElements":[
+                    {"kind":"text","text":{"text":"我看你对着任务简报发愁"}}]}},
+                "b2": {"id":"b2","kind":"text","text":{"kind":"body","inlineElements":[
+                    {"kind":"text","text":{"text":"就扔了"}}]}}
+            }
+        }"#;
+        let doc: FeedDocument = serde_json::from_str(raw).expect("parse doc");
+        assert_eq!(
+            doc.plain_text(),
+            vec!["我看你对着任务简报发愁".to_string(), "就扔了".to_string()]
+        );
+        assert_eq!(doc.to_text(), "我看你对着任务简报发愁\n就扔了");
+    }
+
+    /// `viewKind=1` 的视频内容：`duration` 是**毫秒字符串**，优先挑 720P。
+    #[test]
+    fn video_prefers_720p_and_duration_is_ms_string() {
+        let raw = r#"{
+            "id": "6b10f6e9d95a5761072d6ba5",
+            "status": "transcoded",
+            "infos": [
+                {"url":"…-hd.m3u8","duration":"39513","resolution":"1080P","format":"m3u8"},
+                {"url":"…-sd.m3u8","duration":"39513","resolution":"720P","format":"m3u8"}
+            ]
+        }"#;
+        let video: FeedVideo = serde_json::from_str(raw).expect("parse video");
+        assert_eq!(video.infos[0].duration, "39513");
+        assert_eq!(video.preferred_info().unwrap().resolution, "720P");
+    }
+}
