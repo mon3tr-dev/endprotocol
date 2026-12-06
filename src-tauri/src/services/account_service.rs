@@ -277,6 +277,18 @@ impl AsyncAccountService {
                     e
                 );
 
+                // 传输层失败（断网 / DNS / 连接被拒）不是「凭证过期」：换 cred 同样会
+                // 失败，还会白轮换一把好凭据，最后给出「请重新登录」这种错方向指引。
+                // 网络恢复后原 cred 依然有效，所以原样把网络错误交回上层。
+                if e.is_network() {
+                    log_warn!(
+                        "check_and_refresh_user_cred: check_cred transport failure for user {} (keeping cred): {}",
+                        user_id,
+                        e
+                    );
+                    return Err(e);
+                }
+
                 let hytoken = match hytoken {
                     Some(h) => {
                         log_debug!("check_and_refresh_user_cred: Found hytoken (len={}), attempting refresh despite API error", h.len());
@@ -1945,10 +1957,14 @@ impl AccountService {
 
                         // 检查是否是 SYNC FAILED 错误，尝试自动刷新 cred
                         let error_string = e.to_string();
-                        let is_sync_failed = e.is_session_invalid()
-                            || error_string.contains("API error")
-                            || error_string.contains("Failed to parse JSON")
-                            || error_string.contains("HTTP request failed");
+                        // 传输层失败（断网 / DNS / 连接被拒）不该触发「换 cred」：
+                        // 换凭据解决不了没网，只会白轮换一把好凭据，并把
+                        // 「请重新登录」这种错方向的修复指引塞给用户。
+                        let is_sync_failed = !e.is_network()
+                            && (e.is_session_invalid()
+                                || error_string.contains("API error")
+                                || error_string.contains("Failed to parse JSON")
+                                || error_string.contains("HTTP request failed"));
 
                         if is_sync_failed {
                             log_debug!("get_accounts: Detected SYNC FAILED, attempting auto-refresh for user {}", user_id);
@@ -2582,10 +2598,14 @@ impl AccountService {
 
                         // 检查是否是 SYNC FAILED 错误，尝试自动刷新 cred
                         let error_string = e.to_string();
-                        let is_sync_failed = e.is_session_invalid()
-                            || error_string.contains("API error")
-                            || error_string.contains("Failed to parse JSON")
-                            || error_string.contains("HTTP request failed");
+                        // 传输层失败（断网 / DNS / 连接被拒）不该触发「换 cred」：
+                        // 换凭据解决不了没网，只会白轮换一把好凭据，并把
+                        // 「请重新登录」这种错方向的修复指引塞给用户。
+                        let is_sync_failed = !e.is_network()
+                            && (e.is_session_invalid()
+                                || error_string.contains("API error")
+                                || error_string.contains("Failed to parse JSON")
+                                || error_string.contains("HTTP request failed"));
 
                         if is_sync_failed {
                             log_debug!("refresh_accounts: Detected SYNC FAILED, attempting auto-refresh for user {}", user_id);
@@ -3467,7 +3487,6 @@ impl AccountService {
     }
 
     /// 获取森空岛游戏列表（游戏图标等基础信息）
-    ///
     /// `GET /web/v1/game` 与账户无关，因此统一缓存在配置项 `skland_games_cache` 中，
     /// 缓存有效期 [`SKLAND_GAMES_CACHE_TTL_SECS`]；过期后重新拉取，
     /// 拉取失败时退回旧缓存（图标不会因为一次网络异常而消失）。

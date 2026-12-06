@@ -93,7 +93,7 @@
 | 方法 | 位置 | 说明（输入 → 做什么 → 输出；调用的外部 API/命令） |
 | --- | --- | --- |
 | `now_unix_secs()`（私有自由函数） | 29 | 无输入 → 取当前 Unix 秒（失败返回 0）→ `i64` |
-| `AsyncAccountService::check_and_refresh_user_cred`（私有） | 45 | `user_id` → 读 `account_token_{user_id}` 取 cred/token/hytoken/device_token；`SklandService::check_cred` 有效 → `Ok(None)`（**不再回填 u8token**）；失效或 `check_cred` 调用失败则调 `refresh_cred_by_hytoken`（返回三元组）换新 cred/token 写回配置 → `Ok(Some((cred, token)))`；缺 hytoken → `AppError::AuthError` |
+| `AsyncAccountService::check_and_refresh_user_cred`（私有） | 45 | `user_id` → 读 `account_token_{user_id}` 取 cred/token/hytoken/device_token；`SklandService::check_cred` 有效 → `Ok(None)`（**不再回填 u8token**）；失效或 `check_cred` 调用失败则调 `refresh_cred_by_hytoken`（返回三元组）换新 cred/token 写回配置 → `Ok(Some((cred, token)))`；缺 hytoken → `AppError::AuthError`；**传输层失败（`e.is_network()`）直接原样返回、不换 cred**（断网换凭据只会白轮换一把好凭据并误导成「请重新登录」） |
 | `new` | 312 | 4 个服务 + `AppHandle` → 读 `lazy_load_enabled`（默认 true）、初始化空缓存与开关 → `AccountService` |
 | `get_config_service` | 338 | 无 → 返回 `&Arc<Mutex<ConfigService>>`（供 command 直接读写配置，如 `selected_account_id`） |
 | `skland_service` | 343 | 无 → 返回 `&Arc<SklandService>`（commands/attendance.rs 借此调 `call_skland_api`） |
@@ -134,7 +134,7 @@
 | `check_attendance_today` | 1291 | `role_id` → **先试 `resolve_arknights_target`**：命中则走 `ArknightsService::attendance_status`（`GET /api/v1/game/attendance?gameId=1&uid=`）并取其 `hasToday`；否则遍历 `account_token_*` 找该角色的 serverId/cred/token → `SklandService::call_skland_api("GET", "/web/v1/game/endfield/attendance")`（头 `sk-game-role: 3_{role}_{server}`、`token`）→ 解析 `data.hasToday` → `bool` |
 | `do_attendance_for_role` | 1379 | `role_id` → **先试 `resolve_arknights_target`**：命中则走 `ArknightsService::do_attendance`（`POST /api/v1/game/attendance`）；否则同上定位凭据（额外取 user_id）→ `check_and_refresh_user_cred` 刷新 → `call_skland_api("POST", "/web/v1/game/endfield/attendance")` → `Ok(())`；`code!=0` 但属于 `is_benign_business_error`（已签到）时同样视为成功 |
 | `start_auto_refresh`（静态） | 975 | `Arc<tokio::sync::Mutex<AccountService>>` → `async_runtime::spawn` 每 300 秒：`refresh_accounts()` → 对 `card_auto_sign_users` 中未签到角色执行 `do_attendance_for_role` → 无；由 `lib.rs:215` 启动 |
-| `get_accounts` | 1018 | 无 → 遍历 `account_token_*` 收集 roles → 逐角色 `check_and_refresh_user_cred` → `network_service.char_detail_service().get_with_cache(...)` → 成功取昵称/等级并 `avatar_cache_service.get_or_download_avatar` → 失败按错误串判定 `HYTOKEN_EXPIRED`/`FAILED`，并可用 hytoken `refresh_cred_by_hytoken` 后重试一次 → 按懒加载写缓存 → `Vec<AccountInfo>` |
+| `get_accounts` | 1018 | 无 → 遍历 `account_token_*` 收集 roles → 逐角色 `check_and_refresh_user_cred` → `network_service.char_detail_service().get_with_cache(...)` → 成功取昵称/等级并 `avatar_cache_service.get_or_download_avatar` → 失败按错误串判定 `HYTOKEN_EXPIRED`/`FAILED`，并可用 hytoken `refresh_cred_by_hytoken` 后重试一次（**`e.is_network()` 为真时跳过这条换 cred 路径**）→ 按懒加载写缓存 → `Vec<AccountInfo>` |
 | `add_account` | 1401 | `LoginRequest`（含可选 `expectedUserId`）→ `get_hypergryph_token`(密码) →（新设备错误经 `is_new_device_verification_error` 判定）返回 `error_message = "NEW_DEVICE_VERIFICATION_REQUIRED"` → 否则 `complete_login_from_token(RequireUserVerification, expected_user_id, Some(phone))` → `AccountLoginResult`；command `add_account` |
 | `logout_account` | 约 1663 | `account_id`（实为 roleId）+ `keep_device_token` → 从各 `account_token_*` 的 `roles[]` 移除该角色；roles 清空且 `keep_device_token=false` 时删除 `device_token`；清对应用户缓存；从 `account_list` 移除 → 恒 `true`；command `logout_account`。**只解绑角色，保留父账户** |
 | `delete_skland_account` | 约 1737 | `user_id` → `config.remove("account_token_{user_id}")`（连带清凭据库）→ 从 `account_list` 移除该账号全部 roleId → 清缓存 → `selected_account_id` 指向被删账号时改选剩余第一个（无则置空）→ `Result<bool>`；command `delete_skland_account` |
@@ -199,10 +199,11 @@ Step 2 `get_skland_code`（`POST /user/oauth2/v2/grant`）→ Step 3 `get_skland
 
 ### token 与 cred 刷新（`check_and_refresh_user_cred`、`recover_credential_by_cred`）
 - 主入口 `check_and_refresh_user_cred` 转发到 `AsyncAccountService`：`check_cred` 有效 → 直接返回 `Ok(None)`（**不再回填 u8token**）；失效或 `check_cred` 报错 → `refresh_cred_by_hytoken(hytoken, device_token)` 换新 cred/token 并写回 `account_token_{user_id}`；无 hytoken → `AuthError`（提示 re-login）。
+- **传输层失败不当成凭证过期**：`check_cred` 的 `AppError::is_network()`（断网 / DNS / 连接被拒 / 超时）直接原样返回，**不**走 `refresh_cred_by_hytoken`。换凭据解决不了没网，还会白轮换一把好凭据、并把「请重新登录」这种错方向的指引塞给用户。回归背景：2026-12-06 19:09 本机 Wi-Fi 断开 9 分钟，旧逻辑在每轮自动签到里都先换一次 cred（同样失败）再报 `Please re-login`。
 - `refresh_cred_by_hytoken` 已删除 u8 分支（原 Step 1.5），返回 `(cred, token, user_id)` 三元组 —— 换 cred 不再有任何「顺手取令牌」的副作用。
 - **⚠️ `check_cred` 为真不代表数据接口可用**：服务端轮换会话后 `/api/v1/user/check` 仍返回 `code=0`，而数据接口已经 401 + `code=10000 请求异常`。因此不能只靠本函数判断会话健康 —— 请求层的 `call_skland_api` 会就地自愈（见下条）。
 - **`recover_credential_by_cred(config, skland, stale_cred)`（私有 async）**：按**失效的 cred** 反查 `account_token_*`，取出该账号 hytoken → `refresh_cred_by_hytoken` → 把新 cred/token **写回配置**（保留 hytoken / roles / user_info / device_token）→ `Option<(cred, token)>`。注册为 `services/cred_recovery.rs` 的全局钩子（`install_cred_recovery_hook`，在 `AccountService::new` 里装一次，幂等），供 `SklandService::call_skland_api` 在会话失效时调用。
-- `get_accounts` / `refresh_accounts` 内部：每次取角色详情前刷新；错误串含 `hytoken/OAuth/grant failed` → 标记 `HYTOKEN_EXPIRED`；`AppError::is_session_invalid()` 或错误串含 `API error/Failed to parse JSON/HTTP request failed` → 视为同步失败，再用 hytoken 自动刷新并重试一次详情接口。
+- `get_accounts` / `refresh_accounts` 内部：每次取角色详情前刷新；错误串含 `hytoken/OAuth/grant failed` → 标记 `HYTOKEN_EXPIRED`；`AppError::is_session_invalid()` 或错误串含 `API error/Failed to parse JSON/HTTP request failed` → 视为同步失败，再用 hytoken 自动刷新并重试一次详情接口；**`e.is_network()` 为真时该判据整体为假**，直接按失败账户返回，不换 cred。
 - **`Ok(None)` 分支必须回读配置**：`collect_role_targets` 在批次开始时快照了全部凭据；同批次前一个角色若已触发会话自愈并写回新 cred，继续用快照就会拿旧凭据再撞一次 401。因此 `Ok(None)` 时改用 `read_skland_credentials(&user_id)` 取当前值。
 - u8token 不再「续期」，而是每次同步前用 `fetch_role_u8token` 现换（不缓存、不落盘）。
 

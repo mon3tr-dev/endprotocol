@@ -1,5 +1,7 @@
 use thiserror::Error;
 
+use super::http_client;
+
 /// 应用错误类型
 #[derive(Debug, Error)]
 pub enum AppError {
@@ -47,6 +49,33 @@ impl AppError {
                 Some(reqwest::StatusCode::UNAUTHORIZED) | Some(reqwest::StatusCode::FORBIDDEN)
             ),
             _ => false,
+        }
+    }
+
+    /// 是否为「请求根本没发到服务端」的传输层失败。
+    ///
+    /// 与凭证、签名、业务码全都无关：断网、DNS 解析失败、连接被拒、TLS 握手失败、
+    /// 超时。调用方据此**不得**去换 cred，更不得提示「请重新登录」——网络恢复后
+    /// 原凭据依然有效。
+    ///
+    /// 回归背景（2026-12-06 19:09）：本机 Wi-Fi 断开 9 分钟，`check_cred` 的
+    /// 传输失败被当作「cred 过期」，于是又发了一次 OAuth 换 cred（同样失败），
+    /// 最终日志/界面结论是「Please re-login」——把断网误导成了登录失效。
+    pub fn is_network(&self) -> bool {
+        match self {
+            AppError::NetworkError { .. } => true,
+            AppError::HttpError(error) => error.is_connect() || error.is_timeout(),
+            _ => false,
+        }
+    }
+
+    /// 构造传输层失败，并保留完整的归因链（DNS / 连接 / TLS / 超时）。
+    ///
+    /// 直接用 `format!("{}", error)` 只会得到 `error sending request for url (...)`，
+    /// 看不到病因；见 [`http_client::describe_error`]。
+    pub fn network(context: &str, error: &reqwest::Error) -> Self {
+        AppError::NetworkError {
+            message: format!("{}: {}", context, http_client::describe_error(error)),
         }
     }
 }
@@ -111,5 +140,28 @@ mod tests {
         }
         .is_session_invalid());
         assert!(!AppError::IoError(std::io::Error::other("boom")).is_session_invalid());
+    }
+
+    /// 断网/连接失败必须能被上层识别出来，否则会被当成「凭证过期」去换 cred。
+    #[test]
+    fn network_failures_are_recognized() {
+        assert!(AppError::NetworkError {
+            message: "HTTP request failed: client error (Connect)".to_string(),
+        }
+        .is_network());
+    }
+
+    /// 会话失效是服务端给的业务结果，不是传输层失败 —— 它必须继续走「换 cred」路径。
+    #[test]
+    fn auth_failures_are_not_network_failures() {
+        assert!(!AppError::AuthError {
+            message: format!("{SESSION_INVALID_MARKER} API error: code=10000, message=请求异常"),
+        }
+        .is_network());
+        assert!(!AppError::ApiError {
+            code: 10000,
+            message: "请求异常".to_string(),
+        }
+        .is_network());
     }
 }

@@ -581,6 +581,10 @@ impl SklandService {
         // 会话失效与 dId 无关，为它多申请一次指纹毫无意义，还会白白消耗数美接口
         // （那条链路有自己的熔断阈值 3）。
         let mut need_did_rotation = false;
+        // 传输层失败（断网 / DNS 解析失败 / 连接被拒）最多补一次 500ms 后的重试：
+        // 这类失败在同一毫秒里连发三次毫无意义，只会把熔断计数一次打满，
+        // 真正的解药是等网络恢复（下一轮定时刷新会再来）。
+        let mut transport_retried = false;
 
         // 最多 3 轮：
         // 0) 缓存 dId + 原 cred —— 正常路径
@@ -660,10 +664,26 @@ impl SklandService {
             let response = match capture::send(&client, req).await {
                 Ok(r) => r,
                 Err(e) => {
-                    let message = format!("HTTP request failed: {}", e);
-                    api_health::record_failure(api_health::ApiFailureKind::Network, &message, None);
-                    last_err = Some(AppError::AuthError { message });
-                    continue;
+                    let message =
+                        format!("HTTP request failed: {}", http_client::describe_error(&e));
+                    if !transport_retried && (e.is_connect() || e.is_timeout()) {
+                        transport_retried = true;
+                        log_warn!(
+                            "Skland API transport failure (retrying once in 500ms): {}",
+                            message
+                        );
+                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                        last_err = Some(AppError::NetworkError { message });
+                        continue;
+                    }
+                    // 一次调用的传输失败只计一次，且立刻返回：继续在同一个循环里
+                    // 重试只会把「连续失败 5 次」在一毫秒内填满。
+                    api_health::record_failure(
+                        api_health::ApiFailureKind::Network,
+                        &message,
+                        None,
+                    );
+                    return Err(AppError::NetworkError { message });
                 }
             };
 
@@ -985,9 +1005,7 @@ impl SklandService {
                 .header("Content-Type", "application/json"),
         )
         .await
-        .map_err(|e| AppError::AuthError {
-            message: format!("HTTP request failed: {}", e),
-        })?;
+        .map_err(|e| AppError::network("HTTP request failed", &e))?;
 
         let elapsed = start_time.elapsed();
         let status = response.status();
@@ -1052,9 +1070,7 @@ impl SklandService {
                 .json(&payload2),
         )
         .await
-        .map_err(|e| AppError::AuthError {
-            message: format!("Step 2 (generate cred) failed: {}", e),
-        })?;
+        .map_err(|e| AppError::network("Step 2 (generate cred) failed", &e))?;
 
         let elapsed = start_time.elapsed();
         let status = response.status();
@@ -1152,9 +1168,7 @@ impl SklandService {
                 .json(&payload),
         )
         .await
-        .map_err(|e| AppError::AuthError {
-            message: format!("Gacha OAuth grant failed: {}", e),
-        })?;
+        .map_err(|e| AppError::network("Gacha OAuth grant failed", &e))?;
 
         let json: serde_json::Value = response.json().await.map_err(|e| AppError::AuthError {
             message: format!("Failed to parse gacha OAuth response: {}", e),
@@ -1211,9 +1225,7 @@ impl SklandService {
                 .json(&payload),
         )
         .await
-        .map_err(|e| AppError::AuthError {
-            message: format!("u8_token_by_uid request failed: {}", e),
-        })?;
+        .map_err(|e| AppError::network("u8_token_by_uid request failed", &e))?;
 
         let json: serde_json::Value = response.json().await.map_err(|e| AppError::AuthError {
             message: format!("Failed to parse u8_token_by_uid response: {}", e),
@@ -1268,9 +1280,7 @@ impl SklandService {
                 .json(&payload),
         )
         .await
-        .map_err(|e| AppError::AuthError {
-            message: format!("Step 1 (OAuth grant) failed: {}", e),
-        })?;
+        .map_err(|e| AppError::network("Step 1 (OAuth grant) failed", &e))?;
 
         let elapsed = start_time.elapsed();
         let status = response.status();

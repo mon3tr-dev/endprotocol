@@ -93,6 +93,35 @@ pub fn default_client() -> Client {
     })
 }
 
+/// 把 `reqwest::Error` 展开成「带病因」的一行文本。
+///
+/// `reqwest::Error` 的 `Display` 只给一句 `error sending request for url (...)`，
+/// 真正的病因（DNS 解析失败、连接被拒、TLS 握手失败、超时）都在 `source()` 链里。
+/// 只记外层文案时，日志里连「是断网还是服务器挂了」都分不出来：
+/// 2026-12-06 那次「连续失败 5 次」事故的真因是本机 Wi-Fi 断开，
+/// 但日志从头到尾只有一句 `error sending request`，排查只能靠猜。
+pub fn describe_error(error: &reqwest::Error) -> String {
+    describe_error_chain(error)
+}
+
+/// 展开任意错误源的归因链（相邻两层重复同一句话时去重）。
+pub fn describe_error_chain(root: &(dyn std::error::Error + 'static)) -> String {
+    let mut parts = vec![root.to_string()];
+    let mut source = root.source();
+    while let Some(cause) = source {
+        let text = cause.to_string();
+        let duplicate = text.is_empty()
+            || parts
+                .iter()
+                .any(|part| part.contains(&text) || text.contains(part.as_str()));
+        if !duplicate {
+            parts.push(text);
+        }
+        source = cause.source();
+    }
+    parts.join(": ")
+}
+
 /// 创建带指定代理配置的 HTTP 客户端。
 ///
 /// `proxy_config` 为 `None` 或未启用时，**显式禁用代理**（`ClientBuilder::no_proxy()`），
@@ -111,4 +140,65 @@ pub fn create_proxied_client(proxy_config: Option<&Value>) -> Client {
         crate::log_warn!("[http_client] build failed, falling back: {}", error);
         Client::new()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fmt;
+
+    /// 人造错误层：模拟 `reqwest::Error` → hyper → io 的三层 `source()` 链。
+    #[derive(Debug)]
+    struct Layer(&'static str, Option<Box<Layer>>);
+
+    impl fmt::Display for Layer {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str(self.0)
+        }
+    }
+
+    impl std::error::Error for Layer {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            self.1
+                .as_deref()
+                .map(|layer| layer as &(dyn std::error::Error + 'static))
+        }
+    }
+
+    fn chain(items: &[&'static str]) -> Layer {
+        match items.split_first() {
+            Some((head, rest)) if !rest.is_empty() => Layer(head, Some(Box::new(chain(rest)))),
+            Some((head, _)) => Layer(head, None),
+            None => Layer("empty", None),
+        }
+    }
+
+    /// 断网这类传输层失败，外层文案只说「请求发送失败」，病因全在 source 链里。
+    #[test]
+    fn describe_error_chain_keeps_every_distinct_cause() {
+        let error = chain(&[
+            "error sending request for url (https://zonai.skland.com/web/v1/game/endfield/attendance)",
+            "client error (Connect)",
+            "dns error: failed to lookup address information",
+        ]);
+        assert_eq!(
+            describe_error_chain(&error),
+            "error sending request for url (https://zonai.skland.com/web/v1/game/endfield/attendance): \
+             client error (Connect): dns error: failed to lookup address information"
+        );
+    }
+
+    /// 相邻两层重复同一句话时只保留一次，别让日志里出现「X: X」。
+    #[test]
+    fn describe_error_chain_dedupes_repeated_layers() {
+        let error = chain(&["boom", "boom", "root cause"]);
+        assert_eq!(describe_error_chain(&error), "boom: root cause");
+    }
+
+    /// 没有 source 链时保持原样。
+    #[test]
+    fn describe_error_chain_handles_single_layer() {
+        let error = chain(&["connection refused"]);
+        assert_eq!(describe_error_chain(&error), "connection refused");
+    }
 }

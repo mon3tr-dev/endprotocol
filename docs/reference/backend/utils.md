@@ -46,9 +46,9 @@
 ---
 
 ## `src-tauri/src/utils/error.rs`
-**职责**：定义全后端统一错误枚举 `AppError`（约 60 行），用 `thiserror` 派生 `Display` 与三个自动 `From` 转换，供 service/command 层的 `Result<T, AppError>` 使用；并提供会话失效判定 `AppError::is_session_invalid`。
-**导出**：`pub enum AppError`、`impl AppError`（`is_session_invalid`）、`SESSION_INVALID_MARKER`。
-**主要依赖**：`thiserror`、`reqwest`、`serde_json`、`std::io`。
+**职责**：定义全后端统一错误枚举 `AppError`（约 120 行），用 `thiserror` 派生 `Display` 与三个自动 `From` 转换，供 service/command 层的 `Result<T, AppError>` 使用；并提供会话失效判定 `AppError::is_session_invalid`，以及传输层失败判定 `AppError::is_network` / 构造器 `AppError::network`。
+**导出**：`pub enum AppError`、`impl AppError`（`is_session_invalid` / `is_network` / `network`）、`SESSION_INVALID_MARKER`。
+**主要依赖**：`thiserror`、`reqwest`、`serde_json`、`std::io`、`super::http_client`。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
@@ -58,16 +58,19 @@
 | `AppError::IoError(std::io::Error)` | `IoError` | Display：`IO error: {0}`；`#[from] std::io::Error` ⇒ `From<std::io::Error>` |
 | `AppError::AuthError { message: String }` | `AuthError` | Display：`Authentication failed: {message}`；无 `From`，手动构造，是登录/签名校验/数美接口失败的主力变体 |
 | `AppError::ConfigError { message: String }` | `ConfigError` | Display：`Configuration error: {message}`；无 `From`，多用于 Mutex 中毒、路径获取失败包装 |
-| `AppError::NetworkError { message: String }` | `NetworkError` | Display：`Network error: {message}`；无 `From`，用于代理连通性测试等网络类失败（`utils/proxy.rs`） |
+| `AppError::NetworkError { message: String }` | `NetworkError` | Display：`Network error: {message}`；无 `From`，用于**传输层失败**（断网 / DNS / 连接被拒 / TLS / 超时，如 `utils/proxy.rs` 的代理连通性测试与 `AppError::network` 构造的 HTTP 发送失败） |
 | `AppError::ValidationError { message: String }` | `ValidationError` | Display：`Invalid input: {message}`；无 `From`，入参校验失败（如代理未启用/主机为空） |
 | `AppError::ApiError { code: i32, message: String }` | `ApiError` | Display：`API error (code={code}): {message}`；无 `From`，用于远端业务错误码 |
 | `AppError::is_session_invalid(&self)` | `impl AppError` | 判断是否为「该 cred 已对数据域失效」：`AuthError` 看是否带 `SESSION_INVALID_MARKER`，`ApiError` 转交 `api_health::is_session_invalid`，`HttpError` 看 401/403 |
+| `AppError::is_network(&self)` | `impl AppError` | 判断是否为「请求根本没发到服务端」：`NetworkError` 恒真，`HttpError` 看 `is_connect()` / `is_timeout()`。上层据此**不换 cred、不提示重新登录**（网络恢复后原凭据仍有效） |
+| `AppError::network(context, &reqwest::Error)` | `impl AppError` | 构造 `NetworkError`，文案 = `context` + `http_client::describe_error`（带完整归因链）。所有发送失败点都应改用它，而不是 `AuthError { message: format!("...: {}", e) }` |
 | `SESSION_INVALID_MARKER` | 文件末尾常量 | `"SESSION_INVALID"`；由 `call_skland_api` 拼进错误文案，供上层稳定识别（不解析服务端原文） |
 
 **备注**：
 - 三个 `#[from]` 是 `thiserror` 生成的 `From` 实现的全部来源；其余变体只能显式构造。
 - 调用面覆盖 account / avatar_cache / char_detail / char_wiki_detail / config / attendance / proxy 等 service 与 command；`AppError` 不实现 `serde::Serialize`，因此 `#[tauri::command]` 层通常把它转成 `String` 再返回。
 - `is_session_invalid` 是**替代**宽泛 `to_string().contains("API error")` 的显式判据：后者会把「请勿重复签到」这类正常业务码也算成故障。
+- `is_network` 与 `is_session_invalid` 是**互补**判据：会话失效要换 cred，传输失败绝不能换 cred（换凭据解决不了没网，还会白轮换一把好凭据）。回归背景：2026-12-06 19:09 本机 Wi-Fi 断开 9 分钟，旧代码把 `check_cred` 的 `error sending request` 当成「cred 过期」，接着发了 OAuth 换 cred（同样失败），最终日志与界面结论都是 `Please re-login`。
 - 存在对 `AppError` 的模式匹配工具函数，如 `account_service::is_new_device_verification_error(&AppError)`。
 
 ---
@@ -122,7 +125,7 @@
 
 ## `src-tauri/src/utils/http_client.rs`
 **职责**：创建统一配置的 `reqwest::Client`（全局 30 秒超时），并维护一个全局代理配置缓存，使设置页保存的 `proxy_config` 对所有 HTTP 请求即时生效。**同时负责 Android 的 TLS 根证书策略**（见下）。
-**导出**：`pub fn client_builder`、`pub fn default_client`、`pub fn create_client`、`pub fn create_proxied_client`、`pub fn set_global_proxy_config`、`pub fn global_proxy_config`。
+**导出**：`pub fn client_builder`、`pub fn default_client`、`pub fn create_client`、`pub fn create_proxied_client`、`pub fn set_global_proxy_config`、`pub fn global_proxy_config`、`pub fn describe_error`、`pub fn describe_error_chain`。
 **主要依赖**：`reqwest`、`serde_json::Value`、`std::sync::RwLock`、`std::time::Duration`、`crate::utils::proxy`；Android 目标额外依赖 `rustls` + `webpki-roots`（仅 `cfg(target_os = "android")`）。
 
 | 符号 | 位置 | 说明 |
@@ -135,8 +138,10 @@
 | `default_client() -> Client` | http_client.rs:76 | `client_builder().build()` 的便捷封装（不读全局代理）；构建失败 `log_warn!` 后回退 `Client::new()` |
 | `create_client() -> Client` | http_client.rs:92 | 等价于 `create_proxied_client(global_proxy_config().as_ref())`，即**默认跟随全局代理设置**，30 秒超时 |
 | `create_proxied_client(proxy_config) -> Client` | http_client.rs:101 | 基于 `client_builder()` 按传入代理配置构建 client（`proxy::from_config` 生成 `reqwest::Proxy`）；**未启用时显式调用 `ClientBuilder::no_proxy()`**，禁止 reqwest 回退到读取 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` 等环境变量（否则后台运行的 v2ray 等第三方代理仍会被使用，即使 EndProtocol 内部代理开关已关闭）；构建失败时 `log_warn!` 并回退 `Client::new()`，不再 panic |
+| `describe_error(&reqwest::Error) -> String` | http_client.rs:103 | 展开传输层失败的**完整归因链**。`reqwest::Error` 的 `Display` 只有一句 `error sending request for url (...)`，病因（DNS/连接/TLS/超时）全在 `source()` 里 |
+| `describe_error_chain(&dyn Error) -> String` | http_client.rs:108 | 通用实现：逐层 `source()` 拼接并去重相邻重复段；单测用合成错误覆盖「多不重复」「重复层」「单层」三种情形 |
 
-**备注**：调用方约 15 处（services/skland_service.rs、services/account_service.rs、services/gacha_service.rs），自动继承全局代理。**Android TLS 约束**：reqwest 0.13 的 rustls 后端固定依赖 `rustls-platform-verifier`，该 crate 在 Android 上需要注入 Kotlin 组件并显式初始化，否则首次 HTTPS 握手会在 tokio worker 里 panic（实测 `Expect rustls-platform-verifier to be initialized`）。因此**禁止**直接 `reqwest::Client::new()` / `Client::builder()`——`commands/updater.rs`、`services/char_detail_service.rs`、`services/skland_service.rs`、`services/game_launcher_service.rs`、`utils/proxy.rs` 已全部改为走 `client_builder()` / `default_client()` / `create_client()`。
+**备注**：调用方约 15 处（services/skland_service.rs、services/account_service.rs、services/gacha_service.rs），自动继承全局代理。**错误文案**：发送失败一律用 `AppError::network(context, &e)`（内部走 `describe_error`），否则日志只剩 `error sending request for url (...)`，看不出是断网、DNS 还是服务端——2026-12-06 的「连续失败 5 次」正是这种无病因日志，实际原因是本机 Wi-Fi 断开。**Android TLS 约束**：reqwest 0.13 的 rustls 后端固定依赖 `rustls-platform-verifier`，该 crate 在 Android 上需要注入 Kotlin 组件并显式初始化，否则首次 HTTPS 握手会在 tokio worker 里 panic（实测 `Expect rustls-platform-verifier to be initialized`）。因此**禁止**直接 `reqwest::Client::new()` / `Client::builder()`——`commands/updater.rs`、`services/char_detail_service.rs`、`services/skland_service.rs`、`services/game_launcher_service.rs`、`utils/proxy.rs` 已全部改为走 `client_builder()` / `default_client()` / `create_client()`。
 
 ---
 
