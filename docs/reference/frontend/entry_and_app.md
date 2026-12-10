@@ -248,6 +248,86 @@
 - 与 `utils/platform.ts` 的 `isTouchPrimaryDevice()` / `supportsHover()` 是**同一套判据的两种形态**：前者是零依赖的同步读（适合模块级判断），后者是可订阅的 Hook（适合组件内按指针类型切换渲染）。
 - 使用点：`components/ui/modal.tsx` 与 `components/custom-modal.tsx`（窄屏底部抽屉）、`pages/account.tsx`（窄屏「我的」页分流）、`components/ui/tooltip.tsx`（触屏不渲染 tooltip）、`components/game-switch-rail.tsx` 与 `components/game-sidebar-rail.tsx`（触屏改点击驱动展开）、`components/game-action-panel.tsx`（长按显示取消入口）。
 
+## `src/hooks/useMasonryColumns.ts`
+**职责**：把一维列表按「**最矮列优先**」切成 N 列，得到错落瀑布流（媒体推送页用）。
+**导出**：`useMasonryColumns`（useMasonryColumns.ts:44）、`MasonryItem`（接口）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `MasonryItem`（接口） | useMasonryColumns.ts:32-37 | `{key: string; aspect: number}` —— 唯一键 + 封面宽高比（估算高度用） |
+| `CARD_FOOTER_HEIGHT` | :20 | 卡片文字区估算高度（96px），只参与「挑最矮列」 |
+| `REFERENCE_COLUMN_WIDTH` | :29 | 估算基准列宽（280px）。刻意不读真实容器宽度：所有列同宽，它只是权重，固定值保证同样输入得到同样分列结果、也免掉 ResizeObserver 触发的整页重排 |
+| `useMasonryColumns` | :44 | 参数 `(items, columns)` → 列数组 `T[][]`。`useMemo` 内逐项找最矮列推入，并列取下标小的（结果稳定） |
+
+**备注**：
+- ⚠️ **不要换回 CSS `columns` / `column-count`**：那是「填满一列再换下一列」，翻页追加时整列重排，
+  卡片会在用户眼皮底下跳位置，且视觉顺序与 Tab 顺序相反。本 hook 是**增量**的 —— 第 N+1 项只追加到
+  某一列末尾，前面已排好的位置不变（点赞/收藏导致的重渲染同理）。
+- 高度是估算（`列宽 / aspect` + 文字区定高），只影响「分到哪一列」，不影响卡片实际尺寸。
+- 调用方必须让 **JS 分列列数与 CSS 栅格列数来自同一个值**（`pages/media-feed.tsx` 用 `matchMedia`
+  算 `layoutColumns` 再映射成静态 `grid-cols-*`）—— 只改一边会少掉整列内容。
+
+## `src/hooks/useSharedElementFlip.ts`
+**职责**：共享元素打开动画（FLIP）—— 让内容视图从**被点击的卡片封面 / 小头像**缩放移动到位，而不是生硬淡入。
+**导出**：`useSharedElementFlip`（useSharedElementFlip.ts:42）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `FlipFrom`（接口） | useSharedElementFlip.ts:4 | `{x, y, scaleX, scaleY}` —— 起点到终点的位移与非等比缩放 |
+| `useSharedElementFlip` | :42 | 参数 `(active: boolean, originRect: DOMRect \| null \| undefined)` → `{targetRef, style, hasOrigin}`。`style` 是写 `--flip-from-*` 变量的内联样式；`targetRef` 挂到做动画的节点上 |
+
+**备注**：
+- **起点矩形由调用方在 `onClick` 那一刻量**（`getBoundingClientRect()`）：点击之后列表可能重排、卡片可能被滚走，事后再量就不准。所以外层量好，随视图栈传进来。
+- 用 `useLayoutEffect` 而不是 `rAF` / `useEffect`：它在 DOM 挂载后、**浏览器绘制前**同步跑完，量到的目标尺寸准确；算完立刻 setState 触发同步重渲染，第一帧的 `--flip-from-*` 就是起点，不会先闪到最终位置再跳。
+- 幂等 key 用「起点 + 目标尺寸」的字符串（`DOMRect` 每次都是新对象，比引用永远不等）：列表滚动后重新打开会重算，同一帧内重复渲染不会反复重播。
+- ⚠️ **没有起点时返回 `undefined`**（连播切下一条、键盘直接进入），调用方退化成 `.flip-in-fallback` 的轻量淡入 —— 不能硬闪。
+- ⚠️ 动画只能挂**不承担布局职责的叶子节点**（媒体舞台、封面图）。挂到带 `overflow` 的滚动容器或玻璃宿主上会引入新的合成层，导致 `backdrop-filter` 失效。
+- ⚠️ 动画元素本身**不能带 `overflow:hidden` / `contain:paint`**：那会按最终盒子裁切，而 FLIP 第一帧是「缩小并移回卡片位置」，裁切会让动画在卡片处只剩一个空洞（看起来像没播）。所以详情视图的结构是「外层布局容器（overflow-hidden）+ 内层绝对定位动画层」。
+- 关键帧在 `styles/globals.css` 的 `flip-in-shared` / `flip-in-fallback`；只动 `transform`、不动 `opacity`（理由见该处注释）。
+
+## `src/hooks/useFeedSwipeAdvance.ts`
+**职责**：视频帖的**上滑 / 向下滚滚轮 → 下一条**手势（联播）。跟手拖动、过半提交、不足一半回弹、甩动加速，全部由一个弹簧积分器驱动。
+**导出**：`useFeedSwipeAdvance(options)`（:99）、`FEED_SWIPE_VAR`（:33）、`SWIPE_COMMIT_RATIO`（:39）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `FEED_SWIPE_VAR` | useFeedSwipeAdvance.ts:33 | `--feed-swipe-y`：手势位移写进的 CSS 变量名。当前条与「下一条」预览层各自 `translate3d` 消费它，**拖动期间零 React 渲染** |
+| `SWIPE_COMMIT_RATIO` | :39 | **0.5** —— 越过舞台高度的一半才切下一条，没到就回弹（用户要的「一半前返回、一半后转跳」） |
+| `FLING_VELOCITY` / `FLING_MIN_RATIO` | :42 / :45 | 620px/s + 最小 12% 位移：够快的「一划」不必真拖过一半也切 |
+| `BACK_RESISTANCE` / `EDGE_RESISTANCE` | :48 / :51 | 往下拖（没有上一条）与拖过一整屏之后压扁位移，只给反馈不允许越界 |
+| `SNAP_SPRING` / `FLY_SPRING` | :60 / :63 | 回弹（ζ≈0.92，末端轻微过冲）与甩出（ζ≈1.16，不越过 `-height`）两套弹簧参数 |
+| `boundOffset(raw, height)` | :92 | 逻辑位移 → 展示位移：正向 ×0.26、超界 ×0.12，中间段 1:1 跟手 |
+| `useFeedSwipeAdvance` | :99 | 参数 `{enabled, onAdvance}` → `{setRoot, dragging, reset}`。`setRoot` 挂到手势面（媒体舞台）上，原生 `pointerdown` / `wheel` 都在那里绑 |
+
+**备注**：
+- **为什么位移走 CSS 变量**：拖动每帧都改位移，走 `setState` 会把评论列表、输入框、
+  播放器壳一起 60fps 重渲染。写变量只触发一次样式计算。
+- **为什么用弹簧积分而不是 CSS transition**：松手那一刻手上有速度，`transition`
+  只能从 0 速度起步（会「顿一下」再走）；弹簧把速度当初始条件接力，回弹还会自然
+  越过零点。位移函数 = 半隐式欧拉，`dt` 夹到 1/30 秒（切走再切回来差值可能是几秒）。
+- **提交后不立即切内容**：先甩到 `-height`（预览层正好落到 0），动画结束才调
+  `onAdvance`。`clampToTarget` 保证不越过 —— 越过会露出舞台底色。
+- **滚轮**：必须是**非 passive** 监听（React 的 `onWheel` 在 WebView 里是 passive，
+  `preventDefault` 无效）；累积位移后停 `WHEEL_SETTLE_MS`（150ms）再按同一套「过半」规则裁决。
+- **拖完吞一次 click**（`capture` 阶段，350ms，且只吞落在手势面内部的）：
+  否则松手补发的那一个 `click` 会被 `HlsVideo` 当成点画面 → 视频被暂停。
+- `prefers-reduced-motion` 下不走弹簧，直接到位。
+- 起手点在控件上（`input`/`button`/`[role=slider]` 等）时不接管：进度条、音量、
+  全屏按钮的拖动不能被误判成切条。
+
+## `src/hooks/useFeedFormat.ts`
+**职责**：Feed 展示用的格式化 Hook —— 相对时间与数字缩写，供网格卡片与详情视图共用。
+**导出**：`useRelativeTime`（useFeedFormat.ts:20）、`useCompactCount`（:45）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `useRelativeTime` | useFeedFormat.ts:20-41 | 秒级字符串时间戳 → 「刚刚 / N 分钟前 / N 小时前 / N 天前」（超出 30 天走 `toLocaleDateString`） |
+| `useCompactCount` | :45-63 | `19248 → 1.9万`（中文）/ `19.2k`（英文），跟随 `i18n.language` |
+
+**备注**：
+- 这两个 Hook 原先写在 `pages/media-feed.tsx` 里；卡片/详情拆到 `components/feed/` 后必须外提 ——
+  复制一份会出现两套格式化规则，两边数字迟早不一致。
+
 ## `src/hooks/useElapsedSeconds.ts`
 **职责**：等待计时 Hook——`active` 为 true 时从 0 开始每秒 +1，变回 false 时归零。给「只有转圈、没有进度」的等待加一个可见的时间刻度，让用户能判断「还在跑」还是「已经卡死」。
 **导出**：`useElapsedSeconds(active: boolean): number`（useElapsedSeconds.ts:13）。

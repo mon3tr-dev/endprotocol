@@ -3,6 +3,105 @@
 > 逐文件精读源码生成。行号基于当前工作区版本，仅用于快速定位。
 > 覆盖 `src/components/ui/` 全部 38 个文件（新增 `radio-group.tsx`、`game-badge.tsx`） + `src/components/` 下 3 个基础文件（共 41 个），以及 `src/components/crash-report-host.tsx` 崩溃提示宿主。
 
+## `src/components/feed/feed-detail-view.tsx`
+**职责**：内容详情**整窗视图**（不是弹窗）。占满 `<main>` 内容区，左上角统一返回键（`FeedViewHeader`）；图文帖走「左媒体 / 右信息」两栏，视频帖走「沉浸式」（媒体铺满 + 浮层按钮 + 右侧滑出评论面板，返回键浮在画面上）。
+**导出**：`FeedDetailView`（props: `entry` / `userId` / `onBack` / `onEntryChanged` / `onOpenAuthor?` / `videoQueue?` / `onVideoQueueAdvance?` / `onVideoQueueExhausted?` / `origin?` / `animateIn?`）、`EntryPatch`。`origin` 是共享元素打开动画的起点矩形；`animateIn` 缺省 `true`，连播/上滑切过来的那一条传 `false`。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `CHROME_HIDE_DELAY` | feed-detail-view.tsx 约 87 | 视频帖悬浮顶栏静止多久收起（2000ms）；与 `HlsVideo` 控制条的 2400ms 错开 |
+| `OVERLAY_ACTION_CLASS` | 约 78 | 视频画面上的浮层按钮（点赞/收藏/评论）。**纯色不用玻璃**：画面是任意颜色，玻璃在上面会糊成一块 |
+| `FeedNextPreview` | 约 104 | 上滑联播的**下一条预览层**：封面 + 标题 + 作者/点赞/时间，**不挂播放器**（避免「划一下试试」也建一路 HLS）。只有当前是视频帖且有下一条时渲染 |
+| `FeedInfoPanel` | 约 160 | 作者 / 正文 / 态度标签 / 互动合计 / 热评 / 评论列表 + 底部固定输入框。**图文帖与视频帖共用一份实现**，只是摆放容器不同 |
+| `FeedDetailViewProps` | 约 501 | `entry`（已收窄为 `FeedEntry`，视图栈保证非空）等，见上 |
+| `FeedDetailView` | 约 547 | 取数（详情 + 第一页评论）、可写点赞/收藏/评论状态、查看器与视频/图文形态切换、连播调度、上滑手势 |
+| `nextEntry` | 约 943 | `videoQueue[queueIndex + 1]`：上滑手势的目标。没有它时手势**不启用**（滑到一半去等接口只能弹回来） |
+| `swipe` | 约 956 | `useFeedSwipeAdvance({enabled, onAdvance})`。`enabled = canAutoAdvance && nextEntry && !commentsOpen`；`onAdvance` 复用 `advanceRef`，与「播完自动切」走同一条路径 |
+| `EntryPatch` | 约 42 | `{like?, collect?, commentDelta?}`：详情视图 → 列表的回写通道 |
+
+**备注**：
+
+- **整窗视图而不是弹窗**（2026-12 改）：早期是固定尺寸玻璃弹窗。改成页面后
+  媒体能吃到整个窗口（视频尤其明显），退出方式收敛成**一个返回键**，
+  也不再需要「玻璃弹窗不能叠玻璃弹窗」那套互斥规矩。
+- **视频帖形态**：媒体吃满整块（`isVideo` 时 `flex-1`），点赞/收藏/评论是浮在画面右侧的按钮列
+  （`bottom-24`，同时避开播放器控制条与翻页器圆点），评论面板默认收起、点评论按钮从右侧滑出。
+  视频帖**不显示页码与档位角标**（`buildDetailMediaItems` 把配图摘掉 + `MediaPager.hideChrome`），
+  顶栏也改成**悬浮**的：`absolute` 叠在画面上，鼠标移动时出现、静止 `CHROME_HIDE_DELAY`（2000ms）后
+  淡出（收起时 `pointer-events-none`，否则看不见的条会挡住画面顶部）。返回键就浮在这条里，
+  用半透明黑圆底（`tone="onMedia"`），鼠标一动就回来。
+- **视频连播**：`videoQueue` 给了（≥2 条）就启用「播完自动切下一条」
+  （`MediaPager.onVideoEnded` → `HlsVideo.onEnded`）。⚠️ 有连播时**不能**传 `loop`，
+  否则 `ended` 永远不触发。切下一条由外层 `onVideoQueueAdvance` **替换栈顶**完成 ——
+  不能用 push，否则连播一串会在栈里堆几十层，用户要按几十次返回。
+- **上滑 / 滚轮联播（2026-12）**：视频帖的媒体舞台同时是手势面
+  （`hooks/useFeedSwipeAdvance.ts`）。舞台里叠两层，都读同一个 `--feed-swipe-y`：
+  **当前条**（含 FLIP 动画层）与**下一条预览层**（`FeedNextPreview`）。
+  - **过半（`SWIPE_COMMIT_RATIO = 0.5`）或甩得够快**才切，否则回弹；两者都是弹簧
+    积分（松手速度当初始条件），所以「加速度动画」是自然的过冲/收尾，不是线性 transition。
+  - ⚠️ **位移层与 FLIP 动画层必须分开**：两者都占 `transform`，挤同一个元素上
+    一拖动就会被打开动画盖掉。当前结构是「舞台(手势面/遮罩) → 当前条(位移) →
+    FLIP 层(animation) → MediaPager」。
+  - ⚠️ 手势生效时舞台给 `touchAction: none`（否则 WebView 先把纵向拖动当滚动吃掉）；
+    不生效时**不给**，纵向拖动仍交给外层。也不能常驻 `pan-x`：它与翻页器的 `pan-y`
+    取交集后变 `none`，图文帖横滑翻页会变钝。
+  - ⚠️ 拖完吞一次 `click`（capture + 350ms），否则松手会被算成点画面 → 暂停。
+- **视频帖收起评论面板的手势**：点**画面**（`MediaPager.onVideoTap` → `HlsVideo.onStageClick` 返回 `true`，
+  于是这次点击既不暂停播放、又收起了面板）。面板头部另有返回键（收起面板本身）。
+  面板过渡同时动 `transform` + `opacity`（`--lg-dur-slow` + `--lg-ease-emphasized`），
+  收起用 `translate-x-6`（不是 `translate-x-full`）—— 短距位移配淡出比整块滑出去柔和得多。
+- **图文帖形态**：`wide:flex-row`，左媒体 `flex-1`、右信息 `wide:w-[380px]`；窄屏上下堆叠（媒体 38dvh + 信息吃剩余）。
+- ⚠️ **两套排布必须是同一份 DOM**（用 `wide:` 类切换），不要写 `wide:hidden` / `wide:flex` 两份兄弟节点 ——
+  那会把信息面板和评论列表渲染两次（DOM 翻倍、头像各下载一次）。
+- 信息面板内部分两层：**可滚动区**（作者→评论列表）+ **固定的评论输入框**，否则评论一多输入框会被推出视口。
+- ⚠️ **详情 effect 的依赖只能有 `itemId`**，不能放 `entry` 对象：点赞/收藏会 `setEntries`，传进来的 `entry` 换了新引用但内容没变，effect 会重跑 → 正文被清空 → 闪一下「加载正文」。
+- 视频走 `HlsVideo`（`autoPlay` + `defaultMuted`：静音起播才不会被 WebView 拦）。
+- `ImageViewer` 是唯一保留的浮层（大图查看器），portal 到 body；
+  传进去的必须是**和翻页器同一份** `imageList`（视频封面被剔除后的下标才对得上）。
+
+## `src/components/feed/feed-view-header.tsx`
+**职责**：详情 / 搜索 / 作者主页三个整窗视图共用的顶栏 —— **左上角返回键** + 标题 + 右侧动作区。
+**导出**：`FeedViewHeader`（props: `title?` / `onBack` / `actions?` / `tone?`）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `FeedViewHeader` | feed-view-header.tsx:28 | `h-12 shrink-0` 定高条；返回键 `ChevronLeftIcon`（**不是 `×`** —— 这些是页面，语义是「回去」而不是「关掉浮层」）；标题 `min-w-0 truncate` 吃剩余宽度，`actions` `shrink-0` |
+
+**备注**：`tone="onMedia"` 用于视频帖 —— 返回键换成半透明黑圆底、文字转白，压在画面上仍可读。
+三个视图共用一份实现，避免返回键的位置/尺寸/点击区域各自漂移（弹窗时代就出现过三种不同的关闭按钮）。
+
+## `src/components/feed/feed-search-view.tsx`
+**职责**：森空岛搜索**整窗视图**：热词（`search/hot`）→ 联想（`search/suggestion`，防抖 260ms）→ 结果瀑布流（`search/item`），三段式。
+**导出**：`FeedSearchView`（props: `userId` / `onBack` / `onOpenEntry` / `onOpenAuthor?`）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `SUGGEST_DEBOUNCE` | feed-search-view.tsx:42 | 联想防抖 **260ms**（官方是每敲一下就发一次，桌面键盘输入更快必须防抖，否则每个字符都打一次签名请求） |
+| `FeedSearchView` | 约 69 | 顶栏 = 返回键 + 搜索框（常驻，结果滚它不滚）；`browsing`（未提交）时展示热词/联想，提交后展示结果 + 触底翻页 |
+
+**备注**：
+
+- 视图**挂载即打开、卸载即销毁**：不再需要「关闭时清空」的分支，每次进来都是新实例、状态天然干净。
+- `list_id` 语义同推荐流：**一次搜索换新 UUID，翻页复用同一个**；换新的时机搞错会「翻来翻去都是第一页」。
+- 热词 `icon === 2` 是活动/专题，用主色描边区分。
+- 点作者/点内容都是**压栈**（不是「先关搜索再开详情」）—— 返回键逐层回退。
+
+## `src/components/feed/feed-user-profile-view.tsx`
+**职责**：作者主页**整窗视图**：背景图 + 头像 + 创作者标签 + 简介 + 计数（获赞/收藏/评论/关注/粉丝）+ 游戏等级 + **关注按钮** + 作品瀑布流。
+**导出**：`FeedUserProfileView`（props: `authorId` / `userId` / `onBack` / `onOpenEntry` / `origin?`）。`origin` 是头像的共享元素起点。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `USER_ITEMS_PAGE_SIZE` / `LOAD_MORE_MARGIN` | feed-user-profile-view.tsx:32 / 34 | 作品每页 20 条；触底余量 `600px`（视图内滚动，不需要整页那种 1.5 屏） |
+| `FeedUserProfileView` | 约 100 | 拉主页 + 第一页作品；关注乐观更新 + 失败严格回滚（粉丝数同步 ±1，接口不回新计数）；作品区复用 `FeedCard` |
+
+**备注**：
+
+- 作品列表与推荐流**同构**（只多 `game` / `cate` 内联引用），所以卡片、点赞、收藏、打开详情全部复用 —— 自己再写一套「主页专用卡片」只会让两处样式慢慢漂移。
+- 点赞/收藏在这个视图里维护**自己那份**列表状态：主页的作品与页面级列表不是同一份数据，只转发点击会出现「点了没反应」。
+- `authorId` 是社区用户 ID，**不是** `share.link` 里的 `imUid`。
+- 有等级（`level > 0`）的游戏才展示 —— 抓包里 `Lv0` 表示「没玩过」。
+
 ## `src/components/ui/account-avatar.tsx`
 **职责**：账户头像组件，图片加载失败时回退为首字母占位符。
 **导出**：`AccountAvatar`
@@ -366,9 +465,9 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 | `ModalContainerProps` | modal.tsx:34 | `size`（`xs/sm/md/lg/xl/2xl/full`）、`placement`（`center/top/bottom`）、`scroll`（`inside/outside`，当前未参与渲染） |
 | `CONTAINER_SIZES` | modal.tsx:44 | size→max-width：xs 360 / sm 400 / md 560 / lg 720 / xl 1100 / 2xl 1000 / full `calc(100vw-2rem)` |
 | `GlassModal` | modal.tsx:54 | 打开时挂 Esc 关闭 + 锁定 body 滚动，Portal 到 body 并提供 `close` Context；关闭时不渲染任何节点 |
-| `Backdrop` | modal.tsx:83 | 全屏遮罩 `lg-scrim z-[100]`（黑 35% + 轻模糊），**入场用 `lg-backdrop-in`（渐显背景色，不是 opacity 淡入）**——它是 `Dialog` 的父元素，用淡入会让内部玻璃在入场期间发虚；`isDismissable` 时 mousedown 点击自身关闭。**窄屏（`useIsBelowSm`）改为 `items-end` 底部对齐**（底部抽屉贴底） |
-| `Container` | modal.tsx:94 | 定位与宽度容器，`placement` 决定上下对齐。**窄屏改为底部抽屉容器**（`px-0 pt-8` + `items-end justify-center`），不再套 `CONTAINER_SIZES` 的 max-width |
-| `Dialog` | modal.tsx:123 | `role="dialog" aria-modal="true"`，`lg-float-in lg-regular rounded-2xl`（入场：`translateY(24px)+scale(0.96)` → 1，阴影同步扩散，slow 档）。**窄屏改用 `.mobile-sheet` 类**（顶部两角圆角、贴底、内部纵向滚动），不再 `rounded-2xl` |
+| `Backdrop` | modal.tsx:83 | 全屏遮罩 `lg-scrim z-[100]`（黑 35% + 轻模糊），**入场用 `lg-backdrop-in`（渐显背景色，不是 opacity 淡入）**——它是 `Dialog` 的父元素，用淡入会让内部玻璃在入场期间发虚；`isDismissable` 时 mousedown 点击自身关闭。**窄屏（`useIsBelowSm`）改为 `items-end` 底部对齐**（底部抽屉贴底）。同时通过 `DismissCtx` 把 `isDismissable` 传给 `Container` |
+| `Container` | modal.tsx:117 | 定位与宽度容器，`placement` 决定上下对齐。**窄屏改为底部抽屉容器**（`px-0 pt-8` + `items-end justify-center`），不再套 `CONTAINER_SIZES` 的 max-width。⚠️ 自己也挂了 `onMouseDown` → 判 `target === currentTarget` 后 `close()`：它是 `w-full` 铺满遮罩的，视觉上的「弹窗外面」全在它里面，只在 `Backdrop` 上判断会让外点毫无反应（见下方备注） |
+| `Dialog` | modal.tsx:152 | `role="dialog" aria-modal="true"`，`lg-float-in lg-regular rounded-2xl`（入场：`translateY(24px)+scale(0.96)` → 1，阴影同步扩散，slow 档）。**窄屏改用 `.mobile-sheet` 类**（顶部两角圆角、贴底、内部纵向滚动），不再 `rounded-2xl`。支持 `onPointerMove`（feed 详情用它做「鼠标一动悬浮标题栏就回来」） |
 | `Header` / `Heading` / `Body` / `Footer` | modal.tsx:130 / 134 / 138 / 149 | 结构分区；`Heading` 为 `h2 text-lg`；`Body` 是 forwardRef（displayName `GlassModalBody`）默认 `overflow-y-auto` 并支持 `onScroll` |
 | `CloseTrigger` | modal.tsx:153 | 右上角 x 按钮，读 Context 关闭 |
 | `GlassModalWithSub`（即 `GlassModalCompound`） | modal.tsx:174 / 194 | 挂载 8 个子件：`Backdrop/Container/Dialog/Header/Heading/Body/Footer/CloseTrigger` |
@@ -381,6 +480,9 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 **窄屏（< 640px）行为**：居中卡片改**底部抽屉**。手机上屏幕是竖的，一个居中的大卡片上下都要留白，实际可用高度被压到 40% 左右，键盘一弹就几乎看不见内容；底部抽屉从下往上展开，正文贴着拇指、顶部留给标题，键盘弹出时正文仍然可见 —— 这是 iOS/Android 系统自己所有表单弹层采用的形态。判定用 `useIsBelowSm()`（`@/hooks/useMediaQuery`）。
 
 **备注**：`Container` 接收 `scroll` prop 但实现未使用；`Backdrop` 声明了 `variant` 却不消费（`confirm-dialog.tsx:61` 传 `variant="blur"` 无效）；`xl`(1100px) 比 `2xl`(1000px) 更宽，尺寸序列不单调。
+
+- ⚠️ **「点弹窗外面关闭」必须同时挂在 `Backdrop` 与 `Container` 上**：`Container` 是 `w-full`（窄屏还 `h` 铺满）铺开在遮罩里的，负责居中/底部对齐 —— 所以视觉上的「弹窗外面」其实全都命中在容器身上，`e.target` 永远不会是遮罩自己，只写 `Backdrop` 的 `e.target === e.currentTarget` 会让外点毫无反应。
+  两个组件通过 `DismissCtx`（`ModalCtx` 旁边新增的浅层 context）共享 `isDismissable`：`Backdrop` 声明，`Container` 在自身留白被 mousedown（`target === currentTarget`，即没点在卡片里）时 `close()`。冒泡到遮罩时 `target` 已变成容器，遮罩自己的判断自然不成立，所以不会双重关闭。
 
 ## `src/components/ui/number-field.tsx`
 **职责**：数字步进器（减号 / 数字输入 / 加号），通过 Context 共享取值与上下限。
@@ -443,18 +545,33 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 **备注**：`padded` 与 `flush` 同时为 true 时以 `flush` 优先（内容 `p-0`，头行仍保留 padding）。
 
 ## `src/components/ui/select.tsx`
-**职责**：自定义下拉选择器（Portal 定位菜单），提供 `GlassSelect` 与薄封装 `Select`。
-**导出**：`Select`、`GlassSelect`、类型 `GlassSelectOption`、`GlassSelectProps`
-**主要依赖**：`react`（useEffect/useRef/useState）、`react-dom`（`createPortal`）、`@/lib/utils`、`@/components/ui/app-icon`（`ChevronDownIcon`）
+**职责**：自定义下拉选择器（Portal 定位菜单），提供 `GlassSelect` 与薄封装 `Select`，并把「带头像的选项」收成可复用件 `SelectAvatar`。
+**导出**：`Select`、`GlassSelect`、`SelectAvatar`、类型 `GlassSelectOption`、`GlassSelectProps`
+**主要依赖**：`react`（useEffect/useRef/useState）、`react-dom`（`createPortal`）、`@/lib/utils`、`@/components/ui/app-icon`（`ChevronDownIcon`）、`@/components/ui/remote-thumb`（头像走磁盘缓存）
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `GlassSelectOption` | select.tsx:6 | `{ value, label }`。`label` 类型为 **`ReactNode`**（原为 `string`；字符串本身即合法 `ReactNode`，因此是向后兼容的类型放宽）。放标识时传 `<AccountNameLine game={...}>{nickname}</AccountNameLine>` |
-| `GlassSelectProps` | select.tsx:18 | `value`（可 null）、`options`、`onChange(value)`、`className`、`placeholder`、`maxMenuHeight`（默认 288）、`highlightSelected`（默认 false，选中项加粗）、`size`（`"sm"` / `"md"`，默认 `md`）。`size` 只影响触发器高度与内边距：`md` 沿用全站标准 `h-10 sm:h-9 pl-3 pr-2.5`，`sm` 为 `h-8 pl-2.5 pr-2` —— 给工具栏里的紧凑筛选器用，避免整条栏被标准高度的控件撑高 |
-| `GlassSelect` | select.tsx:28 | 触发按钮 + fixed 定位菜单（`z-[9999]`，按下拉框底部 `top = rect.bottom + 4`）；菜单宽度 `max(150, 触发器宽度)`。触发器文案用 `min-w-0 flex-1 text-left`（由 `label` 内部自行 `truncate`）。**窄屏**：触发器高度 40px（`h-10 sm:h-9`）、选项行最小 44px（`min-h-[44px] sm:min-h-0`）；打开后按实际尺寸把菜单**夹进视口**（宽度收到 `100vw - 16px`、位置靠边对齐、底部越界时改为向上弹出）—— 触发器在屏幕右侧时菜单会横向溢出（手机上尤其明显：打开后一半在屏幕外，选不到） |
-| `SelectProps` / `Select` | select.tsx:179 / 190 | 薄封装：回调取 `onValueChange ?? onChange`；**两者都不传时直接返回 null（不渲染）** |
+| `GlassSelectOption` | select.tsx:7 | `{ value, label, icon?, hint? }`。`label` 类型为 **`ReactNode`**（原为 `string`；字符串本身即合法 `ReactNode`，因此是向后兼容的类型放宽）。`icon` 是**选项前缀**（头像/图标），`hint` 是菜单行右侧的次要说明（触发器里不显示）。**头像请传 `icon` 而不是拼进 `label`** —— 触发器与菜单项共用同一段对齐逻辑，塞进 `label` 时两边各写一遍垂直居中，必然一个高一个低 |
+| `GlassSelectProps` | select.tsx:30 | `value`（可 null）、`options`、`onChange(value)`、`className`、`placeholder`、`maxMenuHeight`（默认 288）、`highlightSelected`（默认 false，选中项加粗）、`size`（`"sm"` / `"md"`，默认 `md`）。`size` 同时影响**高度 / 字号 / 内边距 / 前缀图标尺寸**：`md` = `h-10 sm:h-9 text-sm`（36/36px、14px 字、20px 图标），`sm` = `h-9 sm:h-8 text-xs`（窄屏 36px / 桌面 32px、12px 字、16px 图标）。⚠️ **字号必须跟着档位走、不能写死在基础类**，且窄屏要用与 `GlassButton` 相同的 `h-9 sm:h-8` —— 两者不一致时并排放在工具栏里就是「高度一样、字一大一小」，看起来像尺寸错了 |
+| `SelectLabel`（私有） | select.tsx:91 | 把 `label` 归一成 flex 行里的形态：字符串包 `min-w-0 flex-1 truncate`；`ReactNode` 只给 `min-w-0 flex-1`（**不加 `truncate`**，否则会把调用方自己那层 flex 的换行/省略策略一票否决）。两者都加 **`leading-tight`（1.25）** |
+| `SelectIcon`（私有） | select.tsx:101 | 前缀图标容器：固定 `h-5 w-5`（`md`）/ `h-4 w-4`（`sm`）、`shrink-0`、`overflow-hidden`、`rounded-full` |
+| `SelectAvatar`（导出） | select.tsx:130 | 头像选项件：有 `src` 时走 `RemoteThumb`（经 `download_image` 落盘缓存 —— 森空岛 CDN 不带 Referer 会拒绝），无 `src` 时显示昵称首字占位（纯色圆底，不转圈：下拉是弹出层，每次打开等小头像转圈会显得整条菜单在卡） |
+| `GlassSelect` | select.tsx:148 | 触发按钮 + fixed 定位菜单（`z-[9999]`，按下拉框底部 `top = rect.bottom + 4`）；菜单宽度 `max(150, 触发器宽度)`。触发器是**一条** `items-center` 的 flex 行：`[图标] + label + [hint（仅菜单）] + 箭头`，文案**不再套第二层 flex**（多一层就多一个独立居中基准，行高不对称时头像与文字会各自偏一点）。**窄屏**：触发器高度 40px、选项行最小 44px；打开后按实际尺寸把菜单**夹进视口**（宽度收到 `100vw - 16px`、位置靠边对齐、底部越界时改为向上弹出） |
+| `SelectProps` / `Select` | select.tsx:344 / 354 | 薄封装：回调取 `onValueChange ?? onChange`；**两者都不传时直接返回 null（不渲染）** |
 
-**备注**：打开状态下任意 document mousedown 或 window scroll（capture）都会关闭菜单（select.tsx:48-62）。菜单入场用 `animate-scale-in`（slow 档，`-8px + scale(0.9)`，origin 由该类内置为 top center），关闭先置 `closing` 播 `animate-fade-out`、280ms 后卸载（closeMenu，:37-45），收尾不再被切掉。
+**备注**：
+
+- **「大小不对」的根因与修法**（2026-12）：`sm` 档的下拉框曾把 `text-sm` 写死在基础类里，
+  而旁边同档按钮是 `text-xs` —— 高度一致、字号差 2px，并排放在一条工具栏里就是
+  「这个控件大小不对」。同时下拉框只有 `h-8` 而按钮是 `h-9 sm:h-8`，窄屏（<640px）
+  下还会再差 4px。现在两边共用同一条 `h-9 sm:h-8` + `text-xs`
+  （实测：桌面档 32px/12px、窄屏档 36px/12px，与按钮完全一致）。
+- **「昵称看起来有点歪」的根因与修法**：触发器和菜单项都是 `items-center` 的 flex 行，`text-sm` 默认行高 1.5（20px 行盒）。中文字体的 ascent/descent 常上下不对称（下沿留得多），于是「行盒居中」在视觉上会偏低 1~2px。把行高收到 `leading-tight`（1.25）后行盒紧贴字形，flex 居中 = 视觉居中。
+  **不用** `leading-none`（1.0）：`g` `y` `p` 这类下伸部会被削掉，而中文昵称里拼音名/英文 ID 很常见。
+- 打开状态下任意 document mousedown 或 window scroll（capture）都会关闭菜单（select.tsx:48-62）。
+- 菜单入场用 `animate-scale-in`，关闭先置 `closing` 播 `animate-fade-out`、280ms 后卸载（`closeMenu`），收尾不再被切掉。
+- 头像路径**必须**走 `RemoteThumb`（`cacheManager` → 后端 `download_image`）：森空岛图片 CDN 对不带 Referer 的原始 `<img>` 请求会拒绝。
+
 
 ## `src/components/ui/settings-row.tsx`
 **职责**：设置项行（左侧标题描述、右侧控件），及统一分隔线。
@@ -648,16 +765,25 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 **备注**：`GlassRadioGroup.Item` 必须在 `GlassRadioGroup` 内部使用（否则抛错「必须放在 GlassRadioGroup 内部」）；默认横向、整组宽度 `w-fit`，容器胶囊边框与 `ToggleGroup` 保持一致但内边距/字号更大（`h-8`、`text-sm`）以便承载协议名。
 
 ## `src/components/ui/remote-thumb.tsx`
-**职责**：远程缩略图组件（2026-11 新增）：先把 http(s) 地址经 `cacheManager`（后端 `download_image` → 本地文件 → blob URL）下载缓存再显示；**加载失败或地址为空回退为首字母占位块**，加载中显示 pulse 占位。挂载期间 `request` 持有缓存引用防 blob 被回收，卸载 `release`。当前使用方：`/building` 页面（干员头像 `char/portrait/{charId}.png`）、`/game-data` 页面（章节/集成战略/保全封面、历险签约图标；该页面保证 `src` 非空才挂载，无封面条目不再渲染占位）。
+**职责**：远程缩略图组件：先把 http(s) 地址经 `cacheManager`（后端 `download_image` → 本地文件 → blob URL）下载缓存再显示；**加载失败或地址为空回退为首字母占位块**，加载中显示转圈（可选文案）。挂载期间 `request` 持有缓存引用防 blob 被回收，卸载 `release`。使用方：媒体推送网格卡片与详情（`components/feed/*`）、`/building`、`/game-data` 等。
 
 **导出**：`RemoteThumb`。
-**主要依赖**：`react`（useState/useEffect）、`clsx`、`@/utils/imageCacheManager`（`cacheManager`）。
+**主要依赖**：`react`（useState/useEffect）、`clsx`、`react-i18next`、`@/utils/imageCacheManager`（`cacheManager`）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `RemoteThumb` | remote-thumb.tsx:19 | props：`src?`（远程地址，空则直接渲染占位）、`alt`（占位字母与 aria-label）、`className?`（尺寸/圆角，占位与图片共用）、`fallbackClassName?`（占位块追加样式） |
+| `RemoteThumb` | remote-thumb.tsx 约 53 | props：`src?`（远程地址，空则直接渲染占位）、`alt`（占位字母与 aria-label）、`className?`（尺寸/圆角，占位与图片共用）、`fallbackClassName?`（占位块追加样式）、`showLoadingText?`（加载中是否显示「正在加载…」文案） |
 
-**备注**：与 `<Img>` 的区别——`Img` 在下载失败时永远停留在 animate-pulse 占位（无法区分失败），本组件通过自己持有 `cacheManager.load` 的 Promise 区分加载中/失败。引用计数模型与 `Img` 相同（mount 时 request、unmount/release）。成功后渲染裸 `<img>`（object-cover）。
+**备注**：
+- **三态而不是两态**：加载中 / 已就绪 / 失败。早期「加载中」只是淡淡一层 `animate-pulse` 底色，
+  慢网下一整屏都是跳动的空块、分不清在加载还是坏了。现在加载中画的是**转圈**，大尺寸位置
+  （网格封面、详情主图）再配一行文案（`showLoadingText`）；头像/图标位放不下文字，只转圈。
+- ⚠️ **解码用游离的 `new Image()`，不是 `img.decode()`**：加载态下根节点是占位块、`<img>` 还没挂载，
+  拿它的 ref 永远是 null —— decode 永远跑不到，结果是「一直转圈、图永远不出来」。游离 Image 解码完
+  再把 blob URL 交给 React 渲染，浏览器复用已解码位图，上屏无二次开销。
+- 渲染成功后的 `<img>` 带 `decoding="async"`：不阻塞主线程，瀑布流滚动不发涩。
+- 内存里已有该图时（`cacheManager.isCached`）直接跳过加载态，不闪转圈。
+- 与 `<Img>` 的区别——`Img` 在下载失败时永远停留在 animate-pulse 占位（无法区分失败），本组件通过自己持有 `cacheManager.load` 的 Promise 区分加载中/失败。引用计数模型与 `Img` 相同（mount 时 request、unmount/release）。
 
 ## `src/components/ui/glass/index.ts`
 **职责**：玻璃拟态风格统一出口（barrel）：把各基础文件里的 `Glass*` 组件与类型再导出，供 `@/components/ui/glass` 一键引入。
@@ -683,7 +809,7 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 | `GlassProgressCircle`、`GlassMeter` | glass/index.ts:15 | 来自 `../progress` |
 | `GlassTable` | glass/index.ts:16 | 来自 `../table` |
 | `GlassNumberField` + 类型 | glass/index.ts:17 | 来自 `../number-field` |
-| `GlassSelect` + `GlassSelectProps`、`GlassSelectOption` | glass/index.ts:18 | 来自 `../select` |
+| `GlassSelect` + `GlassSelectProps`、`GlassSelectOption`、`SelectAvatar` | glass/index.ts:19-22 | 来自 `../select`（`SelectAvatar` 是选项前缀头像件，见下节） |
 | `GlassRadioGroup` + `GlassRadioGroupProps`、`GlassRadioGroupItemProps` | glass/index.ts:19-23 | 来自 `../radio-group`（单选组，`GlassRadioGroup.Item` 复合用法） |
 | `GlassInputOTP` + 类型 | glass/index.ts:24 | 来自 `../input-otp` |
 | `GlassModal`、`GlassModalCompound`、`GlassAlertDialog`、`GlassAlertDialogCompound` + 2 类型 | glass/index.ts:25-32 | 来自 `../modal` |
@@ -751,27 +877,88 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 10. **`confirmDialog` 依赖 Host**：未挂载 `ConfirmDialogHost` 时永远 resolve `false`（confirm-dialog.tsx:18）。
 
 ## `src/components/ui/media-pager.tsx`
-**职责**：媒体翻页器 —— **图片与视频共用同一个舞台**，一次只显示一项，左右滑动/箭头/圆点切换；图片可点开进 `ImageViewer`。
+**职责**：媒体翻页器 —— **图片与视频共用同一个舞台**，一次只显示一项，左右滑动/箭头/圆点切换；图片可点开进 `ImageViewer`。舞台尺寸**由父容器决定**（组件自身 `h-full w-full`），所以详情弹窗里换内容不会改变弹窗大小。
 
-**导出**：`MediaPager`（props: `items: MediaItem[]` / `onOpenImage(imageIndex)` / `alt`）。
+**导出**：`MediaPager`（props: `items: MediaItem[]` / `onOpenImage(imageIndex, originRect?)` / `alt` / `initialIndex?` / `autoPlayVideo?` / `hideChrome?` / `onVideoTap?`）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `STAGE_MAX_HEIGHT` / `IMAGE_MAX_HEIGHT` | media-pager.tsx:8-11 | 舞台与单图的高度上限（`min(56vh,620px)` / `min(52vh,580px)`） |
-| `SWIPE_SLOP` | media-pager.tsx:14 | 8px，判定「点击」还是「滑动」的阈值 |
-| `SWIPE_RATIO` | media-pager.tsx:16 | 0.16，触发翻页所需的横向位移占容器宽度比例 |
-| `PagerImage` | media-pager.tsx:约 40 | 单张图片，**走 `useCachedImage`**（不是裸 URL）；按自然尺寸封顶适配不同尺寸 |
-| `MediaPager` | media-pager.tsx:约 190 | 单张显示 + 滑动/箭头/圆点切换；视频项自行渲染 `HlsVideo` |
+| `SWIPE_SLOP` | media-pager.tsx:11 | 8px，判定「点击」还是「滑动」的阈值 |
+| `SWIPE_RATIO` | media-pager.tsx:13 | 0.16，触发翻页所需的横向位移占容器宽度比例 |
+| `PagerImage` | media-pager.tsx 约 40 | 单张图片，**走 `useCachedImage`**（不是裸 URL）；`max-h-full max-w-full object-contain` —— 小图按自然尺寸、大图等比缩入，**不再按自身比例撑高舞台**。加载中是**转圈 +「正在加载…」**（详情舞台整块黑底，只转圈会让人以为播放器挂了） |
+| `MediaPager` | media-pager.tsx 约 160 | 根节点 `h-full w-full`（高度由父级给）；单张显示 + 滑动/箭头/圆点切换；视频项自行渲染 `HlsVideo` |
+| `hideChrome`（prop） | media-pager.tsx | `true` 时不渲染**任何**翻页控件：页码徽标、左右箭头、底部圆点行、`▶ 视频 720P` 档位角标。详情弹窗的视频帖用它（视频是主体，页码/角标只是噪音） |
+| `onVideoTap`（prop） | media-pager.tsx | 透传给 `HlsVideo.onStageClick`。返回 `true` 表示点击已被消费（详情弹窗用它做「评论区开着时点视频 = 收起评论区」，且**不暂停**） |
 
 **备注**：
-- **为什么把视频并进来**：原先视频单独占左栏下方一块，视频帖左栏很高、图片帖很矮，弹窗高度随内容跳动；两项媒体同时存在时左栏被撑得更长。合并后舞台统一，切图/切视频不改变布局。
-- **不同尺寸的图片**：舞台用「自然尺寸封顶 + `object-contain`」—— 小图（如 459×689）保持原尺寸不放大、不糊；大图（如 4000×6000）等比缩进 `max-h` 框内，不裁内容。加载中用服务端 `width/height` 先算 `aspect-ratio` 占位，切换时高度不跳。
+- ⚠️ **组件自己不定高**：早期它按内容比例撑开、再用 `STAGE_MAX_HEIGHT` / `IMAGE_MAX_HEIGHT` 封顶，
+  结果是「竖图帖弹窗高、横图帖弹窗矮」。现在舞台由调用方给定（详情弹窗是一块固定区域），
+  组件只负责把内容 `object-contain` 塞进去 —— 这是「每条内容打开后弹窗一样大」的前提。
+- **圆点/档位信息浮在画面底部**（绝对定位 + 渐变），不占额外高度；视频项抬到 `bottom-14`，
+  避开播放器自己的进度条/音量/全屏按钮。
+- **为什么把视频并进来**：原先视频单独占左栏下方一块，视频帖左栏很高、图片帖很矮，
+  弹窗高度随内容跳动；两项媒体同时存在时左栏被撑得更长。
 - 视频项**不接管指针事件**：否则点播放条、拖进度条会被当成翻页手势。
-- 视频的档位/时长移到底部与圆点同一行，不再单独占一块。
 - **视频帖不显示封面图**：`buildMediaItems` 会把与 `video.cover` 同一张的图从图集里剔除（见 `viewerImages`），点开视频帖直接落在播放器上。
+- `autoPlayVideo` 打开时**同时**给 `HlsVideo` 传 `defaultMuted` —— 带声音的自动播放会被 WebView 策略拦下（`play()` reject），表现是「视频帖点开只有封面不动」。列表里绝不自动播放（多个视频会一起吵）。
 - 媒体序列由 `utils/feedMedia.ts` 的 `buildMediaItems` 生成（图片在前、视频在后）。
 - **不用 emoji / 字符画**：计数徽标用 `PlayIcon`，翻页用 `ChevronLeftIcon` / `ChevronRightIcon`（`components/ui/app-icon.tsx`）。
 - ⚠️ **本目录下所有图片都必须经 `useCachedImage`（后端 `download_image`）**，不能把 CDN 裸 URL 直接塞进 `<img>`：部分 WebView 环境下裸 URL 加载不出来，表现为「缩略图能看、放大一片黑」「主图正常、缩略图条全是裂图」。涉及 `PagerImage`、`ImageViewer` 主图与 `ThumbImage`、`HlsVideo` 的 `CachedPoster` / `poster`。
+
+## `src/components/feed/hover-video-preview.tsx`
+**职责**：网格里**视频帖的悬停预览**：静音、循环、无控件。与详情里的 `HlsVideo`（完整播放器）刻意分开。
+**导出**：`HoverVideoPreview`（props: `src` / `poster` / `active` / `className?`）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `HOVER_DELAY_MS` | hover-video-preview.tsx:36 | 悬停 **260ms** 后才真正加载。不防抖的话「从卡片 A 划到 B」会把中间每张都创建+销毁一次 hls 实例 |
+| `HoverVideoPreview` | :54 | `active` 为假 → **连 `<video>` 都不创建**；离开立即 `hls.destroy()` 并摘 `src` |
+
+**备注**：
+- 与 `HlsVideo` 的分工：用户**还没决定要看**时给静音循环预览（无控件、无进度），点开详情才是完整播放器。
+- **懒加载 + 立即销毁**：瀑布流一屏十几张卡片，绝不能同时挂十几路 HLS。已验证「划过 6 张 → 创建 0 个；停在 1 张 → 存活 1 个」。
+- ⚠️ **封面只在真的出画面后才淡入**：反过来（hover 就把封面淡掉）会在防抖 260ms + 起播缓冲期间露出一块底色，正是「鼠标一放上去卡片先白了」的观感来源。
+- 失败（`auth_key` 过期 / 编解码不支持）**静默回退封面**，不弹错误 —— 用户本来就没主动要播放。
+- 页面隐藏时 `pause()`，回到前台且仍悬停才恢复：后台不该继续解码视频。
+- 地址与 hls 参数来自 `utils/videoProxy.ts`（与详情播放器共用，避免「详情能播、预览黑屏」）。
+
+## `src/components/feed/feed-card.tsx`
+**职责**：推荐流网格里的一张卡片（错落瀑布流单元）：上封面（**比例随原图变化**）+ 下标题/作者/游戏标签/点赞/收藏/评论数/相对时间。
+**导出**：`FeedCard`（props: `entry` / `onOpen` / `gameLabel` / `onToggleLike` / `onToggleCollect` / `busy` / `onOpenAuthor?`）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `MEDIA_BADGE_CLASS` | feed-card.tsx 约 35 | 封面角标（视频/多图）。**刻意不用玻璃**：卡片已是 `.lg-material`（自带模糊），再叠 `backdrop-filter` 就违反「互为祖先不得超过一层」的约束，故用 `bg-black/55` 纯色 |
+| `ActionButton` | feed-card.tsx 约 55 | 列表内的点赞/收藏按钮：`aria-pressed` 表达选中态，`stopPropagation` 防止触发「打开详情」 |
+| `FeedCard` | feed-card.tsx 约 128 | 根元素是 `role="button"` 的 `<div>`，因为内含点赞/收藏两个真按钮（`<button>` 不能嵌 `<button>`）。封面高度取 `coverAspect(item)`，这是「错落」的来源。根带 **`data-feed-card`**、封面带 **`data-feed-cover`** —— 供外层量共享元素动画的起点（`onOpen(entry, card)` 交出的是卡片根元素） |
+
+**备注**：
+- 封面比例来自 `utils/feedMedia.ts` 的 `coverAspect()`（原图 `width/height` 夹紧到 0.6~1.25），
+  不再硬编码 `aspect-[4/5]` —— 等高网格看起来像表格，官方是参差的。
+- 缩略图走 `RemoteThumb`（下载缓存 + 失败回退首字母），`absolute inset-0 h-full w-full` 铺满比例框。
+- **视频帖悬停预览**：`onMouseEnter/Leave`（不是 `mouseover/out` —— 后者在卡片内部子元素间移动也会触发）
+  挂 `HoverVideoPreview`，只有 `supportsHover()` 为真（鼠标/触控板）且 `viewKind===1` 时才挂监听；
+  触屏没有 hover，挂了只会在点按时闪一下。预览层的 z 序在封面之上、「视频」角标之下 ——
+  角标要在预览期间继续可见，否则用户会忘记这是视频。
+
+
+## `src/hooks/useMasonryColumns.ts`
+**职责**：把一维列表按「**最矮列优先**」切成 N 列，得到错落瀑布流。
+**导出**：`useMasonryColumns<T extends MasonryItem>(items, columns): T[][]`、`MasonryItem`（`{key, aspect}`）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `CARD_FOOTER_HEIGHT` | useMasonryColumns.ts:20 | 卡片文字区估算高度（96px），只用于挑列 |
+| `REFERENCE_COLUMN_WIDTH` | :29 | 估算基准列宽（280px）。刻意不读真实容器宽度：所有列同宽，它只是权重，固定值让同样输入永远得到同样分列 |
+| `useMasonryColumns` | :44 | `useMemo` 内逐项找最矮列推入；并列取下标小的，保证结果稳定 |
+
+**备注**：
+- ⚠️ **不要换回 CSS `columns`**：那是「填满一列再换下一列」，翻页追加会整列重排 —
+  卡片会在用户眼皮底下跳位置，而且视觉顺序与 Tab 顺序相反。
+  本 hook 是**增量**的：第 N+1 项只追加到某一列末尾，前面已排好的位置不变。
+- 高度是估算（封面 `列宽 / aspect` + 文字区定高），只影响「分到哪一列」，不影响卡片实际尺寸。
+- 调用方必须让 **JS 分列列数与 CSS 栅格列数来自同一个值**（`media-feed.tsx` 用 `matchMedia`
+  算出 `layoutColumns` 再映射成静态 `grid-cols-*`）—— 只改一边会少掉整列内容。
 
 ## `src/utils/feedMedia.ts`
 **职责**：把图集与视频合并成统一的 `MediaItem[]` 序列，供 `MediaPager` 消费；并提供图片/视频的展示档位与尺寸解析。
@@ -785,8 +972,14 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 | `imageSize(image)` / `videoSize(video)` | 字符串宽高 → 数字（解析失败按 0），用于给舞台预留 `aspect-ratio` |
 | `preferredVideoInfo(video)` | 优先 720P，其次第一档 |
 | `mediaThumbnail(item)` | 图片取自身 URL，视频取 `cover` |
+| `coverAspect(item)` | **卡片封面宽高比**：`cover` → `imageList[0]` → `videoList[0].cover`，再夹紧到 `0.6 ~ 1.25`。错落瀑布流靠它决定每格占多高 |
+| `DEFAULT_COVER_ASPECT` | 拿不到尺寸时的兜底（`0.8` = 4:5，与旧的等高网格观感一致） |
+| `buildDetailMediaItems(images, videos)` | **详情弹窗专用序列**：有视频时**只保留视频**（摘掉配图），没有视频时退回完整序列。视频帖因此不显示页码/翻页控件 |
 
 > ⚠️ `imageIndex` **不能用 `imageList` 的原始下标**：视频封面被剔除后两者会错位，表现为「点第二张，放大的是第一张」。查看器与翻页器必须都取 `viewerImages` 的同一份结果。
+>
+> ⚠️ `coverAspect` 的**夹紧**不是可选的：服务端尺寸从 459×689 到 4000×6000 都有，还有整张长截图
+> 这类极端比例。不夹的话超长图会把一列撑到几屏高、超宽图会缩成几像素的细缝。
 
 ## `src/components/ui/image-viewer.tsx`
 **职责**：全屏图片查看器 —— 缩放（1x~8x）、拖拽平移、旋转（90° 步进）、多图翻页、**点空白关闭**。
@@ -834,7 +1027,7 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 ## `src/components/ui/hls-video.tsx`
 **职责**：HLS（`.m3u8`）播放器封装，**自带一套自绘控件**（不使用浏览器原生 `controls`）。森空岛视频是 HLS + 带过期 `auth_key` 的签名地址；桌面 Tauri 用的是 WebView2、移动端是 Android WebView，**都不保证**原生支持 HLS，因此统一走 `hls.js`。
 
-**导出**：`HlsVideo`（props: `src` / `poster` / `className` / `autoPlay` / `loop`）、`CachedPoster`（文件内 `ControlButton`、`formatTime`）。
+**导出**：`HlsVideo`（props: `src` / `poster` / `className` / `autoPlay` / `defaultMuted` / `loop`）、`CachedPoster`（文件内 `ControlButton`、`formatTime`）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
@@ -877,4 +1070,7 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 - `auth_key` 过期 ⇒ 403 ⇒ fatal ⇒ 回退封面。重新打开详情页会拿到新签名地址，所以不做自动重试。
 - `maxBufferLength: 24`：点播场景给足缓冲，拖进度条时才不会反复重新请求。
 - `video.play()` 的 rejection 只记日志、**不当失败**：自动播放被浏览器策略拦下是正常情况，用户点一下就播。
+- ⚠️ **`defaultMuted` 必须用 ref 写 DOM property**：React 的 `muted` JSX 属性设置的是 property 而不是
+  attribute，元素插入时自动播放策略已经判完了 —— 带声音的 `play()` 照样被拦。`defaultMuted` 在挂载与
+  换 `src` 时显式 `video.muted = …`，是「详情弹窗打开即播」能真正播起来的原因（Android WebView 尤其严格）。
 - hls.js 在 `vite.config.ts` 里单独拆成 `vendor-hls` 块（578 kB），只在打开媒体推送页时才加载。

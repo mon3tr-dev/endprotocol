@@ -604,7 +604,7 @@
 
 ## `src-tauri/src/utils/api_health.rs`
 **职责**：API 连续失败熔断器（约 300 行）。记录森空岛接口连续失败次数、分类与服务器时间偏差；达到阈值后置位全局 `BLOCKED`，后续 `call_skland_api` 立即失败，避免前端无限等待，并通过 `app:api-health` 事件通知前端弹出提示。熔断带**冷却期**（到点自动放行一次探测），不再是只能靠用户手动解除的永久闩锁。
-**导出**：`ApiFailureKind`、`ApiHealthSnapshot`、`CLOCK_SKEW_THRESHOLD_SECONDS`、`init`、`is_blocked`、`ensure_available`、`clear_after_repair`、`record_success`、`record_failure`、`reset`、`snapshot`、`classify_error`、`is_benign_business_error`、`is_session_invalid`。私有：`BLOCK_THRESHOLD`、`SIGNATURE_BLOCK_THRESHOLD`、`DEVICE_FINGERPRINT_BLOCK_THRESHOLD`、`BLOCK_COOLDOWN_SECS`、`ATTENDANCE_ALREADY_SIGNED_CODE`、`SESSION_INVALID_CODE`、`APP_HANDLE`、`BLOCKED`、`BLOCKED_UNTIL_MS`、`STATE`、`state`、`now_millis`、`clear_block`。
+**导出**：`ApiFailureKind`、`ApiHealthSnapshot`、`CLOCK_SKEW_THRESHOLD_SECONDS`、`init`、`is_blocked`、`ensure_available`、`clear_after_repair`、`record_success`、`record_failure`、`reset`、`snapshot`、`classify_error`、`is_benign_business_error`、`is_session_invalid`、`is_bad_request_error`。私有：`BLOCK_THRESHOLD`、`SIGNATURE_BLOCK_THRESHOLD`、`DEVICE_FINGERPRINT_BLOCK_THRESHOLD`、`BLOCK_COOLDOWN_SECS`、`ATTENDANCE_ALREADY_SIGNED_CODE`、`SESSION_INVALID_CODE`、`BAD_REQUEST_CODE`、`APP_HANDLE`、`BLOCKED`、`BLOCKED_UNTIL_MS`、`STATE`、`state`、`now_millis`、`clear_block`。
 **主要依赖**：`chrono`、`serde::Serialize`、`std::sync::{Mutex, OnceLock}`、`std::sync::atomic`、`tauri::{AppHandle, Emitter}`、`crate::utils::AppError`。
 
 | 符号 | 位置 | 说明 |
@@ -625,7 +625,9 @@
 | `snapshot()` | `snapshot` | 返回当前状态（命令 `get_api_health`、诊断 manifest） |
 | `classify_error(code, message, clock_skew_seconds)` | `classify_error` | 按服务器时间偏差 → **会话失效（先判）** → `数美`/`deviceprofile`/`device_id` → sign/timestamp/签名/过期 → cred/token/401/403 → 5xx 顺序分类 |
 | `is_benign_business_error(code, message)` | `is_benign_business_error` | 白名单：`code=10001`（已签到）或文案含 `重复签到`/`已签到`/`已经签到`/`already signed` 时返回 `true`，表示「目标状态已达成」的幂等成功，不应计失败、重试或告警 |
-| `is_session_invalid(code, message)` | `is_session_invalid` | `code=10000` 或文案含 `请求异常`/`unauthorized`（且不是幂等结果）时返回 `true`：表示**该 cred 已对数据域失效**，唯一解法是换 cred，而不是重试网络 |
+| `is_session_invalid(code, message)` | `is_session_invalid` | `code=10000` 或文案含 `请求异常`/`unauthorized`（且不是幂等结果、不是参数错误）时返回 `true`：表示**该 cred 已对数据域失效**，唯一解法是换 cred，而不是重试网络 |
+| `is_bad_request_error(code, message)` | `is_bad_request_error` | **新增（2026-12）**：`code=10001` + 文案含 `参数错误`/`参数不合法`/`invalid parameter`/`bad request` 等，或文案本身命中参数类字样时返回 `true`。表示请求**参数**被拒（确定性失败），既不是凭证问题也不该重试 |
+| `ApiFailureKind::BadRequest` | 枚举 | 参数错误专用分类。`record_failure` 命中它时**只记日志、不动计数**（`consecutive_failures` 不增、不熔断） |
 
 **备注**：
 - 由 `services/skland_service.rs` 的 `call_skland_api` 调用：请求前 `ensure_available`，成功置 `record_success`，HTTP/JSON/业务错误按类型 `record_failure`；并从响应头 `Date` 计算本地时钟偏差。
@@ -633,6 +635,16 @@
 - 数美设备指纹（dId 获取）失败的计数在 `SklandService::fetch_new_did` 内部完成（`DeviceFingerprint`，阈值 3），`call_skland_api` 中 dId 失败不再重复计 `Network`。
 - 事件名 `app:api-health`；payload 即 `ApiHealthSnapshot`。前端 `src/utils/crashReporting.ts` 监听后收起 Splash 并把账户标记为不可用（`src/utils/accountAvailability.ts`），弹窗为非致命，可关闭后继续使用应用。
 - **`10000 请求异常` 必须归为 `Auth` 而不是 `Server`**：它是服务端轮换会话后数据接口的单点拒绝（同一时刻 `/api/v1/user/check` 仍返回 `code=0`）。归成 `Server` 会把「换一把 cred 就好」的问题报成网络故障并白白重试。判定顺序上 `is_session_invalid` 必须早于通用关键字匹配。
+- **`10001` 是个多义码，必须结合文案判**（2026-12 事故）：
+  - `10001 + 请勿重复签到` → `is_benign_business_error`，幂等成功；
+  - `10001 + 参数错误` → `is_bad_request_error` → `ApiFailureKind::BadRequest`。
+  早期只按码值把 `10001` 兜进 `Auth`，于是「搜索接口传了 `pageSize=20`」这一个
+  参数错误触发了换 cred（无效）+ 计入连续失败，连撞 5 次后**全局熔断**，
+  签到、刷新账户、推荐流一起报 `API requests are paused`。
+  - `classify_error` 里 `is_bad_request_error` 必须**排在** `is_session_invalid`
+    与通用 `code == 10001` 分支之前，否则前者永远轮不到。
+  - `call_skland_api` 命中 `BadRequest` 时**立即返回** `AppError::ApiError`
+    （带真实业务码），不继续三轮重试 —— 同样的参数再发也是同一个错误。
 - **熔断不得挡住修复路径**：`SklandService::refresh_cred_by_hytoken` 与 `check_cred` 都**不调** `ensure_available()`。换 cred 只依赖 hytoken，是熔断的解药；若也被拦，恢复链会被自己锁死（旧行为：必须手动重新登录才能恢复）。
 - 静默模式不初始化该服务（不建立 WebView，也无业务请求）。
 
@@ -700,6 +712,10 @@
 | `register(builder)` | 注册异步 URI 协议，透传 `Range` 请求头 |
 | `is_allowed(raw)` | 白名单校验（`skland-vod.hycdn.cn` / `bbs.hycdn.cn` / `zonai.skland.com`，仅 http(s)） |
 | `rewrite_playlist(text, base)` | 重写 m3u8 里的分片/密钥 URL（相对路径先 `base.join` 成绝对） |
+| `MediaCache` / `CacheEntry` | 内存 LRU：`HashMap` + 访问序号 `tick`，`max_bytes` 为字段（测试用小上限验证淘汰）；条目带 `expires_at`、`content_type`、`content_range`、`status` |
+| `cache()` / `cache_get` / `cache_put` | 全局缓存的读写（`OnceLock<Mutex<MediaCache>>`） |
+| `cors_headers()` | 代理响应必备的 CORS 头（抽出来供缓存命中路径复用） |
+| `SEGMENT_CACHE_MAX_BYTES` / `SEGMENT_CACHE_MAX_ENTRY` / `SEGMENT_TTL` / `PLAYLIST_TTL` | 缓存上限与存活期：48MB 总量、单条 2MB、分片 120s、清单 60s |
 
 **备注**：
 - ⚠️ **代理 URL 的形态取决于平台**：WebView2 / Android WebView 不支持非标准协议，wry 把自定义协议
@@ -720,3 +736,11 @@
   所以 `Content-Length` 要按**重写后**的字节数重新算（不能用上游那个）。
 - **安全**：域名白名单 + 仅 http(s)，否则会变成开放的 SSRF 入口。
 - 注册点：`lib.rs` 的 `register_dev_asset_protocol(builder)` 之后。
+
+**内存缓存（2026-12 新增）**：
+- **为什么要缓存**：hls.js 的缓冲只有几十秒；视频 `loop` 播放、来回拖进度条、或退出详情再点开同一条内容时，同一批分片会被反复重新请求 —— 每次都要走「WebView → 自定义协议 → Rust → reqwest → CDN」，观感是「拖回去又卡一下」；弱网下重取失败还会让播放器拿到空 body、报 fatal 回退封面。
+- **缓存键 = 目标 URL + `Range`**（用 `\u{1}` 分隔）。带 `Range` 的请求与整段拉取是不同的字节序列，共用一个键会让播放器拿到长度对不上的数据。带 `auth_key` 的地址天然按签名区分，换了签名就是新键。
+- ⚠️ **206 必须把 `Content-Range` 一起缓存并回放**：只存 body 会丢掉这个头，命中缓存的那次拖动反而失败 —— 看起来像「缓存把播放弄坏了」。所以 `CacheEntry` 带 `content_range` 字段。
+- **只缓存 200/206**：4xx/5xx 缓存下来会让播放器一直拿着错误响应。
+- 单条 > 2MB 的响应不缓存（收益低于占的内存）；总量 48MB，按访问序号淘汰最旧。
+- 三个单元测试覆盖：过期驱逐、LRU 淘汰顺序、超大条目跳过（`cargo test --lib media_proxy`）。

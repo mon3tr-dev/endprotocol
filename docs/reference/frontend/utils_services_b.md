@@ -146,20 +146,36 @@
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
 | `CacheMode` | imageCacheManager.ts:4 | 类型：`"smart" \| "manual"`（smart 不限条数、靠引用计数 + pin 驱动驱逐，另有 `SMART_MAX_SIZE_MB=256` 字节上限兜底；manual 按 `maxEntries`/`maxSizeMB` 受限） |
-| `cacheManager` | imageCacheManager.ts:318 | 单例。内部方法与 IPC：`getCacheDir` → `invoke("get_image_cache_dir")`（:48，Promise 缓存）；`load(path)`（:99）→ 本地路径 `invoke("read_image_file", {path})`（:118）转 Blob/`URL.createObjectURL`，`blob:`/`data:` 直接透传，`http(s)://` 转 `loadRemote`；`loadRemote`（:140）→ `invoke("download_image", {url, cacheDir, subDir:""})`（:153）+ `invoke("read_image_file")`（:158）。另有 `configure`/`getConfig`/`getStats`/`getEntries`/`request`/`release`/`pin`/`unpin`/`loadMultiple`/`evictInactive` 及私有 LRU `evictOne`/`evictFor`/`scheduleEviction`（20s 延迟回收） |
-| `useImageRequest` | imageCacheManager.ts:320 | hook：按 `deps` 差量对新增路径 `cacheManager.request`、消失路径 `release`，卸载时释放全部 |
-| `usePinImages` | imageCacheManager.ts:341 | hook：`paths.join(",")` 变化时 `pin`，清理时 `unpin` |
+| `cacheManager` | imageCacheManager.ts:约 88 | 单例。内部方法与 IPC：`getCacheDir` → `invoke("get_image_cache_dir")`（Promise 缓存）；`load(path)` → 本地路径 `invoke("read_image_file", {path})` 转 Blob/`URL.createObjectURL`，`blob:`/`data:` 直接透传，`http(s)://` 转 `loadRemote`；`loadRemote` → `invoke("download_image", {url, cacheDir, subDir:""})` + `invoke("read_image_file")`。另有 `configure`/`getConfig`/`getStats`/`getEntries`/`request`/`release`/`pin`/`unpin`/`loadMultiple`/`evictInactive` 及私有 LRU `evictOne`/`evictFor`/`scheduleEviction`（20s 延迟回收） |
+| `prefetch(urls)` | imageCacheManager.ts 约 300 | **预热**：把尚未在内存/在途/冷却期内的地址排进下载队列。**不持有引用**（不 `request`），失败静默忽略 —— 只让磁盘/内存缓存先有货，滚出视野后照常 LRU 驱逐 |
+| `isCached(path)` | 约 330 | 同步判断是否已在内存（blob 就绪）。`RemoteThumb`/`useCachedImage` 用它跳过「加载中」态，已缓存时不闪转圈 |
+| `getPendingCount()` | 约 335 | 在途加载数量（调试/开发者面板用） |
+| `useImageRequest` | 约 355 | hook：按 `deps` 差量对新增路径 `cacheManager.request`、消失路径 `release`，卸载时释放全部 |
+| `usePinImages` | 约 376 | hook：`paths.join(",")` 变化时 `pin`，清理时 `unpin` |
+
+### 并发与失败策略（2026-12 新增）
+
+| 常量 | 值 | 说明 |
+| --- | --- | --- |
+| `MAX_CONCURRENT_DOWNLOADS` | 4 | 同时进行的 `download_image` 上限。网格一屏几十张封面若全部同时 `invoke`，会打满后端连接池、反而让整批图「都在下载、一张都没出来」。排队后按挂载顺序依次下 |
+| `FAILURE_COOLDOWN_MS` | 30000 | 失败后的冷却时间。失败**不进永久黑名单**（可能是临时抖动），冷却期内直接抛错不再打后端，避免滚动来回时对一张坏图反复请求 |
+| `LOCAL_PATH_CACHE_LIMIT` | 2000 | `localPaths`（URL → 本地路径）容量上限，超出删最早 1/4 |
+
+**备注**：invoke 命令仅三个：`get_image_cache_dir`、`read_image_file`（参数 `path`，返回原始字节 `ArrayBuffer`）、`download_image`（参数 `url`/`cacheDir`/`subDir`，返回本地路径）。磁盘缓存目录由后端命令决定，前端不感知具体路径。无 HTTP 直连（远程图一律经后端下载）。
+
+- **`localPaths` 的意义**：后端 `download_image` 即使命中磁盘缓存也要一次 IPC 往返；记住「这个 URL 已落到哪个文件」后，后续直接 `read_image_file`。只在下载成功后写入。
+- **`prefetch` 与 `load` 走同一条路径**：队列、in-flight 去重、失败冷却全部复用，只是调用方不关心结果。媒体推送页用它预热整屏封面，详情弹窗用它预热 `fullScreen` 档位大图。
 
 ### 内部结构（行号区间）
 
 | 区间 | 内容 |
 | --- | --- |
-| 1–46 | 导入、类型、常量（`SMART_MAX_ENTRIES=100`、`DEFAULT_MANUAL_MAX_SIZE_MB=100`、`SMART_MAX_SIZE_MB=256`）、类字段 |
-| 48–95 | 缓存目录获取、配置读写、统计与生效上限（smart 模式为 256MB 字节上限） |
-| 99–172 | `load` 与 `loadRemote`（含 in-flight 去重 `loading` Map） |
-| 174–245 | 引用计数 `request/release`、`pin/unpin`（unpin 后若已无引用补一次驱逐调度）、延迟淘汰定时器 |
-| 248–292 | `touch`、`evictOne`（返回是否驱逐成功；smart 模式跳过受保护项）、`evictFor`（无可驱逐项即收手，避免死循环） |
-| 297–349 | `loadMultiple`、`evictInactive`、单例与两个 hooks |
+| 1–60 | 导入、类型、常量（`SMART_MAX_ENTRIES=100`、`DEFAULT_MANUAL_MAX_SIZE_MB=100`、`SMART_MAX_SIZE_MB=256`、`MAX_CONCURRENT_DOWNLOADS=4`、`FAILURE_COOLDOWN_MS=30000`、`LOCAL_PATH_CACHE_LIMIT=2000`）、类字段（含 `localPaths`/`failures`/`downloadQueue`） |
+| 约 60–110 | 缓存目录获取、配置读写、统计与生效上限（smart 模式为 256MB 字节上限） |
+| 约 110–200 | `load` 与 `loadRemote`（in-flight 去重、失败冷却、`enqueueDownload` 并发队列、`rememberLocalPath`） |
+| 约 200–300 | 引用计数 `request/release`、`pin/unpin`（unpin 后若已无引用补一次驱逐调度）、延迟淘汰定时器 |
+| 约 300–345 | `prefetch`、`isCached`、`getPendingCount` |
+| 约 345–376 | `touch`、`evictOne`（返回是否驱逐成功；smart 模式跳过受保护项）、`evictFor`（无可驱逐项即收手，避免死循环）、`loadMultiple`、`evictInactive`、单例与两个 hooks |
 
 **备注**：invoke 命令仅三个：`get_image_cache_dir`、`read_image_file`（参数 `path`，返回 `number[]` 字节数组）、`download_image`（参数 `url`/`cacheDir`/`subDir`，返回本地路径）。磁盘缓存目录由后端命令决定，前端不感知具体路径。无 HTTP 直连（远程图一律经后端下载）；错误仅 `console.error`（:37），不写日志文件。
 
@@ -660,22 +676,64 @@
 **备注**：三个函数约定**永不 reject、永不返回空串**，调用方可以放心放进 `Promise.all`。常量由 `vite.config.ts` 注入（读 `package.json`、`Cargo.lock`、`src-tauri/tauri.conf.json`，读取失败退化为 `"unknown"`，不让构建失败），类型声明在 `src/vite-env.d.ts`。调用方：`src/pages/settings.tsx`（版本四宫格与 identifier）、`src/utils/updateService.ts`（更新检查比较本地版本，原先直接 `import("@tauri-apps/api/app").getVersion()`，失败会让整条更新链路报错）。无新增 IPC 命令。
 
 ## `src/utils/feedService.ts`
-**职责**：森空岛首页媒体推送（推荐流）的前端封装。读：`get_skland_feed` / `get_skland_feed_item` / `get_skland_feed_comments` / `get_skland_feed_games`；写：`like_skland_feed_item` / `collect_skland_feed_item` / `submit_skland_feed_comment`。端点与字段见 [docs/feed_api.md](../../../docs/feed_api.md)。
+**职责**：森空岛首页媒体推送（推荐流）的前端封装。
+
+- **读**：`get_skland_feed` / `get_skland_video_feed` / `get_skland_feed_item` /
+  `get_skland_feed_comments` / `get_skland_feed_games` / `get_skland_user_center` /
+  `get_skland_user_items` / `get_skland_search_hot` / `get_skland_search_suggestions` /
+  `search_skland_feed`；
+- **写**：`like_skland_feed_item` / `collect_skland_feed_item` / `follow_skland_user` /
+  `submit_skland_feed_comment`。
+
+端点与字段见 [docs/feed_api.md](../../../docs/feed_api.md)（§11 是第二批抓包）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `FeedSort` | feedService.ts:24 | `"recommend"` \| `"hot"`（`hot` 未在抓包中验证，按官方取值约定实现） |
-| `fetchSklandFeed(options)` | feedService.ts:57 | → `FeedPage \| null`。`pageToken` 首屏不传；`listId` **刷新时传 `undefined`（后端新生成）、翻页时必须复用** |
-| `fetchSklandFeedItem(userId, itemId)` | feedService.ts:95 | → `FeedItemDetail \| null`（正文 + 热评） |
-| `fetchSklandFeedComments(options)` | feedService.ts:135 | → `FeedCommentPage \| null`；`listId` 同一详情页内翻页复用 |
-| `fetchSklandFeedGames(userId)` | feedService.ts:161 | → `FeedGameEntry[]`（失败返回 `[]`） |
-| `likeSklandFeedItem(userId, itemId)` | feedService.ts:186 | **写**，toggle → `boolean`（失败 `false`） |
-| `collectSklandFeedItem(userId, itemId)` | feedService.ts:205 | **写**，toggle → `boolean` |
-| `submitSklandFeedComment(userId, itemId, text)` | feedService.ts:228 | **写** → `FeedComment \| null` |
+| `FeedSort` | feedService.ts:43 | `"recommend"` \| `"hot"`（`hot` 未在抓包中验证，按官方取值约定实现） |
+| `SEARCH_ALL_GAMES` | feedService.ts:46 | **999** —— 搜索热词的「全部游戏」。⚠️ 推荐流的「全部」是 `0`，两者不能混用 |
+| `newSessionId()` | feedService.ts:58 | 生成「会话」ID（`crypto.randomUUID()`，老内核走 `Math.random` 兜底）。**推荐流 / 评论 / 搜索共用同一套语义：刷新换新、翻页复用**；视频连播的参数名是 `listId`（驼峰），后端已分别拼好 |
+| `fetchSklandFeed(options)` | feedService.ts:94 | → `FeedPage \| null`。`pageToken` 首屏不传；`listId` **刷新时传 `undefined`（后端新生成）、翻页时必须复用** |
+| `fetchSklandVideoFeed(options)` | feedService.ts:141 | → `FeedPage \| null`。**视频连播流**：`startId` 传**队尾那条的 `item.id`**（首屏不传），`listId` 是连播会话 |
+| `fetchSklandFeedItem(userId, itemId)` | feedService.ts:159 | → `FeedItemDetail \| null`（正文 + 热评） |
+| `fetchSklandFeedComments(options)` | feedService.ts:194 | → `FeedCommentPage \| null`；`listId` 同一详情页内翻页复用 |
+| `fetchSklandFeedGames(userId)` | feedService.ts:217 | → `FeedGameEntry[]`（失败返回 `[]`） |
+| `fetchSklandUserCenter(userId, uid)` | feedService.ts:240 | → `FeedUserCenter \| null`（**作者主页**）。`uid` 是社区用户 ID，不是 `imUid`；空串直接返回 `null` 不发请求 |
+| `fetchSklandUserItems(options)` | feedService.ts:266 | → `FeedPage \| null`（作者作品，`pageToken` 是不透明字符串） |
+| `fetchSklandSearchHot(userId, gameId?)` | feedService.ts:293 | → `FeedHotKeyword[]`（失败 `[]`）。`gameId` 缺省 `SEARCH_ALL_GAMES` |
+| `fetchSklandSearchSuggestions(userId, keyword)` | feedService.ts:309 | → `string[]`。空关键词直接返回 `[]` 不发请求 |
+| `searchSklandFeed(options)` | feedService.ts:341 | → `FeedSearchPage \| null`。空关键词返回 `null` |
+| `setSklandFeedLike(userId, itemId, on)` | feedService.ts:387 | **写**，**显式定向**（非 toggle）→ `boolean`（失败 `false`） |
+| `setSklandFeedCollect(userId, itemId, on)` | feedService.ts:411 | **写**，显式定向 → `boolean` |
+| `setSklandUserFollow(userId, targetUserId, on)` | feedService.ts:434 | **写**，关注/取关（`relation/change`，`kind=1`/`2`）→ `boolean` |
+| `submitSklandFeedComment(userId, itemId, text)` | feedService.ts:458 | **写** → `FeedComment \| null` |
 
 **备注**：
-- 失败约定：列表类返回 `null`，让调用方能区分「加载失败」与「到底了（`hasMore=false`）」；游戏列表返回 `[]`。统一 `logError(..., "FeedService")`。
-- **写操作是 toggle**（`like`/`collect`）：同一 id 再调一次就是取消，接口不回新状态，调用方用乐观更新 + 失败回滚维护本地状态。
-- 写操作产生真实副作用（点赞、收藏、公开发言），只能由用户点击触发。
-- 类型定义在 `src/types/feed.ts`（`FeedPage` / `FeedItem` / `FeedItemRts` / `FeedDocument` / `toCount` / `feedThumbnailUrl` / `documentParagraphs` 等）。
+
+- 失败约定：列表类返回 `null`，让调用方能区分「加载失败」与「到底了（`hasMore=false`）」；
+  纯列表返回 `[]`；写操作返回 `false`。统一 `logError(..., "FeedService")`。
+- ⚠️ **写操作是「显式定向」，不是 toggle**：`F:\catch1` 抓包（seq 180/182/183/185）
+  证明点赞与收藏**各有独立的正向与取消端点**。调用方传「操作完成后的目标状态」`on`，
+  后端据此选端点 —— 旧的 toggle 语义在「请求失败后重试」时会翻错方向。
+- 写操作产生真实副作用（点赞、收藏、关注、公开发言），只能由用户点击触发；
+  不得在加载、滚动、自动刷新时调用。
+- 类型定义在 `src/types/feed.ts`（`FeedPage` / `FeedItem` / `FeedItemRts` / `FeedDocument` /
+  `FeedUserCenter` / `FeedUserRts` / `FeedSearchPage` / `FeedHotKeyword` / `toCount` /
+  `feedThumbnailUrl` / `documentParagraphs` 等）。
+
+## `src/utils/videoProxy.ts`
+**职责**：森空岛视频（HLS）的代理地址与 hls.js 参数 —— 详情播放器与网格悬停预览**共用同一份**。
+**导出**：`toProxyUrl`（videoProxy.ts:43）、`needsVideoProxy`（:48）、`playableVideoUrl`（:56）、`createHlsConfig`（:68）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `MEDIA_SCHEME` / `PROXY_ORIGIN`（私有） | videoProxy.ts:25 / 37 | 自定义协议 `skland-media`；WebView2/Android 是 `http://skland-media.localhost/fetch`，macOS/Linux 是 `skland-media://localhost/fetch` |
+| `toProxyUrl` | :43 | 拼 `?u=<encodeURIComponent(url)>` |
+| `needsVideoProxy` | :48 | 只对 `skland-vod.hycdn.cn` 生效（图片 CDN 不需要代理） |
+| `createHlsConfig` | :68 | `maxBufferLength: 24`、`enableWorker: false`、`lowLatencyMode: false`、`xhrSetup` 去掉 credentials |
+
+**备注**：
+- 抽出来是因为**两处必须完全一致**：一份写错就是「详情能播、网格预览黑屏」这种极难排查的差异。
+- ⚠️ **`enableWorker: false` 不能省**：自定义协议 + worker 的组合在部分 WebView 版本上取不到数据（worker 内的 fetch 不受页面协议注册影响），表现为「能加载但永远没画面」。
+- ⚠️ **`PROXY_ORIGIN` 的形态与平台强相关**：写成 `skland-media://` 时 WebView2 根本不拦截，请求直接失败、后端连一条 `[media-proxy]` 日志都没有。这是早期"推流页视频放不出来"的根因。
+- 只代理视频、**不代理图片**：图片走 `<img>` 的 no-cors 加载不受 CORS 限制，而 hls.js 用 XHR 拉 m3u8 会被 CORS 拦下。
 

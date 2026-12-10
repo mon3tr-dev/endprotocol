@@ -354,64 +354,135 @@
 - ⚠️ **章节行的窄屏堆叠不能「优化」回单行**：封面按 1002:180 原比例，宽度一旦只给 1/3，高度就锁死在 `宽 ÷ 5.57`。Android 内容区 379px 时 1/3 宽只有 126px → 封面高 **22.6px**，整行连同状态一起被压成 **44.5px** 的细缝（用户报的「封面样式不对、每张卡太小」）。窄屏改成 `flex-col` + 封面 `w-full` 后，封面 377×67.7、行高 **112px**；`sm:w-1/3` 的桌面行为必须保持原样（实测 55.8px，与改动前逐像素一致）。
 
 ## `src/pages/media-feed.tsx`
-**职责**：森空岛首页媒体推送（推荐流）的**只读**浏览页。页头（`PageHeader` + 刷新按钮 + 多账户下拉）→ 游戏筛选胶囊（全部/明日方舟/来自星尘/终末地/泡姆泡姆/纳斯特港/开拓芯，取 `gameId`）→ **响应式网格**（`grid-cols-2 sm:grid-cols-3 lg:grid-cols-4`，桌面一行四个；卡片是**竖版**：上方 `aspect-[4/5]` 封面，下方标题两行/作者/游戏标签/**可点击的点赞与收藏**/评论数/相对时间，材质 `.lg-material`）。**左右结构在详情弹窗里**（左媒体 / 右文字与评论；左栏的图片与视频已合并进同一个 `MediaPager`）→ 触底 `IntersectionObserver`（`rootMargin: 600px`）自动翻页 → 点卡片开详情弹窗（`GlassModalCompound`：图集走 `ImagePager` **一次一张翻页**、点开进 `ImageViewer` 可缩放/拖拽/旋转、视频走 `HlsVideo` 播放、正文富文本段落、点赞/收藏/评论合计、6 种态度点赞细分、热门评论、评论列表 + 分页）。
+**职责**：森空岛首页媒体推送（推荐流）浏览页。两种形态：**瀑布流**（默认）与**整窗内容视图**（详情 / 搜索 / 作者主页，用 `viewStack` 栈管理，左上角统一返回键）。瀑布流部分：页头（`PageHeader` + **搜索**按钮 + 刷新按钮 + 多账户下拉【带头像】）→ 游戏筛选胶囊（全部/明日方舟/来自星尘/终末地/泡姆泡姆/纳斯特港/开拓芯，取 `gameId`）→ **错落瀑布流**（`useMasonryColumns` 按「最矮列优先」分列，列数由 `matchMedia` 给出：窄屏 2 / 中屏 3 / 桌面 4；卡片封面按原图比例 `coverAspect`（夹紧 0.6~1.25）占高，下方标题两行/作者（可点进作者主页）/游戏标签/**可点击的点赞与收藏**/评论数/相对时间，材质 `.lg-material`）→ **3 页缓冲水位**（`PREFETCH_AHEAD_PAGES`；滚到「前面只剩 3 页」就静默补一页，见 `useScrollWatermark` / `handleWatermark`）自动翻页 → 点卡片开 `FeedDetailView`。
 
-**导出**：`export default function MediaFeedPage`；文件内 `FeedCard`（网格单元）、`FeedDetailModal`（详情弹窗）、`newSessionId`、`useRelativeTime`、`useCompactCount`、`MEDIA_BADGE_CLASS`。
+**导出**：`export default function MediaFeedPage`。卡片、详情、作者主页、搜索已拆到 `src/components/feed/`：
+
+- `FeedCard`（`feed-card.tsx`）
+- `FeedDetailView` + `EntryPatch`（`feed-detail-view.tsx`）
+- **`FeedUserProfileView`**（`feed-user-profile-view.tsx`）—— 作者主页 + 关注
+- **`FeedSearchView`**（`feed-search-view.tsx`）—— 搜索（热词 / 联想 / 结果）
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `GAME_ALL` | media-feed.tsx:38 | `0` = 全部游戏（首页「推荐」Tab 的 `gameId`） |
-| `newSessionId()` | media-feed.tsx:41 | 生成 `list_id`（`crypto.randomUUID()`，老内核走 `Math.random` 兜底） |
-| `useRelativeTime()` | media-feed.tsx:51 | 秒级字符串时间戳 → 「刚刚 / N 分钟前 / N 小时前 / N 天前」（i18n） |
-| `useCompactCount()` | media-feed.tsx:76 | `19248 → 1.9万`（中文）/ `19.2k`（英文） |
-| `FeedCard` | media-feed.tsx:183 | **竖版**网格单元：上封面 `aspect-[4/5]` + 下文字与互动。根元素是 `role="button"` 的 `<div>`，因为内含点赞/收藏两个真按钮（`<button>` 不能嵌 `<button>`） |
-| `ActionButton` | media-feed.tsx:117 | 列表内的点赞/收藏按钮：`aria-pressed` 表达选中态，`stopPropagation` 防止触发「打开详情」 |
-| `EntryPatch` | media-feed.tsx:44 | 互动状态补丁 `{like?, collect?, commentDelta?}`：详情弹窗 → 列表的回写通道 |
-| `MEDIA_BADGE_CLASS` | media-feed.tsx:95 | 封面角标（视频/多图）。**刻意不用玻璃**：卡片已是 `.lg-material`（自带模糊），再叠 `backdrop-filter` 就违反「互为祖先不得超过一层」的约束，故用 `bg-black/55` 纯色 |
-| `FeedDetailModal` | media-feed.tsx:229 | 详情弹窗；进页时并拉 `item` + `comment`（第一页），`listIdRef` 记住本次会话 |
-| `listIdRef` | media-feed.tsx:253 | **同一详情页内评论翻页必须复用**的 `listId` |
-| `pageTokenRef` | media-feed.tsx:600 | 推荐流翻页游标 |
-| `listIdRef`（页面级） | media-feed.tsx:601 | 推荐流会话 ID：**刷新换新、翻页复用** |
-| `sentinelRef` | media-feed.tsx:602 | 触底哨兵（`IntersectionObserver`） |
+| `MediaFeedPage` | media-feed.tsx:100 | 页面入口 |
+| `GAME_ALL` | media-feed.tsx:35 | `0` = 全部游戏（首页「推荐」Tab 的 `gameId`） |
+| `FEED_PAGE_SIZE` | media-feed.tsx:45 | 每页 **20** 条（后端 `MAX_PAGE_SIZE` 上限）。服务端默认 10 是给竖滑流用的，瀑布流一屏（桌面 4 列）就吃掉 8~12 条，10 条会频繁触底 |
+| `PREFETCH_AHEAD_PAGES` | media-feed.tsx:61 | **始终在用户前面预加载 3 页**（按内容高度折算，不是按次数）。水位 = `(scrollHeight − clientHeight − scrollTop) ÷ 实测页高`，≤ 3 就静默补一页 —— 用户每翻过一页，后台就悄悄补一页 |
+| `LOAD_MORE_RETRY_DELAY` | media-feed.tsx:70 | 补页失败后退避 **5000ms**。⚠️ 失败**不关** `hasMore`（旧实现关了：一次瞬时故障就把列表永久变成「没有更多了」，只能整页刷新），退避到点会主动 `kick` 一次水位 |
+| `readScrollAncestor` | media-feed.tsx:112 | 找真正的滚动祖先（外层 `<main>`）。**只看 CSS `overflow-y`**，绝不要求「此刻真能滚」——后者在内容没撑满时会让它一路找到 `html`，几何全错 |
+| `measureRemainingPages` | :136 | `(scrollHeight − clientHeight − scrollTop) ÷ 页高` = 还剩几页。用滚动容器的纯几何，而不是 `offsetTop` / `getBoundingClientRect()`（后者含页头与坐标原点误差）。**负值 = 内容还没撑满** → 一定补页 |
+| `refreshPageHeight` / `pageHeightRef` | :194 / :164 | 页高 = `scrollHeight ÷ 已加载页数`（瀑布流高度取决于封面比例，条目数不代表高度，只能实测）。**必须先刷新页高再算水位**，否则补页晚一帧 |
+| `useScrollWatermark` | :220 | 订阅 scroll / resize / `ResizeObserver(内容容器)` + rAF 节流，回调 `(remainingPages)`；返回 `kick()` 供退避到点后主动重估。⚠️ 不能用 `IntersectionObserver`：它只在**进出边界那一瞬**回调，追加内容后哨兵若没真正移出边界就再也不触发 —— 这就是「拉到底没反应」的根因 |
+| `handleWatermark` | :796 | 水位 ≤ 3 页 → `loadMore(silent = true)`；已经见底（≤ 0.5 页）→ `silent = false` 点亮底部指示器 |
+| `pagesLoadedRef` / `retryTimerRef` / `watermarkKickRef` | :392 / :682 / :690 | 已加载页数（算页高的分母）/ 失败退避计时 / 主动重估入口 |
+| `VIDEO_QUEUE_MIN` | media-feed.tsx:75 | 连播队列至少 **2** 条视频才启用「播完自动下一条」（只有一条时会切回自己，表现为卡住） |
+| `videoQueue` / `videoListIdRef` | media-feed.tsx 约 132 / 135 | **视频连播队列**（只放视频帖、按播放顺序）+ 连播会话 ID。返回（弹栈）时重置会话（下次点开是**新会话**，否则服务端会接着上次位置推） |
+| `pageTokenRef` / `listIdRef` | media-feed.tsx:138 / 139 | 推荐流翻页游标 / 会话 ID（`newSessionId()` 来自 `feedService`）：**刷新换新、翻页复用** |
+| `sentinelRef` | media-feed.tsx:418 | 网格末尾的哨兵。**不再喂给 `IntersectionObserver`** —— 只用来定位内容容器（`ResizeObserver` 观察它的父节点） |
+| `sessionSeqRef` | media-feed.tsx:147 | 会话栅栏：刷新/切账户/切分区时 +1。异步回来的旧会话数据据此丢弃，避免新旧列表混在一起、`pageToken` 被写坏 |
+| `handleEntryChanged` | media-feed.tsx:155 | 互动状态补丁 `{like?, collect?, commentDelta?}`：详情视图 → 列表的回写通道；同时同步**栈顶的那条 detail** 与 `videoQueue`（否则播到那条时显示的还是旧状态） |
+| `handleToggleLike` / `handleToggleCollect` | media-feed.tsx:231 / 248 | 列表内点赞 / 收藏。**显式定向**（传目标状态 `next`，不是 toggle），乐观更新 + 失败严格回滚 |
+| `loadFirstPage` | media-feed.tsx:274 | 首屏 / 刷新：新会话（换 listId）+ 清空旧数据；同时从同一批数据里筛出视频帖填 `videoQueue` |
+| `fetchInFlightRef` / `loadMore` | media-feed.tsx:327 / 328 | 翻页并发保护（用 ref 不用 state，避免多一轮渲染）/ 翻页（新拉到的视频帖也并入连播队列） |
+| `loadMoreRef` | media-feed.tsx:393 | 指向最新 `loadMore`（observer 只建一次 + 预取递归调用自己） |
+| `handleVideoQueueExhausted` | media-feed.tsx:460 | 连播队列到底 → 用 `fetchSklandVideoFeed`（游标 `startId` = 队尾 `item.id`）再拉一页，并**并入主列表**（否则「播了一堆，列表里一条都没有」） |
+| `FeedView` / `viewStack` | media-feed.tsx:116 / 181 | 内容视图栈：`{kind:"detail"\|"search"\|"profile"}`。空栈 = 瀑布流，栈顶 = 当前视图 |
+| `pushView` / `popView` / `openEntry` / `openAuthor` | media-feed.tsx:210 / 220 / 226 / 232 | 压栈 / 弹栈（弹栈同时重置连播会话）/ 打开详情 / 打开主页 |
+| `replaceTopEntry` | media-feed.tsx:735 | 连播切下一条（**播完自动切**与**上滑手动切**共用）：**替换栈顶**而不是压栈（否则连播一串会堆几十层，返回要按几十次），并置 `animateIn: false` —— 切条那一帧画面已被上一条的滑动/甩出动画带到位，再播一次打开动画就是「刚滑到位又闪一下」 |
+| `accountOptions` | media-feed.tsx:561 | 账户下拉选项：`{value, label, icon: <SelectAvatar …/>, hint?}`。**头像走 `icon` 而不是拼进 `label`**；`hint` 只在昵称重复时填 `userId`（多服小号同名时分不清） |
+| `masonryItems` / `columns` / `layoutColumns` / `gridClass` | media-feed.tsx:595 / 594 / 606 | 带 `{key, aspect, entry}` 的条目 → `useMasonryColumns` 分列结果；列数由 `useMediaQuery` 真实断点（1024/640）给 4/3/2。**必须同时驱动 JS 分列与 CSS 栅格**，只改一边会少掉整列内容（Tailwind 不能拼类名，所以映射成静态字面量） |
+| `autoAdvanceQueue` | media-feed.tsx:614 | `videoQueue.length >= VIDEO_QUEUE_MIN ? videoQueue : undefined`，传给详情视图决定是否启用连播 |
 
 **备注**：
+
 - **没有路由**：`/media-feed` 已从 `App.tsx` 的 `ROUTES` 与路由表移除。本页由**标题栏三态拨杆**的
   `skland` 模式驱动（`stores/launcherMode.ts` 的 `LauncherViewMode`），在 `layouts/dashboard.tsx`
-  的 SKLAND MODE 分支里直接渲染 —— 因此**不出现在侧栏 nav / 移动端「更多工具」里**（用户要求单独显示）。
-- 数据全部来自 `feedService`（4 个只读命令），端点与字段见 [docs/feed_api.md](../../../docs/feed_api.md)。
+  的 SKLAND MODE 分支里直接渲染 —— 因此**不出现在侧栏 nav / 移动端「更多工具」里**。
+- **打开动画（共享元素 / FLIP）**：点卡片时在 `onClick` 里量下**封面矩形**
+  （`[data-feed-cover]`）并随视图栈传进详情视图；详情里的媒体舞台从那个矩形
+  缩放移动到位，观感是「这张卡片长成了详情页」。首页封面 / 主页头像同理。
+  - 实现在 `hooks/useSharedElementFlip.ts` + `globals.css` 的 `flip-in-shared`。
+  - 没有起点时（连播切下一条）退化成 `flip-in-fallback` 的轻量淡入，不硬闪。
+  - ⚠️ 动画层必须是**内层绝对定位 div**，不能挂在外层带 `overflow-hidden` 的
+    舞台容器上 —— 否则第一帧会被按最终盒子裁掉，看起来像没播。
+- **三个内容视图都是整窗页面**：详情 / 搜索 / 作者主页替换掉瀑布流、占满窗口，左上角统一返回键。
+  `viewStack` 是一个**栈**（不是三个互斥布尔）：从瀑布流进详情、详情里点作者进主页、
+  主页里再点作品进详情 …… 返回键逐层回退。早先弹窗时代必须互斥（Esc 监听在 `window`
+  上、滚动锁都改 `body`），改成页面后这个约束从结构上消失了；连播切下一条则**替换栈顶**
+  而不是压栈，否则连播一串会堆几十层、返回要按几十次。
+- **账户下拉带头像**：头像与昵称分别走 `GlassSelectOption.icon` / `.label`，由 `GlassSelect`
+  内部放进同一条 `items-center` 的 flex 行；文案行高收到 `leading-tight` 修掉「昵称比头像低半行」的低位差
+  （详见 `ui_components.md` 的 `select.tsx` 一节）。
+- 数据全部来自 `feedService`（10 个只读命令 + 4 个写命令），端点与字段见 [docs/feed_api.md](../../../docs/feed_api.md)。
 - **`list_id` / `listId` 是「会话」而不是「翻页游标」**：下拉刷新必须换新 UUID（新推荐会话），翻页必须复用同一个。两者混用会让服务端把翻页当成新会话，表现为「翻来翻去都是第一页」。
-- **材质全部走 Liquid Glass 设计系统**（`styles/globals.css`）：卡片 `.lg-material`（内容层）、筛选胶囊/刷新 `.lg-control`（功能层，hover/按压提亮走 `.lg-glass-interactive` 作用在 `::before` 上，**不能**挂在宿主元素——宿主带 `filter` 会变成 backdrop root，模糊当场失效）、详情里的次级块与评论行 `.lg-material-row`、态度标签 `.lg-tag`。封面角标是唯一例外（纯色，理由见 `MEDIA_BADGE_CLASS`）。
+- **视频连播的游标是 `startId`（内容 id）**，与推荐流的 `pageToken` 不是一套东西；会话参数是 `listId`（**驼峰**）。
+- **材质全部走 Liquid Glass 设计系统**（`styles/globals.css`）：卡片 `.lg-material`（内容层）、筛选胶囊/刷新/搜索 `.lg-control`（功能层，hover/按压提亮走 `.lg-glass-interactive` 作用在 `::before` 上，**不能**挂在宿主元素——宿主带 `filter` 会变成 backdrop root，模糊当场失效）、详情里的次级块与评论行 `.lg-material-row`、态度标签与创作者标签 `.lg-tag`。封面角标是唯一例外（纯色，理由见 `feed-card.tsx` 的 `MEDIA_BADGE_CLASS`）。
+- **版面是「错落瀑布流」而不是等高网格**（对齐官方）：封面比例由 `utils/feedMedia.ts`
+  `coverAspect()` 给出（原图 `width/height`，夹紧到 0.6~1.25），分列由
+  `hooks/useMasonryColumns.ts` 按「最矮列优先」算。
+  ⚠️ **不用 CSS `columns`**：它是「填满一列再换下一列」，翻页追加会整列重排、
+  卡片在眼皮底下跳位，且视觉顺序与 Tab 顺序不一致。
 - **网格断点用 `lg`（1024px）而不是 `xl`（1280px）**：桌面端侧边栏占 ~240px，窗口 1280 时内容区只剩 ~1000px，用 `xl` 会在常见窗口尺寸下退回三列，无法稳定「一行四个」。
-- **左栏媒体合并翻页**：图片与视频由 `buildMediaItems` 合成一条序列，交给 `MediaPager`。
-  这样视频不再单独占一块（否则视频帖左栏明显更高、弹窗高度随内容跳动）。
-  图片按**自然尺寸封顶**（`max-h` + `object-contain`）：小图不放大、竖图不裁切，
-  加载中用服务端 `width/height` 预留 `aspect-ratio`，切换时不跳高度。
-- **视频帖不显示封面图**：`buildMediaItems` / `viewerImages` 会把与 `video.cover`
-  同一张的图从图集里剔除，点开视频帖直接落在播放器上。
+- **详情视图见 `components/feed/feed-detail-view.tsx`**：占满整个窗口（不再是固定尺寸弹窗），
+  媒体舞台 `h-full w-full` 铺满左区、图片 `object-contain` 不裁切 ——
+  **所有 feed 打开后弹窗一样大**，不再随内容比例跳动。
+  视频帖走沉浸式形态（媒体铺满 + 浮层点赞/收藏/评论按钮 + 右侧滑出评论面板），
+  图文帖走左右两栏（左媒体 / 右作者·正文·互动·热评·评论），窄屏统一上下堆叠。
+- **视频帖「一律只显示视频」**：`buildDetailMediaItems` 把视频帖里的配图摘掉，
+  `MediaPager.hideChrome` 关掉页码徽标/左右箭头/底部圆点/`▶ 视频 720P` 角标；
+  标题栏改成**悬浮**的（`absolute` 叠在画面上，鼠标移动出现、静止 2s 淡出）。
+- **视频连播有两条触发路径，共用同一套推进逻辑**：
+  1. **播完自动**切下一条（`MediaPager.onVideoEnded` → `HlsVideo.onEnded`；有连播时**不能**
+     传 `loop`，否则 `ended` 事件永远不触发）；
+  2. **上滑 / 向下滚滚轮**手动切（`hooks/useFeedSwipeAdvance.ts`，见下条）。
+  路径①在队列到底时调 `onVideoQueueExhausted` 让页面补一页；路径②要求**确有下一条**
+  才启用（滑到一半再去等接口，只能弹回来，比「滑不动」更糟）。
+- **视频帖的上滑联播（2026-12）**：媒体舞台就是手势面（`--feed-swipe-y` + 原生
+  `pointerdown`/`wheel`）。舞台里叠两层：**当前条**（含 FLIP 动画层）与**下一条预览层**
+  （`FeedNextPreview`，只有封面 + 标题，`translateY(calc(100% + 位移))` 跟着顶上来）。
+  - **过半（50%）或甩得够快**才切，否则回弹；两条路径都用弹簧积分器，松手速度当初始条件
+    （`SNAP_SPRING` 略欠阻尼有轻微过冲，`FLY_SPRING` 过阻尼且 `clampToTarget` 不越过
+    `-height`）。动画演完才调 `onAdvance`，观感是「滑出去 → 下一条正好就位」。
+  - ⚠️ **位移必须写在独立的一层**（当前条）上，不能和 FLIP 关键帧挤同一个元素：
+    两者都占 `transform`，一拖动就会被打开动画的 `transform` 盖掉。
+  - ⚠️ **预览层不预热播放器**：只画封面（多半已在瀑布流缓存里）。用户可能只是划一下
+    试试就弹回来，为它建一路 HLS + 拉详情 + 拉评论纯属白烧。
+  - ⚠️ **拖完要吞一次 `click`**（`capture` + 350ms），否则松手会被当成点画面 → 视频暂停。
+  - 手势与「播完自动切」都要 `replaceTopEntry`，因此那一条视频**不播打开动画**
+    （`FeedView.animateIn = false`）。
+- **视频帖的评论抽屉**：默认收起，点评论按钮从右侧滑出（`transform` + `opacity`，
+  `--lg-dur-slow`）。**没有关闭按钮** —— 收起的手势是「点视频画面」，且此时**不暂停**
+  （`MediaPager.onVideoTap` → `HlsVideo.onStageClick` 返回 `true` 消费这次点击）。
+- **滚动性能与「不出现空白」**（2026-12）：
+  - 每页 20 条 + 触底余量 1.5 屏（换算成 px）+ 后台补 1 页；
+  - **预加载用「3 页缓冲水位」而不是 `IntersectionObserver`**：IO 只在进出边界那一瞬回调，追加内容后哨兵若没真正移出边界就再也不触发（「拉到底没反应」的根因）；水位是每次 scroll/resize/内容尺寸变化都重算的；
+  - 列表一到就 `cacheManager.prefetch` 整屏封面（50ms 防抖合并），卡片渲染时 blob 多半已就绪；
+  - `RemoteThumb` 加载中显示**转圈 +「正在加载…」**（`showLoadingText`），不再是一片脉冲空块；
+  - 底部「正在加载」提示只在**水位进缓冲区**（`nearBottom`）时显示；已经见底时的补页会点亮 `loadingMore`（醒目的胶囊 + 转圈 + 文案），静默预取则不点亮。
+  - ⚠️ 刷新/切分区用 `sessionSeqRef` 当栅栏：旧会话的在途响应到达时直接丢弃。
 - 视频地址经媒体代理协议播放（CDN 只对 `game.skland.com` 回 CORS 头，hls.js 的 XHR 会被拦），详见 `ui_components.md` 与后端 `utils/media_proxy.rs`。
   ⚠️ 代理 URL 的**形态与平台相关**：Windows/Android 必须是 `http://skland-media.localhost/fetch?u=…`，
   macOS/Linux 才是 `skland-media://localhost/fetch?u=…`。写成后者时 WebView2 根本不拦截，
   表现为「视频永远不播、后端一条 `[media-proxy]` 日志都没有」—— 这是推流页视频放不出来的根因。
-- **详情弹窗是左右两栏**（`wide:flex-row`）：左 `wide:w-[46%]` 放图集翻页器/视频/态度标签，右 `flex-1` 放作者/正文/互动/热评/评论列表；窄屏（`narrow:`）退回上下堆叠。
-  右栏内部再分两层：**可滚动区**（作者→评论列表）+ **固定的评论输入框**，否则评论一多输入框会被推出视口。
-  ⚠️ `GlassModal.Body` 自带 `overflow-y-auto`，此处必须 `wide:overflow-visible` —— 两层 overflow-auto 嵌套会让内层 `flex-1` 拿不到受限高度，底部输入框被裁掉一半。
-- ⚠️ **详情 effect 的依赖只能有 `itemId`**，不能放 `entry` 对象：点赞/收藏会 `setEntries`，传进来的 `entry` 换了新引用但内容没变，effect 会重跑 → 正文被清空 → 闪一下「加载正文」。
-- **可写**：列表卡片与详情弹窗都有点赞/收藏（toggle，乐观更新 + 失败回滚），详情弹窗可发评论。
-  三者都会在森空岛账号上产生真实副作用，仅由用户点击触发。`docs/feed_api.md` §9 列了「取消点赞 / 取消收藏 / 关注 / 回复 / 删除」等未验证接口 —— 抓包里只有正向操作，取消类码值未知，贸然实现会误改用户数据。
-- 视频走 `HlsVideo`（`components/ui/hls-video.tsx`，hls.js）：WebView2 / Android WebView 都不保证原生支持 HLS，统一用 hls.js，仅 `canPlayType('application/vnd.apple.mpegurl')` 为真时才直连。`auth_key` 过期会触发 fatal error，组件回退到封面且不重试（重试必然还是 403；重新打开详情会拿到新签名）。
+- **可写**：列表卡片、详情视图、作者主页、搜索结果都有点赞/收藏，详情视图可发评论，
+  作者主页可关注。全部是**显式定向**（传目标状态，不是 toggle），乐观更新 + 失败严格回滚。
+  它们都会在森空岛账号上产生真实副作用，仅由用户点击触发。
+- 视频走 `HlsVideo`（`components/ui/hls-video.tsx`，hls.js）：WebView2 / Android WebView 都不保证原生支持 HLS，统一用 hls.js，仅 `canPlayType(
 - 去重：翻页合并时按 `item.id` 过滤重复（服务端偶尔重复塞同一条运营内容）。
 - **图标一律用 morphicons，不用 emoji / 字符画**：点赞 `HeartIcon`、收藏 `BookmarkIcon`、
-  评论 `CommentIcon`、翻页 `ChevronLeftIcon`/`ChevronRightIcon`、播放 `PlayIcon`，
-  全部来自 `components/ui/app-icon.tsx`（`createMorphIcon` 包装 lucide 图标节点）。
+  评论 `CommentIcon`、翻页 `ChevronLeftIcon`/`ChevronRightIcon`、播放 `PlayIcon`、搜索 `SearchIcon`，
+  全部来自 `components/ui/app-icon.tsx` / `components/icons.tsx`。
 - **推流页不显示侧边栏**：`layouts/dashboard.tsx` 的 SKLAND MODE 分支不再渲染 `Sidebar`
-  与 `frost-with-sidebar` 磨砂层（没有侧栏就不该有侧栏那半条横向磨砂）；
-  标题栏保留（窗口拖拽/关闭按钮不可丢），退出推流走标题栏的模式拨杆。
-- **标题 / 副标题 / 筛选条随内容一起滚走**，不做固定头部：早期是「外层
-  `flex h-full flex-col` + 头部固定 + 内层 `flex-1 overflow-y-auto`」，标题永远钉在顶上、
-  内容区只剩半屏。现在整页由外层 `<main>`（`layouts/dashboard.tsx`）滚动，本页
-  **不再套第二层 `overflow-y-auto`** —— 两层嵌套时外层先按内容高度撑开并裁剪，
-  内层 `flex-1` 拿不到受限高度，底部内容会被切掉且出现两条滚动条。
-- i18n：`sidebar.mediafeed`、`media_feed_page.*`（title/subtitle/refresh/retry/loading_*/badge_*/label_*/attitude_*/time_*/game_*/readonly_notice/prev_item/next_item/goto_item/image_failed 等）、`image_viewer.*`（查看器按钮与提示）。
+  与 `frost-with-sidebar` 磨砂层；标题栏保留，退出推流走标题栏的模式拨杆。
+- **标题 / 副标题 / 筛选条随内容一起滚走**，不做固定头部：整页由外层 `<main>`
+  （`layouts/dashboard.tsx`）滚动，本页**不再套第二层 `overflow-y-auto`** —— 两层嵌套时
+  外层先按内容高度撑开并裁剪，内层 `flex-1` 拿不到受限高度，底部内容会被切掉且出现两条滚动条。
+- i18n：`sidebar.mediafeed`、`media_feed_page.*`（title/subtitle/refresh/retry/loading_*/badge_*/label_*/
+  attitude_*/time_*/game_*/prev_item/next_item/goto_item/image_failed/close_detail、
+  **search_***（搜索段）、**profile_***\+**stat_***\+**follow/following/creator_badge/ip_location/open_author/view_profile**）、
+  `image_viewer.*`（查看器按钮与提示）。
+
 
 ## `src/pages/todo.tsx`
 **职责**：To-Do 独立页面。左侧为列表管理（搜索、新建、拖拽排序、分组、复制、删除、设置），右侧为当前列表的完整编辑器（`TodoDetail`，与卡片/弹窗共用）；支持模板新建与 Markdown/JSON 导入导出；以 URL 查询参数 `?list=<id>` 记录当前列表。

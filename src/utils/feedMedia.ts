@@ -1,4 +1,4 @@
-import type { FeedImage, FeedVideo } from "@/types/feed";
+import type { FeedImage, FeedItem, FeedVideo } from "@/types/feed";
 
 /**
  * 统一的「媒体项」—— 把图集的图片和视频合并成一条序列。
@@ -129,6 +129,33 @@ export function buildMediaItems(
   return items;
 }
 
+/**
+ * 详情弹窗用的媒体序列：**有视频就只留视频**。
+ *
+ * # 为什么
+ *
+ * 森空岛的视频帖 `viewKind=1`，`imageList` 里常常还夹着视频封面之外的配图。
+ * 详情里把它们和播放器串成一条翻页序列，用户看到的是「先翻几张图才到视频」、
+ * 角落还挂着 `2 / 2` 页码 —— 视频是主体，配图在详情里反而是噪音，官方客户端的
+ * 视频详情也就是**一张视频**。
+ *
+ * 所以详情不转发 `/` 页码与左右箭头；`buildMediaItems` 保持完整序列（大图
+ * 查看器要靠它取 `imageIndex`），这里只负责在**有视频时**把图片摘掉。
+ *
+ * # 大图查看器的下标不会错
+ *
+ * 图片项的 `imageIndex` 是它在 `viewerImages` 里的下标，与这里剔不剔图片无关 ——
+ * 图帖走查看器的下标依然正确；视频帖里本来就没有图可点。
+ */
+export function buildDetailMediaItems(
+  images: FeedImage[] | undefined,
+  videos: FeedVideo[] | undefined,
+): MediaItem[] {
+  const all = buildMediaItems(images, videos);
+  const videosOnly = all.filter((item) => item.kind === "video");
+  return videosOnly.length > 0 ? videosOnly : all;
+}
+
 /** 视频的首选播放档位（优先 720P，其次第一档）。 */
 export function preferredVideoInfo(video: FeedVideo) {
   return (
@@ -148,3 +175,45 @@ export function mediaThumbnail(item: MediaItem): string {
   if (item.kind === "image") return item.image.url;
   return item.video.cover?.url ?? "";
 }
+
+/* ---------------------------------------------------------------------------
+ * 错落网格：封面比例
+ *
+ * # 官方形态
+ *
+ * 森空岛（以及小红书那类瀑布流）的卡片**不固定比例**：竖图占一列高、横图矮一块，
+ * 一屏里高度参差不齐，视觉上才是「错落」。早期这里是硬编码 `aspect-[4/5]`，
+ * 所有卡片一样高，看起来像规整表格。
+ *
+ * # 为什么要夹紧
+ *
+ * 服务端给的尺寸跨度极大：459×689 的竖图、4000×6000 的原图，也有 1920×1080
+ * 的横图和极端长图（某些帖子是整张长截图）。直接按原始比例：
+ * - 超长图会把那一列撑到几屏高，后面的卡片全被挤到很下面；
+ * - 超宽图会缩成一条几像素的细缝，等于没有封面。
+ *
+ * 所以把宽高比（width / height）夹到 0.6 ~ 1.25：竖图最高 3:5，横图最扁 5:4。
+ * 中间这段差异留给「错落感」，两端由夹紧兜住，任何一张图都不会主导版面。
+ * ------------------------------------------------------------------------- */
+
+/** 宽高比下限（最扁的横图）：1.25 ≈ 5:4。 */
+const STORY_ASPECT_MAX = 1.25;
+/** 宽高比上限（最长的竖图）：0.6 ≈ 3:5。 */
+const STORY_ASPECT_MIN = 0.6;
+/** 拿不到尺寸时的兜底比例（4:5 竖图，与旧行为一致）。 */
+export const DEFAULT_COVER_ASPECT = 0.8;
+
+/**
+ * 卡片封面的展示宽高比（`width / height`），已夹紧到错落网格可接受的范围。
+ *
+ * 取图顺序与 `feedThumbnailUrl` 一致（`cover` → `imageList[0]`），视频帖取
+ * 视频封面。全都拿不到尺寸时返回 `DEFAULT_COVER_ASPECT`。
+ */
+export function coverAspect(item: FeedItem): number {
+  const image = item.cover ?? item.imageList[0] ?? item.videoList[0]?.cover;
+  const { width, height } = image ? toSize(image.width, image.height) : { width: 0, height: 0 };
+  if (width <= 0 || height <= 0) return DEFAULT_COVER_ASPECT;
+  const ratio = width / height;
+  return Math.min(STORY_ASPECT_MAX, Math.max(STORY_ASPECT_MIN, ratio));
+}
+

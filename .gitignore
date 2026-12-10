@@ -58,3 +58,5 @@ endprotocol-release.jks
 _probe
 
 _tools
+# 临时诊断产物（本地预览 html/png，不进版本管理）
+.tmp/

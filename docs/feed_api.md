@@ -1,11 +1,17 @@
 # 森空岛首页媒体推送（推荐流）逆向说明
 
-> 本文由 `F:\catch` 的 Android 客户端抓包（`Skland/2.6.0`，`vcode=200600038`）
-> 与同批次的 data-lake 埋点数据交叉验证得出，用于指导 EndProtocol 中
-> 「森空岛媒体推送」功能的实现。**所有结论都标注了证据来源**（抓包序号
-> `seq` = 文件名前缀 `[N]`）。
+> 全文分两部分：
 >
-> 抓包时间：2026-12-05 16:48:31 ~ 16:49:58（UTC+8）。
+> - **第一批抓包**（`F:\catch`，`Skland/2.6.0`，2026-12-05）：推荐流、详情、评论、
+>   点赞/收藏/评论的**基础闭环**，见 §1～§10。
+> - **第二批抓包**（`F:\catch1`，2026-12-08）：**作者主页、关注/取关、取消点赞/
+>   取消收藏的独立端点、搜索（热词/联想/结果）、视频连播流**，见 §11。
+>   这一批同时**推翻了第一批的一个结论** —— 点赞与收藏**不是** toggle，见 §11.1。
+>
+> **所有结论都标注了证据来源**（抓包序号 `seq` = 文件名前缀 `[N]`）。
+>
+> 抓包时间：`F:\catch` 2026-12-05 16:48:31 ~ 16:49:58（UTC+8）；
+> `F:\catch1` 2026-12-08 15:29 ~ 15:30（UTC+8）。
 
 ---
 
@@ -461,21 +467,30 @@ EndProtocol 现有的 `SklandService::call_skland_api` 已经能覆盖
 
 | # | 缺什么 | 影响 | 需要抓什么 |
 |---|--------|------|-----------|
-| 1 | ~~取消点赞~~ | ✅ **已按 toggle 实现**（同一端点再调一次） | 待实测确认：点两次后服务端计数是否回到原值 |
-| 2 | ~~取消收藏~~ | ✅ **已按 toggle 实现**（同上） | 待实测确认 |
-| 3 | `action/trigger` 的 **action 码表** | 目前只验证了 `21 = 收藏` | 关注用户 / 转发 / 屏蔽 各做一次 |
-| 4 | **关注 / 取关** | `userRel.follow` 读到了但没法写 | 点「关注」按钮 |
-| 5 | **评论点赞** | `commentRts.liked` 读到了但没法写 | 给别人的评论点赞 |
+| 1 | ~~取消点赞~~ | ✅ **已解决**（`F:\catch1` seq 182）：独立端点 `action/item/cancel-like` | — |
+| 2 | ~~取消收藏~~ | ✅ **已解决**（`F:\catch1` seq 185）：独立端点 `action/cancel` | — |
+| 3 | `action/trigger` 的 **action 码表** | 目前只验证了 `21 = 收藏` | 转发 / 屏蔽 各做一次 |
+| 4 | ~~关注 / 取关~~ | ✅ **已解决**（`F:\catch1` seq 173/178）：`relation/change` + `kind` | — |
+| 5 | **评论点赞** | `commentRts.liked` 读到了但没法写 | 给别人的评论点赞/取消 |
 | 6 | **回复评论（楼中楼）** | `subComments` 全空；当前只能发**顶层**评论（`replyToObjectKind: "item"`） | 点「回复」发一条，抓 `comment/submit` 的 `replyToObjectKind`/`replyToObjectId` |
 | 7 | **删除自己的评论** | — | 删除刚发的评论 |
 | 8 | **关注流 / 版区流** | 首页另外两个 Tab | 切到「关注」「版区」各刷一次 |
 | 9 | **`sortType=2`（热榜）** | 未验证 | 版区内切换排序 |
-| 10 | **图片/视频块富文本** | 正文渲染不全 | 打开一条**带图正文**的帖子详情 |
+| 10 | **图片/视频块富文本** | 正文只渲染 `text` 块；`image` 块被跳过（已见 seq 204 的 `kind:"image"`，未接渲染） | 打开一条**带图正文**的帖子详情 |
 | 11 | ~~视频播放（HLS）~~ | ✅ **已接入 hls.js**（`components/ui/hls-video.tsx`） | 可选：确认 `auth_key` 过期后的表现 |
 | 12 | **楼中楼翻页** | — | 展开 `subComments` |
 | 13 | **`list_id` 复用规则** | 是否必须每次新 UUID | 对照多次刷新的抓包 |
 | 14 | **未登录（无 cred）能否读推荐流** | 决定是否必须绑账号 | 退出登录后刷一次首页 |
 | 15 | **`xsm` / `wtoken` 是否必需** | 当前实现没发也能用，但可能有风控降级 | 对照服务端返回 `code != 0` 的场景 |
+| 16 | **`search/item` 的 `sortType` 码表** | 只验证了 `1`（综合排序） | 搜索结果页切「最新 / 最多点赞」 |
+| 17 | **`search/item` 的 `viewKind` 过滤** | 只验证了 `0`（不限） | 切「视频 / 图文」筛选 |
+| 18 | **`search/hot` 的 `icon` 码表** | 只见到 `1`（普通）与 `2`（活动/专题），第 3 种可能存在 | 多刷几次热词 |
+| 19 | **`user/item/list-v2` 的作品分类** | 只能拉「全部作品」，拉不到「专栏 / 视频 / 收藏」分栏 | 在主页点「专栏」「视频」等 Tab |
+| 20 | **「关注」Tab 的信息流** | 只有「推荐」有端点；关注流是另一个接口 | 切到首页「关注」Tab 刷一次 |
+| 21 | **`relation/change` 的完整 `kind` 码表** | 只验证了 `1` 关注 / `2` 取关；粉丝回关、拉黑、特别关注各是什么码未知 | 回关粉丝、拉黑某人 |
+| 22 | **`video/rec/index` 的其余参数** | 只验证了 `startId` / `pageSize` / `sourcePage=rcmd` / `listId`；`sourcePage` 的其它取值未知 | 从「版区」「搜索」里进视频连播 |
+| 23 | **`video/rec/index` 的终止条件** | 抓包里 `hasMore` 一直为 `true`，不知何时到底 | 连播很多条直到服务端返回 `hasMore=false` |
+| 24 | **评论点踩 / 举报** | 未出现 | 举报一条内容 |
 
 ---
 
@@ -508,3 +523,273 @@ EndProtocol 现有的 `SklandService::call_skland_api` 已经能覆盖
   "player_type_experiment": { "type": "int", "value": 2 }
 }
 ```
+
+---
+
+## 11. 第二批抓包（`F:\catch1`，2026-12-08）：作者主页 / 关注 / 搜索 / 连播
+
+这一批抓包补上了第一批缺的四块：**作者主页**、**关注/取关**、
+**取消点赞/取消收藏的真实端点**、**搜索**，外加一个之前没见过的
+**视频连播流**。
+
+### 11.1 ★ 更正：点赞 / 收藏**不是** toggle，各有独立端点
+
+第一批只录到正向操作，当时按「同一个端点再调一次即取消」实现。第二批抓包
+证明这是错的 —— 用户点了赞又取消、点了收藏又取消，形成两对**不同端点**：
+
+| 操作 | seq | 端点 | body |
+|------|-----|------|------|
+| 点赞 | 180 | `POST /api/v1/action/item/like` | `{"itemId":"6542209"}` |
+| **取消点赞** | 182 | `POST /api/v1/action/item/cancel-like` | `{"itemId":"6542209"}` |
+| 收藏 | 183 | `POST /api/v1/action/trigger` | `{"action":21,"objectId":"6542209"}` |
+| **取消收藏** | 185 | `POST /api/v1/action/cancel` | `{"action":21,"objectId":"6542209"}` |
+
+四个响应都只有 `{"code":0,"message":"OK"}`，不含新计数。
+
+> **实现影响（已改）**：`FeedService::set_like` / `set_collect` 都收一个显式的
+> `on: bool`，由后端选端点。旧的 toggle 语义在「请求失败后重试」时会翻错方向
+> （界面显示已赞、服务端却是未赞），定向端点没有这个问题。
+
+### 11.2 关注 / 取关 `POST /api/v1/relation/change`
+
+| seq | body | 含义 |
+|-----|------|------|
+| 173 | `{"kind":1,"userId":"1101208"}` | **关注** |
+| 178 | `{"kind":2,"userId":"1101208"}` | **取关** |
+
+- 响应 `{"code":0,"message":"OK"}`。
+- `userId` 是**森空岛社区用户 ID**（`user.id`），不是 `imUid`。
+- 其它 `kind` 码（粉丝回关 / 拉黑 / 特别关注）**未验证**。
+- 关注后用 `user/center` 复查可见 `relation.follow` 变 `true`、`userRts.fans` +1
+  （seq 162 → 175：`16389` → `16390`）。
+
+### 11.3 作者主页 `GET /api/v1/user/center?uid=<uid>`
+
+seq 162（关注前）/ 175（关注后）。
+
+**响应结构**（注意真正的数据在 **`data.userInfo`** 下，不是 `data` 本身）：
+
+```jsonc
+{
+  "code": 0, "message": "OK",
+  "data": {
+    "gameplatList": [], "gameCardList": [],
+    "userInfo": {
+      "user": {
+        "id": "1101208", "nickname": "老黄酥糖",
+        "profile": "全平台同名：@老黄酥糖",
+        "avatar": "https://bbs.hycdn.cn/image/2025/08/02/….png",
+        "avatarCode": 200116, "backgroundCode": 1,
+        "isCreator": true, "identity": 1, "kind": 1,
+        "latestIpLocation": "浙江", "gender": 0, "birthday": "828806400",
+        "hgId": "",
+        "creatorIdentifiers": [
+          { "id": 7, "name": "COSER",
+            "description": "cosplay类内容作者…", "status": 1, "applicable": 0 }
+        ],
+        "scoreInfoList": [
+          { "gameId": 1, "level": 8, "score": 43401, "gameName": "明日方舟",
+            "iconUrl": "…/LV8.webp?v=1", "levelUrl": "…/Lv8.webp", "checkedDays": 0 },
+          { "gameId": 3, "level": 6, "gameName": "明日方舟：终末地", … },
+          { "gameId": 2, "level": 0, "gameName": "来自星尘", … }   // level 0 = 没玩过
+        ]
+      },
+      "userRts": {                    // ★ 全部是字符串
+        "liked": "238879", "collect": "193", "comment": "118",
+        "follow": "24", "fans": "16389", "black": "0", "pub": "0"
+      },
+      "relation": { "follow": false, "fans": false, "black": false,
+                    "blacked": false, "blocked": false, "fansAtTs": 0 },
+      "background": { "id": 3, "url": "https://bbs.hycdn.cn/…png", "resourceKind": 1 },
+      "share": { "link": "https://www.skland.com/profile?id=3096448150974" }
+    }
+  }
+}
+```
+
+**字段陷阱**：
+
+1. `userRts` 的键与内容侧的 `itemRts` **不同** —— 这里是 `collect` / `comment`，
+   内容那边是 `collected` / `commented`。直接套复用会静默拿到 0。
+2. 发布数的服务端字段名是 **`pub`**（Rust 关键字），模型里必须
+   `#[serde(rename = "pub")]`。
+3. `share.link` 里的 `id=` 是 **`imUid`**（`3096448150974`），不是 `user.id`
+   （`1101208`）—— 拿它去请求 `user/center` 会查不到人。
+4. `data.userInfo` 里还有 `privacy` / `userSanctionList` / `im` / `entries`
+   等一大堆与本应用无关的内容，模型整体 `#[serde(default)]` 忽略即可。
+
+### 11.4 作者作品列表 `GET /api/v2/user/item/list-v2`
+
+```
+GET /api/v2/user/item/list-v2?userId=1101208&pageToken=&pageSize=10
+```
+
+seq 164（第 1 页）/ 176（关注后再刷）。
+
+| 参数 | 实测 | 说明 |
+|------|------|------|
+| `userId` | `1101208` | 作者的用户 ID |
+| `pageToken` | `""` / `NjQ1NDY4MSMxNzkzODYwNzQz` | **不透明字符串**（不是 `"2"` `"3"`），原样回传 |
+| `pageSize` | `10` | — |
+
+**与推荐流的差别**：
+
+- **没有** `list_id` 会话参数；
+- 条目额外带 `game` / `cate` 两个内联引用：
+  `"game": {"gameId":3,"name":"明日方舟：终末地"}`、
+  `"cate": {"id":33,"name":"明日方舟：终末地"}`；
+- 其余字段（`item` / `user` / `tags` / `itemRel` / `userRel` / `itemRts` /
+  `itemConfig`）与推荐流**完全一致** —— 所以前端可以直接复用同一套卡片。
+
+### 11.5 搜索
+
+#### 11.5.1 热词 `GET /api/v1/search/hot?gameId=999`
+
+seq 196。`gameId=999` 表示**全部游戏**（注意：推荐流的「全部」是 `0`，
+搜索热词是 `999`，两者不能混用）。
+
+```jsonc
+{"code":0,"message":"OK","data":{"list":[
+  {"keyword":"星星不愿入睡","icon":1},
+  {"keyword":"莫菲丝","icon":1},
+  {"keyword":"穿越甚大蘑境与你相逢","icon":1},
+  {"keyword":"小刻","icon":1},
+  {"keyword":"卫戍协议","icon":2}
+]}}
+```
+
+`icon`：`1` = 普通热词，`2` = 活动/专题（官方客户端用不同底色区分）。
+其它取值**未验证**。
+
+#### 11.5.2 联想 `GET /api/v1/search/suggestion?keyword=<kw>`
+
+seq 202（`keyword=wei`，返回空）/ 203（`keyword=%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE`
+= 卫戍协议，也返回空 —— 说明这个接口在抓包时没有命中语料）。
+
+```jsonc
+{"code":0,"message":"OK","data":{"list":[]}}
+```
+
+- `list` 是**裸字符串数组**，不是对象数组。
+- 中文关键词必须百分号编码；跳过编码会直接 400 或签名对不上。
+- 抓包里两次都返回空列表，所以**非空响应的形状是推断的**
+  （`{"list": ["…"]}`）—— 实现已按这个形状解析，但未经实测。
+
+#### 11.5.3 结果 `GET /api/v2/search/item`
+
+```
+GET /api/v2/search/item
+    ?gameId=0&cateId=0&viewKind=0&origin=0&sortType=1
+    &pageToken=&pageSize=10&keyword=%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE
+    &list_id=3cb52555-ad30-4d35-92ce-dda0625e1be5
+```
+
+seq 204（第 1 页）/ 215（第 2 页，`pageToken=2`）。
+
+| 参数 | 实测 | 说明 |
+|------|------|------|
+| `gameId` | `0` | 0 = 全部游戏 |
+| `cateId` | `0` | 0 = 全部分区 |
+| `viewKind` | `0` | 0 = 不限；`1/2/3` 对应视频/图文/纯文字（**未验证**） |
+| `origin` | `0` | 0 = 不限来源（其它值未验证） |
+| `sortType` | `1` | 综合排序（其它值未验证） |
+| `pageToken` | `""` / `"2"` / `"3"` | 小整数串（**与作者作品列表的不透明游标不同**） |
+| `pageSize` | `10` | ⚠️ **硬上限 10**，不是推荐流的 20 —— 见下方警告 |
+| `keyword` | 百分号编码的中文 | 编码后的串就是签名输入 |
+| `list_id` | uuid | **下划线**（与推荐流一致，**不是**视频流的 `listId`） |
+
+> ⚠️ **`pageSize` 只能给 10（2026-12 实测事故）**
+>
+> 传 `pageSize=20` 时服务端返回 **HTTP 200 + `{"code":10001,"message":"参数错误"}`**。
+> 而这个 `10001` 与我们**没有请求参数问题**时的签到幂等码同值，早期被
+> `classify_error` 归为 `Auth`，于是：换 cred（无效）→ 计入连续失败 →
+> 连撞 5 次 → **全局熔断 120 秒**，签到、刷新账户、推荐流一起报
+> `API requests are paused after 5 consecutive failures`。
+>
+> 现在两道防线：
+> 1. `SearchRequest::to_query` 把 `page_size` 夹到 `SEARCH_PAGE_SIZE_MAX`(10)；
+> 2. `api_health::is_bad_request_error` 识别「参数错误」类文案，归为
+>    `ApiFailureKind::BadRequest` —— **不计入连续失败、不熔断、不重试、不换 cred**。
+>
+> 判据必须结合文案而不是只看码值：`10001 + 请勿重复签到` 仍是幂等成功。
+
+响应结构与推荐流同构，多一个 `data.head` 聚合区：
+
+```jsonc
+{"code":0,"message":"OK","data":{
+  "list": [ /* 与 FeedEntry 同构，无 game/cate */ ],
+  "pageToken": "2", "pageSize": 10, "hasMore": true,
+  "head": {
+    "headlineList": [], "bannerList": [],
+    "tagList": [ { "tag": {…}, "tagGameCateRelation": {…}, "tagRts": {…}, "relation": {…} } ],
+    "userList": [], "characterList": [], "activityList": []
+  }
+}}
+```
+
+抓包里 `head` 除 `tagList`（1 个话题）外全是空数组 —— 用户/角色聚合区的形状
+**未验证**，所以模型里 `head` 保留为原始 JSON。
+
+### 11.6 视频连播流 `GET /api/v2/video/rec/index`
+
+seq 126。这是「从一个视频接着往下自动播」的专用流（首批抓包里 seq 212 的
+`abTestJson` 里 `VideoFeedEnable: true` 就是指它）。
+
+```
+GET /api/v2/video/rec/index
+    ?listId=f57adf20-78d2-4889-9ffb-a37e932026b7
+    &pageSize=10&sourcePage=rcmd&startId=6548299
+```
+
+| 参数 | 实测 | 说明 |
+|------|------|------|
+| `listId` | uuid | **驼峰**！与推荐流/搜索的 `list_id` 不是同一个参数名 |
+| `pageSize` | `10` | — |
+| `sourcePage` | `rcmd` | 来源页；其它取值**未验证** |
+| `startId` | `6548299` | ★ **从哪条内容之后接着推**——是内容 id，不是数字偏移量 |
+
+首屏不带 `startId`（抓包里就是 4 个参数）；后续翻页传**队尾那条的
+`item.id`**。
+
+**响应**：与 `rec/index` 同构（`list` / `pageToken` / `pageSize` / `hasMore` /
+`track`），但条目**多一个 `hotComment`**（与 `/api/v2/item` 详情里那个同构）——
+所以连播时可以直接把热评显示在旁边，不必额外请求详情。
+
+> ⚠️ 抓包里 `hasMore` 一直是 `true`、`pageToken` 每页都变
+> （`ChMxNzk2NzQzNzY1OTk4MzAxODA5EAo` → `NjQ1NDY4MSMx…`），
+> **终止条件未验证**（见 §9 第 23 条）。
+
+### 11.7 第二批抓包的其它观察
+
+- **`xsm` / `wtoken` 仍然只在客户端发**，我们的实现依旧不发，读接口正常
+  （与第一批结论一致）。
+- 图片 CDN（`bbs.hycdn.cn`）依然不校验 Referer —— 但**本应用仍走
+  `download_image` 代理**，因为 WebView 的 `<img>` 请求本来就不带 Referer。
+- 视频 CDN 的 `auth_key` 依旧是 `<expire>-<signature>`，会过期。
+- seq 176 与 164 是同一个 `user/item/list-v2`，中间隔了一次
+  `relation/change`（seq 173/178）—— 对比可见作品的 `userRel.follow`
+  从 `false` 变 `true`，**但作品条目本身的 `itemRel` 不受关注影响**。
+
+### 11.8 第二批抓包文件索引（`F:\catch1`）
+
+| seq | 内容 |
+|-----|------|
+| 95 / 188 | `rec/index`：两页推荐流 |
+| 126 | ★ **`video/rec/index`**：视频连播流（10 项，条目带 `hotComment`） |
+| 156 / 229 | `item`：详情 |
+| 158 / 230 | `comment/list-by-item` |
+| 162 / 175 | ★ **`user/center?uid=1101208`**（关注前 / 关注后） |
+| 164 / 176 | ★ **`user/item/list-v2?userId=1101208`**（关注前 / 关注后） |
+| 173 | ★ **`relation/change`** `{"kind":1}` = 关注 |
+| 178 | ★ **`relation/change`** `{"kind":2}` = 取关 |
+| 180 | ★ **`action/item/like`** |
+| 182 | ★ **`action/item/cancel-like`** |
+| 183 | ★ **`action/trigger`**（收藏，`action=21`） |
+| 185 | ★ **`action/cancel`**（取消收藏，`action=21`） |
+| 196 | ★ **`search/hot?gameId=999`** |
+| 202 / 203 | ★ **`search/suggestion`**（两次都返回空 `list`） |
+| 204 / 215 | ★ **`search/item`** 第 1 / 2 页 |
+| 134~151 / 169~172 | `skland-vod.hycdn.cn`：HLS m3u8 + ts 分片 |
+| 122~155 / 174 / 179 / 181 / 184 / 201 / 213 / 228 | data-lake 埋点批次（gzip） |
+| 其它 (`sentry` / `jpush` / `cloudauth` / `fengkongcloud` / `geetest` / `easemob` / `qq` / `aliyuncs`) | 启动、推送、风控、IM、日志，与内容无关 |
+
