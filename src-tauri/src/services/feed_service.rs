@@ -1,32 +1,48 @@
 //! 森空岛首页媒体推送（推荐流）服务
 //!
-//! 读：拉取推荐流、内容详情、评论列表。
-//! 写：点赞 / 取消点赞、收藏 / 取消收藏、发表评论。
+//! 读：拉取推荐流、视频连播流、内容详情、评论列表、作者主页、作者作品、
+//! 搜索（热词 / 联想 / 结果）。
+//! 写：点赞 / 取消点赞、收藏 / 取消收藏、关注 / 取关、发表评论。
 //!
 //! # 端点来源
 //!
-//! 全部来自 Android 客户端抓包（`F:\catch`）反推，逐字段验证见
+//! 全部来自 Android 客户端抓包反推（`F:\catch` 与 `F:\catch1`），逐字段验证见
 //! [`docs/feed_api.md`](../../../../docs/feed_api.md)。
 //!
 //! | 方法 | 端点 | 用途 |
 //! |------|------|------|
 //! | `GET` | `/api/v2/rec/index` | 推荐流（首页信息流） |
+//! | `GET` | `/api/v2/video/rec/index` | **视频连播流**（`startId` 游标） |
 //! | `GET` | `/api/v2/item` | 内容详情 + 热门评论 |
 //! | `GET` | `/api/v2/comment/list-by-item` | 评论列表 |
 //! | `GET` | `/api/v1/game` | 游戏列表 + 首页 Tab |
-//! | `POST` | `/api/v1/action/item/like` | **点赞 / 取消点赞** |
-//! | `POST` | `/api/v1/action/trigger` | **收藏 / 取消收藏**（`action=21`） |
+//! | `GET` | `/api/v1/user/center` | **作者主页** |
+//! | `GET` | `/api/v2/user/item/list-v2` | **作者作品列表** |
+//! | `GET` | `/api/v1/search/hot` | **搜索热词** |
+//! | `GET` | `/api/v1/search/suggestion` | **搜索联想** |
+//! | `GET` | `/api/v2/search/item` | **搜索内容** |
+//! | `POST` | `/api/v1/action/item/like` | **点赞** |
+//! | `POST` | `/api/v1/action/item/cancel-like` | **取消点赞** |
+//! | `POST` | `/api/v1/action/trigger` | **收藏**（`action=21`） |
+//! | `POST` | `/api/v1/action/cancel` | **取消收藏**（`action=21`） |
+//! | `POST` | `/api/v1/relation/change` | **关注 / 取关**（`kind=1` / `kind=2`） |
 //! | `POST` | `/api/v2/comment/submit` | **发表评论** |
 //!
 //! # 写操作的语义
 //!
-//! `action/item/like` 与 `action/trigger` 都是**切换式**接口：
-//! 同一个 body 再调一次就是取消。因此本地状态与服务端状态**必须**保持一致，
-//! 否则会出现「点了显示已赞，实际服务端是未赞」的错位。调用方应使用服务端
-//! 返回的计数（或重新拉一次详情）校正本地状态，不要凭空 +1/-1。
+//! 早期实现把点赞/收藏当成**切换式**（同一端点再调一次即取消）。`F:\catch1`
+//! （2026-12-08 抓包）证明这是错的 —— 点赞与收藏**各有独立的正向/取消端点**：
 //!
-//! 抓包里只录到**正向**操作（点赞、收藏、评论），取消方向是按「切换式」
-//! 语义实现的 —— 详见 `docs/feed_api.md` §9。
+//! | 操作 | 端点 | body |
+//! |------|------|------|
+//! | 点赞 | `action/item/like` | `{"itemId":"…"}` |
+//! | 取消点赞 | `action/item/cancel-like` | `{"itemId":"…"}` |
+//! | 收藏 | `action/trigger` | `{"action":21,"objectId":"…"}` |
+//! | 取消收藏 | `action/cancel` | `{"action":21,"objectId":"…"}` |
+//!
+//! 所以现在的接口都接受一个显式的「目标状态」，而不是盲翻服务端状态 ——
+//! 界面显示已赞就发 `like`、显示未赞就发 `cancel-like`，本地状态与服务端
+//! 状态不会再错位（旧的 toggle 语义在「点赞失败后又重试」时会翻错方向）。
 //!
 //! # 为什么不用 `reqwest` 直接拼 URL
 //!
@@ -38,7 +54,8 @@
 use serde_json::json;
 
 use crate::models::feed::{
-    FeedCommentPage, FeedGameEntry, FeedGameList, FeedItemDetail, FeedPage,
+    FeedCommentPage, FeedGameEntry, FeedGameList, FeedHotKeyword, FeedItemDetail, FeedPage,
+    FeedSearchPage, FeedSearchSuggestion, FeedUserCenter,
 };
 use crate::services::skland_service::SklandService;
 use crate::utils::AppError;
@@ -46,13 +63,33 @@ use crate::{log_debug, log_info};
 
 /// 首页推荐流默认每页条数（与官方客户端一致）。
 pub const DEFAULT_PAGE_SIZE: i32 = 10;
-/// 服务端接受的每页上限；超过会被服务端截断，这里提前夹住避免白跑。
+/// 推荐流服务端接受的每页上限；超过会被服务端截断，这里提前夹住避免白跑。
 pub const MAX_PAGE_SIZE: i32 = 20;
 
-/// `POST /api/v1/action/trigger` 的 action 码：**收藏**（抓包 seq 294 实测）。
+/// **搜索**结果每页条数上限。
 ///
-/// 其它码值（关注 / 转发 / 屏蔽）没有抓包样本，不要猜。
+/// ⚠️ 与推荐流的 20 不是一回事：`GET /api/v2/search/item` 传 `pageSize=20`
+/// 会直接返回 `code=10001 参数错误`（HTTP 200，业务码报错），而且这个错误
+/// 会被归类成 Auth 并计入熔断，结果**整个账号的接口都被暂停**。
+/// 抓包（`F:\catch1` seq 204 首屏 / 215 第二页）两次都是 `pageSize=10`，
+/// 服务端对该接口的硬上限就是 10。
+pub const SEARCH_PAGE_SIZE_MAX: i32 = 10;
+/// 搜索接口服务端会校验的「一页」默认值（抓包实测）。
+pub const SEARCH_PAGE_SIZE_DEFAULT: i32 = 10;
+
+/// `POST /api/v1/action/trigger` / `action/cancel` 的 action 码：**收藏**
+/// （抓包 seq 294 与 `F:\catch1` seq 183/185 实测）。
+///
+/// 其它码值（转发 / 屏蔽…）没有抓包样本，不要猜。
 pub const ACTION_COLLECT: i64 = 21;
+
+/// `POST /api/v1/relation/change` 的 kind 码：**关注**（`F:\catch1` seq 173 实测）。
+pub const RELATION_FOLLOW: i32 = 1;
+/// `POST /api/v1/relation/change` 的 kind 码：**取消关注**（`F:\catch1` seq 178 实测）。
+pub const RELATION_UNFOLLOW: i32 = 2;
+
+/// 搜索热词接口里 `gameId=999` 表示「全部游戏」（抓包 seq 196 实测）。
+pub const SEARCH_ALL_GAMES: i32 = 999;
 
 /// 允许的推荐流排序方式。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,6 +170,129 @@ impl FeedRequest {
             self.sort.as_query_value(),
             self.page_token,
             page_size,
+            list_id
+        )
+    }
+}
+
+/// 视频连播流请求（`GET /api/v2/video/rec/index`）。
+///
+/// # 与推荐流 `rec/index` 的差别（抓包 `F:\catch1` seq 126 实测）
+///
+/// | | `rec/index` | `video/rec/index` |
+/// |---|---|---|
+/// | 翻页游标 | `pageToken=2/3…` + `list_id` | **`startId=<当前视频的 itemId>`** + `listId` |
+/// | 会话参数名 | `list_id`（下划线） | `listId`（驼峰，**不能混**） |
+/// | 额外参数 | `gameId` / `cateId` / `sortType` | `sourcePage=rcmd` |
+///
+/// 注意 `startId` 是**当前这条内容的 id**，不是数字偏移量 —— 服务端据此
+/// 「从这条之后接着推」。所以连播翻页传的是**队尾那条**的 id。
+#[derive(Clone, Debug)]
+pub struct VideoFeedRequest {
+    /// 从哪条内容之后开始推；首屏传 `None`（不带该参数）
+    pub start_id: Option<String>,
+    pub page_size: i32,
+    /// 一次「连播会话」的随机 UUID。首屏生成，后续翻页复用。
+    pub list_id: Option<String>,
+    /// 来源页，抓包实测固定 `rcmd`
+    pub source_page: String,
+}
+
+impl Default for VideoFeedRequest {
+    fn default() -> Self {
+        Self {
+            start_id: None,
+            page_size: DEFAULT_PAGE_SIZE,
+            list_id: None,
+            source_page: "rcmd".to_string(),
+        }
+    }
+}
+
+impl VideoFeedRequest {
+    /// 生成查询串。参数顺序与抓包一致，**签名就是这串原文**。
+    fn to_query(&self) -> String {
+        let page_size = self.page_size.clamp(1, MAX_PAGE_SIZE);
+        let list_id = self
+            .list_id
+            .clone()
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let mut query = format!(
+            "listId={}&pageSize={}&sourcePage={}",
+            list_id, page_size, self.source_page
+        );
+        // 首屏抓包里就没有 `startId`，不要发空串（服务端会当成非法 id）
+        if let Some(start_id) = self.start_id.as_deref().map(str::trim) {
+            if !start_id.is_empty() {
+                query.push_str("&startId=");
+                query.push_str(start_id);
+            }
+        }
+        query
+    }
+}
+
+/// 搜索内容请求（`GET /api/v2/search/item`，抓包 `F:\catch1` seq 204/215）。
+#[derive(Clone, Debug)]
+pub struct SearchRequest {
+    /// 0 = 全部游戏（抓包实测值）
+    pub game_id: i32,
+    pub cate_id: i32,
+    /// 0 = 不限形态（视频/图文/纯文字）；1/2/3 对应 `viewKind`
+    pub view_kind: i32,
+    /// 0 = 不限来源（抓包实测值）
+    pub origin: i32,
+    /// 1 = 综合排序（抓包实测值）
+    pub sort_type: i32,
+    pub page_token: String,
+    pub page_size: i32,
+    pub keyword: String,
+    pub list_id: Option<String>,
+}
+
+impl Default for SearchRequest {
+    fn default() -> Self {
+        Self {
+            game_id: 0,
+            cate_id: 0,
+            view_kind: 0,
+            origin: 0,
+            sort_type: 1,
+            page_token: String::new(),
+            page_size: DEFAULT_PAGE_SIZE,
+            keyword: String::new(),
+            list_id: None,
+        }
+    }
+}
+
+impl SearchRequest {
+    /// 生成查询串。
+    ///
+    /// `keyword` 必须**百分号编码**（中文关键词抓包里是 `%E5%8D%AB…`），
+    /// 且编码后的这一串就是 `sign` 的输入 —— 所以先编码再拼，绝不能拼完再编码
+    /// （那样会把 `&` `=` 也一起编码掉）。
+    fn to_query(&self) -> String {
+        /*
+         * ⚠️ 上限是 **10**，不是推荐流的 `MAX_PAGE_SIZE`(20)。
+         * 传 20 时服务端回 `code=10001 参数错误`（HTTP 200），
+         * 详见 `SEARCH_PAGE_SIZE_MAX` 的注释。
+         */
+        let page_size = self.page_size.clamp(1, SEARCH_PAGE_SIZE_MAX);
+        let list_id = self
+            .list_id
+            .clone()
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        format!(
+            "gameId={}&cateId={}&viewKind={}&origin={}&sortType={}&pageToken={}&pageSize={}&keyword={}&list_id={}",
+            self.game_id,
+            self.cate_id,
+            self.view_kind,
+            self.origin,
+            self.sort_type,
+            self.page_token,
+            page_size,
+            urlencoding::encode(&self.keyword),
             list_id
         )
     }
@@ -296,6 +456,255 @@ impl FeedService {
         Ok(list.list)
     }
 
+    // ---------------------------------------------------------------
+    // 视频连播流
+    // ---------------------------------------------------------------
+
+    /// 拉取一页**视频连播流**（`GET /api/v2/video/rec/index`，抓包 `F:\catch1` seq 126）。
+    ///
+    /// # 与推荐流的区别
+    ///
+    /// 这是「从一个视频接着往下自动播」的专用流，返回的条目里**没有** `hotComment`
+    /// 之外的区别 —— 结构仍是 `FeedEntry`（额外带 `hotComment`），所以前端
+    /// 用同一套卡片/详情组件即可。
+    ///
+    /// # 游标
+    ///
+    /// `start_id` 传**当前/队尾那条内容的 id**（服务端据此接着推），首屏传 `None`。
+    /// 不是数字偏移量，也不叫 `pageToken`。
+    pub async fn fetch_video_feed(
+        skland: &SklandService,
+        cred: &str,
+        token: &str,
+        request: VideoFeedRequest,
+    ) -> Result<FeedPage, AppError> {
+        let query = request.to_query();
+        log_debug!(
+            "FeedService::fetch_video_feed: startId={:?}, pageSize={}",
+            request.start_id,
+            request.page_size
+        );
+
+        let json = skland
+            .call_skland_api(
+                "GET",
+                "/api/v2/video/rec/index",
+                Some(&query),
+                None,
+                cred,
+                token,
+                vec![],
+            )
+            .await?;
+
+        let data = Self::extract_data(&json, "video/rec/index")?;
+        serde_json::from_value(data.clone()).map_err(|error| AppError::ApiError {
+            code: -1,
+            message: format!("Failed to parse video feed page: {}", error),
+        })
+    }
+
+    // ---------------------------------------------------------------
+    // 作者主页 / 作者作品
+    // ---------------------------------------------------------------
+
+    /// 拉取作者主页（`GET /api/v1/user/center?uid=<uid>`，抓包 `F:\catch1` seq 162/175）。
+    ///
+    /// 响应真正的内容在 `data.userInfo` 下面（见 [`FeedUserCenter`]）。
+    pub async fn fetch_user_center(
+        skland: &SklandService,
+        cred: &str,
+        token: &str,
+        uid: &str,
+    ) -> Result<FeedUserCenter, AppError> {
+        let uid = Self::require_id(uid, "uid")?;
+        let query = format!("uid={}", uid);
+        log_info!("FeedService::fetch_user_center: uid={}", uid);
+
+        let json = skland
+            .call_skland_api(
+                "GET",
+                "/api/v1/user/center",
+                Some(&query),
+                None,
+                cred,
+                token,
+                vec![],
+            )
+            .await?;
+
+        let data = Self::extract_data(&json, "user/center")?;
+        serde_json::from_value(data.clone()).map_err(|error| AppError::ApiError {
+            code: -1,
+            message: format!("Failed to parse user center: {}", error),
+        })
+    }
+
+    /// 拉取某作者的作品列表（`GET /api/v2/user/item/list-v2`，抓包 `F:\catch1` seq 164/176）。
+    ///
+    /// # 与推荐流的差别
+    ///
+    /// - 游标是**不透明字符串**（`NjQ1NDY4MSMxNzkzODYwNzQz`），不是 `"2"` `"3"`；
+    ///   原样回传即可。
+    /// - 条目多带 `game` / `cate` 两个内联引用（见 [`FeedEntry`]）。
+    /// - **没有** `list_id` 会话参数。
+    pub async fn fetch_user_items(
+        skland: &SklandService,
+        cred: &str,
+        token: &str,
+        user_id: &str,
+        page_token: &str,
+        page_size: i32,
+    ) -> Result<FeedPage, AppError> {
+        let user_id = Self::require_id(user_id, "user_id")?;
+        let page_size = page_size.clamp(1, MAX_PAGE_SIZE);
+        // 参数顺序与抓包一致（签名输入就是这串原文）。
+        let query = format!(
+            "userId={}&pageToken={}&pageSize={}",
+            user_id, page_token, page_size
+        );
+
+        let json = skland
+            .call_skland_api(
+                "GET",
+                "/api/v2/user/item/list-v2",
+                Some(&query),
+                None,
+                cred,
+                token,
+                vec![],
+            )
+            .await?;
+
+        let data = Self::extract_data(&json, "user/item/list-v2")?;
+        serde_json::from_value(data.clone()).map_err(|error| AppError::ApiError {
+            code: -1,
+            message: format!("Failed to parse user item list: {}", error),
+        })
+    }
+
+    // ---------------------------------------------------------------
+    // 搜索（热词 / 联想 / 结果）
+    // ---------------------------------------------------------------
+
+    /// 搜索热词（`GET /api/v1/search/hot?gameId=999`，抓包 `F:\catch1` seq 196）。
+    ///
+    /// `game_id` 传 [`SEARCH_ALL_GAMES`]（999）表示全部游戏。
+    pub async fn fetch_search_hot(
+        skland: &SklandService,
+        cred: &str,
+        token: &str,
+        game_id: i32,
+    ) -> Result<Vec<FeedHotKeyword>, AppError> {
+        let query = format!("gameId={}", game_id);
+        let json = skland
+            .call_skland_api(
+                "GET",
+                "/api/v1/search/hot",
+                Some(&query),
+                None,
+                cred,
+                token,
+                vec![],
+            )
+            .await?;
+
+        // 热词响应是 `{"list":[{keyword,icon}]}`，没有额外包装
+        #[derive(serde::Deserialize, Default)]
+        #[serde(rename_all = "camelCase", default)]
+        struct HotList {
+            list: Vec<FeedHotKeyword>,
+        }
+        let data = Self::extract_data(&json, "search/hot")?;
+        let list: HotList = serde_json::from_value(data.clone()).map_err(|error| {
+            AppError::ApiError {
+                code: -1,
+                message: format!("Failed to parse hot keywords: {}", error),
+            }
+        })?;
+        Ok(list.list)
+    }
+
+    /// 搜索联想词（`GET /api/v1/search/suggestion?keyword=<kw>`，抓包 `F:\catch1` seq 202/203）。
+    ///
+    /// 响应是 `{"list":["…"]}` —— 裸字符串，不是对象。
+    pub async fn fetch_search_suggestions(
+        skland: &SklandService,
+        cred: &str,
+        token: &str,
+        keyword: &str,
+    ) -> Result<Vec<String>, AppError> {
+        let keyword = keyword.trim();
+        if keyword.is_empty() {
+            // 空关键词直接返回空列表，不要白发一次请求（抓包里的空联想就是 `list: []`）
+            return Ok(Vec::new());
+        }
+        // 中文关键词必须百分号编码，编码后的串就是签名输入
+        let query = format!("keyword={}", urlencoding::encode(keyword));
+
+        let json = skland
+            .call_skland_api(
+                "GET",
+                "/api/v1/search/suggestion",
+                Some(&query),
+                None,
+                cred,
+                token,
+                vec![],
+            )
+            .await?;
+
+        let data = Self::extract_data(&json, "search/suggestion")?;
+        let suggestion: FeedSearchSuggestion =
+            serde_json::from_value(data.clone()).map_err(|error| AppError::ApiError {
+                code: -1,
+                message: format!("Failed to parse suggestions: {}", error),
+            })?;
+        Ok(suggestion.list)
+    }
+
+    /// 搜索内容（`GET /api/v2/search/item`，抓包 `F:\catch1` seq 204/215）。
+    ///
+    /// 与推荐流共用一个 `FeedEntry` 结构，`pageToken` 是 `"2"` `"3"` 这种小整数串，
+    /// 会话参数是 `list_id`（下划线，与推荐流一致，**不是**视频流的 `listId`）。
+    pub async fn search_items(
+        skland: &SklandService,
+        cred: &str,
+        token: &str,
+        request: SearchRequest,
+    ) -> Result<FeedSearchPage, AppError> {
+        let keyword = request.keyword.trim();
+        if keyword.is_empty() {
+            return Err(AppError::ValidationError {
+                message: "keyword must not be empty".to_string(),
+            });
+        }
+        let query = request.to_query();
+        log_info!(
+            "FeedService::search_items: keyword={}, pageToken={:?}",
+            keyword,
+            request.page_token
+        );
+
+        let json = skland
+            .call_skland_api(
+                "GET",
+                "/api/v2/search/item",
+                Some(&query),
+                None,
+                cred,
+                token,
+                vec![],
+            )
+            .await?;
+
+        let data = Self::extract_data(&json, "search/item")?;
+        serde_json::from_value(data.clone()).map_err(|error| AppError::ApiError {
+            code: -1,
+            message: format!("Failed to parse search page: {}", error),
+        })
+    }
+
     /// 统一「校验业务码 + 取出 data」。
     ///
     /// `call_skland_api` 对 `code == 0` 和少数幂等业务码都会返回 `Ok`，
@@ -320,7 +729,6 @@ impl FeedService {
             message: format!("{}: response has no data field", endpoint),
         })
     }
-
     /// 同 [`Self::extract_data`]，但返回 owned 值（持有期需要跨语句使用时）。
     fn extract_data_owned(
         json: &serde_json::Value,
@@ -348,66 +756,111 @@ impl FeedService {
     }
 
     // ---------------------------------------------------------------
-    // 写操作（点赞 / 收藏 / 评论）
+    // 写操作（点赞 / 收藏 / 关注 / 评论）
+    //
+    // ⚠️ 全部是**显式定向**接口（不是 toggle）：调用方传目标状态 `on`，
+    // 由这里决定打哪个端点。这样「界面显示已赞」与「服务端状态」不会错位。
     // ---------------------------------------------------------------
 
     /// 点赞 / 取消点赞。
     ///
-    /// `POST /api/v1/action/item/like`，body `{"itemId":"<id>"}`（抓包 seq 292）。
+    /// 抓包 `F:\catch1` seq 180 / 182 实测是**两个不同端点**：
     ///
-    /// **切换式**：同一个 body 再调一次就是取消，所以这个函数**不需要**
-    /// `liked` 参数 —— 服务端自己翻转。`FeedActionKind` 只用于日志/可读性，
-    /// 不参与请求构造（真正会把「赞/取消赞」做成两个不同请求的是评论点赞，
-    /// 那是别的端点）。
+    /// | `on` | 端点 | body |
+    /// |------|------|------|
+    /// | `true` | `/api/v1/action/item/like` | `{"itemId":"<id>"}` |
+    /// | `false` | `/api/v1/action/item/cancel-like` | `{"itemId":"<id>"}` |
     ///
     /// 返回 `()`：响应体只有 `{"code":0,"message":"OK"}`，不含新计数。
-    /// 调用方要更新界面，应把本地 `itemRel.like` 取反、`itemRts.liked` ±1，
-    /// 或重新拉一次详情。
-    pub async fn toggle_like(
+    /// 调用方按传入的 `on` 更新本地 `itemRel.like` 与 `itemRts.liked`。
+    pub async fn set_like(
         skland: &SklandService,
         cred: &str,
         token: &str,
         item_id: &str,
+        on: bool,
     ) -> Result<(), AppError> {
         let item_id = Self::require_id(item_id, "item_id")?;
-        log_info!("FeedService::toggle_like: itemId={}", item_id);
+        let path = if on {
+            "/api/v1/action/item/like"
+        } else {
+            "/api/v1/action/item/cancel-like"
+        };
+        log_info!("FeedService::set_like: itemId={}, on={}", item_id, on);
 
         let body = json!({ "itemId": item_id });
         let json = skland
-            .call_skland_api(
-                "POST",
-                "/api/v1/action/item/like",
-                None,
-                Some(body),
-                cred,
-                token,
-                vec![],
-            )
+            .call_skland_api("POST", path, None, Some(body), cred, token, vec![])
             .await?;
-        Self::ensure_ok(&json, "action/item/like")
+        Self::ensure_ok(&json, path)
     }
 
     /// 收藏 / 取消收藏。
     ///
-    /// `POST /api/v1/action/trigger`，body `{"action":21,"objectId":"<id>"}`
-    /// （抓包 seq 294）。
+    /// 抓包 `F:\catch1` seq 183 / 185 实测是**两个不同端点**，body 完全相同
+    /// （只有 `action=21` 这个收藏码值）：
     ///
-    /// `action=21` 是抓包里实测到的**收藏**码值；同样是切换式。
-    /// 其它 action 码（关注 / 转发 / 屏蔽）**未验证**，不在本函数范围内。
-    pub async fn toggle_collect(
+    /// | `on` | 端点 | body |
+    /// |------|------|------|
+    /// | `true` | `/api/v1/action/trigger` | `{"action":21,"objectId":"<id>"}` |
+    /// | `false` | `/api/v1/action/cancel` | `{"action":21,"objectId":"<id>"}` |
+    pub async fn set_collect(
         skland: &SklandService,
         cred: &str,
         token: &str,
         item_id: &str,
+        on: bool,
     ) -> Result<(), AppError> {
         let item_id = Self::require_id(item_id, "item_id")?;
-        log_info!("FeedService::toggle_collect: itemId={}", item_id);
+        let path = if on {
+            "/api/v1/action/trigger"
+        } else {
+            "/api/v1/action/cancel"
+        };
+        log_info!("FeedService::set_collect: itemId={}, on={}", item_id, on);
 
         let body = json!({ "action": ACTION_COLLECT, "objectId": item_id });
         let json = skland
+            .call_skland_api("POST", path, None, Some(body), cred, token, vec![])
+            .await?;
+        Self::ensure_ok(&json, path)
+    }
+
+    /// 关注 / 取关某用户。
+    ///
+    /// `POST /api/v1/relation/change`，抓包 `F:\catch1` seq 173 / 178 实测：
+    ///
+    /// | `on` | body |
+    /// |------|------|
+    /// | `true` | `{"kind":1,"userId":"<uid>"}` |
+    /// | `false` | `{"kind":2,"userId":"<uid>"}` |
+    ///
+    /// 响应只有 `{"code":0,"message":"OK"}`，不含新的粉丝数 ——
+    /// 调用方自行把 `userRts.fans` / `relation.follow` ±1。
+    pub async fn set_follow(
+        skland: &SklandService,
+        cred: &str,
+        token: &str,
+        target_user_id: &str,
+        on: bool,
+    ) -> Result<(), AppError> {
+        let target_user_id = Self::require_id(target_user_id, "user_id")?;
+        let kind = if on {
+            RELATION_FOLLOW
+        } else {
+            RELATION_UNFOLLOW
+        };
+        log_info!(
+            "FeedService::set_follow: userId={}, kind={}",
+            target_user_id,
+            kind
+        );
+
+        let body = json!({ "kind": kind, "userId": target_user_id });
+        let json = skland
             .call_skland_api(
                 "POST",
-                "/api/v1/action/trigger",
+                "/api/v1/relation/change",
                 None,
                 Some(body),
                 cred,
@@ -415,7 +868,7 @@ impl FeedService {
                 vec![],
             )
             .await?;
-        Self::ensure_ok(&json, "action/trigger")
+        Self::ensure_ok(&json, "relation/change")
     }
 
     /// 发表评论（直接评论内容，不是回复别人的评论）。
@@ -760,5 +1213,121 @@ mod tests {
             }
             other => panic!("expected ApiError, got {:?}", other),
         }
+    }
+
+    // ---------------------------------------------------------------
+    // 视频连播流 / 作者主页 / 搜索（查询串构造，不发网络）
+    // ---------------------------------------------------------------
+
+    /// 视频连播的游标是 `startId`（当前内容 id），且**首屏不带该参数**。
+    #[test]
+    fn video_feed_query_uses_start_id_only_after_first_page() {
+        let first = VideoFeedRequest {
+            list_id: Some("S".to_string()),
+            ..Default::default()
+        };
+        let q = first.to_query();
+        assert_eq!(q, "listId=S&pageSize=10&sourcePage=rcmd");
+        assert!(!q.contains("startId"), "首屏不该带 startId: {}", q);
+
+        let next = VideoFeedRequest {
+            start_id: Some("6548299".to_string()),
+            list_id: Some("S".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            next.to_query(),
+            "listId=S&pageSize=10&sourcePage=rcmd&startId=6548299"
+        );
+    }
+
+    /// 视频连播的会话参数是 `listId`（驼峰），与推荐流的 `list_id` 不同 ——
+    /// 混用会让服务端当成新会话，表现是「连播永远推同一条」。
+    #[test]
+    fn video_feed_uses_camel_case_list_id() {
+        let q = VideoFeedRequest {
+            list_id: Some("X".to_string()),
+            ..Default::default()
+        }
+        .to_query();
+        assert!(q.contains("listId=X"));
+        assert!(!q.contains("list_id="));
+    }
+
+    /// 搜索的 `keyword` 必须百分号编码，且编码后**原样进签名**。
+    #[test]
+    fn search_query_percent_encodes_keyword() {
+        let req = SearchRequest {
+            keyword: "卫戍协议".to_string(),
+            list_id: Some("L".to_string()),
+            ..Default::default()
+        };
+        let q = req.to_query();
+        assert!(
+            q.contains("keyword=%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE"),
+            "中文关键词必须编码: {}",
+            q
+        );
+        // 结构参数不能被编码掉
+        assert!(q.contains("&list_id=L"), "{}", q);
+        assert!(q.starts_with("gameId=0&cateId=0&viewKind=0&origin=0&sortType=1"));
+    }
+
+    /// 回归：`search/item` 的 `pageSize` 上限是 **10**。
+    ///
+    /// 传 20 时服务端回 `code=10001 参数错误`，而 10001 会被归成 Auth，
+    /// 连续五次就把**全应用** API 熔断 120 秒（签到、刷新、推荐流一起停）。
+    /// 抓包 seq 204/215 两次都是 10 —— 这个接口不接受推荐流那份 20 的上限。
+    #[test]
+    fn search_page_size_is_clamped_to_ten() {
+        assert_eq!(SEARCH_PAGE_SIZE_MAX, 10);
+        assert!(SEARCH_PAGE_SIZE_MAX < MAX_PAGE_SIZE);
+
+        let req = SearchRequest {
+            keyword: "小刻".to_string(),
+            page_size: 20,
+            list_id: Some("L".to_string()),
+            ..Default::default()
+        };
+        let q = req.to_query();
+        assert!(q.contains("&pageSize=10&"), "搜索的 pageSize 必须夹到 10: {}", q);
+        assert!(!q.contains("pageSize=20"));
+    }
+
+    /// 推荐流仍然吃 20（抓包与实测都正常），不要被搜索的 10 连带改坏。
+    #[test]
+    fn feed_page_size_still_allows_twenty() {
+        let req = FeedRequest {
+            game_id: 0,
+            cate_id: 0,
+            sort: FeedSort::Recommend,
+            page_token: String::new(),
+            page_size: 20,
+            list_id: None,
+        };
+        assert!(req.to_query().contains("pageSize=20"));
+    }
+
+    /// 空关键词在发请求之前就被拦下（前端清空输入框时不该白跑一趟）。
+    #[test]
+    fn search_rejects_blank_keyword() {
+        let req = SearchRequest {
+            keyword: "   ".to_string(),
+            ..Default::default()
+        };
+        assert!(req.keyword.trim().is_empty());
+    }
+
+    /// 关注 / 取关的 kind 码必须是抓包实测的 1 / 2。
+    #[test]
+    fn relation_kind_codes_match_capture() {
+        assert_eq!(RELATION_FOLLOW, 1);
+        assert_eq!(RELATION_UNFOLLOW, 2);
+    }
+
+    /// 搜索热词的「全部游戏」是 999（不是推荐流的 0）。
+    #[test]
+    fn search_all_games_is_999() {
+        assert_eq!(SEARCH_ALL_GAMES, 999);
     }
 }

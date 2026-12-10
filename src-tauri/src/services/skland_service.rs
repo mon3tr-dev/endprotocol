@@ -745,6 +745,25 @@ impl SklandService {
                     let message = format!("API error: code={}, message={}", code, api_message);
                     let kind = api_health::classify_error(code, api_message, clock_skew_seconds);
 
+                    // ---- 参数错误：确定性失败，立刻返回，不再重试 ----
+                    //
+                    // 同样的参数再发三轮还是同一个错误，重试只会多三次往返；
+                    // 更糟的是它**不是**凭证问题，若落进 Auth 分支还会去换 cred、
+                    // 并计入熔断，把一个拼错的查询参数升级成「全应用 API 暂停」。
+                    // 所以这里直接返回 `ApiError`，让调用方看到真实业务码。
+                    if matches!(kind, api_health::ApiFailureKind::BadRequest) {
+                        log_warn!(
+                            "Skland API rejected request parameters for {}: {}",
+                            crate::utils::redact::redact_url(path),
+                            message
+                        );
+                        api_health::record_failure(kind, &message, clock_skew_seconds);
+                        return Err(AppError::ApiError {
+                            code: code as i32,
+                            message,
+                        });
+                    }
+
                     // 签名/时间类失败才值得换 dId：dId 参与签名的 header JSON，
                     // 一旦被服务器判为无效，换新 dId 是唯一可能的修复动作。
                     if matches!(

@@ -210,12 +210,21 @@ pub fn run() {
             commands::gacha::get_arknights_gacha_categories,
             // Skland media feed commands（森空岛首页媒体推送）
             commands::feed::get_skland_feed,
+            commands::feed::get_skland_video_feed,
             commands::feed::get_skland_feed_item,
             commands::feed::get_skland_feed_comments,
             commands::feed::get_skland_feed_games,
+            // 作者主页 / 作者作品
+            commands::feed::get_skland_user_center,
+            commands::feed::get_skland_user_items,
+            // 搜索（热词 / 联想 / 结果）
+            commands::feed::get_skland_search_hot,
+            commands::feed::get_skland_search_suggestions,
+            commands::feed::search_skland_feed,
             // 写操作（会真实改变森空岛账号状态，仅由用户点击触发）
             commands::feed::like_skland_feed_item,
             commands::feed::collect_skland_feed_item,
+            commands::feed::follow_skland_user,
             commands::feed::submit_skland_feed_comment,
             // Account commands
             commands::account::get_accounts,

@@ -64,6 +64,31 @@ pub struct FeedEntry {
     pub recommendation_labels: Option<Vec<serde_json::Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name_cards_info: Option<serde_json::Value>,
+    /// 所属游戏（**只有** `/api/v2/user/item/list-v2` 的条目带这个字段）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game: Option<FeedGameRef>,
+    /// 所属分区（同上，只有作者作品列表带）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cate: Option<FeedCateRef>,
+    /// 热门评论（**只有** `/api/v2/video/rec/index` 的条目带这个字段）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hot_comment: Option<FeedCommentEntry>,
+}
+
+/// 条目里内联的「游戏」引用（`{ "gameId": 3, "name": "明日方舟：终末地" }`）
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedGameRef {
+    pub game_id: i32,
+    pub name: String,
+}
+
+/// 条目里内联的「分区」引用（`{ "id": 33, "name": "…" }`）
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedCateRef {
+    pub id: i64,
+    pub name: String,
 }
 
 /// 内容主体。
@@ -595,6 +620,114 @@ pub struct FeedHomeTab {
     pub kind: String,
 }
 
+// ---------------------------------------------------------------------------
+// 作者主页 `GET /api/v1/user/center?uid=<uid>`
+// ---------------------------------------------------------------------------
+
+/// `GET /api/v1/user/center` 的 `data`（抓包 seq 162/175 实测）
+///
+/// ⚠️ 真正的用户数据嵌在 **`data.userInfo`** 里，而不是 `data` 本身 ——
+/// 抓包结构是 `data.userInfo.user` / `data.userInfo.userRts` / `data.userInfo.relation`。
+///
+/// 刻意**只建模用得到的字段**：原始响应里还有 `gameplatList` / `gameCardList` /
+/// `privacy` / `userSanctionList` / `im` / `entries` 等一大堆与本应用无关的
+/// 内容，全部建模只会让模型跟着服务端一起腐化，所以整体 `#[serde(default)]`
+/// 忽略未知字段。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedUserCenter {
+    pub user_info: FeedUserInfoBlock,
+}
+
+/// `userInfo` 这一层
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedUserInfoBlock {
+    /// 作者本人（昵称 / 头像 / 简介 / 等级 / 创作者标签）
+    pub user: FeedUser,
+    /// 作者的社区计数（获赞 / 收藏 / 评论 / 关注 / 粉丝）
+    pub user_rts: FeedUserRts,
+    /// 我（当前账号）与该作者的关系
+    pub relation: FeedUserRel,
+    /// 主页背景图（可能为空）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<FeedBackground>,
+    /// 分享链接（含 `imUid` 形式的分享地址）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub share: Option<FeedShare>,
+}
+
+/// 作者的社区计数。
+///
+/// ⚠️ 全部是**字符串**形式的数字（`"fans": "16389"`），且字段名与内容的
+/// `itemRts` 不同（这里是 `collect` / `comment`，内容那边是
+/// `collected` / `commented`），不要混用。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedUserRts {
+    pub liked: String,
+    pub collect: String,
+    pub comment: String,
+    pub follow: String,
+    pub fans: String,
+    pub black: String,
+    /// 发布数。服务端字段名就是 `pub`（Rust 关键字，所以这里改名 + 显式映射）
+    #[serde(rename = "pub")]
+    pub pub_count: String,
+}
+
+/// 主页背景图
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedBackground {
+    pub id: i64,
+    pub url: String,
+    pub resource_kind: i32,
+}
+
+/// 分享信息
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedShare {
+    pub link: String,
+}
+
+// ---------------------------------------------------------------------------
+// 搜索
+// ---------------------------------------------------------------------------
+
+/// `GET /api/v1/search/hot?gameId=<id>` 的一项热词（抓包 seq 196）
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedHotKeyword {
+    pub keyword: String,
+    /// 1 = 普通热词，2 = 活动/专题（官方客户端用不同底色区分）
+    pub icon: i32,
+}
+
+/// `GET /api/v1/search/suggestion?keyword=<kw>` 的 `data`（抓包 seq 202/203）
+///
+/// 联想词只有裸列表，没有对象包装。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedSearchSuggestion {
+    pub list: Vec<String>,
+}
+
+/// `GET /api/v2/search/item` 的 `data`（抓包 seq 204/215）
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedSearchPage {
+    pub list: Vec<FeedEntry>,
+    pub page_token: String,
+    pub page_size: i32,
+    pub has_more: bool,
+    /// 顶部聚合区（话题 / 用户 / 角色…）。抓包里除 `tagList` 外都是空数组，
+    /// 所以这里保留原始 JSON，前端按需取用。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head: Option<serde_json::Value>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -706,5 +839,113 @@ mod tests {
         let video: FeedVideo = serde_json::from_str(raw).expect("parse video");
         assert_eq!(video.infos[0].duration, "39513");
         assert_eq!(video.preferred_info().unwrap().resolution, "720P");
+    }
+
+    /// 用户主页（抓包 seq 162 裁剪）：`userRts` 的计数全是字符串，
+    /// 且发布数在服务端叫 `pub`（Rust 关键字，模型里必须显式改名）。
+    #[test]
+    fn user_center_parses_capture_shape() {
+        let raw = r#"{
+            "userInfo": {
+                "user": {"id": "1101208", "nickname": "老黄酥糖", "profile": "全平台同名",
+                         "avatar": "https://bbs.hycdn.cn/…png", "isCreator": true,
+                         "creatorIdentifiers": [{"id": 7, "name": "COSER", "status": 1}],
+                         "scoreInfoList": [{"gameId": 1, "level": 8, "gameName": "明日方舟"}]},
+                "userRts": {"liked": "238879", "collect": "193", "comment": "118",
+                            "follow": "24", "fans": "16389", "black": "0", "pub": "0"},
+                "relation": {"follow": true, "fans": false, "black": false,
+                             "blacked": false, "blocked": false, "fansAtTs": 0},
+                "background": {"id": 3, "url": "https://bbs.hycdn.cn/…png", "resourceKind": 1},
+                "share": {"link": "https://www.skland.com/profile?id=3096448150974"}
+            },
+            "gameplatList": [], "gameCardList": []
+        }"#;
+
+        let center: FeedUserCenter = serde_json::from_str(raw).expect("parse user center");
+        let info = &center.user_info;
+        assert_eq!(info.user.id, "1101208");
+        assert_eq!(info.user.nickname, "老黄酥糖");
+        assert_eq!(info.user_rts.fans, "16389", "粉丝数是字符串");
+        assert_eq!(info.user_rts.pub_count, "0", "服务端字段名是 pub");
+        assert!(info.relation.follow, "已关注状态必须读出来");
+        assert_eq!(info.background.as_ref().unwrap().id, 3);
+        assert!(info.share.as_ref().unwrap().link.contains("profile?id="));
+    }
+
+    /// 搜索联想只有裸字符串列表（抓包 seq 202/203）。
+    #[test]
+    fn search_suggestion_parses_bare_list() {
+        let raw = r#"{"list": []}"#;
+        let suggestion: FeedSearchSuggestion =
+            serde_json::from_str(raw).expect("parse suggestion");
+        assert!(suggestion.list.is_empty());
+
+        let raw = r#"{"list": ["卫戍协议", "卫戍协议 攻略"]}"#;
+        let suggestion: FeedSearchSuggestion =
+            serde_json::from_str(raw).expect("parse suggestion");
+        assert_eq!(suggestion.list.len(), 2);
+        assert_eq!(suggestion.list[0], "卫戍协议");
+    }
+
+    /// 作者作品列表的条目**额外**带 `game` / `cate`（抓包 seq 164）；
+    /// 搜索结果的条目没有这两个字段 —— 同一个 `FeedEntry` 必须两边都能解。
+    #[test]
+    fn entry_parses_optional_game_and_cate_refs() {
+        let with_refs: FeedEntry = serde_json::from_str(
+            r#"{"item":{"id":"6548180","viewKind":1},
+                "game":{"gameId":3,"name":"明日方舟：终末地"},
+                "cate":{"id":33,"name":"明日方舟：终末地"}}"#,
+        )
+        .expect("parse entry with refs");
+        assert_eq!(with_refs.game.as_ref().unwrap().game_id, 3);
+        assert_eq!(with_refs.cate.as_ref().unwrap().id, 33);
+
+        let without: FeedEntry =
+            serde_json::from_str(r#"{"item":{"id":"6476171"}}"#).expect("parse entry");
+        assert!(without.game.is_none());
+        assert!(without.cate.is_none());
+    }
+
+    /// 搜索结果的**整页**形状（`F:\catch1` seq 204 的真实响应，已裁剪）：
+    /// `data` 比推荐流多一个 `head` 聚合区，条目本身仍与 `FeedEntry` 同构。
+    ///
+    /// 之所以要单独钉一次：`search/item` 的 `pageSize` 只接受 10，而它的错误
+    /// 又和签到共用 `10001` —— 一旦解析或参数出错，排查成本极高。
+    #[test]
+    fn search_page_parses_real_capture_shape() {
+        let raw = r#"{
+            "list": [{
+                "item": {
+                    "id": "6476171", "userId": "4784075",
+                    "gameId": 1, "cateId": 2, "viewKind": 3,
+                    "title": "卫戍协议七宗罪",
+                    "createdAtTs": "1794387478",
+                    "imageList": [], "videoList": []
+                },
+                "user": {"id": "4784075", "nickname": "金鱼摇一摇"},
+                "tags": [],
+                "itemRel": {"like": false, "collect": false},
+                "userRel": {"follow": false},
+                "itemRts": {"liked": "896", "collected": "142", "commented": "12"},
+                "itemConfig": {"itemVisibility": 0, "commentSubmission": 0}
+            }],
+            "pageToken": "2", "pageSize": 10, "hasMore": true,
+            "head": {
+                "headlineList": [], "bannerList": [],
+                "tagList": [{"tag": {"id": 1}}],
+                "userList": [], "characterList": [], "activityList": []
+            }
+        }"#;
+        let page: FeedSearchPage = serde_json::from_str(raw).expect("parse search page");
+        assert_eq!(page.list.len(), 1);
+        assert_eq!(page.list[0].item.id, "6476171");
+        assert_eq!(page.list[0].item.view_kind, 3);
+        assert_eq!(page.list[0].item.title, "卫戍协议七宗罪");
+        // 搜索的游标是小整数串，翻页原样回传
+        assert_eq!(page.page_token, "2");
+        assert!(page.has_more);
+        // `head` 保留为原始 JSON，前端按需取
+        let head = page.head.as_ref().expect("head must be kept");
+        assert!(head.get("tagList").is_some());
     }
 }

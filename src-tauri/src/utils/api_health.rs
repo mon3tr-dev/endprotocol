@@ -30,6 +30,11 @@ const ATTENDANCE_ALREADY_SIGNED_CODE: i64 = 10001;
 /// 用 hytoken 换一把新 cred。归到 [`ApiFailureKind::Auth`] 才能驱动正确的修复
 /// 路径（刷新凭证），而不是白白重试或提示用户检查网络。
 const SESSION_INVALID_CODE: i64 = 10000;
+/// 森空岛「请求参数不合法」业务码（文案通常为 `参数错误`）。
+///
+/// 与签到用的 `10001 请勿重复签到` **同码不同义** —— 判据必须结合文案，
+/// 见 [`is_bad_request_error`]。
+const BAD_REQUEST_CODE: i64 = 10001;
 
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 static BLOCKED: AtomicBool = AtomicBool::new(false);
@@ -46,6 +51,13 @@ pub enum ApiFailureKind {
     Network,
     Server,
     Parse,
+    /// **请求参数**被服务端拒绝（`code=10001 参数错误` 之类）。
+    ///
+    /// 这一类失败是**确定性**的：同样的参数再发一万次也是同一个错误，
+    /// 与凭证、时钟、网络都没有关系。所以它既不计入连续失败、也不触发熔断 ——
+    /// 否则一个我们自己拼错的查询参数就能把**全应用**的 API（签到、刷新账户、
+    /// 推荐流…）一起暂停 120 秒，用户看到的是「什么都没法用了」。
+    BadRequest,
     /// 数美设备指纹接口（fp-it.portal101.cn）连续失败：通常由本机时间/时区异常
     /// 或设备指纹环境被拒绝导致，前端会提示重启电脑并同步时区。
     DeviceFingerprint,
@@ -172,6 +184,21 @@ pub fn record_success() {
 }
 
 pub fn record_failure(kind: ApiFailureKind, message: &str, clock_skew_seconds: Option<i64>) {
+    /*
+     * 参数错误是**确定性**的客户端 bug：重试不会变好，也证明不了网络/凭证有问题。
+     * 把它计入连续失败会让一个拼错的查询参数把全应用 API 一起熔断（实测踩过），
+     * 所以只留日志、不动计数。
+     */
+    if matches!(kind, ApiFailureKind::BadRequest) {
+        if let Some(logger) = crate::utils::logger::try_get_logger() {
+            logger.warn_with_module(
+                "api_health",
+                &format!("API request rejected with bad parameters (not counted): {message}"),
+            );
+        }
+        return;
+    }
+
     if BLOCKED.load(Ordering::SeqCst) {
         return;
     }
@@ -269,15 +296,44 @@ pub fn is_benign_business_error(code: i64, message: &str) -> bool {
         || (code == ATTENDANCE_ALREADY_SIGNED_CODE && lower.contains("签到"))
 }
 
+/// 是否为「请求参数被拒绝」类业务结果（`code=10001 参数错误`）。
+///
+/// # 为什么要单独分一类
+///
+/// `10001` 是个**多义**码：签到接口用它表示「请勿重复签到」（幂等成功），
+/// 而其它接口用它表示「参数错误」。后者是**确定性的客户端 bug**：
+/// - 重试一万次也是同一个错误，`call_skland_api` 里的三轮重试纯属浪费；
+/// - 与凭证无关，**不该**触发换 cred（换完还是错）；
+/// - 更不该计入连续失败 —— 一旦熔断，签到、刷新账户、推荐流会**一起**停摆
+///   120 秒，看上去像「账号挂了」（实测就是这样：搜索传了 `pageSize=20`，
+///   报 10001 参数错误，把整个应用的 API 全部拖进熔断）。
+///
+/// 所以判据必须是「参数类文案」，不能只看码值：`10001 + 签到` 的幂等成功
+/// 已经由 [`is_benign_business_error`] 提前拦下了。
+pub fn is_bad_request_error(code: i64, message: &str) -> bool {
+    if code == 0 || is_benign_business_error(code, message) {
+        return false;
+    }
+    let lower = message.to_lowercase();
+    code == BAD_REQUEST_CODE
+        || lower.contains("参数错误")
+        || lower.contains("参数不合法")
+        || lower.contains("参数非法")
+        || lower.contains("invalid parameter")
+        || lower.contains("invalid argument")
+        || lower.contains("bad request")
+}
+
 /// 是否为「会话/凭证已失效」类业务结果（`code=10000 请求异常`）。
 ///
 /// 判据必须同时看业务码与文案：签到等幂等结果（`10001 请勿重复签到`）不走这里，
-/// 已由 [`is_benign_business_error`] 提前拦下。
+/// 已由 [`is_benign_business_error`] 提前拦下；参数错误同样不走这里（见
+/// [`is_bad_request_error`]）—— 那是客户端拼错了参数，不是凭证过期。
 pub fn is_session_invalid(code: i64, message: &str) -> bool {
     if code == 0 {
         return false;
     }
-    if is_benign_business_error(code, message) {
+    if is_benign_business_error(code, message) || is_bad_request_error(code, message) {
         return false;
     }
     code == SESSION_INVALID_CODE
@@ -293,6 +349,11 @@ pub fn classify_error(code: i64, message: &str, clock_skew_seconds: Option<i64>)
 
     if confirmed_clock_skew {
         return ApiFailureKind::ClockSkew;
+    }
+    // 参数错误必须**先于** Auth 判定：`10001` 被 Auth 的码值表收着，一旦落进去
+    // 就会驱动换 cred + 计入熔断，把「拼错参数」升级成「全账号挂掉」。
+    if is_bad_request_error(code, message) {
+        return ApiFailureKind::BadRequest;
     }
     // 会话失效必须在通用关键字之前判定：`请求异常` 不含 sign/auth 字样，
     // 落到下面的兜底会被误判成 Server，进而把「换一把 cred 就好」的问题
@@ -392,5 +453,41 @@ mod tests {
             ApiFailureKind::DeviceFingerprint
         );
         assert!(!is_session_invalid(-1, "数美设备指纹接口请求失败"));
+    }
+
+    /// 真实踩过的坑：`search/item` 传了 `pageSize=20`，服务端回
+    /// `code=10001 参数错误`，被归成 Auth 计入熔断，**全应用** API 停摆 120 秒
+    /// （签到、刷新账户、推荐流一起报「API requests are paused」）。
+    #[test]
+    fn bad_request_is_detected_and_not_auth() {
+        assert!(is_bad_request_error(10001, "参数错误"));
+        assert!(!is_session_invalid(10001, "参数错误"));
+        assert_eq!(
+            classify_error(10001, "参数错误", Some(3)),
+            ApiFailureKind::BadRequest
+        );
+        // 英文文案同样要识别
+        assert!(is_bad_request_error(10001, "Invalid parameter"));
+    }
+
+    /// 「参数错误」与「请勿重复签到」同码不同义：后者仍是幂等成功，
+    /// 绝不能被参数错误的分支抢走（否则自动签到会开始告警）。
+    #[test]
+    fn already_signed_is_not_bad_request() {
+        assert!(!is_bad_request_error(10001, "请勿重复签到！"));
+        assert!(is_benign_business_error(10001, "请勿重复签到！"));
+    }
+
+    /// 参数错误不计入连续失败：记录之后快照必须仍是「零失败、未熔断」。
+    #[test]
+    fn bad_request_does_not_count_as_failure() {
+        reset();
+        for _ in 0..10 {
+            record_failure(ApiFailureKind::BadRequest, "API error: code=10001", Some(3));
+        }
+        let snapshot = snapshot();
+        assert_eq!(snapshot.consecutive_failures, 0);
+        assert!(!snapshot.blocked);
+        reset();
     }
 }
