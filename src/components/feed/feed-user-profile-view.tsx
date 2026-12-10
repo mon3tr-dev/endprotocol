@@ -408,8 +408,6 @@ export function FeedUserProfileView({
   const gameLevels = (author?.scoreInfoList ?? []).filter(
     (score) => score.level > 0,
   );
-  /** 发布数：`userRts.pub` 是服务端字段名，展示在作品标题旁边 */
-  const publishedCount = toCount(info?.userRts?.pub);
 
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden">
@@ -574,12 +572,15 @@ export function FeedUserProfileView({
               {/*
                * 统计行：数字上、标签下（官方构图），中间竖分隔线隔开。
                * 全宽 + 底部描边，视觉上把「资料区」与「作品区」分开。
+               *
+               * ⚠️ 故意不放「作品」：`userRts.pub` 对官方号和普通号**都是 0**
+               * （抓包 seq 162/175 与今日实测 uid=107 均如此），放上去就是
+               * 一眼假的「0 作品」。真实数量接口不给，只能翻页探。
                */}
               <div className="border-b border-separator/60 px-4 pb-3 wide:px-8">
                 <div className="flex items-stretch gap-0 overflow-x-auto">
                   {(
                     [
-                      ["pub", "media_feed_page.profile_items"],
                       ["liked", "media_feed_page.stat_likes"],
                       ["collect", "media_feed_page.stat_collects"],
                       ["comment", "media_feed_page.stat_comments"],
@@ -611,13 +612,12 @@ export function FeedUserProfileView({
               <div className="mb-3 flex items-center justify-between gap-2">
                 <p className="text-sm font-semibold text-foreground">
                   {t("media_feed_page.profile_items")}
-                  {publishedCount > 0 ? (
-                    <span className="ml-1.5 text-xs font-normal text-muted">
-                      {t("media_feed_page.comments_total", {
-                        count: publishedCount,
-                      })}
-                    </span>
-                  ) : null}
+                  {/*
+                   * ⚠️ 不显示「共 N 条」：`userRts.pub`（服务端字段名）对**官方账号
+                   * 和普通账号都不可靠** —— 实测老黄酥糖（10+ 作品）与官方号
+                   * 朝陇山（几十条）的抓包/响应里 `pub` 都是 0。真实数量
+                   * `user/item/list-v2` 不给，只能靠 hasMore 翻页。
+                   */}
                 </p>
                 <GlassButton
                   size="sm"
