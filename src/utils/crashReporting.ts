@@ -19,6 +19,14 @@ export type ApiFailureKind =
   | "network"
   | "server"
   | "parse"
+  /**
+   * 请求参数被服务端拒绝（`code=10001 参数错误`）。
+   *
+   * 后端**不计入**连续失败、也不熔断（确定性失败，重试无意义），所以正常情况
+   * 下前端不会在 `blocked` 快照里看到它；保留在联合类型里是为了快照/日志的
+   * 类型对齐，避免后端新增枚举值时前端静默漏判。
+   */
+  | "bad_request"
   | "device_fingerprint"
   | "unknown";
 

@@ -137,6 +137,9 @@ export function subscribeAccountAvailability(listener: () => void): () => void {
 /**
  * 把后端 API 熔断快照的 `kind` 映射为账户不可用原因。
  * 数美设备指纹失败优先，其次网络/服务端，最后兜底 unknown。
+ *
+ * `bad_request`（参数错误）后端根本不计数、也不会熔断，正常不会走到这里；
+ * 显式列出来只是为了让「真出现了」时不至于被兜底成 unknown。
  */
 export function reasonFromApiKind(kind: string | null | undefined): AccountUnavailableReason {
   switch (kind) {
@@ -149,6 +152,7 @@ export function reasonFromApiKind(kind: string | null | undefined): AccountUnava
     case "network":
     case "server":
     case "parse":
+    case "bad_request":
       return "network";
     default:
       return "unknown";

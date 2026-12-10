@@ -268,6 +268,24 @@ export interface FeedEntry {
   itemConfig: FeedItemConfig;
   recommendationLabels?: unknown[];
   nameCardsInfo?: unknown;
+  /** 所属游戏 —— **只有**作者作品列表（`user/item/list-v2`）的条目带这个字段 */
+  game?: FeedGameRef;
+  /** 所属分区 —— 同上，只有作者作品列表带 */
+  cate?: FeedCateRef;
+  /** 热门评论 —— **只有**视频连播流（`video/rec/index`）的条目带这个字段 */
+  hotComment?: FeedCommentEntry;
+}
+
+/** 条目里内联的「游戏」引用 */
+export interface FeedGameRef {
+  gameId: number;
+  name: string;
+}
+
+/** 条目里内联的「分区」引用 */
+export interface FeedCateRef {
+  id: number;
+  name: string;
 }
 
 /** `get_skland_feed` 的返回 */
@@ -388,9 +406,16 @@ export function toMillis(ts: string | number | null | undefined): number {
   return seconds > 0 ? seconds * 1000 : 0;
 }
 
-/** 推荐流里要展示的缩略图 URL：优先小尺寸档位，避免拉原图。 */
+/**
+ * 推荐流里要展示的缩略图 URL：优先小尺寸档位，避免拉原图。
+ *
+ * 视频帖常常**没有 `imageList`**（只有 `videoList[].cover`），所以最后回退到
+ * 视频封面 —— 否则卡片上会是一块「暂无封面」，而 `coverAspect` 却按视频封面
+ * 算出了比例，两者对不上。
+ */
 export function feedThumbnailUrl(item: FeedItem): string {
-  const image = item.cover ?? item.imageList[0];
+  const image =
+    item.cover ?? item.imageList[0] ?? item.videoList[0]?.cover;
   if (!image) return "";
   for (const style of ["thirdScreen", "halfScreen"]) {
     const info = image.infos?.find((i) => i.style === style && i.url);
@@ -429,3 +454,90 @@ export const FEED_GAME_LABEL_KEY: Record<number, string> = {
   100: "media_feed_page.game_nast",
   101: "media_feed_page.game_openup",
 };
+
+/* ---------- 作者主页 ---------- */
+
+/**
+ * 作者的社区计数。
+ *
+ * ⚠️ 字段名与内容的 `FeedItemRts` **不同**（这里是 `collect` / `comment`，
+ * 内容是 `collected` / `commented`），值同样都是字符串数字。
+ */
+export interface FeedUserRts {
+  liked: string;
+  collect: string;
+  comment: string;
+  follow: string;
+  fans: string;
+  black: string;
+  /** 发布数。服务端字段名就是 `pub` */
+  pub: string;
+}
+
+/** 主页背景图 */
+export interface FeedBackground {
+  id: number;
+  url: string;
+  resourceKind: number;
+}
+
+/** 分享信息 */
+export interface FeedShare {
+  link: string;
+}
+
+/** `userInfo` 这一层（`GET /api/v1/user/center` 的 `data.userInfo`） */
+export interface FeedUserInfoBlock {
+  user: FeedUser;
+  userRts: FeedUserRts;
+  relation: FeedUserRel;
+  background?: FeedBackground;
+  share?: FeedShare;
+}
+
+/** `GET /api/v1/user/center` 的 `data` */
+export interface FeedUserCenter {
+  userInfo: FeedUserInfoBlock;
+}
+
+/* ---------- 搜索 ---------- */
+
+/** 搜索热词的一项 */
+export interface FeedHotKeyword {
+  keyword: string;
+  /** 1 = 普通热词，2 = 活动/专题 */
+  icon: number;
+}
+
+/** `GET /api/v2/search/item` 的 `data` */
+export interface FeedSearchPage {
+  list: FeedEntry[];
+  pageToken: string;
+  pageSize: number;
+  hasMore: boolean;
+  /** 顶部聚合区（话题/用户/角色…）。抓包里除 `tagList` 外都是空数组 */
+  head?: {
+    headlineList?: unknown[];
+    bannerList?: unknown[];
+    tagList?: { tag: FeedTag; tagRts?: unknown; relation?: FeedUserRel }[];
+    userList?: unknown[];
+    characterList?: unknown[];
+    activityList?: unknown[];
+  };
+}
+
+/* ---------- 视频连播 ---------- */
+
+/**
+ * 一条「连播队列」条目 = 普通推荐条目 + 视频条目必然存在的那条视频。
+ *
+ * 前端不另建类型：连播流返回的就是 [`FeedPage`]（条目多带 `hotComment`）。
+ * 这里只是把「播到队尾就再拉一页」所需的状态收敛成一个可读的名字。
+ */
+export interface VideoFeedCursor {
+  /** 会话 ID（`listId`，驼峰 —— 与推荐流的 `list_id` 不同） */
+  listId: string;
+  /** 下一次请求的游标：**队尾那条内容的 id** */
+  startId: string;
+  hasMore: boolean;
+}
