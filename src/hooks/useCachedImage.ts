@@ -36,7 +36,9 @@ export function useCachedImage(src?: string): {
     let cancelled = false;
     setResolved("");
     setFailed(false);
-    setLoading(true);
+    // 已在内存里的图不该闪一下「加载中」：直接进入已解析状态，
+    // `cacheManager.load` 会同步命中缓存并把同一个 blob URL 还回来。
+    setLoading(!cacheManager.isCached(src));
 
     // 持有引用，避免查看器打开期间被淘汰
     cacheManager.request([src]);

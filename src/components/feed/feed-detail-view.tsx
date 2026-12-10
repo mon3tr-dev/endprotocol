@@ -1,0 +1,1371 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { GlassButton } from "@/components/ui/glass";
+import { ImageViewer } from "@/components/ui/image-viewer";
+import { LoadingBlock } from "@/components/ui/loading-block";
+import { MediaPager } from "@/components/ui/media-pager";
+import { RemoteThumb } from "@/components/ui/remote-thumb";
+import { ChevronLeftIcon, CommentIcon } from "@/components/ui/app-icon";
+import { FeedViewHeader } from "@/components/feed/feed-view-header";
+import { BookmarkIcon, HeartIcon } from "@/components/icons";
+import { useCompactCount, useRelativeTime } from "@/hooks/useFeedFormat";
+import {
+  FEED_SWIPE_VAR,
+  useFeedSwipeAdvance,
+} from "@/hooks/useFeedSwipeAdvance";
+import { useSharedElementFlip } from "@/hooks/useSharedElementFlip";
+import {
+  fetchSklandFeedComments,
+  fetchSklandFeedItem,
+  newSessionId,
+  setSklandFeedCollect,
+  setSklandFeedLike,
+  submitSklandFeedComment,
+} from "@/utils/feedService";
+import {
+  commentBodyText,
+  documentParagraphs,
+  feedThumbnailUrl,
+  toCount,
+  type FeedCommentEntry,
+  type FeedCommentPage,
+  type FeedEntry,
+  type FeedItemDetail,
+  type FeedItemRts,
+} from "@/types/feed";
+import { buildDetailMediaItems, preferredImageUrl, viewerImages } from "@/utils/feedMedia";
+import { cacheManager } from "@/utils/imageCacheManager";
+import { logError } from "@/utils/logger";
+
+/** 互动状态变更补丁（详情弹窗 → 列表的回写通道）。 */
+export interface EntryPatch {
+  like?: boolean;
+  collect?: boolean;
+  /** 新增评论时让列表里的评论数 +1 */
+  commentDelta?: number;
+}
+
+/**
+ * 详情视图 —— 内容页（**不是弹窗**），占满整个窗口。
+ *
+ * # 为什么是整页而不是弹窗
+ *
+ * 早期详情是固定尺寸的玻璃弹窗（`min(78vh,720px)`）。但浏览一条内容本质上是
+ * 「进入一个页面看内容」，弹窗会：
+ * - 把可用的画面压到弹窗框内（视频尤其难受，四周一圈暗背景全浪费）；
+ * - 需要 `Esc` / 点遮罩 / 右上角 `×` 三种退出方式，且与应用的页面导航语义不一致。
+ *
+ * 现在它就是一个**整窗内容页**：占满父容器（高度由 `media-feed.tsx` 的视图栈
+ * 给出），左上角是统一的**返回键**（`FeedViewHeader`），不再有遮罩与尺寸边框。
+ * 媒体舞台因此能吃到整个窗口，图文帖的正文/评论区也更宽。
+ *
+ * # 视频帖：**只有视频**
+ *
+ * 视频是横屏内容，一左一右两栏会把画面压成一小块。视频帖因此走「沉浸式」：
+ * 媒体铺满整个页面，点赞 / 收藏 / 评论做成浮在画面上的按钮列，
+ * 评论面板默认收起、点评论按钮从右侧滑出（同样自带返回键）。
+ *
+ * 图文帖仍是左媒体 / 右信息两栏 —— 图文的主体是文字，评论需要常驻可见。
+ * 两种形态**外层容器完全一致**，只有内部排布不同。
+ */
+
+/**
+ * 浮在媒体画面上的「浮层按钮」——纯色，不用玻璃。
+ *
+ * 视频画面是任意颜色，玻璃按钮在上面会糊成一块（且小面积模糊无收益，
+ * 见 globals.css 的设计约束），所以一律半透明实色圆底。 */
+const OVERLAY_ACTION_CLASS =
+  "inline-flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white transition-colors hover:bg-black/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60";
+
+/**
+ * 鼠标静止多久后收起视频帖的悬浮标题栏（ms）。
+ *
+ * 与 `HlsVideo` 收起控制条的节奏（2400ms）错开一点：两者同时消失会让画面
+ * 一下子「全空」，先收标题栏、再收控制条，观感更连贯。
+ */
+const CHROME_HIDE_DELAY = 2000;
+
+/**
+ * 「下一条」的轻量预览层 —— 只画封面 + 一句提示，**不挂播放器**。
+ *
+ * # 为什么不直接渲染下一个 `FeedDetailView`
+ *
+ * 那会立刻为下一条拉详情接口、拉第一页评论、创建一路 HLS、再解码一张大图：
+ * 用户可能只是想滑一下试试、松手就弹回去了，这些全是白烧的。预览层只要一张
+ * 封面（走缓存，多半已经在瀑布流里下过了）+ 标题，就足够表达「下面是这一条」。
+ *
+ * # 为什么它必须是纯 transform 层
+ *
+ * 舞台在滑动中是逐帧变的，这一层跟着 `--feed-swipe-y` 走。任何 `useState`
+ * 驱动的布局变化都会掉帧；这里连 `loading` 都不做动画，只用 `RemoteThumb`
+ * 自己的转圈。
+ */
+function FeedNextPreview({
+  entry,
+  className,
+}: {
+  entry: FeedEntry;
+  className?: string;
+}) {
+  const relative = useRelativeTime();
+  const compact = useCompactCount();
+  const cover = feedThumbnailUrl(entry.item);
+
+  return (
+    <div
+      className={[
+        "absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-hidden bg-black",
+        className ?? "",
+      ].join(" ")}
+      aria-hidden
+    >
+      <RemoteThumb
+        src={cover}
+        alt={entry.item.title || entry.user?.nickname || ""}
+        className="max-h-[72%] w-auto max-w-[86%] rounded-lg object-contain"
+        fallbackClassName="h-40 w-40 rounded-lg"
+        showLoadingText
+      />
+      <div className="flex max-w-[86%] flex-col items-center gap-1 px-3 text-center">
+        <p className="line-clamp-2 text-sm font-semibold text-white/90">
+          {entry.item.title || entry.user?.nickname || ""}
+        </p>
+        <p className="inline-flex items-center gap-1.5 text-[11px] text-white/55">
+          <span>{entry.user?.nickname}</span>
+          <span aria-hidden>·</span>
+          <span className="inline-flex items-center gap-0.5">
+            <HeartIcon className="h-3 w-3" />
+            {compact(entry.itemRts.liked)}
+          </span>
+          <span aria-hidden>·</span>
+          <span>{relative(entry.item.createdAtTs)}</span>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 信息面板：作者 / 正文 / 互动 / 热评 / 评论 / 输入框。
+ *
+ * 图文帖放在右栏常驻，视频帖放在右侧滑出面板里 —— **同一份内容渲染两次的
+ * 成本**换成「一处实现、两种容器」，两边不会出现「图文能显示态度标签、
+ * 视频不能」这种漂移。
+ *
+ * 内部分两层：
+ * - 可滚动区（作者 → 评论列表）
+ * - 底部固定的输入框（评论一多输入框就被推出视口，必须钉住）
+ */
+function FeedInfoPanel({
+  entry,
+  rts,
+  loading,
+  error,
+  paragraphs,
+  hotComment,
+  liked,
+  collected,
+  actionBusy,
+  onToggleLike,
+  onToggleCollect,
+  onOpenAuthor,
+  comments,
+  commentPage,
+  loadingMore,
+  onLoadMore,
+  commentText,
+  onCommentTextChange,
+  commentBusy,
+  commentError,
+  onSubmitComment,
+  showActions,
+  className,
+}: {
+  entry: FeedEntry;
+  rts: FeedItemRts | undefined;
+  loading: boolean;
+  error: boolean;
+  paragraphs: string[];
+  hotComment: FeedCommentEntry | undefined;
+  liked: boolean;
+  collected: boolean;
+  actionBusy: boolean;
+  onToggleLike: () => void;
+  onToggleCollect: () => void;
+  /** 点作者 → 打开作者主页（不传则是纯展示） */
+  onOpenAuthor?: (authorId: string) => void;
+  comments: FeedCommentEntry[];
+  commentPage: FeedCommentPage | null;
+  loadingMore: boolean;
+  onLoadMore: () => void;
+  commentText: string;
+  onCommentTextChange: (value: string) => void;
+  commentBusy: boolean;
+  commentError: boolean;
+  onSubmitComment: () => void;
+  /** 视频浮层模式：互动按钮已在画面上，这里不再重复一行 */
+  showActions: boolean;
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  const relative = useRelativeTime();
+  const compact = useCompactCount();
+  const authorId = entry.user?.id ?? entry.item.userId;
+
+  return (
+    <div className={`flex min-h-0 min-w-0 flex-col ${className ?? ""}`}>
+      {/* 可滚动区 */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto scroll-touch px-4 py-3">
+        {/* 作者 —— 整块可点，进作者主页 */}
+        <div className="flex items-center gap-2">
+          <RemoteThumb
+            src={entry.user?.avatar}
+            alt={entry.user?.nickname ?? ""}
+            className="h-8 w-8 rounded-full"
+            fallbackClassName="h-8 w-8 rounded-full"
+          />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold text-foreground">
+              {onOpenAuthor && authorId ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenAuthor(authorId)}
+                  title={t("media_feed_page.open_author")}
+                  className="max-w-full truncate rounded text-left [transition:color_var(--lg-dur-fast)_var(--lg-ease-standard)] hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                >
+                  {entry.user?.nickname}
+                </button>
+              ) : (
+                entry.user?.nickname
+              )}
+            </p>
+            <p className="truncate text-xs text-muted">
+              {relative(entry.item.createdAtTs)}
+              {entry.item.latestIpLocation
+                ? ` · ${entry.item.latestIpLocation}`
+                : ""}
+            </p>
+          </div>
+          {onOpenAuthor && authorId ? (
+            <GlassButton
+              size="sm"
+              variant="tertiary"
+              className="shrink-0"
+              onPress={() => onOpenAuthor(authorId)}
+            >
+              {t("media_feed_page.view_profile")}
+            </GlassButton>
+          ) : null}
+        </div>
+
+        {/* 正文 */}
+        {loading ? (
+          <LoadingBlock
+            label={t("media_feed_page.loading_detail")}
+            minHeight={80}
+          />
+        ) : error ? (
+          <p className="text-sm text-danger">{t("media_feed_page.load_failed")}</p>
+        ) : paragraphs.length > 0 ? (
+          <div className="flex flex-col gap-1.5">
+            {paragraphs.map((line, index) => (
+              <p
+                key={index}
+                className="whitespace-pre-wrap text-sm leading-relaxed text-foreground"
+              >
+                {line}
+              </p>
+            ))}
+          </div>
+        ) : null}
+
+        {/* 态度点赞细分 */}
+        {rts && rts.attitudes.length > 0 ? (
+          <div className="flex flex-wrap gap-1.5">
+            {rts.attitudes
+              .filter((attitude) => toCount(attitude.count) > 0)
+              .map((attitude) => (
+                <span
+                  key={attitude.id}
+                  className="lg-tag inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium"
+                >
+                  {t(`media_feed_page.attitude_${attitude.id}`, attitude.id)}
+                  <span className="font-semibold">{compact(attitude.count)}</span>
+                </span>
+              ))}
+          </div>
+        ) : null}
+
+        {/* 【点赞 / 收藏 / 评论】—— 点赞与收藏是真按钮，由用户显式点击 */}
+        {showActions ? (
+          <div className="lg-material-row flex items-center gap-2 rounded-lg border border-separator/60 px-2 py-1.5 text-sm">
+            <button
+              type="button"
+              aria-pressed={liked}
+              disabled={actionBusy}
+              onClick={onToggleLike}
+              className={[
+                "lg-control inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm",
+                "[transition:color_var(--lg-dur-fast)_var(--lg-ease-standard)]",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
+                "disabled:opacity-50 disabled:pointer-events-none",
+                liked
+                  ? "lg-solid bg-primary/15 text-primary"
+                  : "lg-glass-interactive text-foreground",
+              ].join(" ")}
+            >
+              <HeartIcon className={liked ? "h-4 w-4 fill-current" : "h-4 w-4"} />
+              <span className="font-semibold">{compact(rts?.liked ?? "0")}</span>
+              <span className="text-xs text-muted">
+                {t("media_feed_page.label_likes")}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={collected}
+              disabled={actionBusy}
+              onClick={onToggleCollect}
+              className={[
+                "lg-control inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm",
+                "[transition:color_var(--lg-dur-fast)_var(--lg-ease-standard)]",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
+                "disabled:opacity-50 disabled:pointer-events-none",
+                collected
+                  ? "lg-solid bg-primary/15 text-primary"
+                  : "lg-glass-interactive text-foreground",
+              ].join(" ")}
+            >
+              <BookmarkIcon
+                className={collected ? "h-4 w-4 fill-current" : "h-4 w-4"}
+              />
+              <span className="font-semibold">
+                {compact(rts?.collected ?? "0")}
+              </span>
+              <span className="text-xs text-muted">
+                {t("media_feed_page.label_collects")}
+              </span>
+            </button>
+
+            <span className="ml-auto inline-flex items-center gap-1.5 pr-1">
+              <CommentIcon className="h-4 w-4" />
+              <span className="font-semibold text-foreground">
+                {compact(rts?.commented ?? "0")}
+              </span>
+              <span className="text-xs text-muted">
+                {t("media_feed_page.label_comments")}
+              </span>
+            </span>
+          </div>
+        ) : null}
+
+        {/* 热门评论 */}
+        {hotComment ? (
+          <div className="rounded-lg border border-primary/25 bg-primary/5 px-3 py-2">
+            <p className="mb-1 text-[11px] font-semibold text-primary">
+              {t("media_feed_page.hot_comment")}
+            </p>
+            <p className="text-sm text-foreground">
+              <span className="font-medium">{hotComment.user.nickname}</span>
+              <span className="ml-2 inline-flex items-center gap-1 text-xs text-muted">
+                <HeartIcon className="h-3 w-3" />
+                {compact(hotComment.commentRts.liked)}
+              </span>
+            </p>
+            <p className="mt-0.5 whitespace-pre-wrap text-sm text-foreground/90">
+              {commentBodyText(hotComment.comment)}
+            </p>
+          </div>
+        ) : null}
+
+        {/* 评论列表 */}
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between">
+            <p className="text-sm font-semibold text-foreground">
+              {t("media_feed_page.comments_title")}
+              {commentPage ? (
+                <span className="ml-1.5 text-xs font-normal text-muted">
+                  {t("media_feed_page.comments_total", {
+                    count: commentPage.total,
+                  })}
+                </span>
+              ) : null}
+            </p>
+            {commentPage?.hasMore ? (
+              <GlassButton
+                size="sm"
+                variant="ghost"
+                onClick={onLoadMore}
+                disabled={loadingMore}
+              >
+                {loadingMore
+                  ? t("media_feed_page.loading")
+                  : t("media_feed_page.load_more")}
+              </GlassButton>
+            ) : null}
+          </div>
+
+          {comments.length === 0 ? (
+            <p className="text-xs text-muted">
+              {loading
+                ? t("media_feed_page.loading_comments")
+                : t("media_feed_page.no_comments")}
+            </p>
+          ) : (
+            comments.map((comment) => (
+              <div
+                key={comment.comment.id}
+                className="lg-material-row flex gap-2 rounded-lg border border-separator/40 px-3 py-2"
+              >
+                <RemoteThumb
+                  src={comment.user.avatar}
+                  alt={comment.user.nickname}
+                  className="h-6 w-6 rounded-full"
+                  fallbackClassName="h-6 w-6 rounded-full"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-xs font-semibold text-foreground">
+                      {comment.user.nickname}
+                    </span>
+                    {comment.relatedItemState.pinned ? (
+                      <span className="rounded bg-primary/15 px-1 text-[10px] text-primary">
+                        {t("media_feed_page.pinned")}
+                      </span>
+                    ) : null}
+                    <span className="ml-auto shrink-0 text-[10px] text-muted/70">
+                      {relative(comment.comment.createdAtTs)}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 whitespace-pre-wrap text-sm text-foreground/90">
+                    {commentBodyText(comment.comment)}
+                  </p>
+                  <div className="mt-1 flex items-center gap-3 text-[11px] text-muted">
+                    <span className="inline-flex items-center gap-1">
+                      <HeartIcon className="h-3 w-3" />
+                      {compact(comment.commentRts.liked)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+
+      {/* 评论输入：钉在面板底部，公开发言，提交期间禁用 */}
+      <div className="flex shrink-0 flex-col gap-1.5 border-t border-separator/50 px-4 py-2.5">
+        <textarea
+          value={commentText}
+          onChange={(event) => onCommentTextChange(event.target.value)}
+          placeholder={t("media_feed_page.comment_placeholder")}
+          rows={2}
+          maxLength={500}
+          disabled={commentBusy}
+          className={[
+            "lg-field w-full resize-none rounded-lg px-2.5 py-2 text-sm text-foreground",
+            "placeholder:text-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
+            "disabled:opacity-60",
+          ].join(" ")}
+        />
+        <div className="flex items-center gap-2">
+          {commentError ? (
+            <span className="text-[11px] text-danger">
+              {t("media_feed_page.comment_failed")}
+            </span>
+          ) : (
+            <span className="text-[11px] text-muted/70">
+              {t("media_feed_page.comment_public_notice")}
+            </span>
+          )}
+          <span className="ml-auto text-[11px] text-muted/70">
+            {commentText.length}/500
+          </span>
+          <GlassButton
+            size="sm"
+            variant="primary"
+            isDisabled={commentBusy || !commentText.trim()}
+            onPress={onSubmitComment}
+          >
+            {commentBusy
+              ? t("media_feed_page.comment_submitting")
+              : t("media_feed_page.comment_submit")}
+          </GlassButton>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export interface FeedDetailViewProps {
+  /** 要看的内容（视图栈保证非空） */
+  entry: FeedEntry;
+  userId: string;
+  onBack: () => void;
+  /** 互动状态变化后通知外层同步列表里的那一项 */
+  onEntryChanged: (itemId: string, patch: EntryPatch) => void;
+  /**
+   * 点作者 → 打开作者主页。不传则不显示「查看主页」入口（主页自己的作品
+   * 详情就用不上 —— 免得「我自己」的主页又被自己的作品点进去）。
+   */
+  onOpenAuthor?: (authorId: string) => void;
+  /**
+   * 视频条目的**连播队列**（按播放顺序排好的视频帖子）。
+   *
+   * 传了就启用连播：当前视频播完自动切到下一位；`undefined` 则是单条播放
+   * （播完停在最后一帧，与旧行为一致）。
+   *
+   * ⚠️ 队列里应当**包含当前这条**，`entry` 的 `item.id` 用来定位起点。
+   */
+  videoQueue?: FeedEntry[];
+  /** 连播切到下一条时回调（外层用它把详情换成新内容 / 预取下一页） */
+  onVideoQueueAdvance?: (entry: FeedEntry) => void;
+  /** 连播切到队列末尾时回调（外层据此再拉一页视频流） */
+  onVideoQueueExhausted?: () => void;
+  /**
+   * 打开动画的起点（被点击卡片的封面矩形）。
+   *
+   * 由外层在 onClick 那一刻量好传进来 —— 视图自己不可能知道「我从哪来」。
+   * 不传（连播切下一条、直接进入）则退化成轻量淡入。
+   */
+  origin?: DOMRect | null;
+  /**
+   * 是否播「打开动画」（默认 `true`）。
+   *
+   * **滑动联播 / 播完切下一条时必须传 `false`**：那一帧的画面已经被上一条
+   * 的滑动/切条动画带到了最终位置，再叠一次淡入就是「刚滑到位又闪一下」。
+   * 打开动画只在**从列表点进来**时有意义。
+   */
+  animateIn?: boolean;
+}
+
+/**
+ * 详情弹窗入口：负责取数（详情 + 第一页评论）、维护可写的本地互动状态，
+ * 以及「视频帖 / 图文帖」两套排布之间的切换。
+ */
+export function FeedDetailView({
+  entry,
+  userId,
+  onBack,
+  onEntryChanged,
+  onOpenAuthor,
+  videoQueue,
+  onVideoQueueAdvance,
+  onVideoQueueExhausted,
+  origin,
+  animateIn = true,
+}: FeedDetailViewProps) {
+  const { t } = useTranslation();
+  const compact = useCompactCount();
+
+  /*
+   * 共享元素打开动画：媒体舞台从被点的卡片封面缩放到最终位置。
+   *
+   * `origin` 由外层在点击那一刻量好；这里只把它换算成 CSS 变量。
+   * 没有 `origin`（连播切下一条）时 `flipStyle` 为 `undefined`，
+   * 元素退化成 `flip-in-fallback` 的轻量淡入 —— 所以**连播切过来的那一条
+   * 必须传 `animateIn={false}`**，否则会「刚滑到位又淡入一次」。
+   */
+  const flip = useSharedElementFlip(animateIn, animateIn ? origin : null);
+  const flipStyle = flip.style;
+
+  const [detail, setDetail] = useState<FeedItemDetail | null>(null);
+  const [comments, setComments] = useState<FeedCommentEntry[]>([]);
+  const [commentPage, setCommentPage] = useState<FeedCommentPage | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState(false);
+  /** 点赞/收藏请求进行中（防连点） */
+  const [actionBusy, setActionBusy] = useState(false);
+  /** 评论输入与提交状态 */
+  const [commentText, setCommentText] = useState("");
+  const [commentBusy, setCommentBusy] = useState(false);
+  const [commentError, setCommentError] = useState(false);
+  /** 视频帖：评论面板（右侧滑出）是否展开 */
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  /** 视频帖：悬浮标题栏是否可见（鼠标静止后收起） */
+  const [chromeVisible, setChromeVisible] = useState(true);
+  /** 大图查看器当前索引；null 表示关闭 */
+  const [viewerIndex, setViewerIndex] = useState<number | null>(null);
+  /**
+   * 打开查看器时被点击那张图的屏幕矩形（入场动画的起点）。
+   *
+   * 与 `viewerIndex` 一起设置：查看器挂载后 `originRect` 必须是**点击那一刻**
+   * 的量值，晚一点量就可能因为背景图加载完成、布局变化而错位。
+   */
+  const [viewerOrigin, setViewerOrigin] = useState<DOMRect | null>(null);
+  /**
+   * 本地互动状态。
+   *
+   * 为什么不直接用 `entry.itemRel`：详情接口返回的是**服务端快照**，
+   * 用户点赞后不会自动变；而 toggle 接口只回 `{code:0}` 不回新状态。
+   * 所以这里维护一份可写的本地副本，成功后再用 `onEntryChanged` 回写列表。
+   */
+  const [liked, setLiked] = useState(false);
+  const [collected, setCollected] = useState(false);
+  /** 同一次「进入详情页」内翻页必须复用同一个 listId */
+  const listIdRef = useRef<string>("");
+
+  const itemId = entry?.item.id ?? "";
+  /** 悬浮标题栏的收起定时器（鼠标移动时重置） */
+  const chromeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  /**
+   * 让悬浮标题栏出现，并在静止一段时间后收起。
+   *
+   * 只在视频帖用（图文帖的标题栏是常驻的、占版面）。鼠标移动、指针进入弹窗
+   * 都会调用它 —— 「鼠标一动就回来」是这类播放器壳层的通行手势。
+   */
+  const revealChrome = useCallback(() => {
+    setChromeVisible(true);
+    if (chromeTimerRef.current) clearTimeout(chromeTimerRef.current);
+    chromeTimerRef.current = setTimeout(() => setChromeVisible(false), CHROME_HIDE_DELAY);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (chromeTimerRef.current) clearTimeout(chromeTimerRef.current);
+    };
+  }, []);
+
+  /**
+   * 关闭弹窗前的收尾。
+   *
+   * 有评论面板展开时，「点视频 / 点空白」的第一下只收起面板（见
+   * [`handleVideoTap`]）；真正要关弹窗时统一走这里，避免各处各写一遍。
+   */
+  const handleClose = useCallback(() => {
+    if (chromeTimerRef.current) clearTimeout(chromeTimerRef.current);
+    onBack();
+  }, [onBack]);
+
+  /**
+   * 视频画面被点击：**评论区开着时只关评论区**，不暂停视频。
+   *
+   * 返回 `true` 表示这次点击已被消费（`HlsVideo` 不再切换播放/暂停）。
+   * 这与「点画面暂停」并不冲突 —— 面板收起后，再点画面照常暂停。
+   */
+  const handleVideoTap = useCallback(() => {
+    if (!commentsOpen) return false;
+    setCommentsOpen(false);
+    return true;
+  }, [commentsOpen]);
+
+  /**
+   * 打开新内容时重置所有状态并拉取详情。
+   *
+   * ⚠️ 依赖里**只能有 `itemId`**，不能放 `entry` 对象。
+   * 点赞/收藏会更新列表（`setEntries`），于是传进来的 `entry` 换了新引用，
+   * 但内容根本没变。若把 `entry` 放进依赖，点个赞就会重跑本 effect：
+   * 正文被清空 → 显示「加载正文」→ 重新请求详情。用户看到的就是
+   * 「点赞时闪一下加载正文」。
+   *
+   * 打开时的初始 like/collect 状态在这里只需读一次（服务端快照随后覆盖），
+   * 所以用 ref 捕获首帧的 `entry` 即可，不必进依赖。
+   */
+  const initialEntryRef = useRef(entry);
+  initialEntryRef.current = entry;
+
+  useEffect(() => {
+    if (!itemId) return;
+    let cancelled = false;
+    const initial = initialEntryRef.current;
+    listIdRef.current = newSessionId();
+    setDetail(null);
+    setComments([]);
+    setCommentPage(null);
+    setError(false);
+    setLoading(true);
+    setCommentText("");
+    setCommentError(false);
+    setCommentsOpen(false);
+    setChromeVisible(true);
+    setViewerIndex(null);
+    setViewerOrigin(null);
+    // 先用列表项带过来的状态铺底，详情回来后再以服务端快照为准
+    setLiked(Boolean(initial?.itemRel.like));
+    setCollected(Boolean(initial?.itemRel.collect));
+
+    void (async () => {
+      const [detailResult, commentResult] = await Promise.all([
+        fetchSklandFeedItem(userId, itemId),
+        fetchSklandFeedComments({
+          userId,
+          itemId,
+          listId: listIdRef.current,
+        }),
+      ]);
+      if (cancelled) return;
+      if (!detailResult) setError(true);
+      setDetail(detailResult);
+      if (detailResult) {
+        // 详情带的是**最新**的服务端状态，覆盖列表项那份可能已过期的快照
+        setLiked(Boolean(detailResult.itemRel.like));
+        setCollected(Boolean(detailResult.itemRel.collect));
+      }
+      if (commentResult) {
+        setComments(commentResult.list);
+        setCommentPage(commentResult);
+      }
+      setLoading(false);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [itemId, userId]);
+
+  const loadMoreComments = useCallback(async () => {
+    if (!commentPage?.hasMore || !commentPage.pageToken || loadingMore) return;
+    setLoadingMore(true);
+    const next = await fetchSklandFeedComments({
+      userId,
+      itemId,
+      pageToken: commentPage.pageToken,
+      listId: listIdRef.current,
+    });
+    if (next) {
+      setComments((prev) => [...prev, ...next.list]);
+      setCommentPage(next);
+    } else {
+      logError("Failed to load more comments", null, "MediaFeed");
+    }
+    setLoadingMore(false);
+  }, [commentPage, itemId, loadingMore, userId]);
+
+  /**
+   * 点赞 / 取消点赞。
+   *
+   * 后端是**显式定向**（`on=true` → `action/item/like`，`false` →
+   * `action/item/cancel-like`），不是 toggle —— 所以这里传的是「操作完成后的
+   * 目标状态」`next`，而不是「取反后的值当 toggle」。两者在「失败后重试」
+   * 的场景下结果完全不同：定向接口重试两次仍是已赞，toggle 会翻回去。
+   *
+   * 乐观更新：先翻转本地状态，失败再严格回滚。
+   */
+  const handleToggleLike = useCallback(async () => {
+    if (actionBusy || !itemId) return;
+    const next = !liked;
+    setActionBusy(true);
+    setLiked(next);
+    const ok = await setSklandFeedLike(userId, itemId, next);
+    if (!ok) {
+      setLiked(!next);
+    } else {
+      onEntryChanged(itemId, { like: next });
+    }
+    setActionBusy(false);
+  }, [actionBusy, itemId, liked, onEntryChanged, userId]);
+
+  /** 收藏 / 取消收藏（同 [`handleToggleLike`]，也是显式定向）。 */
+  const handleToggleCollect = useCallback(async () => {
+    if (actionBusy || !itemId) return;
+    const next = !collected;
+    setActionBusy(true);
+    setCollected(next);
+    const ok = await setSklandFeedCollect(userId, itemId, next);
+    if (!ok) {
+      setCollected(!next);
+    } else {
+      onEntryChanged(itemId, { collect: next });
+    }
+    setActionBusy(false);
+  }, [actionBusy, collected, itemId, onEntryChanged, userId]);
+
+  /**
+   * 发表评论。
+   *
+   * 成功后把新评论插到列表顶部，并把 `total` +1 —— 不整页重拉（重拉会丢掉
+   * 用户已经翻到的位置，且多一次请求）。文本会立刻公开可见，所以按钮在
+   * 提交期间禁用、失败时保留输入内容让用户重试。
+   */
+  const handleSubmitComment = useCallback(async () => {
+    const text = commentText.trim();
+    if (!text || commentBusy || !itemId) return;
+    setCommentBusy(true);
+    setCommentError(false);
+
+    const created = await submitSklandFeedComment(userId, itemId, text);
+    if (!created) {
+      setCommentError(true);
+      setCommentBusy(false);
+      return;
+    }
+
+    // 后端返回的只有 comment 本体，user 用当前登录者信息补不上（没拉过），
+    // 因此这里不伪造 user —— 直接把服务端返回的评论拼进去，用户信息缺失时
+    // 显示为「我」，避免出现空白昵称。
+    setComments((prev) => [
+      {
+        comment: created,
+        user: prev[0]?.user ?? ({
+          id: "",
+          nickname: t("media_feed_page.me"),
+          profile: "",
+          avatarCode: 0,
+          avatar: "",
+          backgroundCode: 0,
+          isCreator: false,
+          status: 1,
+          operationStatus: 30,
+          identity: 1,
+          kind: 1,
+          latestIpLocation: "",
+          moderatorStatus: 4,
+          gender: 0,
+          birthday: "0",
+          hgId: "",
+          creatorIdentifiers: [],
+          scoreInfoList: [],
+        } as FeedCommentEntry["user"]),
+        commentRts: { liked: "0", commented: "0" },
+        commentRelation: { like: false, collect: false },
+        userRelation: {
+          follow: false,
+          fans: false,
+          black: false,
+          blacked: false,
+          blocked: false,
+          fansAtTs: 0,
+        },
+        relatedItemState: { first: false, pinned: false },
+        relatedItemUserState: { like: false },
+        subComments: [],
+      },
+      ...prev,
+    ]);
+    setCommentPage((prev) =>
+      prev ? { ...prev, total: prev.total + 1 } : prev,
+    );
+    onEntryChanged(itemId, { commentDelta: 1 });
+    setCommentText("");
+    setCommentBusy(false);
+  }, [commentBusy, commentText, itemId, onEntryChanged, t, userId]);
+
+  const rts = detail?.itemRts ?? entry?.itemRts;
+  const paragraphs = useMemo(
+    () => documentParagraphs(detail?.item.document),
+    [detail],
+  );
+  const hotComment = detail?.hotComment;
+
+  /**
+   * 图片 + 视频合并成一条翻页序列。
+   *
+   * 详情回来之前先用列表项的数据铺，避免弹出瞬间左侧空白。
+   *
+   * ⚠️ 用 `buildDetailMediaItems` 而不是 `buildMediaItems`：**有视频就只留视频**。
+   * 视频帖的 `imageList` 里常夹着配图，串成一条序列会变成「先翻几张图才到
+   * 视频」+ 角落里一个 `2 / 2` 页码；视频是主体，详情里就该只显示视频。
+   */
+  const sourceItem = detail?.item ?? entry?.item;
+  const mediaItems = useMemo(
+    () => buildDetailMediaItems(sourceItem?.imageList, sourceItem?.videoList),
+    [sourceItem?.imageList, sourceItem?.videoList],
+  );
+
+  /**
+   * 打开详情时预热图集。
+   *
+   * 详情里的图是**原图档位之外的 `fullScreen`**（见 `preferredImageUrl`），
+   * 这张图通常和网格里的 `thirdScreen` 缩略图不是同一个文件 —— 不预热的话，
+   * 弹窗一打开就是一段空白等下载。这里在媒体序列确定后立刻把当前这张（以及
+   * 相邻一张）排队，用户翻到下一张时多半已经好了。
+   *
+   * 只预取**前两张**：详情里一次只显示一张，把 9 张全下下来纯属浪费带宽与
+   * 缓存配额（翻页时会由 `PagerImage` 自己按需取后面的）。
+   */
+  useEffect(() => {
+    const images = mediaItems
+      .filter((item): item is Extract<typeof item, { kind: "image" }> => item.kind === "image")
+      .slice(0, 2)
+      .map((item) => preferredImageUrl(item.image));
+    if (images.length > 0) cacheManager.prefetch(images);
+  }, [mediaItems]);
+
+  /**
+   * 大图查看器用的图片序列。
+   *
+   * 必须与翻页器同源（`viewerImages`）：翻页器给的 `imageIndex` 就是它的下标。
+   */
+  const galleryImages = useMemo(
+    () => viewerImages(sourceItem?.imageList, sourceItem?.videoList),
+    [sourceItem?.imageList, sourceItem?.videoList],
+  );
+
+  /** 第一条视频在序列里的位置；视频帖打开时直接落在这里 */
+  const videoIndex = useMemo(() => {
+    const idx = mediaItems.findIndex((item) => item.kind === "video");
+    return idx >= 0 ? idx : 0;
+  }, [mediaItems]);
+  /** 是否视频帖（决定「沉浸式」还是「左右两栏」） */
+  const isVideo = mediaItems.some((item) => item.kind === "video");
+
+  /**
+   * 连播是否可用。
+   *
+   * 三个条件缺一不可：当前是视频帖、外层给了队列、队列里排得出下一位。
+   * 队列只有一条时也关掉 —— 否则「播完切到下一条」会切回自己，无限循环。
+   */
+  const queueIndex = useMemo(() => {
+    if (!videoQueue?.length) return -1;
+    return videoQueue.findIndex((candidate) => candidate.item.id === itemId);
+  }, [itemId, videoQueue]);
+  const canAutoAdvance = isVideo && queueIndex >= 0;
+
+  /**
+   * 视频播完 → 播下一条。
+   *
+   * 队列走完时先通知外层补一页（视频流的游标是 `startId`，见
+   * `fetchSklandVideoFeed`），然后再决定要不要停 —— 外层补到数据后会
+   * 重设 `videoQueue`，下一次播完自然还能继续。
+   *
+   * 用 ref 保存最新闭包：`MediaPager` 传给 `HlsVideo` 的 `onEnded` 会在
+   * 播放器挂载期间一直持有首帧那份引用，直接传内联函数会拿到过期队列。
+   */
+  const advanceRef = useRef<() => void>(() => {});
+  advanceRef.current = () => {
+    if (!canAutoAdvance) return;
+    const next = videoQueue?.[queueIndex + 1];
+    if (next) {
+      onVideoQueueAdvance?.(next);
+      return;
+    }
+    // 队列到底：请求外层续一页。若外层也没有了，就停在这里。
+    onVideoQueueExhausted?.();
+  };
+  const handleVideoEnded = useCallback(() => {
+    advanceRef.current();
+  }, []);
+
+  /** 「下一条」：滑动手势的目标（与播完自动连播用同一套推进逻辑） */
+  const nextEntry = canAutoAdvance ? videoQueue?.[queueIndex + 1] : undefined;
+
+  /**
+   * 上滑 / 向下滚滚轮 → 下一条。
+   *
+   * 与「播完自动连播」走同一个 `advanceRef`：两者只是**触发方式**不同，
+   * 推进一步以后的回落路径（替换栈顶、队列到底补货）必须完全一致，
+   * 否则会出现「滑过去的没有补货、播完的才有」这种两套行为。
+   *
+   * 手势的启用条件比连播更严格：必须是视频帖、**且确实有下一条**。
+   * 队列到底时不做「滑一下先等接口」—— 那一秒里画面已经滑出去一半，
+   * 拿不到内容就只能弹回来，观感比「滑不动」更糟。
+   */
+  const swipe = useFeedSwipeAdvance({
+    enabled: canAutoAdvance && Boolean(nextEntry) && !commentsOpen,
+    onAdvance: () => advanceRef.current(),
+  });
+
+  /**
+   * 打开视频帖后，悬浮顶栏先亮着、静止一会儿再收起。
+   *
+   * 只靠 `onPointerMove` 触发是不够的：用户点开卡片后如果鼠标不动，顶栏会
+   * 一直挂在那里（明明没在操作）。这里在打开/切换内容时起一次定时器，
+   * 保证「没人动就收起」。
+   */
+  useEffect(() => {
+    if (!itemId || !isVideo) return;
+    revealChrome();
+    // 依赖 `itemId` 而不是 `entry`：点赞/收藏会换 `entry` 引用，用对象当依赖
+    // 会让顶栏在每次点赞时又亮一遍。
+  }, [isVideo, itemId, revealChrome]);
+  /**
+   * 是否有任何媒体。
+   *
+   * 纯文字帖（`viewKind=3`，既无图也无视频）没有媒体可展示 —— 这时整块媒体
+   * 舞台不渲染，信息栏吃满宽度，而不是留一块写着「暂无封面」的黑板。
+   * 详情还没回来时先用列表项判断，避免弹出瞬间闪一下黑板再消失。
+   */
+  const hasMedia = mediaItems.length > 0;
+
+  const infoPanel = entry ? (
+    <FeedInfoPanel
+      entry={entry}
+      rts={rts}
+      loading={loading}
+      error={error}
+      paragraphs={paragraphs}
+      hotComment={hotComment}
+      liked={liked}
+      collected={collected}
+      actionBusy={actionBusy}
+      onToggleLike={() => void handleToggleLike()}
+      onToggleCollect={() => void handleToggleCollect()}
+      onOpenAuthor={onOpenAuthor}
+      comments={comments}
+      commentPage={commentPage}
+      loadingMore={loadingMore}
+      onLoadMore={() => void loadMoreComments()}
+      commentText={commentText}
+      onCommentTextChange={(value) => {
+        setCommentText(value);
+        if (commentError) setCommentError(false);
+      }}
+      commentBusy={commentBusy}
+      commentError={commentError}
+      onSubmitComment={() => void handleSubmitComment()}
+      showActions={!isVideo}
+      className="h-full"
+    />
+  ) : null;
+
+  return (
+    <div className="relative flex h-full w-full flex-col overflow-hidden">
+      <div
+        className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+        onPointerMove={isVideo ? revealChrome : undefined}
+      >
+        {/*
+         * 顶栏。
+         *
+         * - **图文帖**：常驻、占版面（`h-12` 带下边框）。图文的主体是正文与
+         *   评论，标题栏是信息结构的一部分，返回键也在这里。
+         * - **视频帖**：`absolute` 浮在画面上，鼠标移动时出现、静止 2s 后
+         *   连背景一起淡出。视频就是要满屏看，一条常驻的 48px 顶栏等于
+         *   白白切掉画面。
+         *
+         * ⚠️ 视频帖的悬浮顶栏**不能**跟着淡出到找不着返回键 —— 鼠标一动就回来，
+         * 且画面任意点击也会让它重新出现（`revealChrome`）。
+         */}
+        {isVideo ? null : (
+          <FeedViewHeader
+            title={entry?.item.title || t("media_feed_page.detail_title")}
+            onBack={handleClose}
+          />
+        )}
+
+        {/*
+         * 视频帖的悬浮顶栏：只做位移不做淡入，收放都靠 `opacity` + 上移。
+         * 关掉时 `pointer-events-none`，否则一条看不见的条会挡住画面顶部
+         * 的全屏/画质按钮。
+         */}
+        {isVideo ? (
+          <div
+            className={[
+              "absolute inset-x-0 top-0 z-[4] flex items-center gap-1.5 bg-gradient-to-b from-black/75 via-black/35 to-transparent",
+              "[transition:opacity_var(--lg-dur-base)_var(--lg-ease-standard),transform_var(--lg-dur-base)_var(--lg-ease-standard)]",
+              chromeVisible
+                ? "translate-y-0 opacity-100"
+                : "pointer-events-none -translate-y-1 opacity-0",
+            ].join(" ")}
+          >
+            <FeedViewHeader
+              tone="onMedia"
+              title={entry?.item.title || t("media_feed_page.detail_title")}
+              onBack={handleClose}
+            />
+          </div>
+        ) : null}
+
+        {/* ---------- 主体：左媒体舞台 / 右信息（视频帖则是沉浸式浮层） ---------- */}
+        {/*
+         * 窄屏（Android）：媒体在上、信息在下（手机没有横向空间开两栏）；
+         * 宽屏：左媒体 flex-1、右信息固定 360px。
+         * ⚠️ 两套排布用**同一份 DOM**（同一组 flex 类切换），不要写
+         * `wide:hidden` / `wide:flex` 两份兄弟节点 —— 那会把信息面板
+         * 和评论列表渲染两次（DOM 翻倍、详情里两份头像各下载一次）。
+         */}
+        <div className="flex min-h-0 flex-1 flex-col wide:flex-row">
+          {/*
+           * 媒体舞台。
+           *
+           * - 视频帖：吃满整块（下面没有信息栏，钉成 38dvh 会留一大片空白）
+           * - 图文帖：窄屏固定 38dvh、宽屏 flex-1（信息栏让出右侧 360px）
+           * - **纯文字帖（没有图片也没有视频）**：整块不渲染 —— 否则左边
+           *   会是一大片写着「暂无封面」的黑板，正文却挤在右边。
+           *   `hasMedia` 为假时下面的信息栏自动吃满整个宽度。
+           */}
+          {hasMedia ? (
+            <div
+              ref={swipe.setRoot as React.Ref<HTMLDivElement>}
+              /*
+               * 媒体舞台 —— 负责**布局**（比例 / 裁切 / 背景），同时是
+               * **滑动联播的手势面**：手势位移（`--feed-swipe-y`）与原生
+               * `pointerdown` / `wheel` 监听都绑在它身上。
+               *
+               * 共享元素动画**不挂在这一层**：这一层带 `overflow-hidden`，
+               * 而 FLIP 的第一帧是「缩小并移回卡片位置」，裁切会让动画在
+               * 卡片那儿只剩一个空洞（看起来像根本没播）。
+               * 动画挂在内层的 `.flip-stage`（绝对定位铺满、不被裁切）。
+               *
+               * 舞台是滑动的**视口**：里面的两层（当前条 + 下一条预览）
+               * 各自整体位移，越界部分在这里被裁掉。
+               */
+              className={[
+                "relative min-h-0 w-full overflow-hidden bg-black/85",
+                isVideo
+                  ? "flex-1"
+                  : "h-[38dvh] shrink-0 wide:h-auto wide:flex-1 wide:shrink",
+                "wide:min-w-0",
+              ].join(" ")}
+              /*
+               * 上层「当前条」与下层「下一条预览」各自位移；两者的 transform
+               * 都读同一个 `--feed-swipe-y`，所以拖动时是**一块整体**在动
+               * （当前条滑出多少，预览就顶上来多少，中间不会露出缝隙）。
+               *
+               * `overflow-hidden` 在这里只当遮罩用：越界的部分本来就该看不见。
+               * 注意它**不能**挪到下面那两层上，否则 FLIP 的第一帧（缩小并
+               * 移回卡片位置）会被按最终盒子裁掉，看起来像动画没播。
+               *
+               * `touchAction: none` 只在手势生效时给：不这样的话 WebView 会先
+               * 把纵向拖动当成滚动/下拉刷新吃掉，我们只拿到残帧。手势不生效
+               * （图文帖 / 没有下一条 / 评论面板展开）时保持默认，纵向拖动仍
+               * 交给外层滚动；也不能常驻 `pan-x` —— 它和翻页器自己的 `pan-y`
+               * 在祖先链上取交集后变成 `none`，图文帖横滑翻页会跟着变钝。
+               */
+              style={
+                isVideo && nextEntry && !commentsOpen
+                  ? { touchAction: "none" }
+                  : undefined
+              }
+            >
+              {/*
+               * 「下一条」预览层：垫在当前条**下面**，靠 `translateY(100%)`
+               * 让出位置；当前条往上滑时它从底部顶上来。
+               *
+               * 只渲染一份、只在视频帖有下一条时存在 —— 见 `FeedNextPreview`
+               * 的注释（不预热播放器，避免「划一下试试」也去建一路 HLS）。
+               */}
+              {isVideo && nextEntry ? (
+                <div
+                  className="pointer-events-none absolute inset-0"
+                  style={{
+                    transform: `translate3d(0, calc(100% + var(${FEED_SWIPE_VAR}, 0px)), 0)`,
+                  }}
+                >
+                  <FeedNextPreview
+                    entry={nextEntry}
+                    /*
+                     * 跟手期间给满亮度、平时压暗一档：拖动中它是「马上要看的那条」，
+                     * 静止时它只是垫在下面的底 —— 亮度差就是「现在归谁」的提示。
+                     */
+                    className={
+                      swipe.dragging
+                        ? "opacity-100"
+                        : "opacity-75 transition-opacity duration-200"
+                    }
+                  />
+                </div>
+              ) : null}
+
+              {/*
+               * 当前条：**滑动层**，整体跟着手势位移。
+               *
+               * 为什么单独一层、而不是把位移写进下面的 FLIP 层：FLIP 的关键帧
+               * 也占用 `transform`，两个挤在同一个元素上会互相覆盖（一拖动，
+               * 打开动画的 transform 就把手势位移盖掉了）。拆成两层之后，
+               * 「从卡片长出来」与「往上滑走」各管各的，互不干扰。
+               */}
+              <div
+                className="absolute inset-0"
+                style={{
+                  transform: `translate3d(0, var(${FEED_SWIPE_VAR}, 0px), 0)`,
+                }}
+              >
+                {/*
+                 * 动画层：绝对定位铺满舞台，自己不带裁切。
+                 * 有精确起点 → 从卡片封面缩放而来；没有起点且允许入场
+                 * （连播切下一条 / 键盘直接进入）→ 轻量淡入；
+                 * `animateIn={false}`（滑动联播）→ 完全不加动画类。
+                 */}
+                <div
+                  ref={flip.targetRef as React.Ref<HTMLDivElement>}
+                  className={[
+                    "absolute inset-0",
+                    !animateIn
+                      ? ""
+                      : flipStyle
+                        ? "flip-in-shared"
+                        : "flip-in-fallback",
+                  ].join(" ")}
+                  style={flipStyle}
+                >
+                  <MediaPager
+                    items={mediaItems}
+                    alt={entry?.item.title}
+                    initialIndex={videoIndex}
+                    autoPlayVideo
+                    /* 视频帖：不显示页码/箭头/圆点/档位角标 —— 有视频一律只显示视频 */
+                    hideChrome={isVideo}
+                    /* 评论区开着时点画面 = 收起评论区（不暂停视频） */
+                    onVideoTap={handleVideoTap}
+                    /* 连播：播完自动切队列里的下一位（不传则单条循环播放） */
+                    onVideoEnded={canAutoAdvance ? handleVideoEnded : undefined}
+                    onOpenImage={(imageIndex, originRect) => {
+                      // 两者必须一起设置：查看器用 originRect 当入场动画起点
+                      setViewerOrigin(originRect ?? null);
+                      setViewerIndex(imageIndex);
+                    }}
+                  />
+
+                  {/*
+                   * 视频帖的浮层控件：点赞 / 收藏 / 评论，竖排在右侧。
+                   *
+                   * ⚠️ 垂直位置要**同时**避开两样东西：播放器自己的控制条
+                   * （贴底 ~48px：进度条 / 时间 / 音量 / 全屏），以及翻页器
+                   * 浮在画面上方的圆点行（也是贴底一带）。所以抬到 `bottom-24`
+                   * 之上，两者都不会被挡住；顶部再让开悬浮返回栏（`top-14` 起）。
+                   */}
+                  {isVideo ? (
+                    <div className="absolute bottom-24 right-2 z-[2] flex flex-col items-center gap-2.5 wide:right-3">
+                      <button
+                        type="button"
+                        aria-pressed={liked}
+                        disabled={actionBusy}
+                        onClick={() => void handleToggleLike()}
+                        title={t("media_feed_page.like_action")}
+                        className={OVERLAY_ACTION_CLASS}
+                      >
+                        <HeartIcon
+                          className={
+                            liked ? "h-5 w-5 fill-current text-primary" : "h-5 w-5"
+                          }
+                        />
+                      </button>
+                      <span className="-mt-1.5 text-[10px] font-semibold text-white/85">
+                        {compact(rts?.liked ?? "0")}
+                      </span>
+
+                      <button
+                        type="button"
+                        aria-pressed={collected}
+                        disabled={actionBusy}
+                        onClick={() => void handleToggleCollect()}
+                        title={t("media_feed_page.collect_action")}
+                        className={OVERLAY_ACTION_CLASS}
+                      >
+                        <BookmarkIcon
+                          className={
+                            collected
+                              ? "h-5 w-5 fill-current text-primary"
+                              : "h-5 w-5"
+                          }
+                        />
+                      </button>
+                      <span className="-mt-1.5 text-[10px] font-semibold text-white/85">
+                        {compact(rts?.collected ?? "0")}
+                      </span>
+
+                      <button
+                        type="button"
+                        aria-expanded={commentsOpen}
+                        onClick={() => setCommentsOpen((open) => !open)}
+                        title={t("media_feed_page.comments_title")}
+                        className={OVERLAY_ACTION_CLASS}
+                      >
+                        <CommentIcon className="h-5 w-5" />
+                      </button>
+                      <span className="-mt-1.5 text-[10px] font-semibold text-white/85">
+                        {compact(rts?.commented ?? "0")}
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {/* 图文帖：右侧（窄屏在下方）常驻信息栏。
+              视频帖不渲染它 —— 那份信息放进下面滑出的评论面板。
+              纯文字帖（`hasMedia` 为假）时媒体那块根本不渲染，这里自然吃满宽度。 */}
+          {!isVideo ? (
+            <div
+              className={[
+                "flex min-h-0 flex-1 flex-col border-separator/50",
+                hasMedia
+                  ? "border-t wide:w-[380px] wide:flex-none wide:border-l wide:border-t-0"
+                  : "",
+              ].join(" ")}
+            >
+              {infoPanel}
+            </div>
+          ) : null}
+        </div>
+
+        {/* ---------- 视频帖：信息 + 评论面板（右侧滑出，默认收起） ---------- */}
+        {isVideo ? (
+          <>
+            {/*
+             * 面板滑出动画。
+             *
+             * 同时过渡 `transform` + `opacity`，时长用 `--lg-dur-slow`
+             * （420ms）+ `emphasized` 曲线，是抽屉这一层级的统一节奏。
+             *
+             * 只做 transform + opacity 是安全的：面板自己是实色 `bg-surface`，
+             * 既不是玻璃宿主也不是玻璃祖先，不会破坏 backdrop-filter。
+             */}
+            <div
+              className={[
+                // 面板贴满整个高度（视频帖的顶栏是悬浮的、会淡出，不需要让位）。
+                "absolute inset-y-0 right-0 z-[3] flex w-[min(400px,100%)] flex-col border-l border-separator/60 bg-surface shadow-xl",
+                "[transition:transform_var(--lg-dur-slow)_var(--lg-ease-emphasized),opacity_var(--lg-dur-base)_var(--lg-ease-standard)]",
+                commentsOpen
+                  ? "translate-x-0 opacity-100"
+                  : "pointer-events-none translate-x-6 opacity-0",
+              ].join(" ")}
+              /* 收起时整块不可聚焦：面板里有 textarea 和大量按钮，
+                 `aria-hidden` 挡不住 Tab —— 必须配 `inert`，
+                 否则 Tab 会跑进屏幕外的评论面板里。 */
+              inert={!commentsOpen}
+              aria-hidden={!commentsOpen}
+            >
+              <div className="flex h-12 shrink-0 items-center gap-2 border-b border-separator/50 px-3">
+                <GlassButton
+                  isIconOnly
+                  variant="tertiary"
+                  size="sm"
+                  onPress={() => setCommentsOpen(false)}
+                  aria-label={t("media_feed_page.back")}
+                  title={t("media_feed_page.back")}
+                  className="shrink-0"
+                >
+                  <ChevronLeftIcon size={18} />
+                </GlassButton>
+                <span className="truncate text-sm font-semibold text-foreground">
+                  {t("media_feed_page.comments_title")}
+                </span>
+                <span className="shrink-0 text-[11px] text-muted">
+                  {commentPage
+                    ? t("media_feed_page.comments_total", {
+                        count: commentPage.total,
+                      })
+                    : ""}
+                </span>
+              </div>
+              <div className="min-h-0 flex-1">{infoPanel}</div>
+            </div>
+          </>
+        ) : null}
+      </div>
+
+      {/* 大图查看器：portal 到 body，层级高于详情视图。
+
+        ⚠️ 传进去的必须是**和翻页器同一份** `imageList`：翻页器会给每个
+        图片项带上它在原始数组里的下标（`imageIndex`），查看器按下标取图。
+        两处用不同来源（列表项 / 详情项）时，视频封面被剔除后的下标就会错位
+        —— 表现是「点第二张，放大的是第一张」。
+
+        查看器里用**原图**（不取 CDN 的 fullScreen 档位）：它是用来放大看
+        细节的，缩到 1404 宽再放到 8x 会糊。 */}
+      {entry ? (
+        <ImageViewer
+          images={galleryImages.map((image) => ({
+            url: image.url,
+            width: image.width,
+            height: image.height,
+          }))}
+          index={viewerIndex}
+          onIndexChange={setViewerIndex}
+          onClose={() => {
+            setViewerIndex(null);
+            setViewerOrigin(null);
+          }}
+          originRect={viewerOrigin}
+          alt={entry.item.title}
+        />
+      ) : null}
+    </div>
+  );
+}
