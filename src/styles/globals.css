@@ -1475,6 +1475,91 @@ html[data-window-radius="self"] {
   transform-origin: center center;
 }
 
+/* ------------------------------------------------------------------
+ * 共享元素打开动画（FLIP）：内容视图从被点击的卡片封面上「长」出来
+ *
+ * 与 `.viewer-image-in` 同一套思路，但服务的是**整页视图**而不是单张图片：
+ * 起点由 `hooks/useSharedElementFlip.ts` 在点击那一刻量好，写进
+ * `--flip-from-x/y/scale-x/scale-y`；元素自身的布局位置不变，只是第一帧
+ * 被画在起点，然后过渡到 identity。
+ *
+ * 为什么用 translate + scale 而不是改 width/height：
+ * 尺寸变化会逐帧触发重排，而这个元素内部就是照片流/视频舞台，重排代价很高。
+ * transform 只走合成层。
+ *
+ * 为什么 scaleX / scaleY 分开：
+ * 卡片封面是 `object-cover`（可能被裁），目标是 `object-contain` 的完整图；
+ * 两者宽高比不同时用单一 scale 会让起点被拉变形 —— 分开缩放至少保证起点的
+ * 四个角与卡片的四个角对得上。
+ *
+ * ⚠️ `animation-fill-mode: backwards` 而不是 `both`：动画结束后元素必须回到
+ * 内联的 `transform`（identity），之后的缩放/拖拽/布局才能接管。用 `both`
+ * 会把动画的最终 transform 永久留在元素上，盖掉内联样式。
+ *
+ * ⚠️ 只允许挂在**不承担 layout 职责的叶子节点**上（媒体舞台、封面图）。
+ * 挂到带 `overflow` 的滚动容器或玻璃宿主上会引入新的合成层，
+ * 导致 `backdrop-filter` 失效（见文件顶部「滚动分层约束」）。
+ * ------------------------------------------------------------------ */
+
+/*
+ * 有精确起点（用户点了某张卡片）：从卡片封面「长」到最终位置。
+ *
+ * 只动 `transform`、**不动 opacity**。
+ * 早期加了 `opacity` 关键帧想在放大过程中做淡入，实际是错的：
+ * - 起点是用户刚看过的卡片封面，它本来就不透明 —— 淡入会让它凭空"浮现"；
+ * - 而 `opacity < 1` 期间，元素会露出背后正在滚动的列表，看起来发脏；
+ * - 更关键的是 `opacity` 动画会把元素提升为独立合成层，内部媒体（video）
+ *   在某些 WebView 上会跟着重新合成一次，开头一两帧黑屏。
+ * 无起点的 fallback 才需要淡入（见下）。
+ */
+@keyframes flip-in-shared {
+  from {
+    transform: translate3d(var(--flip-from-x, 0px), var(--flip-from-y, 0px), 0)
+      scale(
+        var(--flip-from-scale-x, 0.92),
+        var(--flip-from-scale-y, 0.92)
+      );
+  }
+  to {
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+}
+
+/* 没有起点（连播切下一条 / 键盘打开 / 直接进入）：只做很轻的淡入 + 微缩放 */
+@keyframes flip-in-fallback {
+  from {
+    transform: scale(0.98);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.flip-in-shared {
+  animation: flip-in-shared var(--lg-dur-page) var(--lg-ease-emphasized)
+    backwards;
+  transform-origin: center center;
+}
+
+.flip-in-fallback {
+  animation: flip-in-fallback var(--lg-dur-base) var(--lg-ease-standard)
+    backwards;
+  transform-origin: center center;
+}
+
+/*
+ * ⚠️ 不要给动画元素加 `contain: paint` / `overflow: hidden`：
+ * 两者都会按**元素的最终盒子**裁切，而 FLIP 的第一帧是「缩小并移到卡片位置」，
+ * 裁切会让它在卡片那儿只剩一个空洞 —— 动画看起来像"没播"。
+ *
+ * 也不要加 `will-change: transform`：它会把元素提升为独立合成层，而这个元素
+ * 内部就是图片/视频舞台。多一层合成层在某些 WebView 上会让内部的
+ * `backdrop-filter` 失效（见文件顶部「合成约束」），而这里的收益本来也有限
+ * —— `transform` 动画本身就会走合成。
+ */
+
 /**
  * 后台任务的**不确定态**进度条（阶段已知、总量未知）。
  *

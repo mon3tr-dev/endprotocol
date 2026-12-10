@@ -424,9 +424,17 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
         <MobileTopBar onOpenDrawer={() => setMobileOpen(true)} />
 
         <div className="relative z-10 flex flex-1 flex-col overflow-hidden min-w-0">
-          {/* 整页由这里滚动：推流页的标题/副标题/筛选条都在 `<main>` 里，
-              滚动时一起被划走（页面内部**不再**套第二层 overflow-y-auto）。 */}
-          <main className="flex-1 overflow-y-auto overflow-x-hidden scroll-touch p-3 sm:p-4 lg:p-8 lg:pt-6 pb-28 wide:pb-8">
+          {/*
+           * 滚动容器**不带内边距**：推流页里既有「会滚动的瀑布流」也有
+           * 「整窗内容视图（详情 / 搜索 / 作者主页）」，两者的留白策略不同，
+           * 由 `MediaFeedPage` 自己按当前视图决定。放在这里会让整窗视图
+           * 四周多出一圈 padding —— 视频详情就不再是「整个窗口」了。
+           *
+           * `flex flex-col` 是为了让内容视图能用 `flex-1 min-h-0` 拿到
+           * **确定的高度**（而不是依赖 `height:100%` 的百分比解析），
+           * 视图内部的滚动区才撑得起来。
+           */}
+          <main className="flex flex-1 flex-col overflow-y-auto overflow-x-hidden scroll-touch">
             <MediaFeedPage />
           </main>
         </div>

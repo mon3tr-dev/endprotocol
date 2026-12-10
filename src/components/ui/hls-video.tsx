@@ -9,8 +9,12 @@ import Hls from "hls.js";
 import { useTranslation } from "react-i18next";
 
 import { useCachedImage } from "@/hooks/useCachedImage";
-import { isAndroidApp, isWindowsPlatform } from "@/utils/platform";
 import { logError } from "@/utils/logger";
+import {
+  createHlsConfig,
+  needsVideoProxy,
+  toProxyUrl,
+} from "@/utils/videoProxy";
 import {
   FullscreenIcon,
   ExitFullscreenIcon,
@@ -19,53 +23,6 @@ import {
   VolumeOffIcon,
   VolumeOnIcon,
 } from "@/components/ui/app-icon";
-
-/** 媒体代理协议名（与 Rust 侧 `utils/media_proxy.rs` 的 `MEDIA_SCHEME` 一致）。 */
-const MEDIA_SCHEME = "skland-media";
-
-/**
- * 自定义协议在 WebView 里的**真实 URL 形态**。
- *
- * WebView2 不支持非标准协议，wry 会把自定义协议包成 http：
- * `http://<scheme>.localhost/<path>`；Android WebView 同理。
- * macOS / Linux(WebKitGTK) 才是 `<scheme>://localhost/<path>`。
- *
- * ⚠️ 这里必须与平台一致。写成 `skland-media://…` 时 WebView2 根本不拦截，
- * 请求直接失败 —— 表现就是「视频永远不播，后端连一条 [media-proxy] 日志都没有」。
- * 这正是之前推流页视频放不出来的根因。
- */
-const PROXY_ORIGIN =
-  isWindowsPlatform() || isAndroidApp()
-    ? `http://${MEDIA_SCHEME}.localhost/fetch`
-    : `${MEDIA_SCHEME}://localhost/fetch`;
-
-/**
- * 把森空岛 CDN 的视频地址改写成代理地址。
- *
- * # 为什么必须代理
- *
- * 实测 `skland-vod.hycdn.cn` 的 CORS 策略只对 `https://game.skland.com`
- * 回 `Access-Control-Allow-Origin`；对本应用的 WebView origin 一律不回。
- * 而 hls.js 是用 **XHR** 拉 m3u8 与分片的 —— 没有 CORS 头就会被浏览器拦下，
- * 表现就是「视频加载出错」。
- *
- * 图片走 `<img>` 的 no-cors 资源加载，不受这条限制（所以图片能显示、
- * 只有视频失败）。因此**只给视频地址**套代理，图片不动。
- *
- * Rust 侧协议实现见 `src-tauri/src/utils/media_proxy.rs`：它转发请求、
- * 并重写 m3u8 里的分片/密钥地址，让它们也走同一协议。
- */
-function toProxyUrl(url: string): string {
-  return `${PROXY_ORIGIN}?u=${encodeURIComponent(url)}`;
-}
-
-/** 是否为需要代理的森空岛媒体地址。 */
-function needsProxy(url: string): boolean {
-  return (
-    url.startsWith("https://skland-vod.hycdn.cn/") ||
-    url.startsWith("http://skland-vod.hycdn.cn/")
-  );
-}
 
 /** 秒 → `m:ss` / `h:mm:ss`。未知时长返回 `0:00`。 */
 function formatTime(seconds: number): string {
@@ -86,8 +43,32 @@ interface HlsVideoProps {
   className?: string;
   /** 是否自动播放（默认否：feed 里同时出现多个视频，自动播放会一起吵） */
   autoPlay?: boolean;
+  /**
+   * 初始静音。
+   *
+   * 详情弹窗打开即播（`autoPlay`）时必须给 `true`：桌面 WebView2 虽然配了
+   * `--autoplay-policy=no-user-gesture-required`，但 Android WebView 与
+   * 其它引擎仍会拦「带声音的自动播放」，被拦后 `play()` 的 Promise 直接
+   * reject —— 表现为「视频帖点开只有封面，一动不动」。静音起播一定成功，
+   * 用户点一下音量图标即可恢复声音。
+   */
+  defaultMuted?: boolean;
+  /**
+   * 拦截「点画面」：返回 `true` 表示这次点击已被调用方消费，本组件不再
+   * 切换播放/暂停。
+   *
+   * 详情弹窗用它实现「评论区开着时点视频 = 关闭评论区」，而不是暂停视频。
+   * 只拦画面点击 —— 控制条上的按钮自己 `stopPropagation`，不受影响。
+   */
+  onStageClick?: () => boolean;
   /** 循环播放 */
   loop?: boolean;
+  /**
+   * 播放到结尾时触发（每条视频一次）。
+   *
+   * 「视频连播」用它自动切到下一条 —— 不传就是普通的播完停在最后一帧。
+   */
+  onEnded?: () => void;
 }
 
 /**
@@ -128,7 +109,10 @@ export function HlsVideo({
   poster,
   className,
   autoPlay = false,
+  defaultMuted = false,
+  onStageClick,
   loop = false,
+  onEnded,
 }: HlsVideoProps) {
   const { t } = useTranslation();
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -150,9 +134,24 @@ export function HlsVideo({
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [buffered, setBuffered] = useState(0);
-  const [muted, setMuted] = useState(false);
+  const [muted, setMuted] = useState(defaultMuted);
   const [volume, setVolume] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
+
+  /**
+   * 把初始静音写进 DOM。
+   *
+   * ⚠️ 不能用 `<video muted={…}>` 的 JSX 属性：React 对 `muted` 的处理是
+   * 「设置 property 而非 attribute」，首帧属性没写上去，浏览器的自动播放
+   * 策略在元素插入时就已经做完判断了 —— 带声音的 `play()` 照样被拦。
+   * 必须在挂载/get src 时用 ref 显式赋值。
+   */
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.muted = defaultMuted;
+    setMuted(defaultMuted);
+  }, [defaultMuted, src]);
 
   /** 控件可见性（鼠标静止后隐藏） */
   const [controlsVisible, setControlsVisible] = useState(true);
@@ -160,6 +159,16 @@ export function HlsVideo({
 
   /** 拖动进度条期间不跟着 timeupdate 抖 */
   const scrubbingRef = useRef(false);
+
+  /**
+   * 最新的 `onEnded` 回调。
+   *
+   * 播放事件监听只在挂载时注册一次（依赖 `showControls`），如果把 `onEnded`
+   * 放进依赖，父级每次重渲染（滚动、点赞回写）都会整批解绑重绑监听。
+   * 用 ref 转发即可拿到最新闭包，代价是零。
+   */
+  const onEndedRef = useRef(onEnded);
+  onEndedRef.current = onEnded;
 
   /**
    * 封面也要走缓存再交给 `<video poster>`。
@@ -199,7 +208,7 @@ export function HlsVideo({
     setDuration(0);
     setBuffered(0);
 
-    const playable = needsProxy(src) ? toProxyUrl(src) : src;
+    const playable = needsVideoProxy(src) ? toProxyUrl(src) : src;
 
     // 原生支持 HLS（Safari / iOS）：直接给 src，不用 hls.js。
     if (video.canPlayType("application/vnd.apple.mpegurl")) {
@@ -216,18 +225,8 @@ export function HlsVideo({
       return;
     }
 
-    const hls = new Hls({
-      // 点播：给足缓冲，避免拖进度条时反复重新请求
-      maxBufferLength: 24,
-      // 关闭 worker：自定义协议 + worker 的组合在部分 WebView 版本上
-      // 取不到数据（worker 内的 fetch 不受页面协议注册影响）
-      enableWorker: false,
-      lowLatencyMode: false,
-      // 走代理时不带 credentials：自定义协议没有 cookie 语义
-      xhrSetup: (xhr) => {
-        xhr.withCredentials = false;
-      },
-    });
+    // 参数集中在 `utils/videoProxy.ts`：网格悬停预览用的也是这一份
+    const hls = new Hls(createHlsConfig());
     hls.loadSource(playable);
     hls.attachMedia(video);
 
@@ -285,6 +284,8 @@ export function HlsVideo({
     const onEnded = () => {
       setPlaying(false);
       setControlsVisible(true);
+      // 连播：通知父级切下一条。放在 setState 之后，让 UI 先回到「暂停」再切。
+      onEndedRef.current?.();
     };
 
     video.addEventListener("timeupdate", syncTime);
@@ -346,14 +347,18 @@ export function HlsVideo({
    *
    * 同时把焦点收进播放器：键盘快捷键只在「焦点在壳内」时响应
    * （见下方 keydown 的守卫），点一下画面就该能用空格/方向键操作。
+   *
+   * 调用方传了 [`onStageClick`] 且返回 `true` 时，这次点击被它消费掉
+   * （详情弹窗用它做「评论区开着时点视频 = 关评论区」），这里不再暂停。
    */
   const handleStageClick = useCallback(() => {
     const shell = shellRef.current;
     if (shell && !shell.contains(document.activeElement)) {
       shell.focus({ preventScroll: true });
     }
+    if (onStageClick?.()) return;
     togglePlay();
-  }, [togglePlay]);
+  }, [onStageClick, togglePlay]);
 
   const handleSeek = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
     const video = videoRef.current;

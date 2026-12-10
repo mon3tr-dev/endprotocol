@@ -48,6 +48,15 @@ interface ModalContainerProps {
 
 const ModalCtx = createContext<{ close: () => void }>({ close: () => {} });
 
+/**
+ * 「点外部可关闭」的传播上下文。
+ *
+ * 遮罩（`Backdrop`）负责声明这次弹窗能不能点外部关闭，容器（`Container`）
+ * 负责在其**自身留白**区域尊重这个决定 —— 见 `Container` 里的说明：
+ * 容器是 `w-full` 铺满的，视觉上的「弹窗外面」其实全在容器里。
+ */
+const DismissCtx = createContext(true);
+
 const CONTAINER_SIZES: Record<NonNullable<ModalContainerProps["size"]>, string> = {
   xs: "max-w-[360px]",
   sm: "max-w-[400px]",
@@ -85,21 +94,23 @@ function Backdrop({ isDismissable = true, className, children }: ModalBackdropPr
   const { close } = useContext(ModalCtx);
   const isNarrow = useIsBelowSm();
   return (
-    <div
-      className={cn(
-        // lg-scrim：35% 暗化 + 8px 轻模糊（clear 语义），渐入渐出对称
-        "lg-scrim fixed inset-0 z-[100] flex justify-center",
-        // 窄屏：底部对齐（底部抽屉贴底）；宽屏：居中。
-        isNarrow ? "items-end" : "items-center",
-        "[animation:lg-backdrop-in_var(--lg-dur-slow)_var(--lg-ease-emphasized)]",
-        className,
-      )}
-      onMouseDown={(e) => {
-        if (isDismissable && e.target === e.currentTarget) close();
-      }}
-    >
-      {children}
-    </div>
+    <DismissCtx.Provider value={isDismissable}>
+      <div
+        className={cn(
+          // lg-scrim：35% 暗化 + 8px 轻模糊（clear 语义），渐入渐出对称
+          "lg-scrim fixed inset-0 z-[100] flex justify-center",
+          // 窄屏：底部对齐（底部抽屉贴底）；宽屏：居中。
+          isNarrow ? "items-end" : "items-center",
+          "[animation:lg-backdrop-in_var(--lg-dur-slow)_var(--lg-ease-emphasized)]",
+          className,
+        )}
+        onMouseDown={(e) => {
+          if (isDismissable && e.target === e.currentTarget) close();
+        }}
+      >
+        {children}
+      </div>
+    </DismissCtx.Provider>
   );
 }
 
@@ -110,6 +121,23 @@ function Container({
   children,
 }: ModalContainerProps) {
   const isNarrow = useIsBelowSm();
+  const { close } = useContext(ModalCtx);
+  const dismissable = useContext(DismissCtx);
+
+  /**
+   * 点「弹窗外面」关闭。
+   *
+   * ⚠️ 只挂在 `Backdrop` 上是不够的：`Container` 是 `w-full h-full` 铺满遮罩的
+   * （它要负责居中/底部对齐），视觉上的「弹窗外面」其实全都落在这个容器里、
+   * `e.target` 永远不是遮罩自己 —— 于是外点毫无反应。
+   *
+   * 这里判 `target === currentTarget`（点在容器留白上、没落在弹窗卡片里）后
+   * 直接转调 `close()`。冒泡到遮罩那一层时 `target` 已经变成容器，遮罩自己的
+   * 判断自然不成立，所以**不会**双重关闭。
+   */
+  const handleBlankMouseDown = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (dismissable && event.target === event.currentTarget) close();
+  };
 
   if (isNarrow) {
     // 窄屏：居中卡片改**底部抽屉**。
@@ -127,6 +155,7 @@ function Container({
           "px-0 pt-8",
           className,
         )}
+        onMouseDown={handleBlankMouseDown}
       >
         <div className="w-full max-w-full">{children}</div>
       </div>
@@ -142,18 +171,29 @@ function Container({
         placement === "bottom" && "items-end justify-center",
         className,
       )}
+      onMouseDown={handleBlankMouseDown}
     >
       <div className={cn("w-full", CONTAINER_SIZES[size])}>{children}</div>
     </div>
   );
 }
 
-function Dialog({ className, children }: { className?: string; children?: React.ReactNode }) {
+function Dialog({
+  className,
+  children,
+  onPointerMove,
+}: {
+  className?: string;
+  children?: React.ReactNode;
+  /** 指针在弹窗内移动（用于「鼠标一动就让悬浮控件回来」这类壳层逻辑） */
+  onPointerMove?: React.PointerEventHandler<HTMLDivElement>;
+}) {
   const isNarrow = useIsBelowSm();
   return (
     <div
       role="dialog"
       aria-modal="true"
+      onPointerMove={onPointerMove}
       className={cn(
         // lg-float-in：translateY(24px)+scale(.96) → 1，阴影同步扩散；
         // 不做淡入——opacity 动画会让这层玻璃在入场期间退化成半透明，
