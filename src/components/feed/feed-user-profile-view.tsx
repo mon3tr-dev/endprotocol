@@ -29,8 +29,16 @@ import {
   type FeedUserCenter,
 } from "@/types/feed";
 
-/** 作品列表每页条数（与推荐流一致，服务端上限 20）。 */
-const USER_ITEMS_PAGE_SIZE = 20;
+/**
+ * 作品列表每页条数。
+ *
+ * ⚠️ **必须是 10**：`GET /api/v2/user/item/list-v2` 传 20 会返回
+ * HTTP 400 + `code=10001 参数错误`，作品列表整页全空（资料区正常，
+ * 所以当时的表现正是「主页打开了但什么作品都没有」）。抓包
+ * （`F:\catch1` seq 164/176）都是 `pageSize=10`；后端
+ * `USER_ITEMS_PAGE_SIZE_MAX` 也会夹一道，这里同步写死。
+ */
+const USER_ITEMS_PAGE_SIZE = 10;
 /** 触底提前量。弹窗内滚动，不需要整页那种 1.5 屏余量。 */
 const LOAD_MORE_MARGIN = "600px";
 
@@ -366,9 +374,14 @@ export function FeedUserProfileView({
   /* ---------- 瀑布流分列 ---------- */
   const isLg = useMediaQuery("(min-width: 1100px)");
   const isSm = useMediaQuery("(min-width: 640px)");
-  /** 弹窗内可用宽度比整页窄一档，所以列数也少一档 */
-  const layoutColumns = isLg ? 3 : isSm ? 2 : 2;
-  const gridClass = layoutColumns === 3 ? "grid-cols-3" : "grid-cols-2";
+  /** 主页是整窗页面：宽屏 4 列、中屏 3 列、窄屏 2 列（与推流页同款断点） */
+  const layoutColumns = isLg ? 4 : isSm ? 3 : 2;
+  const gridClass =
+    layoutColumns === 4
+      ? "grid-cols-4"
+      : layoutColumns === 3
+        ? "grid-cols-3"
+        : "grid-cols-2";
 
   const masonryItems = useMemo(
     () =>
@@ -395,14 +408,22 @@ export function FeedUserProfileView({
   const gameLevels = (author?.scoreInfoList ?? []).filter(
     (score) => score.level > 0,
   );
+  /** 发布数：`userRts.pub` 是服务端字段名，展示在作品标题旁边 */
+  const publishedCount = toCount(info?.userRts?.pub);
 
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden">
-      {/* 顶栏常驻：主页内容会滚，返回键不能跟着滚走 */}
-      <FeedViewHeader
-        title={author?.nickname || t("media_feed_page.profile_title")}
-        onBack={onBack}
-      />
+      {/*
+       * 顶栏：悬浮在背景图上（视频帖同款做法），背景一直延伸到窗口顶部。
+       * 常驻的灰色条会把背景图切成两截，观感像是「页面坏了」。
+       */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 bg-gradient-to-b from-black/45 to-transparent">
+        <FeedViewHeader
+          tone="onMedia"
+          title={author?.nickname || t("media_feed_page.profile_title")}
+          onBack={onBack}
+        />
+      </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto scroll-touch">
         {loading ? (
@@ -417,231 +438,258 @@ export function FeedUserProfileView({
             action={
               <GlassButton size="sm" onPress={() => void loadProfile()}>
                 {t("media_feed_page.retry")}
-                    </GlassButton>
-                  }
+              </GlassButton>
+            }
+          />
+        ) : (
+          <>
+            {/* ---------- 顶部资料区 ---------- */}
+            {/*
+             * 版面对齐官方客户端：
+             * - 背景图高一些（240px 档），头部信息**不压**在图上而是叠在图的下缘
+             *   （头像一半探进图里，昵称/简介在图外），文字永远在实底上，不依赖渐变可读性；
+             * - 统计行用「数字 + 标签」竖排对齐，中间细分隔线，而不是一行小字挤在一起。
+             */}
+            <div className="relative">
+              {/* 背景图：缺失时退回主题色渐变（纯黑在浅色主题下像加载失败） */}
+              {info.background?.url ? (
+                <RemoteThumb
+                  src={info.background.url}
+                  alt=""
+                  className="h-52 w-full object-cover sm:h-60 wide:h-72"
+                  fallbackClassName="h-52 w-full sm:h-60 wide:h-72"
                 />
               ) : (
-                <>
-                  {/* ---------- 顶部资料区 ---------- */}
-                  <div className="relative">
-                    {/* 背景图：缺失时退回主题色渐变（纯黑在浅色主题下像加载失败） */}
-                    {info.background?.url ? (
-                      <RemoteThumb
-                        src={info.background.url}
-                        alt=""
-                        className="h-32 w-full object-cover wide:h-40"
-                        fallbackClassName="h-32 w-full wide:h-40"
-                      />
-                    ) : (
-                      <div
-                        aria-hidden
-                        className="h-32 w-full bg-gradient-to-br from-primary/25 via-primary/10 to-transparent wide:h-40"
-                      />
-                    )}
-                    {/* 压一层渐变：昵称/头像压在浅色背景图上也要读得清 */}
-                    <div
-                      aria-hidden
-                      className="pointer-events-none absolute inset-0 bg-gradient-to-t from-surface via-surface/50 to-transparent"
-                    />
+                <div
+                  aria-hidden
+                  className="h-52 w-full bg-gradient-to-br from-primary/40 via-primary/15 to-transparent sm:h-60 wide:h-72"
+                />
+              )}
 
-                    <div className="relative -mt-10 flex flex-col gap-3 px-4 pb-2 wide:-mt-12 wide:flex-row wide:items-end wide:px-6">
-                      {/*
-                       * 大头像是共享元素动画的载体：从卡片上那张小头像缩放而来。
-                       * 包一层 div 是因为 RemoteThumb 自己会渲染 <img> 或占位块，
-                       * 两种形态的 transform 都不能被外层覆盖。
-                       */}
-                      <div
-                        ref={avatarFlip.targetRef as React.Ref<HTMLDivElement>}
-                        className={[
-                          "shrink-0",
-                          avatarFlip.style ? "flip-in-shared" : "flip-in-fallback",
-                        ].join(" ")}
-                        style={avatarFlip.style}
+              {/* 头像行：一半压进背景图，一半落在实底上（官方客户端的构图） */}
+              <div className="relative -mt-12 flex items-end gap-4 px-4 pb-3 sm:-mt-14 wide:-mt-16 wide:px-8">
+                {/*
+                 * 大头像是共享元素动画的载体：从卡片上那张小头像缩放而来。
+                 * 包一层 div 是因为 RemoteThumb 自己会渲染 <img> 或占位块，
+                 * 两种形态的 transform 都不能被外层覆盖。
+                 */}
+                <div
+                  ref={avatarFlip.targetRef as React.Ref<HTMLDivElement>}
+                  className={[
+                    "shrink-0",
+                    avatarFlip.style ? "flip-in-shared" : "flip-in-fallback",
+                  ].join(" ")}
+                  style={avatarFlip.style}
+                >
+                  <RemoteThumb
+                    src={author?.avatar}
+                    alt={author?.nickname ?? ""}
+                    className="h-24 w-24 shrink-0 rounded-2xl border-[3px] border-surface shadow-lg wide:h-28 wide:w-28"
+                    fallbackClassName="h-24 w-24 shrink-0 rounded-2xl border-[3px] border-surface wide:h-28 wide:w-28"
+                  />
+                </div>
+
+                {/* 关注按钮贴着头像右侧、垂直对齐头像中线 */}
+                <GlassButton
+                  size="sm"
+                  variant={following ? "secondary" : "primary"}
+                  isDisabled={followBusy}
+                  className="mb-1 shrink-0"
+                  onPress={() => void handleToggleFollow()}
+                >
+                  {following
+                    ? t("media_feed_page.following")
+                    : t("media_feed_page.follow")}
+                </GlassButton>
+              </div>
+
+              {/* 昵称 / 标签 / 简介：头像下方的实底区 */}
+              <div className="flex flex-col gap-1.5 px-4 pb-3 wide:px-8">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <p className="truncate text-xl font-bold text-foreground wide:text-2xl">
+                    {author?.nickname}
+                  </p>
+                  {/* 创作者标签（COSER / 攻略作者…）：同一套 lg-tag 胶囊 */}
+                  {(author?.creatorIdentifiers ?? []).map((tag) => (
+                    <span
+                      key={tag.id}
+                      className="lg-tag inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium"
+                      title={tag.description}
+                    >
+                      {tag.name}
+                    </span>
+                  ))}
+                  {author?.isCreator && (author?.creatorIdentifiers ?? []).length === 0 ? (
+                    <span className="shrink-0 rounded-full bg-primary/15 px-2 py-0.5 text-[11px] font-semibold text-primary">
+                      {t("media_feed_page.creator_badge")}
+                    </span>
+                  ) : null}
+                </div>
+                {author?.profile ? (
+                  <p className="max-w-2xl whitespace-pre-wrap text-sm leading-relaxed text-foreground/80">
+                    {author.profile}
+                  </p>
+                ) : null}
+                <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted/80">
+                  {author?.latestIpLocation ? (
+                    <span>
+                      {t("media_feed_page.ip_location", {
+                        location: author.latestIpLocation,
+                      })}
+                    </span>
+                  ) : null}
+                  {author?.hgId ? <span>HG {author.hgId}</span> : null}
+                </p>
+
+                {/*
+                 * 游戏等级：图标 + 名称 + Lv 徽标。
+                 * 只有 Lv>0 才出现（抓包里 Lv0 是「没玩过」）。
+                 */}
+                {gameLevels.length > 0 ? (
+                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                    {gameLevels.map((score) => (
+                      <span
+                        key={score.gameId}
+                        className="lg-tag inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px]"
+                        title={score.gameName}
                       >
-                        <RemoteThumb
-                          src={author?.avatar}
-                          alt={author?.nickname ?? ""}
-                          className="h-16 w-16 shrink-0 rounded-2xl border-2 border-surface wide:h-20 wide:w-20"
-                          fallbackClassName="h-16 w-16 shrink-0 rounded-2xl wide:h-20 wide:w-20"
-                        />
-                      </div>
-
-                      <div className="min-w-0 flex-1">
-                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                          <p className="truncate text-lg font-bold text-foreground">
-                            {author?.nickname}
-                          </p>
-                          {/* 创作者标签（COSER / 攻略作者…）：同一套 lg-tag 胶囊 */}
-                          {(author?.creatorIdentifiers ?? []).map((tag) => (
-                            <span
-                              key={tag.id}
-                              className="lg-tag inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-medium"
-                              title={tag.description}
-                            >
-                              {tag.name}
-                            </span>
-                          ))}
-                          {author?.isCreator ? (
-                            <span className="shrink-0 rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
-                              {t("media_feed_page.creator_badge")}
-                            </span>
-                          ) : null}
-                        </div>
-                        {author?.profile ? (
-                          <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-muted">
-                            {author.profile}
-                          </p>
+                        {score.iconUrl ? (
+                          <RemoteThumb
+                            src={score.iconUrl}
+                            alt={score.gameName}
+                            className="h-4 w-4 rounded-[4px]"
+                            fallbackClassName="h-4 w-4 rounded-[4px]"
+                          />
                         ) : null}
-                        {author?.latestIpLocation ? (
-                          <p className="mt-0.5 text-[11px] text-muted/70">
-                            {t("media_feed_page.ip_location", {
-                              location: author.latestIpLocation,
-                            })}
-                          </p>
-                        ) : null}
-                      </div>
-
-                      {/* 关注：未关注是主操作（实底），已关注退成描边 */}
-                      <GlassButton
-                        size="sm"
-                        variant={following ? "secondary" : "primary"}
-                        isDisabled={followBusy}
-                        className="shrink-0 self-start wide:self-auto"
-                        onPress={() => void handleToggleFollow()}
-                      >
-                        {following
-                          ? t("media_feed_page.following")
-                          : t("media_feed_page.follow")}
-                      </GlassButton>
-                    </div>
-
-                    {/* 计数行：数字走与卡片同一套缩写规则 */}
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 pt-1 pb-2 wide:px-6">
-                      {(
-                        [
-                          ["liked", "media_feed_page.stat_likes"],
-                          ["collect", "media_feed_page.stat_collects"],
-                          ["comment", "media_feed_page.stat_comments"],
-                          ["follow", "media_feed_page.stat_following"],
-                          ["fans", "media_feed_page.stat_fans"],
-                        ] as const
-                      ).map(([key, labelKey]) => (
-                        <span
-                          key={key}
-                          className="inline-flex items-baseline gap-1 text-[11px] text-muted"
-                        >
-                          <span className="text-sm font-semibold text-foreground">
-                            {compact(info.userRts?.[key] ?? "0")}
-                          </span>
-                          {t(labelKey)}
+                        <span className="font-medium">{score.gameName}</span>
+                        <span className="font-semibold text-foreground">
+                          Lv.{score.level}
                         </span>
-                      ))}
-                    </div>
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
 
-                    {/* 游戏等级（明日方舟 Lv8 / 终末地 Lv6 …） */}
-                    {gameLevels.length > 0 ? (
-                      <div className="flex flex-wrap items-center gap-2 px-4 pb-3 wide:px-6">
-                        {gameLevels.map((score) => (
-                          <span
-                            key={score.gameId}
-                            className="lg-tag inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px]"
-                            title={score.gameName}
-                          >
-                            {score.iconUrl ? (
-                              <RemoteThumb
-                                src={score.iconUrl}
-                                alt={score.gameName}
-                                className="h-3.5 w-3.5 rounded-[3px]"
-                                fallbackClassName="h-3.5 w-3.5 rounded-[3px]"
-                              />
-                            ) : null}
-                            <span className="font-medium">{score.gameName}</span>
-                            <span className="font-semibold text-foreground">
-                              Lv.{score.level}
-                            </span>
-                          </span>
+              {/*
+               * 统计行：数字上、标签下（官方构图），中间竖分隔线隔开。
+               * 全宽 + 底部描边，视觉上把「资料区」与「作品区」分开。
+               */}
+              <div className="border-b border-separator/60 px-4 pb-3 wide:px-8">
+                <div className="flex items-stretch gap-0 overflow-x-auto">
+                  {(
+                    [
+                      ["pub", "media_feed_page.profile_items"],
+                      ["liked", "media_feed_page.stat_likes"],
+                      ["collect", "media_feed_page.stat_collects"],
+                      ["comment", "media_feed_page.stat_comments"],
+                      ["follow", "media_feed_page.stat_following"],
+                      ["fans", "media_feed_page.stat_fans"],
+                    ] as const
+                  ).map(([key, labelKey], index) => (
+                    <div
+                      key={key}
+                      className={[
+                        "flex min-w-14 flex-col items-center gap-0.5 px-3",
+                        index > 0 ? "border-l border-separator/50" : "",
+                      ].join(" ")}
+                    >
+                      <span className="text-base font-bold tabular-nums text-foreground">
+                        {compact(info.userRts?.[key] ?? "0")}
+                      </span>
+                      <span className="whitespace-nowrap text-[11px] text-muted">
+                        {t(labelKey)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* ---------- 作品 ---------- */}
+            <div className="px-4 pt-4 wide:px-8">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <p className="text-sm font-semibold text-foreground">
+                  {t("media_feed_page.profile_items")}
+                  {publishedCount > 0 ? (
+                    <span className="ml-1.5 text-xs font-normal text-muted">
+                      {t("media_feed_page.comments_total", {
+                        count: publishedCount,
+                      })}
+                    </span>
+                  ) : null}
+                </p>
+                <GlassButton
+                  size="sm"
+                  variant="ghost"
+                  isDisabled={loadingMore || !hasMore}
+                  onPress={() => void loadMore()}
+                >
+                  <RefreshIcon
+                    className={
+                      loadingMore ? "lg-spin h-3.5 w-3.5" : "h-3.5 w-3.5"
+                    }
+                  />
+                  {t("media_feed_page.load_more")}
+                </GlassButton>
+              </div>
+
+              {items.length === 0 ? (
+                <p className="py-10 text-center text-xs text-muted">
+                  {t("media_feed_page.profile_no_items")}
+                </p>
+              ) : (
+                <>
+                  <div className={`grid items-start gap-3 ${gridClass}`}>
+                    {columns.map((column, columnIndex) => (
+                      <div
+                        key={columnIndex}
+                        className="flex min-w-0 flex-col gap-3"
+                      >
+                        {column.map((item) => (
+                          <FeedCard
+                            key={item.key}
+                            entry={item.entry}
+                            gameLabel={gameLabel(item.entry.item.gameId)}
+                            busy={busyItemId === item.entry.item.id}
+                            onToggleLike={handleToggleLike}
+                            onToggleCollect={handleToggleCollect}
+                            /*
+                             * 压栈而不是「关主页再开详情」：主页是页面不是弹窗，
+                             * 两层可以同时存在于栈里，返回键会回到这张主页。
+                             * 起点取被点卡片的封面，详情媒体舞台从那里长出来。
+                             */
+                            onOpen={(entry, card) => {
+                              const cover = card.querySelector<HTMLElement>(
+                                "[data-feed-cover]",
+                              );
+                              const rect = (
+                                cover ?? card
+                              ).getBoundingClientRect();
+                              onOpenEntry(entry, rect);
+                            }}
+                          />
                         ))}
                       </div>
-                    ) : null}
+                    ))}
                   </div>
 
-                  {/* ---------- 作品 ---------- */}
-                  <div className="border-t border-separator/50 px-4 pt-3 wide:px-6">
-                    <div className="mb-2 flex items-center justify-between gap-2">
-                      <p className="text-sm font-semibold text-foreground">
-                        {t("media_feed_page.profile_items")}
-                      </p>
-                      <GlassButton
-                        size="sm"
-                        variant="ghost"
-                        isDisabled={loadingMore || !hasMore}
-                        onPress={() => void loadMore()}
-                      >
-                        <RefreshIcon
-                          className={
-                            loadingMore ? "lg-spin h-3.5 w-3.5" : "h-3.5 w-3.5"
-                          }
-                        />
-                        {t("media_feed_page.load_more")}
-                      </GlassButton>
-                    </div>
-
-                    {items.length === 0 ? (
-                      <p className="py-8 text-center text-xs text-muted">
-                        {t("media_feed_page.profile_no_items")}
-                      </p>
-                    ) : (
-                      <>
-                        <div className={`grid items-start gap-2.5 ${gridClass}`}>
-                          {columns.map((column, columnIndex) => (
-                            <div
-                              key={columnIndex}
-                              className="flex min-w-0 flex-col gap-2.5"
-                            >
-                              {column.map((item) => (
-                                <FeedCard
-                                  key={item.key}
-                                  entry={item.entry}
-                                  gameLabel={gameLabel(item.entry.item.gameId)}
-                                  busy={busyItemId === item.entry.item.id}
-                                  onToggleLike={handleToggleLike}
-                                  onToggleCollect={handleToggleCollect}
-                                  /*
-                                   * 压栈而不是「关主页再开详情」：主页是页面不是弹窗，
-                                   * 两层可以同时存在于栈里，返回键会回到这张主页。
-                                   * 起点取被点卡片的封面，详情媒体舞台从那里长出来。
-                                   */
-                                  onOpen={(entry, card) => {
-                                    const cover = card.querySelector<HTMLElement>(
-                                      "[data-feed-cover]",
-                                    );
-                                    const rect = (
-                                      cover ?? card
-                                    ).getBoundingClientRect();
-                                    onOpenEntry(entry, rect);
-                                  }}
-                                />
-                              ))}
-                            </div>
-                          ))}
-                        </div>
-
-                        <div ref={sentinelRef} className="h-6" />
-                        {loadingMore ? (
-                          <p className="pb-4 text-center text-xs text-muted">
-                            {t("media_feed_page.loading_more")}
-                          </p>
-                        ) : !hasMore ? (
-                          <p className="pb-4 text-center text-xs text-muted/70">
-                            {t("media_feed_page.no_more")}
-                          </p>
-                        ) : null}
-                      </>
-                    )}
-                  </div>
-                  <div className="h-4" />
+                  <div ref={sentinelRef} className="h-6" />
+                  {loadingMore ? (
+                    <p className="pb-4 text-center text-xs text-muted">
+                      {t("media_feed_page.loading_more")}
+                    </p>
+                  ) : !hasMore ? (
+                    <p className="pb-4 text-center text-xs text-muted/70">
+                      {t("media_feed_page.no_more")}
+                    </p>
+                  ) : null}
                 </>
               )}
+            </div>
+            <div className="h-6" />
+          </>
+        )}
       </div>
     </div>
   );

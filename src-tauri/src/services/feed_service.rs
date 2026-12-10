@@ -77,6 +77,14 @@ pub const SEARCH_PAGE_SIZE_MAX: i32 = 10;
 /// 搜索接口服务端会校验的「一页」默认值（抓包实测）。
 pub const SEARCH_PAGE_SIZE_DEFAULT: i32 = 10;
 
+/// **作者作品列表**每页条数上限。
+///
+/// ⚠️ 与搜索同一个坑：`GET /api/v2/user/item/list-v2` 传 20 时返回
+/// HTTP 400 + `code=10001 参数错误`（实测 app 日志 2026-12-09 00:25，
+/// 连续 8 次全是 400）。抓包 seq 164/176 都是 `pageSize=10`。
+/// `user/center`（资料）不受影响，所以当时的表现正是「资料有、作品全空」。
+pub const USER_ITEMS_PAGE_SIZE_MAX: i32 = 10;
+
 /// `POST /api/v1/action/trigger` / `action/cancel` 的 action 码：**收藏**
 /// （抓包 seq 294 与 `F:\catch1` seq 183/185 实测）。
 ///
@@ -548,6 +556,10 @@ impl FeedService {
     ///   原样回传即可。
     /// - 条目多带 `game` / `cate` 两个内联引用（见 [`FeedEntry`]）。
     /// - **没有** `list_id` 会话参数。
+    /// - ⚠️ `pageSize` 上限是 **10**，不是推荐流的 20 —— 传 20 时服务端回
+    ///   HTTP 400 + `{"code":10001,"message":"参数错误"}`，作者主页的作品列表
+    ///   就会全空（实测事故：`USER_ITEMS_PAGE_SIZE=20` 时每次必现）。抓包
+    ///   seq 164/176 都是 10。
     pub async fn fetch_user_items(
         skland: &SklandService,
         cred: &str,
@@ -557,7 +569,7 @@ impl FeedService {
         page_size: i32,
     ) -> Result<FeedPage, AppError> {
         let user_id = Self::require_id(user_id, "user_id")?;
-        let page_size = page_size.clamp(1, MAX_PAGE_SIZE);
+        let page_size = page_size.clamp(1, USER_ITEMS_PAGE_SIZE_MAX);
         // 参数顺序与抓包一致（签名输入就是这串原文）。
         let query = format!(
             "userId={}&pageToken={}&pageSize={}",
@@ -1306,6 +1318,17 @@ mod tests {
             list_id: None,
         };
         assert!(req.to_query().contains("pageSize=20"));
+    }
+
+    /// 回归：作者作品列表 `user/item/list-v2` 的 `pageSize` 上限同样是 **10**。
+    ///
+    /// 传 20 时服务端回 HTTP 400 + `code=10001 参数错误` —— 实测事故（app 日志
+    /// 2026-12-09 00:25）里作者主页连打 8 次、每次都 400，作品列表全空而资料
+    /// 正常（`user/center` 不受影响）。抓包 seq 164/176 都是 `pageSize=10`。
+    #[test]
+    fn user_items_page_size_is_clamped_to_ten() {
+        assert_eq!(USER_ITEMS_PAGE_SIZE_MAX, 10);
+        assert!(USER_ITEMS_PAGE_SIZE_MAX < MAX_PAGE_SIZE);
     }
 
     /// 空关键词在发请求之前就被拦下（前端清空输入框时不该白跑一趟）。
