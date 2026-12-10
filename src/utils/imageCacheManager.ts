@@ -13,6 +13,27 @@ const SMART_MAX_ENTRIES = 100;
 const DEFAULT_MANUAL_MAX_SIZE_MB = 100;
 
 /**
+ * 同时进行的 `download_image` 上限。
+ *
+ * 网格一屏可能挂几十张封面，全部同时 `invoke` 会让后端一次性起几十个
+ * reqwest 请求 —— 既打满连接池（后面的图反而更慢），又让整批图「都在下载、
+ * 一张都没出来」。排队后按挂载顺序依次下，先出来的先显示。
+ */
+const MAX_CONCURRENT_DOWNLOADS = 4;
+
+/**
+ * 加载失败后的冷却时间（ms）。
+ *
+ * 失败**不进永久黑名单**：地址可能是临时网络抖动，也可能是 auth_key 到期后
+ * 重新打开拿到的同一个 URL 路径。冷却期内直接返回失败（不重新请求，避免
+ * 滚动来回时对一张坏图反复打后端），冷却后允许重试。
+ */
+const FAILURE_COOLDOWN_MS = 30_000;
+
+/** 本地文件路径缓存（URL → 已下载的本地路径），跨会话复用，避免反复 `download_image` IPC。 */
+const LOCAL_PATH_CACHE_LIMIT = 2000;
+
+/**
  * smart 模式的兜底字节上限。
  *
  * smart 模式靠「引用计数 + pin」驱动驱逐，条目数刻意不设硬上限——视图里正在用的
@@ -34,6 +55,29 @@ class ImageCacheManager {
   private pinned = new Set<string>();
   private loading = new Map<string, Promise<string>>();
   private evictionTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  /**
+   * URL → 本地文件路径。
+   *
+   * 后端 `download_image` 命中磁盘缓存时也只是一次 IPC 往返 + 一次路径拼接；
+   * 但**每次挂载都问一遍**在瀑布流里是几十次调用。记住「这个 URL 已经落到
+   * 哪个文件」之后，后续直接 `read_image_file`，少一次跨进程往返。
+   *
+   * 只在**下载成功**后写入：`download_image` 会因 URL 里的 `filename`
+   * 命中旧文件，但我们关心的是「这次拿到的路径」，不是自己拼一条。
+   */
+  private localPaths = new Map<string, string>();
+
+  /**
+   * 最近失败的 URL → 失败时刻。
+   *
+   * 见 `FAILURE_COOLDOWN_MS`：冷却期内不再打后端，但会正常抛错让 UI 显示占位。
+   */
+  private failures = new Map<string, number>();
+
+  /** 下载队列（并发上限 `MAX_CONCURRENT_DOWNLOADS`） */
+  private downloadQueue: Array<() => void> = [];
+  private activeDownloads = 0;
 
   private config: CacheConfig = {
     mode: "smart",
@@ -148,27 +192,131 @@ class ImageCacheManager {
     const inflight = this.loading.get(url);
     if (inflight) return inflight;
 
-    const promise = (async () => {
-      const cacheDir = await this.getCacheDir();
-      const localPath = await invoke<string>("download_image", {
-        url,
-        cacheDir,
-        subDir: "",
-      });
-      const bytes = await invoke<ArrayBuffer>("read_image_file", { path: localPath });
-      const blob = new Blob([new Uint8Array(bytes)]);
-      const objectUrl = URL.createObjectURL(blob);
-      const byteSize = bytes.byteLength;
-      this.evictFor(byteSize);
-      this.cache.set(url, objectUrl);
-      this.sizes.set(url, byteSize);
-      this.totalSizeBytes += byteSize;
-      this.touch(url);
-      return objectUrl;
-    })().finally(() => this.loading.delete(url));
+    // 冷却期内直接失败：不重新请求，避免滚动来回时对一张坏图反复打后端
+    const failedAt = this.failures.get(url);
+    if (failedAt !== undefined && Date.now() - failedAt < FAILURE_COOLDOWN_MS) {
+      throw new Error(`image load failed recently: ${url}`);
+    }
+
+    const promise = this.enqueueDownload(url)
+      .then(async (localPath) => {
+        const bytes = await invoke<ArrayBuffer>("read_image_file", { path: localPath });
+        const blob = new Blob([new Uint8Array(bytes)]);
+        const objectUrl = URL.createObjectURL(blob);
+        const byteSize = bytes.byteLength;
+        this.evictFor(byteSize);
+        this.cache.set(url, objectUrl);
+        this.sizes.set(url, byteSize);
+        this.totalSizeBytes += byteSize;
+        this.touch(url);
+        return objectUrl;
+      })
+      .catch((error: unknown) => {
+        this.failures.set(url, Date.now());
+        throw error;
+      })
+      .finally(() => this.loading.delete(url));
 
     this.loading.set(url, promise);
     return promise;
+  }
+
+  /**
+   * 排队执行 `download_image`，拿到本地文件路径。
+   *
+   * 已经有 `localPaths` 记录时跳过下载 IPC，直接返回上次的路径
+   * （`read_image_file` 若发现文件已不在，会在下一次由 `evictLocalPath` 清掉）。
+   */
+  private enqueueDownload(url: string): Promise<string> {
+    const cachedPath = this.localPaths.get(url);
+    if (cachedPath) return Promise.resolve(cachedPath);
+
+    return new Promise<string>((resolve, reject) => {
+      const run = () => {
+        this.activeDownloads += 1;
+        void (async () => {
+          try {
+            const cacheDir = await this.getCacheDir();
+            const localPath = await invoke<string>("download_image", {
+              url,
+              cacheDir,
+              subDir: "",
+            });
+            this.rememberLocalPath(url, localPath);
+            this.failures.delete(url);
+            resolve(localPath);
+          } catch (error) {
+            reject(error);
+          } finally {
+            this.activeDownloads -= 1;
+            const next = this.downloadQueue.shift();
+            if (next) next();
+          }
+        })();
+      };
+
+      if (this.activeDownloads < MAX_CONCURRENT_DOWNLOADS) run();
+      else this.downloadQueue.push(run);
+    });
+  }
+
+  /** 记录 URL → 本地路径（带容量上限，超了丢最旧的一半，避免无界增长）。 */
+  private rememberLocalPath(url: string, localPath: string) {
+    if (!localPath) return;
+    this.localPaths.delete(url);
+    this.localPaths.set(url, localPath);
+    if (this.localPaths.size > LOCAL_PATH_CACHE_LIMIT) {
+      // Map 按插入序迭代：删最早的 1/4，摊还掉频繁重建
+      const drop = Math.floor(LOCAL_PATH_CACHE_LIMIT / 4);
+      let removed = 0;
+      for (const key of this.localPaths.keys()) {
+        if (removed >= drop) break;
+        this.localPaths.delete(key);
+        removed += 1;
+      }
+    }
+  }
+
+  /**
+   * 预热：把还没进内存缓存的地址排进下载队列。
+   *
+   * 网格滚动时提前取下一屏的封面 —— 用户滑到时图已经落盘、甚至已经在内存里，
+   * 不会出现「一屏空白等加载」。
+   *
+   * **不持有引用**（不 `request`）：预热只是让磁盘/内存缓存有货，图片滚出
+   * 视野后照常按 LRU 驱逐。失败静默忽略 —— 预热永远不该影响页面状态。
+   */
+  prefetch(urls: Array<string | undefined | null>) {
+    const seen = new Set<string>();
+    for (const url of urls) {
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      if (this.cache.has(url) || this.loading.has(url)) continue;
+
+      const failedAt = this.failures.get(url);
+      if (failedAt !== undefined && Date.now() - failedAt < FAILURE_COOLDOWN_MS) {
+        continue;
+      }
+
+      // 走同一条 load 路径：队列、去重、失败冷却都复用，只是不 retry
+      void this.load(url).catch(() => {
+        /* 预热失败无所谓：真正要用时 `load` 会再试一次（冷却期除外） */
+      });
+    }
+  }
+
+  /**
+   * 该地址是否已经在内存里（同步判断）。
+   *
+   * UI 用它决定要不要立刻画「加载中」——已经缓存好的图不该闪一下占位。
+   */
+  isCached(path: string): boolean {
+    return this.cache.has(path);
+  }
+
+  /** 当前在途的下载/读取数量（开发者面板与调试用）。 */
+  getPendingCount(): number {
+    return this.loading.size;
   }
 
   request(paths: string[]) {

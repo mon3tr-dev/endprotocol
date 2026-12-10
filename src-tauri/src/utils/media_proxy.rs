@@ -33,6 +33,10 @@
 //! 只允许代理到**白名单域名**（`bbs.hycdn.cn` / `skland-vod.hycdn.cn` 等），
 //! 且只允许 http(s)。否则这个协议会变成一个开放的 SSRF 入口。
 
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
 use tauri::http::{header, Response, StatusCode};
 use tauri::{Runtime, UriSchemeContext};
 
@@ -45,6 +49,177 @@ const ALLOWED_HOSTS: &[&str] = &[
 
 /// 代理协议名。Windows 上以 `http://<scheme>.localhost/` 形式暴露。
 pub const MEDIA_SCHEME: &str = "skland-media";
+
+/* ---------------------------------------------------------------------------
+ * 内存缓存
+ *
+ * # 为什么要缓存
+ *
+ * hls.js 的缓冲只有几十秒；视频 `loop` 播放、用户来回拖进度条、或者退出详情
+ * 再点开同一条内容时，同一批分片会被**反复重新请求**。每次请求都要
+ * 走一趟「WebView → 自定义协议 → Rust → reqwest → CDN」，视频帖的观感就是
+ * 「拖回去又卡一下」。
+ *
+ * 尤其在弱网/CDN 抖动时，重取分片会直接失败 —— 播放器拿到空 body 就报
+ * fatal，回退到封面，看起来像「视频挂了」。
+ *
+ * # 缓存什么、缓存多久
+ *
+ * - **m3u8 清单**：体积小（几 KB），但每次都要拉取 + 重写所有 URI。缓存
+ *   60 秒；单条视频的清单在播放期间不会变，够用。
+ * - **分片（.ts / .m4s / key）**：体积大，只缓存 ≤ 2MB 的单次响应，
+ *   总上限 48MB，LRU 淘汰。TTL 120 秒 —— 覆盖一次循环播放与拖动，
+ *   又不至于长期占着内存。
+ *
+ * 键是 `目标 URL + Range`。带 `auth_key` 的地址天然按签名区分：换了签名就是
+ * 新键，不会读到过期内容。
+ * ------------------------------------------------------------------------- */
+
+/// 分片缓存总字节上限。
+const SEGMENT_CACHE_MAX_BYTES: usize = 48 * 1024 * 1024;
+/// 单个响应超过这个大小就不进缓存（大分片缓存的价值低于它占的内存）。
+const SEGMENT_CACHE_MAX_ENTRY: usize = 2 * 1024 * 1024;
+/// 分片缓存 TTL。
+const SEGMENT_TTL: Duration = Duration::from_secs(120);
+/// 清单缓存 TTL。
+const PLAYLIST_TTL: Duration = Duration::from_secs(60);
+
+struct CacheEntry {
+    body: Vec<u8>,
+    content_type: String,
+    status: u16,
+    /*
+     * 206 响应必须把 `Content-Range` 一起回放。
+     *
+     * 只缓存 body 而丢掉这个头，命中缓存时播放器会拿到一段「长度对不上」的
+     * 数据 —— 表现为命中缓存的那次拖动直接失败，看起来像「缓存反而把播放弄坏了」。
+     */
+    content_range: Option<String>,
+    expires_at: Instant,
+}
+
+/// 极简 LRU：`HashMap` + 访问序号。
+///
+/// 不用 `lru` crate 是为了不新增依赖 —— 这里的规模（最多几十 MB、几十个条目）
+/// 完全不需要真正的双向链表，每次访问同步一下 `tick` 就够。
+///
+/// `max_bytes` 是字段而不是直接读常量：测试要能用小上限验证淘汰，
+/// 生产构造时给 [`SEGMENT_CACHE_MAX_BYTES`]。
+struct MediaCache {
+    entries: HashMap<String, CacheEntry>,
+    /// 键 → 最近访问序号
+    ticks: HashMap<String, u64>,
+    tick: u64,
+    total_bytes: usize,
+    max_bytes: usize,
+}
+
+impl MediaCache {
+    fn new(max_bytes: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            ticks: HashMap::new(),
+            tick: 0,
+            total_bytes: 0,
+            max_bytes,
+        }
+    }
+
+    fn get(&mut self, key: &str) -> Option<&CacheEntry> {
+        let now = Instant::now();
+        let expired = self
+            .entries
+            .get(key)
+            .map(|entry| entry.expires_at <= now)
+            .unwrap_or(false);
+        if expired {
+            self.remove(key);
+            return None;
+        }
+        if !self.entries.contains_key(key) {
+            return None;
+        }
+        self.tick += 1;
+        self.ticks.insert(key.to_string(), self.tick);
+        self.entries.get(key)
+    }
+
+    fn put(&mut self, key: String, entry: CacheEntry) {
+        if entry.body.len() > SEGMENT_CACHE_MAX_ENTRY {
+            return;
+        }
+        self.remove(&key);
+        self.total_bytes += entry.body.len();
+        self.tick += 1;
+        self.ticks.insert(key.clone(), self.tick);
+        self.entries.insert(key, entry);
+        self.evict_to_fit();
+    }
+
+    fn remove(&mut self, key: &str) {
+        if let Some(entry) = self.entries.remove(key) {
+            self.total_bytes = self.total_bytes.saturating_sub(entry.body.len());
+        }
+        self.ticks.remove(key);
+    }
+
+    /// 超限时按访问序号淘汰最旧的，直到装得下。
+    fn evict_to_fit(&mut self) {
+        while self.total_bytes > self.max_bytes && !self.entries.is_empty() {
+            let Some(oldest_key) = self
+                .ticks
+                .iter()
+                .min_by_key(|(_, tick)| **tick)
+                .map(|(key, _)| key.clone())
+            else {
+                break;
+            };
+            self.remove(&oldest_key);
+        }
+    }
+}
+
+fn cache() -> &'static Mutex<MediaCache> {
+    static CACHE: OnceLock<Mutex<MediaCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(MediaCache::new(SEGMENT_CACHE_MAX_BYTES)))
+}
+
+/// 缓存 `GET` 一次（命中则带出 body / content-type / content-range / status）。
+fn cache_get(key: &str) -> Option<(Vec<u8>, String, Option<String>, u16)> {
+    let mut guard = cache().lock().ok()?;
+    guard.get(key).map(|entry| {
+        (
+            entry.body.clone(),
+            entry.content_type.clone(),
+            entry.content_range.clone(),
+            entry.status,
+        )
+    })
+}
+
+/// 写入缓存。`ttl` 决定这类响应的存活时间。
+fn cache_put(
+    key: String,
+    body: Vec<u8>,
+    content_type: String,
+    content_range: Option<String>,
+    status: u16,
+    ttl: Duration,
+) {
+    let Ok(mut guard) = cache().lock() else {
+        return;
+    };
+    guard.put(
+        key,
+        CacheEntry {
+            body,
+            content_type,
+            content_range,
+            status,
+            expires_at: Instant::now() + ttl,
+        },
+    );
+}
 
 /// 该目标平台是否走 `<scheme>.localhost` 这一层 http 包装。
 ///
@@ -200,6 +375,28 @@ async fn handle(
         return (StatusCode::FORBIDDEN, vec![], Vec::new());
     }
 
+    /*
+     * 缓存键 = 目标 URL + Range。
+     *
+     * 带 `Range` 的请求和被浏览器整段拉取的请求是不同的字节序列，不能共用一个
+     * 键 —— 混了会让播放器拿到一段「看起来长度不对」的数据而报错。
+     */
+    let cache_key = format!("{}\u{1}{}", target, range.unwrap_or(""));
+
+    if let Some((body, content_type, content_range, status)) = cache_get(&cache_key) {
+        crate::log_debug!("[media-proxy] cache hit {}", target);
+        let status = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
+        let mut out_headers = cors_headers();
+        out_headers.push(("Content-Type", content_type));
+        out_headers.push(("Content-Length", body.len().to_string()));
+        // 206 必须回放 Content-Range，否则播放器认为这段数据的偏移不对
+        if let Some(content_range) = content_range {
+            out_headers.push(("Content-Range", content_range));
+            out_headers.push(("Accept-Ranges", "bytes".to_string()));
+        }
+        return (status, out_headers, body);
+    }
+
     let client = crate::utils::http_client::create_client();
     let mut request = client
         .get(&target)
@@ -231,15 +428,15 @@ async fn handle(
     let is_playlist = content_type.contains("mpegurl")
         || target.split('?').next().unwrap_or("").ends_with(".m3u8");
 
+    // 206 的 Content-Range 要同时用于响应和缓存回放
+    let upstream_content_range = response
+        .headers()
+        .get(header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.to_string());
+
     // 其余分片/密钥：原样透传字节，加 CORS 头让 hls.js 能读
-    let mut out_headers: Vec<(&'static str, String)> = vec![
-        ("Access-Control-Allow-Origin", "*".to_string()),
-        ("Access-Control-Allow-Headers", "*".to_string()),
-        // `<video>` 拖进度条 / 按 Range 取分片时，WebView 要求服务端显式声明
-        // 这几个头，并且 206 响应必须带回 `Content-Range`，否则会直接报错放弃播放。
-        ("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS".to_string()),
-        ("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges".to_string()),
-    ];
+    let mut out_headers = cors_headers();
 
     // 透传上游的分段相关头（206 的关键）
     for name in [
@@ -278,13 +475,35 @@ async fn handle(
         // 清单被重写过，上游的 Content-Length 已经不对，必须用新的长度。
         out_headers.retain(|(name, _)| *name != "Content-Length");
         out_headers.push(("Content-Length", body.len().to_string()));
+        // 清单只缓存 60s：它很小但每次都要重写全部 URI，而播放期间内容不变。
+        cache_put(
+            cache_key,
+            body.clone(),
+            "application/vnd.apple.mpegurl".to_string(),
+            // 清单不走 Range，景深里没有 Content-Range
+            None,
+            status.as_u16(),
+            PLAYLIST_TTL,
+        );
         (status, out_headers, body)
     } else {
         let body = match response.bytes().await {
             Ok(b) => b.to_vec(),
             Err(_) => return (StatusCode::BAD_GATEWAY, vec![], Vec::new()),
         };
-        out_headers.push(("Content-Type", content_type));
+        out_headers.push(("Content-Type", content_type.clone()));
+        // 分片进缓存：loop 播放、拖进度条、重开详情都靠它少跑几趟 CDN。
+        // 只缓存 200/206 —— 4xx/5xx 缓存下来会让播放器一直拿着错误响应。
+        if status == StatusCode::OK || status == StatusCode::PARTIAL_CONTENT {
+            cache_put(
+                cache_key,
+                body.clone(),
+                content_type,
+                upstream_content_range,
+                status.as_u16(),
+                SEGMENT_TTL,
+            );
+        }
         (status, out_headers, body)
     }
 }
@@ -296,9 +515,107 @@ pub fn needs_proxy(url: &str) -> bool {
     is_allowed(url)
 }
 
+/// 代理响应必备的 CORS 头。
+///
+/// `<video>` 拖进度条 / 按 Range 取分片时，WebView 要求服务端显式声明这几个
+/// 头，并且 206 响应必须带回 `Content-Range`，否则会直接报错放弃播放。
+fn cors_headers() -> Vec<(&'static str, String)> {
+    vec![
+        ("Access-Control-Allow-Origin", "*".to_string()),
+        ("Access-Control-Allow-Headers", "*".to_string()),
+        (
+            "Access-Control-Allow-Methods",
+            "GET, HEAD, OPTIONS".to_string(),
+        ),
+        (
+            "Access-Control-Expose-Headers",
+            "Content-Length, Content-Range, Accept-Ranges".to_string(),
+        ),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 缓存命中要带回 body 与 content-type；过期后必须读不到。
+    #[test]
+    fn media_cache_returns_entries_until_expiry() {
+        let mut cache = MediaCache::new(SEGMENT_CACHE_MAX_BYTES);
+        cache.put(
+            "k".to_string(),
+            CacheEntry {
+                body: b"abc".to_vec(),
+                content_type: "video/mp2t".to_string(),
+                content_range: None,
+                status: 200,
+                expires_at: Instant::now() + Duration::from_secs(60),
+            },
+        );
+        let hit = cache.get("k").expect("未过期应命中");
+        assert_eq!(hit.body, b"abc");
+        assert_eq!(hit.content_type, "video/mp2t");
+
+        cache.put(
+            "expired".to_string(),
+            CacheEntry {
+                body: b"x".to_vec(),
+                content_type: "video/mp2t".to_string(),
+                content_range: None,
+                status: 200,
+                expires_at: Instant::now() - Duration::from_secs(1),
+            },
+        );
+        assert!(cache.get("expired").is_none(), "过期条目必须驱逐");
+        // 过期驱逐也要把字节数扣回去，否则总量只增不减
+        assert_eq!(cache.total_bytes, 3);
+    }
+
+    /// 超过总量上限时淘汰最久未访问的条目，并且总量不能为负/虚高。
+    #[test]
+    fn media_cache_evicts_least_recently_used() {
+        // 用 4KB 上限 + 1KB 分片：上限比单条大，才真的走到淘汰逻辑
+        let mut cache = MediaCache::new(4096);
+        let chunk = vec![0u8; 1024];
+        for index in 0..5 {
+            cache.put(
+                format!("k{index}"),
+                CacheEntry {
+                    body: chunk.clone(),
+                    content_type: "video/mp2t".to_string(),
+                    content_range: None,
+                    status: 200,
+                    expires_at: Instant::now() + Duration::from_secs(60),
+                },
+            );
+        }
+        assert!(
+            cache.total_bytes <= 4096,
+            "总量必须被压在 4096 以内，实际 {}",
+            cache.total_bytes
+        );
+        // 最早写进去的 k0 应该是第一个被淘汰的
+        assert!(cache.get("k0").is_none(), "最久未使用的条目应先被淘汰");
+        assert!(cache.get("k4").is_some(), "最新写入的条目应保留");
+    }
+
+    /// 单个超大分片直接不缓存 —— 缓存它的收益低于它占的内存。
+    #[test]
+    fn media_cache_skips_oversized_entries() {
+        let mut cache = MediaCache::new(SEGMENT_CACHE_MAX_BYTES);
+        cache.put(
+            "big".to_string(),
+            CacheEntry {
+                body: vec![0u8; SEGMENT_CACHE_MAX_ENTRY + 1],
+                content_type: "video/mp2t".to_string(),
+                content_range: None,
+                status: 200,
+                expires_at: Instant::now() + Duration::from_secs(60),
+            },
+        );
+        assert!(cache.get("big").is_none());
+        assert_eq!(cache.total_bytes, 0);
+    }
 
     #[test]
     fn allows_only_whitelisted_hosts() {
