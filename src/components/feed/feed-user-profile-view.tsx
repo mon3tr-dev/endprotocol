@@ -414,13 +414,22 @@ export function FeedUserProfileView({
       {/*
        * 顶栏：悬浮在背景图上（视频帖同款做法），背景一直延伸到窗口顶部。
        * 常驻的灰色条会把背景图切成两截，观感像是「页面坏了」。
+       *
+       * ⚠️ 遮罩自己 `pointer-events-none`（否则这条渐变压暗层会把整条
+       * 48px 高度的画面变成死区，底下背景图与内容的滚动都被挡住），但
+       * **顶栏那一行必须单独恢复 `pointer-events-auto`**：该属性会继承，
+       * 整条设成 `none` 时返回键连 `click` 都收不到 —— 用户看到的就是
+       * 「返回键点了没反应」。代价是这一条横带不参与滚轮穿透，与视频帖
+       * 悬浮顶栏（同样整条实体）保持一致。
        */}
       <div className="pointer-events-none absolute inset-x-0 top-0 z-10 bg-gradient-to-b from-black/45 to-transparent">
-        <FeedViewHeader
-          tone="onMedia"
-          title={author?.nickname || t("media_feed_page.profile_title")}
-          onBack={onBack}
-        />
+        <div className="pointer-events-auto">
+          <FeedViewHeader
+            tone="onMedia"
+            title={author?.nickname || t("media_feed_page.profile_title")}
+            onBack={onBack}
+          />
+        </div>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto scroll-touch">
