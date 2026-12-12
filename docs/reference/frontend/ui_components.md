@@ -878,33 +878,56 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 10. **`confirmDialog` 依赖 Host**：未挂载 `ConfirmDialogHost` 时永远 resolve `false`（confirm-dialog.tsx:18）。
 
 ## `src/components/ui/media-pager.tsx`
-**职责**：媒体翻页器 —— **图片与视频共用同一个舞台**，一次只显示一项，左右滑动/箭头/圆点切换；图片可点开进 `ImageViewer`。舞台尺寸**由父容器决定**（组件自身 `h-full w-full`），所以详情弹窗里换内容不会改变弹窗大小。
+**职责**：媒体翻页器 —— **图片与视频共用同一个舞台**，一次只显示一项，左右滑动/箭头/圆点切换；图片可点开进 `ImageViewer`。舞台尺寸**由父容器决定**（组件自身 `h-full w-full`），所以详情弹窗里换内容不会改变弹窗大小。翻页带**横移动画**（连续位置模型，见备注）。
 
-**导出**：`MediaPager`（props: `items: MediaItem[]` / `onOpenImage(imageIndex, originRect?)` / `alt` / `initialIndex?` / `autoPlayVideo?` / `hideChrome?` / `onVideoTap?`）。
+**导出**：`MediaPager`（props: `items: MediaItem[]` / `onOpenImage(imageIndex, originRect?)` / `alt` / `initialIndex?` / `autoPlayVideo?` / `hideChrome?` / `onVideoTap?` / `onVideoEnded?`）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `SWIPE_SLOP` | media-pager.tsx:11 | 8px，判定「点击」还是「滑动」的阈值 |
-| `SWIPE_RATIO` | media-pager.tsx:13 | 0.16，触发翻页所需的横向位移占容器宽度比例 |
-| `PagerImage` | media-pager.tsx 约 40 | 单张图片，**走 `useCachedImage`**（不是裸 URL）；`max-h-full max-w-full object-contain` —— 小图按自然尺寸、大图等比缩入，**不再按自身比例撑高舞台**。加载中是**转圈 +「正在加载…」**（详情舞台整块黑底，只转圈会让人以为播放器挂了） |
-| `MediaPager` | media-pager.tsx 约 160 | 根节点 `h-full w-full`（高度由父级给）；单张显示 + 滑动/箭头/圆点切换；视频项自行渲染 `HlsVideo` |
+| `SWIPE_SLOP` | media-pager.tsx:16 | 8px，判定「点击」还是「滑动」的阈值 |
+| `SETTLE_MS` | media-pager.tsx:23 | 320ms，松手/跳页的停靠动画时长。`transition` 里写的是同一个数字，**两处必须一致**（否则定时器结束时过渡还没跑完，`phase` 提前归 `none` 会把动画掐断） |
+| `FLING_VX` | media-pager.tsx:25 | 0.5 px/ms，甩动判定：超过它就不再只看落点，直接按方向翻一页 |
+| `ADVANCE_RATIO` | media-pager.tsx:27 | 0.2，非甩动时翻页所需的位移占舞台宽度比例 |
+| `RUBBER_BAND` | media-pager.tsx:33 | 0.3，**不循环**时越界拖动的阻尼（拖 100px 只走 30px），松手弹回 |
+| `PagerImage` | media-pager.tsx 约 57 | 单张图片，**走 `useCachedImage`**（不是裸 URL）；`max-h-full max-w-full object-contain` —— 小图按自然尺寸、大图等比缩入，**不再按自身比例撑高舞台**。加载中是**转圈 +「正在加载…」**（详情舞台整块黑底，只转圈会让人以为播放器挂了）。**自身不做跟手位移**，位移由外层页容器负责 |
+| `PagerPoster` | media-pager.tsx 约 118 | 视频项的**非当前**形态：只画封面，不建播放器。翻页窗口里同时存在前后邻页，若都挂 `HlsVideo` 一次滑动会建三路 HLS |
+| `MediaPager` | media-pager.tsx 约 231 | 根节点 `h-full w-full`（高度由父级给）；连续位置 `pos` 驱动横移；仅当前视频项渲染 `HlsVideo` |
 | `hideChrome`（prop） | media-pager.tsx | `true` 时不渲染**任何**翻页控件：页码徽标、左右箭头、底部圆点行、`▶ 视频 720P` 档位角标。详情弹窗的视频帖用它（视频是主体，页码/角标只是噪音） |
 | `onVideoTap`（prop） | media-pager.tsx | 透传给 `HlsVideo.onStageClick`。返回 `true` 表示点击已被消费（详情弹窗用它做「评论区开着时点视频 = 收起评论区」，且**不暂停**） |
 
 **备注**：
+- **翻页动画用连续位置模型**：唯一真值是 `pos`（单位是「第几项」，可以是 2.37），不是整数下标。
+  每个可见项按 `d = 该项位置 - pos` 摆位（`translate3d(d*100%)`），因此拖动 = `pos` 跟手变化、
+  松手/箭头/圆点 = 把 `pos` 动画到某整数，三种操作共用一套动画。
+  早先只有整数 `index` + `dragDx * 0.22` 视差，松手直接改下标 —— 画面只蹭一下就整体换掉。
+- **只渲染窗口内的项**（`|d| < 1.2`，最多三项）。全部渲染会把整帖原图一次全下载；窗口渲染
+  顺带让「滑到下一张时它已在下载」。
+- ⚠️ **两项时不循环**（`loop = total > 2`）：两项时左右邻页是同一张图，循环模型会让它同时出现在
+  两侧（同 key 渲染两次）。两项夹在 `0..1` 之间，箭头到边界置灰，拖动带橡皮筋。
+- **跨多页跳转走交叉淡出**（点圆点从第 1 张跳到第 6 张）：中间几页没渲染，横移会露出空舞台，
+  所以用 `ghost` 叠层淡出旧画面。`ghost` 的 `z-0` **必须在底部圆点栏 `z-[1]` 之下**，
+  否则它那块黑底会把页码一起盖住。
+- ⚠️ 取查看器 `originRect` 时必须限定在当前页（`[data-pager-active="true"]`）内找 `<img>`：
+  邻页也会渲染 `<img>`，而当前页按 `|d|` 降序排在 DOM 最后，直接 `querySelector("img")`
+  拿到的是邻页的图，展开动画会从屏幕外的错误位置缩过来。
+- **停靠动画进行中按下不跟手**（`dragRef.locked`），但仍当点击处理 —— 否则顺手动一下就会
+  丢掉一次开大图的机会；同时 `locked` 下纵向滑动**仍要走轴锁判定**，不然「上下滑一下」
+  会被记成点击而后弹出大图。
 - ⚠️ **组件自己不定高**：早期它按内容比例撑开、再用 `STAGE_MAX_HEIGHT` / `IMAGE_MAX_HEIGHT` 封顶，
   结果是「竖图帖弹窗高、横图帖弹窗矮」。现在舞台由调用方给定（详情弹窗是一块固定区域），
   组件只负责把内容 `object-contain` 塞进去 —— 这是「每条内容打开后弹窗一样大」的前提。
 - **圆点/档位信息浮在画面底部**（绝对定位 + 渐变），不占额外高度；视频项抬到 `bottom-14`，
   避开播放器自己的进度条/音量/全屏按钮。
 - **为什么把视频并进来**：原先视频单独占左栏下方一块，视频帖左栏很高、图片帖很矮，
-  弹窗高度随内容跳动；两项媒体同时存在时左栏被撑得更长。
+  弹窗高度随内容跳动；两项媒体同时存在时左栏被拉得更长。
 - 视频项**不接管指针事件**：否则点播放条、拖进度条会被当成翻页手势。
 - **视频帖不显示封面图**：`buildMediaItems` 会把与 `video.cover` 同一张的图从图集里剔除（见 `viewerImages`），点开视频帖直接落在播放器上。
 - `autoPlayVideo` 打开时**同时**给 `HlsVideo` 传 `defaultMuted` —— 带声音的自动播放会被 WebView 策略拦下（`play()` reject），表现是「视频帖点开只有封面不动」。列表里绝不自动播放（多个视频会一起吵）。
-- 媒体序列由 `utils/feedMedia.ts` 的 `buildMediaItems` 生成（图片在前、视频在后）。
+- 媒体序列由 `utils/feedMedia.ts` 的 `buildMediaItems` 生成（图片在前、视频在后）；
+  详情弹窗用 `buildDetailMediaItems`（**有视频就只留视频**，所以视频帖的 `MediaPager` 只有一项，
+  翻页动画只对多图帖生效）。
 - **不用 emoji / 字符画**：计数徽标用 `PlayIcon`，翻页用 `ChevronLeftIcon` / `ChevronRightIcon`（`components/ui/app-icon.tsx`）。
-- ⚠️ **本目录下所有图片都必须经 `useCachedImage`（后端 `download_image`）**，不能把 CDN 裸 URL 直接塞进 `<img>`：部分 WebView 环境下裸 URL 加载不出来，表现为「缩略图能看、放大一片黑」「主图正常、缩略图条全是裂图」。涉及 `PagerImage`、`ImageViewer` 主图与 `ThumbImage`、`HlsVideo` 的 `CachedPoster` / `poster`。
+- ⚠️ **本目录下所有图片都必须经 `useCachedImage`（后端 `download_image`）**，不能把 CDN 裸 URL 直接塞进 `<img>`：部分 WebView 环境下裸 URL 加载不出来，表现为「缩略图能看、放大一片黑」「主图正常、缩略图条全是裂图」。涉及 `PagerImage`、`PagerPoster`、`ImageViewer` 主图与 `ThumbImage`、`HlsVideo` 的 `CachedPoster` / `poster`。
 
 ## `src/components/feed/hover-video-preview.tsx`
 **职责**：网格里**视频帖的悬停预览**：静音、循环、无控件。与详情里的 `HlsVideo`（完整播放器）刻意分开。
