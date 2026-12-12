@@ -21,30 +21,91 @@ const SWIPE_SLOP = 8;
  * 260ms 在宽窗口里会读成「被拽过去」；420ms（抽屉档）又太黏。
  */
 const SETTLE_MS = 320;
+/**
+ * 停靠缓动曲线。
+ *
+ * 与 `--lg-ease-emphasized`（`cubic-bezier(.16,1,.3,1)`）的区别就在收尾：那条
+ * 曲线前 40ms 就冲完 70% 的行程，读起来是「啪一下弹过去再慢慢蹭」，一整屏
+ * 画面这么走会很跳。停靠是纯位移，按 tokens 的约定该用 `--lg-ease-glide`
+ * （`.33,1,.68,1`，起步平缓、无过冲），滑出去的那一段才跟得上手指。
+ */
+const SETTLE_EASE = "cubic-bezier(0.33, 1, 0.68, 1)";
 /** 甩动判定速度（px/ms）：超过它就不再只看落点，按甩动方向直接翻一页 */
 const FLING_VX = 0.5;
 /** 松手时至少拖过舞台宽度的这个比例才算「要翻页」 */
 const ADVANCE_RATIO = 0.2;
+
 /**
- * 越界拖动时位置超出多少（0.3 = 拖 100px 只走 30px），松手弹回。
+ * 一张 `object-contain` 图片**真正画出来**的那块矩形（屏幕坐标）。
  *
- * 只在**不循环**时用得上（项数 < 3，见 `loop`）。
+ * 图片现在撑满整个舞台（`h-full w-full object-contain`），它的**盒子**等于
+ * 舞台，但画面只占其中一块：竖图左右留黑、横图上下留黑。查看器的展开动画
+ * 要从「屏幕上看得见的那张图」长出来，用盒子矩形会让它从一个远大于画面的
+ * 范围缩进来（小图尤其明显，像是凭空放大）。
+ *
+ * 等比内缩后的宽高比就是图本身的宽高比，所以拿到自然尺寸就能反算 —— 不需要
+ * 额外的布局测量，也不会因 `devicePixelRatio` 出错。
  */
-const RUBBER_BAND = 0.3;
+function paintedImageRect(image: HTMLImageElement): DOMRect | null {
+  const box = image.getBoundingClientRect();
+  if (!(box.width > 0) || !(box.height > 0)) return null;
+
+  const naturalW = image.naturalWidth;
+  const naturalH = image.naturalHeight;
+  // 还没解码完（拿不到自然尺寸）：退回盒子矩形，总比不给起点强
+  if (!(naturalW > 0) || !(naturalH > 0)) return box;
+
+  const scale = Math.min(box.width / naturalW, box.height / naturalH);
+  const width = naturalW * scale;
+  const height = naturalH * scale;
+  return new DOMRect(
+    box.left + (box.width - width) / 2,
+    box.top + (box.height - height) / 2,
+    width,
+    height,
+  );
+}
+
+/**
+ * 读一个元素**当前视觉位置**的横向位移（px）。
+ *
+ * 停靠动画跑在 CSS 过渡上，`getComputedStyle` 拿到的正是这一帧的插值结果
+ * （`matrix(...)` / `matrix3d(...)` 里的第 13 位），这也是唯一能知道「画面
+ * 此刻到底在哪」的途径 —— React 状态里存的早就是终点位置了。
+ */
+function translateXPx(transform: string): number | null {
+  if (!transform || transform === "none") return null;
+  const matrix3d = /^matrix3d\((.+)\)$/.exec(transform);
+  if (matrix3d) {
+    const parts = matrix3d[1].split(",");
+    return parts.length >= 13 ? Number(parts[12]) : null;
+  }
+  const matrix = /^matrix\((.+)\)$/.exec(transform);
+  if (matrix) {
+    const parts = matrix[1].split(",");
+    return parts.length >= 5 ? Number(parts[4]) : null;
+  }
+  return null;
+}
 
 /**
  * 单张图片（走缓存）。
  *
  * # 适配策略
  *
- * 舞台尺寸由**容器**给定（详情弹窗里是固定的），图片只负责「完整显示在框内」
- * —— `max-h-full max-w-full object-contain`。这样：
+ * 舞台尺寸由**容器**给定（详情弹窗里是固定的），图片用 `h-full w-full
+ * object-contain` **撑满舞台再等比内缩**：
  *
- * - 竖图（4000×6000）等比缩进框内，不裁内容；
- * - 小图（459×689）按自然尺寸居中，不放大成马赛克；
+ * - 受限的那一边**正好贴住舞台边缘**，另一边居中留黑 —— 也就是在不裁内容
+ *   的前提下可能的最大尺寸：横图左右贴边、竖图上下贴边、方图四边贴边；
+ * - 小图也会被放大到贴边（早先按自然尺寸居中，459×689 的图在 800px 高的
+ *   舞台里只占三分之一，上下大片留白，读图体验很差）；
  * - **不同比例的图片不会改变舞台尺寸** —— 这正是「每条内容打开后弹窗一样大」
  *   的前提。旧实现让图片按自身比例撑高舞台、再用 `max-h` 封顶，结果是
  *   竖图帖和横图帖的弹窗高度差出一大截。
+ *
+ * 用它而不是 `object-cover`：`cover` 虽然四边都贴边，但要裁掉一部分画面，
+ * 九宫格里被裁掉的可能正是细节。`contain` 只在一根轴上留黑边。
  *
  * 与 `ImageViewer` 用同一个 `useCachedImage` 的原因：直接把 CDN 原始 URL
  * 塞给 `<img>` 在部分 WebView 环境加载不出来（查看器曾因此「放大后一片黑」），
@@ -98,12 +159,7 @@ function PagerImage({
         alt={item.image.description || alt}
         draggable={false}
         decoding="async"
-        className="max-h-full max-w-full object-contain"
-        style={{
-          // 小图不放大、大图等比缩入：宽度自适应，高度封顶
-          width: "auto",
-          height: "auto",
-        }}
+        className="h-full w-full object-contain"
       />
     </div>
   );
@@ -133,7 +189,7 @@ function PagerPoster({
           alt={cover?.description || alt}
           draggable={false}
           decoding="async"
-          className="max-h-full max-w-full object-contain"
+          className="h-full w-full object-contain"
         />
       ) : null}
     </div>
@@ -173,8 +229,9 @@ interface MediaPagerProps {
   /**
    * 视频**播放到结尾**时触发（不循环时）。
    *
-   * 详情弹窗的视频连播用它自动切到队列里的下一条。注意与 `loop` 互斥：
-   * 连播开着时传 `loop={false}`，否则 `ended` 事件根本不会发生。
+   * 详情弹窗的视频连播用它自动切到队列里的下一条。注意与 `<video>` 的
+   * `loop` 互斥：传了它就不再循环单条视频，否则 `ended` 事件根本不会发生。
+   * （`MediaPager` 自己的媒体翻页始终首尾相接，与此无关。）
    */
   onVideoEnded?: () => void;
 }
@@ -184,10 +241,13 @@ interface MediaPagerProps {
  *
  * # 舞台由父容器决定（必须给高度）
  *
- * 本组件自己**不定高**：它 `h-full w-full` 铺满父元素，比例适配交给内部的
- * `object-contain`。详情弹窗给的是一块固定尺寸的舞台，所以图片/视频/图文/
- * 纯文字各种内容打开后弹窗大小完全一致 —— 旧实现让媒体按自身比例撑高，
- * 弹窗高度随内容跳。
+ * 本组件自己**不定高**：它 `h-full w-full` 铺满父元素。详情弹窗给的是一块
+ * 固定尺寸的舞台，所以图片/视频/图文/纯文字各种内容打开后弹窗大小完全一致
+ * —— 旧实现让媒体按自身比例撑高，弹窗高度随内容跳。
+ *
+ * 图片在舞台里**尽可能大**：`object-contain` 等比缩放到「正好有一边贴住
+ * 舞台边缘」，另一边居中留黑（细节见 `PagerImage`）。不裁画面，也不留大片
+ * 空白。
  *
  * # 翻页动画：连续位置模型
  *
@@ -195,7 +255,7 @@ interface MediaPagerProps {
  * 一个整数下标。每个可见项按自己与 `pos` 的差 `d = 该项位置 - pos` 摆位：
  * 横向平移 `d * 100%`（`d = 0` 正好居中）。
  *
- * 于是三种操作天然是同一套动画：
+ * 于是几种操作天然是同一套动画：
  *
  * - **拖动**：`pos` 跟着手指实时变化，当前页滑出、邻页滑入，1:1 跟手；
  * - **松手**：把 `pos` 动画到目标整数（松手前给 `transition`），落点由位移
@@ -207,12 +267,13 @@ interface MediaPagerProps {
  * 早先只有整数 `index`：拖动时给图片加一点 `dragDx * 0.22` 的视差，松手直接
  * 改下标 —— 画面只在原地蹭了一下就整体换掉，没有「翻过去」的过程。
  *
- * # 循环与「虚拟位置」
+ * # 无限循环与「虚拟位置」
  *
- * 首尾相接时不能用 0..n-1 的下标直接算距离：从第 1 张往回滑，邻页是最后
- * 一张，它的下标是 n-1，按差值摆位会跑到屏幕外几屏远。所以每项的实际位置
- * 取**与 `pos` 同余的最近整数**（`nearestCongruent`），`pos` 本身也就允许
- * 取任意整数（第一次落点之后可以越滑越大），不需要做取模归一。
+ * **始终首尾相接**：最后一张再往后就是第一张，第一张再往前就是最后一张
+ * （两项也一样）。不能用 0..n-1 的下标直接算距离：从第 1 张往回滑，邻页是
+ * 最后一张，它的下标是 n-1，按差值摆位会跑到屏幕外几屏远。所以每项的实际
+ * 位置取**与 `pos` 同余的最近整数**（`nearestCongruent`），`pos` 本身也就
+ * 允许取任意整数（越滑越大），不需要做取模归一，也不用在两端垫假页。
  *
  * # 只渲染窗口内的项
  *
@@ -272,8 +333,11 @@ export function MediaPager({
     startPos: 0,
     moved: false,
     /**
-     * 这次按下发生在停靠动画途中 → 不跟手（两段过渡叠加会抖），
+     * 这次按下不接管翻页（单页图集，没有下一页可翻）。
+     *
      * 但仍然当「点击」处理，否则顺手动一下就会丢掉一次开大图的机会。
+     * 停靠途中按下**不**算 locked：那时会接着画面当前位置继续跟手
+     * （见 `onPointerDown`），可以被用户按住拖回来。
      */
     locked: false,
   });
@@ -318,51 +382,51 @@ export function MediaPager({
   );
 
   /**
-   * 是否首尾循环。
+   * 与 `index` 同余、且离 `ref` 最近的整数位置 —— 也就是「这一项此刻该摆在哪」。
    *
-   * 只有 3 项以上才循环：两项时「左边邻页」和「右边邻页」是同一张图，
-   * 循环模型会让它同时出现在两侧（同一 key 渲染两次），从第 2 张往回滑
-   * 还会看到自己滑出去又从右边进来。两项就老老实实夹在 0..1 之间。
+   * 首尾相接时不能用 0..n-1 的下标直接算距离：从第 1 张往回滑，邻页是最后一张，
+   * 它的下标是 n-1，按差值摆位会跑到屏幕外几屏远。所以位置允许取任意整数，
+   * 取**最近的同余值**即可（`pos` 也就不用取模归一）。
+   *
+   * `dir`（+1 往后 / -1 往前）只管一件事：**两项时两侧距离正好相等**，
+   * 平滑取整会一律偏向后侧，于是第一张按「上一项」、或从第二张往回滑，
+   * 画面都朝前滑 —— 方向反了。带方向的调用按操作方向挑那一侧。
    */
-  const loop = total > 2;
-
-  /** 与 `index` 同余、且离 `ref` 最近的整数位置（不循环时就是 `index`） */
   const nearestCongruent = useCallback(
-    (index: number, ref: number) =>
-      loop && total > 0 ? index + total * Math.round((ref - index) / total) : index,
-    [loop, total],
+    (target: number, ref: number, dir?: 1 | -1) => {
+      if (total <= 0) return target;
+      const k = (ref - target) / total;
+      const rounded = Math.round(k);
+      // 正好卡在两页正中（只有两项才会发生）：按操作方向决定靠哪一边
+      if (dir && Math.abs(k - rounded) === 0.5) {
+        const forward = target + Math.ceil(k) * total;
+        return Math.sign(forward - ref) === dir
+          ? forward
+          : target + Math.floor(k) * total;
+      }
+      return target + rounded * total;
+    },
+    [total],
   );
 
   /** 当前显示的是第几项（静止时才有意义） */
   const index = wrap(Math.round(pos));
   const current = items[index];
 
-  /** 合法的位置区间（不循环时不能滑出 0..total-1） */
-  const clampPos = useCallback(
-    (value: number) => {
-      if (loop) return value;
-      // 不循环：两端各留一点橡皮筋余量，松手弹回
-      const max = Math.max(0, total - 1);
-      if (value < 0) return value * RUBBER_BAND;
-      if (value > max) return max + (value - max) * RUBBER_BAND;
-      return value;
-    },
-    [loop, total],
-  );
-
   /**
-   * 把 `pos` 平滑地挪到 `index`（同余的最近位置）。
+   * 把 `pos` 平滑地挪到 `target`（同余的最近位置）。
    *
    * 箭头、圆点、松手都用它 —— 三种操作只是「目标位置」的来源不同。
+   * `dir` 见 `nearestCongruent`：只在两项图集里决定「往哪边绕」。
    *
    * 跨度超过一屏（点圆点跳远）时改走交叉淡出：中间那几页没渲染，横移会
    * 露出空舞台（见 `ghost`）。
    */
   const goTo = useCallback(
-    (target: number) => {
+    (target: number, dir?: 1 | -1) => {
       if (total === 0) return;
       clearSettleTimer();
-      const next = nearestCongruent(target, posRef.current);
+      const next = nearestCongruent(target, posRef.current, dir);
       const span = Math.abs(next - posRef.current);
 
       if (span > 1.001) {
@@ -418,66 +482,74 @@ export function MediaPager({
       if (!drag.active) return;
       drag.active = false;
 
-    if (!drag.moved) {
-      // 未滑动 = 点击。只有图片项进查看器；视频项交给播放器自己的控件
-      // `locked` 表示这次按下发生在停靠途中：停靠动画要继续跑完，不能在这里
-      // 把 phase 改回 `none`，否则过渡被中途掐断、画面直接跳到终点
-      if (!drag.locked) setPhase("none");
-      if (current?.kind === "image") {
+      if (!drag.moved) {
         /*
-         * 量「屏幕上真正显示的那张图」的矩形，作为查看器入场动画的起点。
-         *
-         * 取舞台里的 `<img>` 而不是外层容器：容器是整块黑底舞台，小图在
-         * 里面只占中间一小块，用容器矩形会让动画从一个远比图片大的范围
-         * 缩过来。图片本体没有 ref（它是 `PagerImage` 内部渲染的），
-         * 所以从根节点向下找 `<img>` 最稳妥。
-         *
-         * ⚠️ 必须限定在**当前页**里找：翻页窗口会同时渲染前后邻页，而它们
-         * 按 `|d|` 降序排、当前页在 DOM 最后，直接 `querySelector("img")`
-         * 拿到的是邻页那张图，展开动画会从屏幕外的错误位置缩过来。
+         * 按住打断了停靠、又原地松手：`pos` 这时停在两页之间（比如 1.4），
+         * 画面一半是这张一半是那张。这时既不能当点击（用户并不是在点图），
+         * 也不能就这么停着，得先滑到最近的一页。
          */
-        const originRect =
-          rootRef.current
+        const settled = Math.round(posRef.current);
+        if (Math.abs(posRef.current - settled) > 0.001) {
+          goTo(settled);
+          return;
+        }
+
+        // 未滑动 = 点击。只有图片项进查看器；视频项交给播放器自己的控件
+        setPhase("none");
+        if (current?.kind === "image") {
+          /*
+           * 量「屏幕上真正显示的那张图」的矩形，作为查看器入场动画的起点。
+           *
+           * 图片盒子是满舞台的，画面只占其中一块（见 `paintedImageRect`），
+           * 所以不能直接用 `getBoundingClientRect()` 的结果。
+           *
+           * ⚠️ 必须限定在**当前页**里找：翻页窗口会同时渲染前后邻页，而它们
+           * 按 `|d|` 降序排、当前页在 DOM 最后，直接 `querySelector("img")`
+           * 拿到的是邻页那张图，展开动画会从屏幕外的错误位置缩过来。
+           */
+          const image = rootRef.current
             ?.querySelector<HTMLElement>('[data-pager-active="true"]')
-            ?.querySelector<HTMLImageElement>("img")
-            ?.getBoundingClientRect() ?? null;
-        onOpenImage(current.imageIndex, originRect);
+            ?.querySelector<HTMLImageElement>("img");
+          const originRect = image ? paintedImageRect(image) : null;
+          onOpenImage(current.imageIndex, originRect);
+        }
+        return;
       }
-      return;
-    }
 
-    /*
-     * 停靠途中 / 单页里横向划了一下：位置没有跟着动，不该触发任何翻页，
-     * 更不能在这里重新启动一次停靠把正跑着的过渡打断。
-     */
-    if (drag.locked) return;
+      /*
+       * 单页图集里横向划了一下：没有下一页可翻，不该触发任何动画。
+       */
+      if (drag.locked) return;
 
-    const width = rootRef.current?.clientWidth ?? 0;
-    // 宽度拿不到（舞台刚挂载/被隐藏）：无从换算位移，原样停回整数位置
-    if (width <= 0) {
-      goTo(wrap(Math.round(drag.startPos)));
-      return;
-    }
+      const width = rootRef.current?.clientWidth ?? 0;
+      // 宽度拿不到（舞台刚挂载/被隐藏）：无从换算位移，原样停回整数位置
+      if (width <= 0) {
+        goTo(wrap(Math.round(drag.startPos)));
+        return;
+      }
 
-    const delta = posRef.current - drag.startPos; // 正 = 往后翻
-    // 超过 120ms 没有新的移动采样 → 视为已停手，速度不再代表「甩」
-    const stale = upTime !== undefined && upTime - lastRef.current.t > 120;
-    const fling = !stale && Math.abs(lastRef.current.vx) > FLING_VX;
-    const advance =
-      fling || Math.abs(delta) >= ADVANCE_RATIO
-        ? Math.sign(delta) || 0
-        : 0;
+      const delta = posRef.current - drag.startPos; // 正 = 往后翻
+      // 超过 120ms 没有新的移动采样 → 视为已停手，速度不再代表「甩」
+      const stale = upTime !== undefined && upTime - lastRef.current.t > 120;
+      const fling = !stale && Math.abs(lastRef.current.vx) > FLING_VX;
+      const advance =
+        fling || Math.abs(delta) >= ADVANCE_RATIO
+          ? Math.sign(delta) || 0
+          : 0;
 
-    const base = Math.round(drag.startPos);
-    const target = advance === 0 ? base : base + advance;
+      const base = Math.round(drag.startPos);
+      const target = advance === 0 ? base : base + advance;
+      const dir = advance === 0 ? undefined : advance > 0 ? 1 : -1;
 
-    /*
-     * 不循环时不能翻出边界：第一张再往右滑、最后一张再往左滑，都停在原地。
-     * 用 `goTo` 而不是 `setPos`，这样橡皮筋拉出去的那点偏移也会平滑弹回。
-     */
-    const max = Math.max(0, total - 1);
-    goTo(wrap(loop ? target : Math.min(max, Math.max(0, target))));
-  }, [current, goTo, loop, onOpenImage, total, wrap]);
+      /*
+       * 直接给相邻位置，不需要夹边界：首尾相接，越过去就是绕到另一头。
+       * 用 `goTo` 而不是 `setPos`，这样跟手时的一点点零头也会平滑停到整数。
+       * 带上方向：两项图集里「拖到一半松手」两侧距离相等，得按手势方向绕。
+       */
+      goTo(target, dir);
+    },
+    [current, goTo, onOpenImage, wrap],
+  );
 
   /** 视频舞台的比例：用首选档位宽高，没有就用封面，再没有就 16:9 */
   const videoAspect = useMemo(() => {
@@ -500,7 +572,7 @@ export function MediaPager({
 
   /** 当前页的 transform 过渡：只有停靠时才有过渡，跟手时必须逐帧直给 */
   const transition =
-    phase === "settle" ? `transform ${SETTLE_MS}ms var(--lg-ease-emphasized)` : "none";
+    phase === "settle" ? `transform ${SETTLE_MS}ms ${SETTLE_EASE}` : "none";
 
   /**
    * 窗口内要渲染的项。
@@ -512,6 +584,11 @@ export function MediaPager({
     .map((item, itemIndex) => {
       const itemPos = nearestCongruent(itemIndex, pos);
       const d = itemPos - pos;
+      /*
+       * key 用 `item.key` 而不是位置：位置会随着绕圈变（同一项从 -0.9 屏
+       * 变成 +1.1 屏），拿位置当 key 会在边界上把整块画面卸载重建一次。
+       * 每项在任一时刻只有一个同余位置，所以 item.key 本来就唯一。
+       */
       return { item, itemIndex, d, key: `${item.key}` };
     })
     .filter((pane) => Math.abs(pane.d) < 1.2)
@@ -572,17 +649,45 @@ export function MediaPager({
          * 单页内容也要接管：此时拖动无意义（只会让唯一画面晃一下再弹回），
          * 但**点击必须照旧**进大图 —— 大多数图片帖只有一张图。
          */
-        const canDrag = total > 1 && phase !== "settle";
+        const canDrag = total > 1;
+
+        /*
+         * 停靠动画进行到一半又按下：**接着画面所在的位置继续跟手**，而不是
+         * 等它滑完再跳到终点。
+         *
+         * 过渡正在跑时，`posRef` 里已经是终点值，直接拿它当起点会瞬间跳一下。
+         * 读当前帧的实际位移（`translateXPx`）换算成位置，再撤掉过渡 ——
+         * 视觉上完全连续，用户想「按住它不让它过去」也能做到。
+         */
+        let startPos = posRef.current;
+        if (canDrag && phase === "settle") {
+          const activePane = rootRef.current?.querySelector<HTMLElement>(
+            '[data-pager-active="true"]',
+          );
+          const width = rootRef.current?.clientWidth ?? 0;
+          if (activePane && width > 0) {
+            const offset = translateXPx(
+              getComputedStyle(activePane).transform,
+            );
+            if (offset !== null) {
+              // 元素自己还被 `d * 100%` 平移着，位置 = 终点位置 - 残余位移
+              startPos = posRef.current + offset / width;
+            }
+          }
+          clearSettleTimer();
+        }
 
         event.currentTarget.setPointerCapture?.(event.pointerId);
         dragRef.current = {
           active: true,
           startX: event.clientX,
           startY: event.clientY,
-          startPos: posRef.current,
+          startPos,
           moved: false,
           locked: !canDrag,
         };
+        posRef.current = startPos;
+        setPos(startPos);
         lastRef.current = { x: event.clientX, t: event.timeStamp, vx: 0 };
         if (canDrag) setPhase("drag");
       }}
@@ -626,8 +731,13 @@ export function MediaPager({
 
         const width = rootRef.current?.clientWidth ?? 0;
         if (width <= 0) return;
-        // 手指往左（dx < 0）→ 看下一页 → pos 变大
-        const next = clampPos(drag.startPos - dx / width);
+        /*
+         * 手指往左（dx < 0）→ 看下一页 → pos 变大。
+         *
+         * 这里**不夹取范围**：首尾相接，越过去就是绕到另一头，
+         * 所以第一张再往右滑、最后一张再往左滑都有画面跟上，不会顶住不动。
+         */
+        const next = drag.startPos - dx / width;
         posRef.current = next;
         setPos(next);
       }}
@@ -697,32 +807,34 @@ export function MediaPager({
         </span>
       ) : null}
 
-      {/* 左右翻页（多媒体时），图标一律 morphicons */}
+      {/*
+        左右翻页（多媒体时），图标一律 morphicons。
+
+        永远可点、永不禁用：首尾相接，在第一张点「上一项」就是翻到最后一张。
+      */}
       {!hideChrome && total > 1 ? (
         <>
           <button
             type="button"
             aria-label={t("media_feed_page.prev_item", "上一项")}
-            disabled={!loop && index <= 0}
             onClick={(event) => {
               event.stopPropagation();
-              goTo(loop ? index - 1 : Math.max(0, index - 1));
+              goTo(index - 1, -1);
             }}
             onPointerDown={(event) => event.stopPropagation()}
-            className="absolute left-1.5 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white/90 transition-colors hover:bg-black/65 disabled:pointer-events-none disabled:opacity-30"
+            className="absolute left-1.5 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white/90 transition-colors hover:bg-black/65"
           >
             <ChevronLeftIcon size={16} />
           </button>
           <button
             type="button"
             aria-label={t("media_feed_page.next_item", "下一项")}
-            disabled={!loop && index >= total - 1}
             onClick={(event) => {
               event.stopPropagation();
-              goTo(loop ? index + 1 : Math.min(total - 1, index + 1));
+              goTo(index + 1, 1);
             }}
             onPointerDown={(event) => event.stopPropagation()}
-            className="absolute right-1.5 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white/90 transition-colors hover:bg-black/65 disabled:pointer-events-none disabled:opacity-30"
+            className="absolute right-1.5 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white/90 transition-colors hover:bg-black/65"
           >
             <ChevronRightIcon size={16} />
           </button>
