@@ -10,6 +10,9 @@
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
 | `CHROME_HIDE_DELAY` | feed-detail-view.tsx 约 87 | 视频帖悬浮顶栏静止多久收起（2000ms）；与 `HlsVideo` 控制条的 2400ms 错开 |
+| `CLOSE_ANIM_MS` | 约 90 | 关闭动画时长（260ms），必须与 `.flip-out` 的 `animation-duration` 一致 |
+| `prefersReducedMotion` | 约 100 | 读 `matchMedia("(prefers-reduced-motion: reduce)")`；无 `matchMedia` 时视为「未要求」 |
+| `closing` / `closingRef` / `closeTimerRef` | 约 624 / 634 / 632 | 关闭动画状态（`closing` 驱动 `.flip-out`）、同帧连点挡板、出栈定时器 |
 | `OVERLAY_ACTION_CLASS` | 约 78 | 视频画面上的浮层按钮（点赞/收藏/评论）。**纯色不用玻璃**：画面是任意颜色，玻璃在上面会糊成一块 |
 | `FeedNextPreview` | 约 104 | 上滑联播的**下一条预览层**：封面 + 标题 + 作者/点赞/时间，**不挂播放器**（避免「划一下试试」也建一路 HLS）。只有当前是视频帖且有下一条时渲染 |
 | `FeedInfoPanel` | 约 160 | 作者 / 正文 / 态度标签 / 互动合计 / 热评 / 评论列表 + 底部固定输入框。**图文帖与视频帖共用一份实现**，只是摆放容器不同 |
@@ -58,6 +61,15 @@
 - 视频走 `HlsVideo`（`autoPlay` + `defaultMuted`：静音起播才不会被 WebView 拦）。
 - `ImageViewer` 是唯一保留的浮层（大图查看器），portal 到 body；
   传进去的必须是**和翻页器同一份** `imageList`（视频封面被剔除后的下标才对得上）。
+- **关闭动画**：`handleClose` 先挂 `.flip-out`（`opacity 1→0` + `scale(0.98)`，
+  `--lg-dur-base` + `--lg-ease-exit`），到点才 `onBack()` 出栈 —— 直接出栈是硬切，画面一帧消失。
+  - ⚠️ **不反向 FLIP 缩回卡片**：详情打开期间列表是卸载的（`media-feed.tsx` 只渲染栈顶一层），
+    缩回卡片原位只会在那儿露出一块空背景，看起来是「缩没了」而不是「回到列表」。
+  - 这里**可以**动 `opacity`：元素本来就要消失，与 `.viewer-image-in` 同一豁免
+    （入场才必须只用 transform，见 `styles/globals.css` 的 backdrop root 约束）。
+  - 时序用 `setTimeout`（`CLOSE_ANIM_MS`）而不是 `onAnimationEnd`：元素被外层连带卸载、
+    或被 `prefers-reduced-motion` 压成 80ms 时 `animationend` 不可靠，漏一次就永远关不掉。
+  - `prefers-reduced-motion` 下**直接出栈**，不留 260ms 的全透明死等；`closingRef` 挡同帧连点。
 
 ## `src/components/feed/feed-view-header.tsx`
 **职责**：详情 / 搜索 / 作者主页三个整窗视图共用的顶栏 —— **左上角返回键** + 标题 + 右侧动作区。

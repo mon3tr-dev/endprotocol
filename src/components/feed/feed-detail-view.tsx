@@ -87,6 +87,23 @@ const OVERLAY_ACTION_CLASS =
 const CHROME_HIDE_DELAY = 2000;
 
 /**
+ * 关闭动画的时长（ms）—— 必须与 `.flip-out` 的 `animation-duration` 一致。
+ *
+ * 用「定时器到点再出栈」而不是 `onAnimationEnd`：`animationend` 在元素
+ * 被外层连带卸载、或动画被 `prefers-reduced-motion` 压成 80ms 时的时序
+ * 都不可靠，一旦它不来，视图就永远关不掉。定时器不会漏。
+ */
+const CLOSE_ANIM_MS = 260;
+
+/** 系统是否要求「减少动效」。取不到（无 matchMedia）就当没有要求。 */
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true
+  );
+}
+
+/**
  * 「下一条」的轻量预览层 —— 只画封面 + 一句提示，**不挂播放器**。
  *
  * # 为什么不直接渲染下一个 `FeedDetailView`
@@ -604,12 +621,18 @@ export function FeedDetailView({
    */
   const [liked, setLiked] = useState(false);
   const [collected, setCollected] = useState(false);
+  /** 是否正在播关闭动画（此时整层挂 `.flip-out` 并忽略交互） */
+  const [closing, setClosing] = useState(false);
   /** 同一次「进入详情页」内翻页必须复用同一个 listId */
   const listIdRef = useRef<string>("");
 
   const itemId = entry?.item.id ?? "";
   /** 悬浮标题栏的收起定时器（鼠标移动时重置） */
   const chromeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 关闭动画结束后出栈的定时器 */
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 关闭动画是否已经启动（同步量，挡住同一帧内的连点） */
+  const closingRef = useRef(false);
 
   /**
    * 让悬浮标题栏出现，并在静止一段时间后收起。
@@ -626,6 +649,7 @@ export function FeedDetailView({
   useEffect(() => {
     return () => {
       if (chromeTimerRef.current) clearTimeout(chromeTimerRef.current);
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
     };
   }, []);
 
@@ -634,9 +658,25 @@ export function FeedDetailView({
    *
    * 有评论面板展开时，「点视频 / 点空白」的第一下只收起面板（见
    * [`handleVideoTap`]）；真正要关弹窗时统一走这里，避免各处各写一遍。
+   *
+   * 关得不干脆会「闪」：直接出栈是硬切，画面一帧消失。所以先给整层挂
+   * `.flip-out`（淡出 + 微缩），等它播完再真正出栈。
    */
   const handleClose = useCallback(() => {
     if (chromeTimerRef.current) clearTimeout(chromeTimerRef.current);
+    // 连点/重复触发：动画已经在播，别再排一个定时器（会提前把视图卸掉）
+    if (closingRef.current) return;
+    // 减少动效：全局规则会把动画压到 80ms，260ms 的定时器会剩下一段
+    // 已经完全透明、却还挂在屏幕上的死等 —— 直接出栈。
+    if (!prefersReducedMotion()) {
+      closingRef.current = true;
+      setClosing(true);
+      closeTimerRef.current = setTimeout(() => {
+        closeTimerRef.current = null;
+        onBack();
+      }, CLOSE_ANIM_MS);
+      return;
+    }
     onBack();
   }, [onBack]);
 
@@ -1012,7 +1052,13 @@ export function FeedDetailView({
   ) : null;
 
   return (
-    <div className="relative flex h-full w-full flex-col overflow-hidden">
+    <div
+      className={[
+        "relative flex h-full w-full flex-col overflow-hidden",
+        /* 关闭动画：整层淡出 + 微缩，播完由 `handleClose` 出栈 */
+        closing ? "flip-out" : "",
+      ].join(" ")}
+    >
       <div
         className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
         onPointerMove={isVideo ? revealChrome : undefined}

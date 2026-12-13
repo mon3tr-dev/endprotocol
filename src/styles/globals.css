@@ -1549,6 +1549,42 @@ html[data-window-radius="self"] {
   transform-origin: center center;
 }
 
+/* ------------------------------------------------------------------
+ * 详情视图关闭：整体淡出 + 轻微缩小（入场 fallback 的反向）。
+ *
+ * # 为什么不做「反向 FLIP 缩回卡片」
+ *
+ * 详情打开期间列表是**卸载**的（`media-feed.tsx` 只渲染视图栈顶端那一层），
+ * 缩回卡片位置只会在那儿露出一块空背景 —— 观感是「内容凭空缩没了」，
+ * 而不是「回到列表」。等列表重新挂载时动画早已结束，接不上。
+ *
+ * # 为什么这里可以动 opacity
+ *
+ * 与 `.viewer-image-in` 同一豁免：元素本来就要消失，淡出期间内部玻璃退化
+ * 成半透明色块没人看得出来。入场才必须只用 transform（见上文约束）。
+ *
+ * `forwards` 让元素保持透明直到被卸载（用 `backwards` 会在动画结束、
+ * 卸载之前闪回一帧全不透明）。`pointer-events: none` 防止淡出过程中
+ * 重复点返回键。动画时长与 `feed-detail-view.tsx` 的 `CLOSE_ANIM_MS`
+ * 必须一致 —— 那边到点就出栈。
+ * ------------------------------------------------------------------ */
+@keyframes flip-out {
+  from {
+    transform: scale(1);
+    opacity: 1;
+  }
+  to {
+    transform: scale(0.98);
+    opacity: 0;
+  }
+}
+
+.flip-out {
+  animation: flip-out var(--lg-dur-base) var(--lg-ease-exit) forwards;
+  transform-origin: center center;
+  pointer-events: none;
+}
+
 /*
  * ⚠️ 不要给动画元素加 `contain: paint` / `overflow: hidden`：
  * 两者都会按**元素的最终盒子**裁切，而 FLIP 的第一帧是「缩小并移到卡片位置」，
