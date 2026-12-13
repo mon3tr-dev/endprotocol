@@ -18,10 +18,8 @@ import {
   setSklandFeedLike,
 } from "@/utils/feedService";
 import { coverAspect } from "@/utils/feedMedia";
-import { cacheManager } from "@/utils/imageCacheManager";
 import {
   FEED_GAME_LABEL_KEY,
-  feedThumbnailUrl,
   toCount,
   type FeedEntry,
   type FeedHotKeyword,
@@ -250,14 +248,10 @@ export function FeedSearchView({
     return () => observer.disconnect();
   }, [results.length > 0, submitted]);
 
-  /** 预热结果封面。 */
-  useEffect(() => {
-    if (results.length === 0) return;
-    const timer = setTimeout(() => {
-      cacheManager.prefetch(results.map((entry) => feedThumbnailUrl(entry.item)));
-    }, 50);
-    return () => clearTimeout(timer);
-  }, [results]);
+  // ⚠️ 刻意不做整份 `results` 的图片预热：可见性判断在 `RemoteThumb` 内部
+  // （`rootMargin: 400px` 的 `IntersectionObserver`）。在这里按列表整份
+  // `prefetch` 会绕过它，把不在视口里的封面也下载并解码成完整位图 ——
+  // 详见 `media-feed.tsx` 顶部关于「后台不再无限缓存」的说明。
 
   /**
    * 就地改一条结果（点赞 / 收藏的乐观更新与回滚共用）。

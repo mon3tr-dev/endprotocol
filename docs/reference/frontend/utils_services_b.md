@@ -164,7 +164,7 @@
 **备注**：invoke 命令仅三个：`get_image_cache_dir`、`read_image_file`（参数 `path`，返回原始字节 `ArrayBuffer`）、`download_image`（参数 `url`/`cacheDir`/`subDir`，返回本地路径）。磁盘缓存目录由后端命令决定，前端不感知具体路径。无 HTTP 直连（远程图一律经后端下载）。
 
 - **`localPaths` 的意义**：后端 `download_image` 即使命中磁盘缓存也要一次 IPC 往返；记住「这个 URL 已落到哪个文件」后，后续直接 `read_image_file`。只在下载成功后写入。
-- **`prefetch` 与 `load` 走同一条路径**：队列、in-flight 去重、失败冷却全部复用，只是调用方不关心结果。媒体推送页用它预热整屏封面，详情弹窗用它预热 `fullScreen` 档位大图。
+- **`prefetch` 与 `load` 走同一条路径**：队列、in-flight 去重、失败冷却全部复用，只是调用方不关心结果。⚠️ **不要再按「整份列表」调用它**：`prefetch` 不看可见性，会把视口外的封面也全部下载并解码（`RemoteThumb` 的 decode 探针）。列表级预热已在 2026-12 从媒体推送页 / 搜索结果 / 作者主页移除，可见性预热改由 `RemoteThumb` 自己的 `IntersectionObserver` 负责（见 `ui_components.md`）。现在仍在使用它的只有详情弹窗的主力图预热（`feed-detail-view.tsx`，只挑前 2 张）。
 
 ### 内部结构（行号区间）
 

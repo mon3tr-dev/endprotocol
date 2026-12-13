@@ -778,25 +778,38 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 **备注**：`GlassRadioGroup.Item` 必须在 `GlassRadioGroup` 内部使用（否则抛错「必须放在 GlassRadioGroup 内部」）；默认横向、整组宽度 `w-fit`，容器胶囊边框与 `ToggleGroup` 保持一致但内边距/字号更大（`h-8`、`text-sm`）以便承载协议名。
 
 ## `src/components/ui/remote-thumb.tsx`
-**职责**：远程缩略图组件：先把 http(s) 地址经 `cacheManager`（后端 `download_image` → 本地文件 → blob URL）下载缓存再显示；**加载失败或地址为空回退为首字母占位块**，加载中显示转圈（可选文案）。挂载期间 `request` 持有缓存引用防 blob 被回收，卸载 `release`。使用方：媒体推送网格卡片与详情（`components/feed/*`）、`/building`、`/game-data` 等。
+**职责**：远程缩略图组件：先把 http(s) 地址经 `cacheManager`（后端 `download_image` → 本地文件 → blob URL）下载缓存再显示；**加载失败或地址为空回退为首字母占位块**，加载中显示转圈（可选文案）。**按可见性懒加载**：只有进入视口 `LOAD_ROOT_MARGIN`（400px）内才 `request` + `load`，滑出后交出引用并卸掉 `<img>`。使用方：媒体推送网格卡片与详情（`components/feed/*`）、搜索结果与作者主页、`/building`、`/game-data`、下拉头像等。
 
 **导出**：`RemoteThumb`。
-**主要依赖**：`react`（useState/useEffect）、`clsx`、`react-i18next`、`@/utils/imageCacheManager`（`cacheManager`）。
+**主要依赖**：`react`（useState/useEffect/useRef/useCallback）、`clsx`、`react-i18next`、`@/utils/imageCacheManager`（`cacheManager`）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `RemoteThumb` | remote-thumb.tsx 约 53 | props：`src?`（远程地址，空则直接渲染占位）、`alt`（占位字母与 aria-label）、`className?`（尺寸/圆角，占位与图片共用）、`fallbackClassName?`（占位块追加样式）、`showLoadingText?`（加载中是否显示「正在加载…」文案） |
+| `LOAD_ROOT_MARGIN` | remote-thumb.tsx 约 13 | `"400px"`：进入视口外扩 400px 才开始下载，与 `utils/imageLoader.tsx` 的 `Img` 取同一量级 |
+| `RemoteThumb` | remote-thumb.tsx 约 78 | props：`src?`（远程地址，空则直接渲染占位）、`alt`（占位字母与 aria-label）、`className?`（尺寸/圆角，占位与图片共用）、`fallbackClassName?`（占位块追加样式）、`showLoadingText?`（加载中是否显示「正在加载…」文案） |
+| `attachRoot` | remote-thumb.tsx 约 97 | 回调 ref：占位块与 `<img>` 两个形态共用，节点互换时把新节点重新挂到同一个 `IntersectionObserver` 上 |
+| `armed` | remote-thumb.tsx 约 90 | 是否已进入缓冲带开始加载。⚠️ 加载态必须用它而不是 `!showImage && src`，否则视口外几百个占位块全都跑 `animate-spin` |
+| `showLetter` | remote-thumb.tsx 约 259 | `!src \|\| failed`：首字母只给「真的没图」，未加载与加载中都不画 |
 
 **备注**：
-- **三态而不是两态**：加载中 / 已就绪 / 失败。早期「加载中」只是淡淡一层 `animate-pulse` 底色，
-  慢网下一整屏都是跳动的空块、分不清在加载还是坏了。现在加载中画的是**转圈**，大尺寸位置
-  （网格封面、详情主图）再配一行文案（`showLoadingText`）；头像/图标位放不下文字，只转圈。
+- **四种视觉状态**：未进入缓冲带（纯色空块，**不画首字母也不转圈**）/ 加载中（转圈，可选文案）/
+  已就绪 / 失败（首字母）。早期「加载中」只是淡淡一层 `animate-pulse` 底色，慢网下一整屏都是
+  跳动的空块、分不清在加载还是坏了；现在加载中画的是**转圈**，大尺寸位置（网格封面、详情主图）
+  再配一行文案（`showLoadingText`），头像/图标位放不下文字只转圈。
+  「首字母」只保留给**真的没图**（地址为空或下载失败）—— 巨大封面上浮一个标题首字母既没有
+  信息量又像坏图，而它马上就会被真图替掉。
 - ⚠️ **解码用游离的 `new Image()`，不是 `img.decode()`**：加载态下根节点是占位块、`<img>` 还没挂载，
   拿它的 ref 永远是 null —— decode 永远跑不到，结果是「一直转圈、图永远不出来」。游离 Image 解码完
   再把 blob URL 交给 React 渲染，浏览器复用已解码位图，上屏无二次开销。
 - 渲染成功后的 `<img>` 带 `decoding="async"`：不阻塞主线程，瀑布流滚动不发涩。
 - 内存里已有该图时（`cacheManager.isCached`）直接跳过加载态，不闪转圈。
-- 与 `<Img>` 的区别——`Img` 在下载失败时永远停留在 animate-pulse 占位（无法区分失败），本组件通过自己持有 `cacheManager.load` 的 Promise 区分加载中/失败。引用计数模型与 `Img` 相同（mount 时 request、unmount/release）。
+- **引用计数与可见性绑定（2026-12）**：只在一张图处于视口 400px 内时 `request`，
+  滑出缓冲带立刻 `release` 并把 `<img>` 换回占位块。瀑布流不虚拟化、卡片永不卸载，
+  若按「挂载到卸载」持引用，缓存里所有进过视口的图都会变成受保护条目，
+  `evictOne` 全部返回 `false`，上限形同虚设（见 `imageCacheManager` 的 `isProtected`）。
+  卸载只发生在视口外，看不见闪烁；滚回来时 blob 若还在缓存里即刻复用，被淘汰了才重新下载。
+- 与 `<Img>` 的区别——`Img` 有 IO 懒加载但失败时永远停留在 animate-pulse 占位（无法区分失败），
+  本组件通过自己持有 `cacheManager.load` 的 Promise 区分加载中/失败，且额外做了「滑出即卸」。
 
 ## `src/components/ui/glass/index.ts`
 **职责**：玻璃拟态风格统一出口（barrel）：把各基础文件里的 `Glass*` 组件与类型再导出，供 `@/components/ui/glass` 一键引入。

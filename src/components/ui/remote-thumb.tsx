@@ -1,8 +1,16 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import clsx from "clsx";
 import { useTranslation } from "react-i18next";
 
 import { cacheManager } from "@/utils/imageCacheManager";
+
+/**
+ * 进入「距视口多远」才开始真正下载（px）。
+ *
+ * 与 `utils/imageLoader.tsx` 的 `Img` 取同一个量级：留一屏多一点余量，
+ * 用户滑到卡片时图基本已经就绪，不会看到一片转圈。
+ */
+const LOAD_ROOT_MARGIN = "400px";
 
 interface RemoteThumbProps {
   /** 远程图片地址（http/https，经后端 download_image 下载到本地缓存后显示） */
@@ -43,7 +51,24 @@ interface RemoteThumbProps {
  * 会在主线程上做解码，一屏十几张同时解码就是明显的卡顿/掉帧。解码失败
  * （多半是 WebView 不支持该格式）退回首字母占位，不留裂图。
  *
- * 引用计数：挂载期间 `request` 持有缓存引用防止 blob 被回收，卸载时 `release`。
+ * 引用计数：**只在一张图处于「视口 400px 范围内」时持有缓存引用**，
+ * 滚出缓冲带立刻交出。挂载但远在视口外的缩略图既不下载、也不持引用 ——
+ * 否则瀑布流一屏几百个实例会把整个缓存全部 pin 住，驱逐逻辑一个都踢不掉。
+ *
+ * # 懒加载 + 滚出即卸（为什么必须做）
+ *
+ * 瀑布流**没有虚拟化**（`media-feed.tsx` 一次性渲染所有列×卡片），而水位补页
+ * 是一次 20 条。也就是说这个组件一屏可能同时挂几百个实例，且**永不卸载**。
+ * 早期版本挂载即 `load`，于是「用户什么都不做」也会把已加载的每一页封面全下
+ * 回来、全解码：每张 `halfScreen`(580×871) 解码后约 2MB 位图，几百张就是 1GB
+ * 量级；而且因为卡片不卸载，引用永不释放 → 全部被保护 → `SMART_MAX_SIZE_MB`
+ * 驱逐不掉任何一张。现在：
+ *
+ * 1. 只有进入视口 400px 内才真正下载 / 解码；
+ * 2. 滑出 400px 后交出引用并把 `<img>` 换回占位块（解码位图随之释放）；
+ * 3. 视口外的静止占位块不画转圈动画（否则几百个 `animate-spin` 一起烧 CPU）。
+ *
+ * 结果：内存随**可见范围**收敛，而不是随**已加载页数**增长。
  */
 export function RemoteThumb({
   src,
@@ -57,33 +82,140 @@ export function RemoteThumb({
   const [failed, setFailed] = useState(false);
   /** 已经通过 decode 校验、可以安全显示（避免半张图先出现） */
   const [decoded, setDecoded] = useState(false);
+  /**
+   * 是否已经「进入预热范围、开始加载」。
+   *
+   * 拿来区分「还没轮到我」（视口外，静止占位）和「正在加载」（视口附近，
+   * 转圈）。⚠️ 不能直接用 `!showImage && src` 当加载态：没有虚拟化时瀑布流
+   * 一次挂着几百个占位块，全都是 `animate-spin` —— 用户不滚动也有一屏
+   * 几百个合成动画在跑，CPU 一直烧。静止的占位块不消耗任何东西。
+   */
+  const [armed, setArmed] = useState(false);
+  /**
+   * 拿来量「这块占位在视口附近吗」的节点。
+   *
+   * 占位块与 `<img>` 是同一位置的两个形态，节点会随状态互换，所以
+   * `attachRoot` 除了记引用，还要把新节点重新挂到观察器上（切换后几何位置
+   * 完全一致，不会因此抖动）。
+   */
+  const rootRef = useRef<HTMLElement | null>(null);
+  const observerRef = useRef<IntersectionObserver | null>(null);
+  const attachRoot = useCallback((node: HTMLElement | null) => {
+    const prev = rootRef.current;
+    if (prev === node) return;
+    rootRef.current = node;
+    const observer = observerRef.current;
+    if (!observer) return;
+    if (prev) observer.unobserve(prev);
+    if (node) observer.observe(node);
+  }, []);
 
   useEffect(() => {
     if (!src) {
       setResolvedSrc("");
       setFailed(false);
       setDecoded(false);
+      setArmed(false);
       return;
     }
     let cancelled = false;
+    /** 当前是否已持有缓存引用（避免重复 request / release 打乱计数） */
+    let holding = false;
+    /** 这一轮可见期内是否已经发起过 load（节点互换会再触发一次回调） */
+    let loaded = false;
+    /** 是否在预热范围内 —— 滚出去之后在途的 `load` 结果要丢弃 */
+    let visible = false;
     setResolvedSrc("");
     setFailed(false);
-    // 内存里已有这张图时不闪「加载中」——直接进入待解码状态
-    setDecoded(cacheManager.isCached(src));
+    setDecoded(false);
+    setArmed(false);
 
-    cacheManager.request([src]);
-    cacheManager
-      .load(src)
-      .then((url) => {
-        if (!cancelled) setResolvedSrc(url);
-      })
-      .catch(() => {
-        if (!cancelled) setFailed(true);
-      });
+    const acquire = () => {
+      if (holding) return;
+      holding = true;
+      cacheManager.request([src]);
+    };
+    const drop = () => {
+      if (!holding) return;
+      holding = false;
+      cacheManager.release([src]);
+    };
+
+    const load = () => {
+      if (loaded) return;
+      loaded = true;
+      setArmed(true);
+      /*
+       * 已经在内存里的图（滚回来复用、或同一张图列表/详情共用）直接算作
+       * 已解码：同一个 blob URL 的位图还在浏览器缓存里，不必再走一遍游离
+       * Image 探针。此时 `resolvedSrc` 会在同一个微任务里补上，这一帧的
+       * 转圈来不及上屏，观感上是「瞬间出现」。
+       */
+      if (cacheManager.isCached(src)) setDecoded(true);
+      cacheManager
+        .load(src)
+        .then((url) => {
+          if (!cancelled && visible) setResolvedSrc(url);
+        })
+        .catch(() => {
+          if (!cancelled && visible) setFailed(true);
+        });
+    };
+
+    const el = rootRef.current;
+    const teardown = () => {
+      cancelled = true;
+      visible = false;
+      drop();
+    };
+
+    // IntersectionObserver 不可用（旧环境）或量不到节点：退回「挂载即加载」
+    if (typeof IntersectionObserver === "undefined" || !el) {
+      visible = true;
+      acquire();
+      load();
+      return teardown;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[entries.length - 1];
+        if (!entry) return;
+        if (entry.isIntersecting) {
+          visible = true;
+          acquire();
+          if (!cancelled) load();
+          return;
+        }
+        /*
+         * 滑出 400px 缓冲带 → **交出引用、卸掉 <img>**。
+         *
+         * 这是内存能被真正限住的关键。瀑布流不虚拟化，卡片一旦渲染就永远
+         * 挂在 DOM 里：若此时还继续持有引用，缓存里所有进过视口的图都变成
+         * 「受保护」，`evictOne` 全部返回 false（见 `imageCacheManager`），
+         * 上限形同虚设；`<img>` 还留在 DOM 里，解码后的位图也不会释放。
+         * 一边滚一边涨就是这么来的。
+         *
+         * 卸载 `<img>` 只发生在**视口外**，看不见闪烁；滚回来时 blob 若还在
+         * 缓存里即刻复用，被淘汰了才重新下载。`loaded` 必须一起复位，否则
+         * 滚回来时会因为「已经加载过」而永远不再重新 `load`。
+         */
+        visible = false;
+        loaded = false;
+        setArmed(false);
+        setResolvedSrc("");
+        setDecoded(false);
+        drop();
+      },
+      { rootMargin: LOAD_ROOT_MARGIN },
+    );
+    observerRef.current = observer;
+    observer.observe(el);
 
     return () => {
-      cancelled = true;
-      cacheManager.release([src]);
+      observer.disconnect();
+      observerRef.current = null;
+      teardown();
     };
   }, [src]);
 
@@ -117,11 +249,19 @@ export function RemoteThumb({
   }, [decoded, resolvedSrc]);
 
   const showImage = Boolean(resolvedSrc) && decoded && !failed;
-  const isLoading = Boolean(src) && !showImage && !failed;
+  const isLoading = armed && Boolean(src) && !showImage && !failed;
+  /**
+   * 首字母只有在**确实没图**时才显示（地址为空 / 下载失败）。
+   *
+   * 「还没轮到加载」（视口外、`armed` 为 false）画的是纯色空块 —— 巨大封面上
+   * 浮一个标题首字母既没有信息量又显得像坏图，而它马上就滚进视口、被真图替掉。
+   */
+  const showLetter = !src || failed;
 
   if (!showImage) {
     return (
       <div
+        ref={attachRoot}
         aria-label={alt}
         role="img"
         aria-busy={isLoading || undefined}
@@ -155,15 +295,16 @@ export function RemoteThumb({
               <span className="sr-only">{t("media_feed_page.loading")}</span>
             )}
           </>
-        ) : (
+        ) : showLetter ? (
           alt.charAt(0) || "?"
-        )}
+        ) : null}
       </div>
     );
   }
 
   return (
     <img
+      ref={attachRoot}
       src={resolvedSrc}
       alt={alt}
       // 异步解码：不阻塞主线程，滚动时不会一卡一卡

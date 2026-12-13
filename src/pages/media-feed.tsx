@@ -24,12 +24,10 @@ import {
 } from "@/utils/feedService";
 import {
   FEED_GAME_LABEL_KEY,
-  feedThumbnailUrl,
   toCount,
   type FeedEntry,
 } from "@/types/feed";
 import { coverAspect } from "@/utils/feedMedia";
-import { cacheManager } from "@/utils/imageCacheManager";
 
 /** 首页推荐流「全部游戏」 */
 const GAME_ALL = 0;
@@ -824,24 +822,21 @@ export default function MediaFeedPage() {
   // 接到 ref 上供 `loadMore` 的退避回调使用（loadMore 是早期声明的，拿不到它）
   watermarkKickRef.current = kickWatermark;
 
-  /**
-   * 图片预热：把**当前列表的封面**排进缓存队列。
+  /*
+   * ⚠️ 这里**故意没有**「整份 `entries` 图片预热」effect（2026-12 移除）。
    *
-   * 网格里每个 `RemoteThumb` 挂载后也会自己 `load`，但那是「渲染到了才开始」——
-   * 瀑布流卡片是逐列出现的，最后一列的封面往往要比第一列晚一拍。提前按列表
-   * 顺序预热，等卡片真正渲染时 blob 已经就绪（`RemoteThumb` 会直接进入
-   * 「已缓存」分支、连转圈都不闪）。
+   * 旧实现把列表里全部封面一次性塞进 `cacheManager.prefetch`，有两个致命放大：
+   * 1. **随页数增长**：每补一页多 20 条，effect 重跑就把整份列表再排一遍，
+   *    加载 10 页之后每次触发要伺候 200 张图；
+   * 2. **绕过可见性**：预热不看卡片在不在视口，连没渲染到的封面也照样下载、
+   *    照样被 `RemoteThumb` 的 decode 探针解码成完整位图（`halfScreen`
+   *    580×871 解码后约 2MB，200 张就 400MB+），而 `SMART_MAX_SIZE_MB`
+   *    只统计**编码后**字节，根本拦不住。
    *
-   * 放在单独的 effect 里并**合并触发**（50ms 防抖）：翻页一次会追加 20 条，
-   * 逐条 setState 会触发 20 次 effect，攒一次再预取更划算。
+   * 预热职责现在在 `RemoteThumb` 内部（`rootMargin: 400px` 的
+   * `IntersectionObserver`，滑出缓冲带即释放）：范围与「用户眼前看到什么」
+   * 挂钩，而不是与「后台已经拉了多少页」挂钩。搜索页与作者主页同理。
    */
-  useEffect(() => {
-    if (entries.length === 0) return;
-    const timer = setTimeout(() => {
-      cacheManager.prefetch(entries.map((entry) => feedThumbnailUrl(entry.item)));
-    }, 50);
-    return () => clearTimeout(timer);
-  }, [entries]);
 
   /**
    * 连播队列补货：当前视频播完，队列里没有下一条时，用**视频流**再拉一页。
