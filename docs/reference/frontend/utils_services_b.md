@@ -135,7 +135,7 @@
 **备注**：无 Tauri 命令、无 HTTP 端点、无缓存；全部为对传入 Wiki 数据对象的同步转换，硬编码常量包括材料表首行 id（:306）、中文关键词“技能升级材料”“升级材料”（:435、:541）、等级上限 12（:608）、描述列列头“描述”（:477）。
 
 ## `src/utils/imageCacheManager.ts`
-**职责**：图片磁盘+内存缓存管理器（共 349 行）。以 blob URL 缓存本地/远程图片，支持引用计数、pin 保护、LRU 淘汰与延迟回收，并提供配套 React hooks。
+**职责**：图片磁盘+内存缓存管理器（共 704 行）。以 blob URL 缓存本地/远程图片，支持引用计数、pin 保护、LRU 淘汰与延迟回收，并按**解码位图尺寸**记账内存占用；另提供配套 React hooks。
 
 **导出**：类型 `CacheMode`；单例 `cacheManager`（`ImageCacheManager` 实例，类本身未导出）；hooks `useImageRequest`、`usePinImages`。
 
@@ -145,13 +145,13 @@
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `CacheMode` | imageCacheManager.ts:4 | 类型：`"smart" \| "manual"`（smart 不限条数、靠引用计数 + pin 驱动驱逐，另有 `SMART_MAX_SIZE_MB=256` 字节上限兜底；manual 按 `maxEntries`/`maxSizeMB` 受限） |
-| `cacheManager` | imageCacheManager.ts:约 88 | 单例。内部方法与 IPC：`getCacheDir` → `invoke("get_image_cache_dir")`（Promise 缓存）；`load(path)` → 本地路径 `invoke("read_image_file", {path})` 转 Blob/`URL.createObjectURL`，`blob:`/`data:` 直接透传，`http(s)://` 转 `loadRemote`；`loadRemote` → `invoke("download_image", {url, cacheDir, subDir:""})` + `invoke("read_image_file")`。另有 `configure`/`getConfig`/`getStats`/`getEntries`/`request`/`release`/`pin`/`unpin`/`loadMultiple`/`evictInactive` 及私有 LRU `evictOne`/`evictFor`/`scheduleEviction`（20s 延迟回收） |
-| `prefetch(urls)` | imageCacheManager.ts 约 300 | **预热**：把尚未在内存/在途/冷却期内的地址排进下载队列。**不持有引用**（不 `request`），失败静默忽略 —— 只让磁盘/内存缓存先有货，滚出视野后照常 LRU 驱逐 |
-| `isCached(path)` | 约 330 | 同步判断是否已在内存（blob 就绪）。`RemoteThumb`/`useCachedImage` 用它跳过「加载中」态，已缓存时不闪转圈 |
-| `getPendingCount()` | 约 335 | 在途加载数量（调试/开发者面板用） |
-| `useImageRequest` | 约 355 | hook：按 `deps` 差量对新增路径 `cacheManager.request`、消失路径 `release`，卸载时释放全部 |
-| `usePinImages` | 约 376 | hook：`paths.join(",")` 变化时 `pin`，清理时 `unpin` |
+| `CacheMode` | imageCacheManager.ts:4 | 类型：`"smart" \| "manual"`（smart 不限条数、靠引用计数 + pin 驱动驱逐，另有 `SMART_MAX_SIZE_MB=256` **内存**上限兜底；manual 按 `maxEntries`/`maxSizeMB` 受限） |
+| `cacheManager` | imageCacheManager.ts:673 | 单例。内部方法与 IPC：`getCacheDir`:285 → `invoke("get_image_cache_dir")`（Promise 缓存）；`load`:360 → 本地路径 `invoke("read_image_file", {path})` 转 Blob/`URL.createObjectURL`，`blob:`/`data:` 直接透传，`http(s)://` 转 `loadRemote`；`loadRemote`:396 → `invoke("download_image", {url, cacheDir, subDir:""})` + `invoke("read_image_file")`。另有 `configure`/`getConfig`/`getStats`/`getEntries`/`request`/`release`/`pin`/`unpin`/`loadMultiple`/`evictInactive` 及私有 `store`:335（统一登记 + 按位图记账）/`evictOne`/`evictFor`/`scheduleEviction`（20s 延迟回收） |
+| `prefetch(urls)` | imageCacheManager.ts:496 | **预热**：把尚未在内存/在途/冷却期内的地址排进下载队列。**不持有引用**（不 `request`），失败静默忽略 —— 只让磁盘/内存缓存先有货，滚出视野后照常 LRU 驱逐。⚠️ 它**会**把图读成 Blob 并记账（按位图尺寸），只是不解码显示 |
+| `isCached(path)` | :520 | 同步判断是否已在内存（blob 就绪）。`RemoteThumb`/`useCachedImage` 用它跳过「加载中」态，已缓存时不闪转圈 |
+| `getPendingCount()` | :525 | 在途加载数量（调试/开发者面板用） |
+| `useImageRequest` | :675 | hook：按 `deps` 差量对新增路径 `cacheManager.request`、消失路径 `release`，卸载时释放全部 |
+| `usePinImages` | :696 | hook：`paths.join(",")` 变化时 `pin`，清理时 `unpin` |
 
 ### 并发与失败策略（2026-12 新增）
 
@@ -161,23 +161,28 @@
 | `FAILURE_COOLDOWN_MS` | 30000 | 失败后的冷却时间。失败**不进永久黑名单**（可能是临时抖动），冷却期内直接抛错不再打后端，避免滚动来回时对一张坏图反复请求 |
 | `LOCAL_PATH_CACHE_LIMIT` | 2000 | `localPaths`（URL → 本地路径）容量上限，超出删最早 1/4 |
 
-**备注**：invoke 命令仅三个：`get_image_cache_dir`、`read_image_file`（参数 `path`，返回原始字节 `ArrayBuffer`）、`download_image`（参数 `url`/`cacheDir`/`subDir`，返回本地路径）。磁盘缓存目录由后端命令决定，前端不感知具体路径。无 HTTP 直连（远程图一律经后端下载）。
-
 - **`localPaths` 的意义**：后端 `download_image` 即使命中磁盘缓存也要一次 IPC 往返；记住「这个 URL 已落到哪个文件」后，后续直接 `read_image_file`。只在下载成功后写入。
-- **`prefetch` 与 `load` 走同一条路径**：队列、in-flight 去重、失败冷却全部复用，只是调用方不关心结果。⚠️ **不要再按「整份列表」调用它**：`prefetch` 不看可见性，会把视口外的封面也全部下载并解码（`RemoteThumb` 的 decode 探针）。列表级预热已在 2026-12 从媒体推送页 / 搜索结果 / 作者主页移除，可见性预热改由 `RemoteThumb` 自己的 `IntersectionObserver` 负责（见 `ui_components.md`）。现在仍在使用它的只有详情弹窗的主力图预热（`feed-detail-view.tsx`，只挑前 2 张）。
+- **`prefetch` 与 `load` 走同一条路径**：队列、in-flight 去重、失败冷却全部复用，只是调用方不关心结果。⚠️ **不要再按「整份列表」调用它**：`prefetch` 不看可见性，会把视口外的封面也全部下载并**按位图尺寸记账**（读 Blob 时顺带解析文件头，不解码像素）。列表级预热已在 2026-12 从媒体推送页 / 搜索结果 / 作者主页移除，可见性预热改由 `RemoteThumb` 自己的 `IntersectionObserver` 负责（见 `ui_components.md`）。现在仍在使用它的只有详情弹窗的主力图预热（`feed-detail-view.tsx`，只挑前 2 张）。
+- ✅ **记账的是「内存字节」，不再是文件大小**（2026-12 修正）：`store()` 用 `accountedBytesOf(bytes)` 计算额度，口径是 **解码位图（`宽 × 高 × 4`）+ 编码字节**。此前只记 Blob 长度，一张 `halfScreen`（580×871）JPEG 编码后仅约 100KB、解码后约 2MB（20 倍差），`SMART_MAX_SIZE_MB`（256MB）实际能放进 2600 张、真实内存 5.2GB，上限形同虚设，开发者面板也只显示几十 MB 的假数字。现在单条记账约 2.02MB，256MB ≈ 126 张半屏封面，够铺满十几屏。
+- **尺寸从文件头读，不解码像素**：`readImageDimensions(bytes)` 解析 JPEG（顺段链找 SOF，跳过 0xC4/0xC8/0xCC）、PNG（IHDR）、GIF（逻辑屏）、WebP（VP8X/VP8L/VP8 三种子格式）、BMP 的固定偏移，微秒级且精确。**刻意不用 `new Image().decode()` 取尺寸** —— `prefetch` 本意是「让磁盘有货」，强解码会把预热变成「预解码一整屏位图」，反而制造内存峰值。
+- **两道健全性闸门**：`MAX_PLAUSIBLE_SIDE=100000`、`MAX_PLAUSIBLE_PIXELS=4e7`（≈153MB 位图，必须**小于** 256MB 额度）。头解析没有校验和，一条坏数据若被当成 10000×10000 会凭空记入 400MB 并踢光缓存；而若闸门本身高于额度，一条「合法」的巨型条目会永久耗尽额度、让之后每次登记都重演驱逐。超限/解析失败一律退回只记编码字节 —— 少记远比打崩额度安全。
+- 位图的**实际释放**仍依赖 `<img>` 被卸载或换回占位块（`RemoteThumb` 滚出 400px 缓冲带就做）；上限只兜底「已泄露的条目」。治内存要治「同时有多少张图处于解码状态」，调小上限只是让它更早重解码。
 
 ### 内部结构（行号区间）
 
 | 区间 | 内容 |
 | --- | --- |
-| 1–60 | 导入、类型、常量（`SMART_MAX_ENTRIES=100`、`DEFAULT_MANUAL_MAX_SIZE_MB=100`、`SMART_MAX_SIZE_MB=256`、`MAX_CONCURRENT_DOWNLOADS=4`、`FAILURE_COOLDOWN_MS=30000`、`LOCAL_PATH_CACHE_LIMIT=2000`）、类字段（含 `localPaths`/`failures`/`downloadQueue`） |
-| 约 60–110 | 缓存目录获取、配置读写、统计与生效上限（smart 模式为 256MB 字节上限） |
-| 约 110–200 | `load` 与 `loadRemote`（in-flight 去重、失败冷却、`enqueueDownload` 并发队列、`rememberLocalPath`） |
-| 约 200–300 | 引用计数 `request/release`、`pin/unpin`（unpin 后若已无引用补一次驱逐调度）、延迟淘汰定时器 |
-| 约 300–345 | `prefetch`、`isCached`、`getPendingCount` |
-| 约 345–376 | `touch`、`evictOne`（返回是否驱逐成功；smart 模式跳过受保护项）、`evictFor`（无可驱逐项即收手，避免死循环）、`loadMultiple`、`evictInactive`、单例与两个 hooks |
+| 1–56 | 导入、类型、常量（`SMART_MAX_ENTRIES=100`、`DEFAULT_MANUAL_MAX_SIZE_MB=100`、`SMART_MAX_SIZE_MB=256`、`BYTES_PER_PIXEL=4`、`MAX_PLAUSIBLE_SIDE=100000`、`MAX_PLAUSIBLE_PIXELS=4e7`、`MAX_CONCURRENT_DOWNLOADS=4`、`FAILURE_COOLDOWN_MS=30000`、`LOCAL_PATH_CACHE_LIMIT=2000`） |
+| 57–242 | **图片尺寸头解析**（模块级纯函数，不依赖类状态）：`readImageDimensions`:97（格式分派）→ `readWebpDimensions`:140 / `readJpegDimensions`:179；`decodedBytesOf`:216（尺寸 → 位图字节，含两道健全性闸门）；`accountedBytesOf`:237（位图 + 编码字节，解析失败退回编码字节） |
+| 243–304 | 类字段（含 `localPaths`/`failures`/`downloadQueue`）、缓存目录获取 `getCacheDir`:285、`configure`/`getConfig` |
+| 306–358 | `getStats`:306 / `getEntries`:315 / `getEffectiveMaxSizeBytes`:354（smart 模式为 256MB 内存上限）；`store`:335 统一登记与记账（含重复登记防御） |
+| 360–494 | `load`:360 与 `loadRemote`:396（in-flight 去重、失败冷却、`enqueueDownload` 并发队列、`rememberLocalPath`），两者落盘后都交给 `store()` |
+| 496–527 | `prefetch`:496、`isCached`:520、`getPendingCount`:525 |
+| 529–580 | 引用计数 `request`:529 / `release`:539、`pin`:554 / `unpin`:562 |
+| 582–671 | 延迟淘汰定时器 `scheduleEviction`:582、`evictOne`:616（返回是否驱逐成功；smart 模式跳过受保护项）、`evictFor`:639（无可驱逐项即收手，避免死循环）、`evictInactive`:656 |
+| 673–704 | 单例 `cacheManager`:673 与 hooks `useImageRequest`:675 / `usePinImages`:696 |
 
-**备注**：invoke 命令仅三个：`get_image_cache_dir`、`read_image_file`（参数 `path`，返回 `number[]` 字节数组）、`download_image`（参数 `url`/`cacheDir`/`subDir`，返回本地路径）。磁盘缓存目录由后端命令决定，前端不感知具体路径。无 HTTP 直连（远程图一律经后端下载）；错误仅 `console.error`（:37），不写日志文件。
+**备注**：invoke 命令仅三个：`get_image_cache_dir`、`read_image_file`（参数 `path`，返回**原始字节** `ArrayBuffer` —— `store()` 正是直接拿它解析尺寸，零额外 IPC）、`download_image`（参数 `url`/`cacheDir`/`subDir`，返回本地路径）。磁盘缓存目录由后端命令决定，前端不感知具体路径。无 HTTP 直连（远程图一律经后端下载）；错误仅 `console.error`（`getCacheDir` 内，:288），不写日志文件。
 
 ## `src/utils/imageLoader.tsx`
 **职责**：懒加载图片组件 `Img`（共 86 行）。用 `IntersectionObserver`（rootMargin 400px 预取）延迟触发 `cacheManager.load`，未就绪时渲染占位 div，同时持有缓存引用防止 blob URL 被回收。

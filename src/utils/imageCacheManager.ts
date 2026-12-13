@@ -43,9 +43,202 @@ const LOCAL_PATH_CACHE_LIMIT = 2000;
  * 也不会被 unpin 驱逐，只能永久留在内存里（blob URL 持有整张图片的二进制，
  * 不计入 JS 堆，只体现在 WebView renderer 进程上）。
  * `unpin()` 已补上驱逐调度，这里再给一个足够宽松的上限，
- * 保证任何遗漏路径下缓存也不会无界增长。256MB 远高于正常浏览所需。
+ * 保证任何遗漏路径下缓存也不会无界增长。
+ *
+ * ⚠️ 记账口径是**内存字节**（`accountedBytesOf`：解码位图 + 编码文件），不是文件大小。
+ * 一张 580×871 的 JPEG 只有约 100KB，解码后却占 2MB —— 按文件大小记账时，
+ * 256MB 的额度实际能放进 2500 张、真实内存 5GB，上限形同虚设。
+ * 换算过来 256MB ≈ 126 张半屏封面，够铺满十几屏，正常浏览不会触发频繁重解码。
  */
 const SMART_MAX_SIZE_MB = 256;
+
+/** 解码后位图每像素的字节数（RGBA8888；WebView 不做 16 位/调色板存储）。 */
+const BYTES_PER_PIXEL = 4;
+
+/**
+ * 尺寸解析的健全性上限。
+ *
+ * 只有**读错字节**才可能超过它（真图不会有 10 万像素宽的边）。头解析是纯字节
+ * 运算，没有校验和；一条坏数据若被当成 10000×10000，就会凭空记入 400MB 并
+ * 把我们自己的缓存全踢光。超过就当作解析失败（退化成只记文件大小）。
+ */
+const MAX_PLAUSIBLE_SIDE = 100_000;
+
+/**
+ * 像素数闸门。
+ *
+ * 必须**小于** `SMART_MAX_SIZE_MB` 换算出的字节数，否则一条「合法」的巨型图
+ * （比如解析错成 20000×10000 = 800MB）会在 `evictFor` 里先踢光所有条目、自己
+ * 再超额插入 —— 之后每登记一张图都要重演一遍，缓存直接被打成永远只有一条。
+ * 40MP（≈160MB 位图）足以覆盖 8K 截图与旗舰手机原图；超过它更可能是解析错了，
+ * 此时退回只记编码字节（少记）远比记成 800MB（打崩额度）安全。
+ */
+const MAX_PLAUSIBLE_PIXELS = 40_000_000;
+
+interface ImageDimensions {
+  width: number;
+  height: number;
+}
+
+/**
+ * 从图片**文件头**读出像素尺寸，不解码像素。
+ *
+ * # 为什么不在 `cacheManager` 里 decode 一次
+ *
+ * 「记账要的是尺寸」和「显示要的是解码」是两件事。为了拿尺寸去 `decode()`
+ * 等于给每张图强加一次解码：预热（`prefetch`）本意只是让磁盘有货、从不保证
+ * 上屏，强解码会把它变成「预加载一整屏位图」，反而制造内存峰值。
+ * 而 JPEG / PNG / GIF / WebP / BMP 的尺寸都写在头部固定偏移上，
+ * 读几个字节即可 —— 拿到的是**精确值**，成本是微秒级。
+ *
+ * 解析不出来（未知格式、头部损坏、被截断）时返回 `null`，调用方退化成
+ * 只按文件大小记账 —— 宁可少记，也不要瞎猜一个数字去打乱 LRU。
+ */
+function readImageDimensions(bytes: Uint8Array): ImageDimensions | null {
+  const total = bytes.byteLength;
+  if (total < 16) return null;
+  try {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, total);
+
+    // PNG：89 50 4E 47 0D 0A 1A 0A，随后 IHDR 的宽高（大端 u32）
+    if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+      if (total < 24) return null;
+      return { width: view.getUint32(16, false), height: view.getUint32(20, false) };
+    }
+    // GIF："GIF87a" / "GIF89a"，逻辑屏宽高（小端 u16）
+    if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) {
+      if (total < 10) return null;
+      return { width: view.getUint16(6, true), height: view.getUint16(8, true) };
+    }
+    // BMP："BM"，宽高为有符号 32 位；高度为负表示自上而下存储
+    if (bytes[0] === 0x42 && bytes[1] === 0x4d) {
+      if (total < 26) return null;
+      return {
+        width: Math.abs(view.getInt32(18, true)),
+        height: Math.abs(view.getInt32(22, true)),
+      };
+    }
+    // WebP："RIFF" + 文件长度 + "WEBP"
+    if (
+      bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+    ) {
+      return readWebpDimensions(view, bytes, total);
+    }
+    // JPEG：FF D8 开头，尺寸在 SOF 段里
+    if (bytes[0] === 0xff && bytes[1] === 0xd8) {
+      return readJpegDimensions(view, total);
+    }
+    return null;
+  } catch {
+    // 截断的头部会让 DataView 抛 RangeError：当作解析失败即可
+    return null;
+  }
+}
+
+/** WebP 三种子格式（有损 VP8 / 无损 VP8L / 扩展 VP8X）的尺寸位置各不同。 */
+function readWebpDimensions(
+  view: DataView,
+  bytes: Uint8Array,
+  total: number,
+): ImageDimensions | null {
+  if (total < 30) return null;
+  const fourCC = String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]);
+
+  // VP8X：扩展格式，画布尺寸为 24 位小端的「边长 − 1」
+  if (fourCC === "VP8X") {
+    return {
+      width: (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16)) + 1,
+      height: (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16)) + 1,
+    };
+  }
+  // VP8L：签名 0x2F 之后 4 字节里有 14 位宽 + 14 位高（均为「边长 − 1」）
+  if (fourCC === "VP8L") {
+    if (total < 25) return null;
+    const bits = view.getUint32(21, true);
+    return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+  }
+  // VP8 ：3 字节 frame tag + 3 字节 start code（9D 01 2A）+ 两个 14 位宽高
+  if (fourCC === "VP8 ") {
+    if (bytes[23] !== 0x9d || bytes[24] !== 0x01 || bytes[25] !== 0x2a) return null;
+    return {
+      width: view.getUint16(26, true) & 0x3fff,
+      height: view.getUint16(28, true) & 0x3fff,
+    };
+  }
+  return null;
+}
+
+/**
+ * JPEG 的尺寸藏在 SOF 段里，得顺着段链跳过去。
+ *
+ * 段格式：`FF <marker> <长度 u16 含自身 2 字节> <负载>`。SOF 负载为
+ * `精度(1) 高(2) 宽(2) …`。0xC4/0xC8/0xCC 虽然落在 0xC0-0xCF 区间却不是 SOF
+ * （分别是 DHT / JPG / DAC），必须排除。
+ */
+function readJpegDimensions(view: DataView, total: number): ImageDimensions | null {
+  let offset = 2;
+  while (offset + 4 <= total) {
+    if (view.getUint8(offset) !== 0xff) {
+      offset += 1; // 段间填充字节，继续找下一个标记
+      continue;
+    }
+    let cursor = offset + 1;
+    let marker = view.getUint8(cursor);
+    // 0xFF 可以重复出现（填充），一路跳过
+    while (marker === 0xff && cursor + 1 < total) {
+      cursor += 1;
+      marker = view.getUint8(cursor);
+    }
+    offset = cursor + 1;
+    // 无负载标记：SOI / EOI / TEM / RSTn
+    if (marker === 0xd8 || marker === 0xd9 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      continue;
+    }
+    if (offset + 2 > total) return null;
+    const segmentLength = view.getUint16(offset, false);
+    if (segmentLength < 2 || offset + segmentLength > total) return null;
+    const isSof =
+      marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+    if (isSof) {
+      if (segmentLength < 7) return null;
+      return {
+        width: view.getUint16(offset + 5, false),
+        height: view.getUint16(offset + 3, false),
+      };
+    }
+    offset += segmentLength;
+  }
+  return null;
+}
+
+/** 尺寸 → 位图字节数。拿不到可信尺寸时返回 0（退化成只记文件大小）。 */
+function decodedBytesOf(dimensions: ImageDimensions | null): number {
+  if (!dimensions) return 0;
+  const { width, height } = dimensions;
+  if (!Number.isFinite(width) || !Number.isFinite(height)) return 0;
+  if (width <= 0 || height <= 0) return 0;
+  if (width > MAX_PLAUSIBLE_SIDE || height > MAX_PLAUSIBLE_SIDE) return 0;
+  if (width * height > MAX_PLAUSIBLE_PIXELS) return 0;
+  return width * height * BYTES_PER_PIXEL;
+}
+
+/**
+ * 一条缓存条目实际占多少内存。
+ *
+ * 两种字节都要算：
+ * - **编码字节**：`blob:` URL 是拿 `ArrayBuffer` 现建的，整份文件就攥在内存里；
+ * - **解码字节**：`<img src="blob:…">` 上屏时，WebView 会另存一份 `宽 × 高 × 4`
+ *   的位图，这是真正的大头（半屏封面 ~100KB → ~2MB，差 20 倍）。
+ *
+ * 两者都随驱逐一起释放，所以都该计入额度。解析不出尺寸时只记编码字节 ——
+ * 宁可少记，也不要瞎猜一个数字去打乱 LRU。
+ */
+function accountedBytesOf(bytes: Uint8Array): number {
+  const encoded = bytes.byteLength;
+  const decoded = decodedBytesOf(readImageDimensions(bytes));
+  return decoded > 0 ? decoded + encoded : encoded;
+}
 
 class ImageCacheManager {
   private cache = new Map<string, string>();
@@ -115,7 +308,7 @@ class ImageCacheManager {
       entries: this.cache.size,
       totalSizeMB: Math.round((this.totalSizeBytes / (1024 * 1024)) * 100) / 100,
       maxEntries: this.config.mode === "smart" ? Infinity : this.config.maxEntries,
-      maxSizeMB: this.config.mode === "smart" ? Infinity : this.config.maxSizeMB,
+      maxSizeMB: this.config.mode === "smart" ? SMART_MAX_SIZE_MB : this.config.maxSizeMB,
     };
   }
 
@@ -128,6 +321,30 @@ class ImageCacheManager {
         pinned: this.pinned.has(path),
         refCount: this.refCounts.get(path) ?? 0,
       })).reverse();
+  }
+
+  /**
+   * 把「文件字节 + blob URL」登记进缓存，并按**位图尺寸**记账。
+   *
+   * 记账用 `accountedBytesOf`（解码后像素字节 + 编码字节），不是文件大小：
+   * 浏览器/WebView 持有的是解码后的位图，一次 `img.src = blob:` 之后内存里
+   * 躺着的是 `宽 × 高 × 4` 字节。按文件大小记账会少算一个数量级
+   * （半屏封面 ~100KB 文件 / ~2MB 位图），`SMART_MAX_SIZE_MB` 就既拦不住
+   * 内存增长，也解释不了开发者面板里那个「才几十 MB」的假数字。
+   */
+  private store(path: string, url: string, bytes: Uint8Array) {
+    // 正常情况下走不到重复登记（`load`/`loadRemote` 先查 `cache`、再靠 `loading` 去重），
+    // 但 `totalSizeBytes` 现在就是内存上限的唯一依据，累加错了会让额度凭空膨胀，
+    // 所以这里把旧条目先摘干净，宁可多算一次删除也不要多算一次加入。
+    const previous = this.sizes.get(path);
+    if (previous !== undefined) this.totalSizeBytes -= previous;
+
+    const accounted = accountedBytesOf(bytes);
+    this.evictFor(accounted);
+    this.cache.set(path, url);
+    this.sizes.set(path, accounted);
+    this.totalSizeBytes += accounted;
+    this.touch(path);
   }
 
   private getEffectiveMaxEntries(): number {
@@ -161,14 +378,9 @@ class ImageCacheManager {
 
     const promise = invoke<ArrayBuffer>("read_image_file", { path })
       .then((bytes) => {
-        const blob = new Blob([new Uint8Array(bytes)]);
-        const url = URL.createObjectURL(blob);
-        const byteSize = bytes.byteLength;
-        this.evictFor(byteSize);
-        this.cache.set(path, url);
-        this.sizes.set(path, byteSize);
-        this.totalSizeBytes += byteSize;
-        this.touch(path);
+        const buffer = new Uint8Array(bytes);
+        const url = URL.createObjectURL(new Blob([buffer]));
+        this.store(path, url, buffer);
         return url;
       })
       .finally(() => this.loading.delete(path));
@@ -201,14 +413,9 @@ class ImageCacheManager {
     const promise = this.enqueueDownload(url)
       .then(async (localPath) => {
         const bytes = await invoke<ArrayBuffer>("read_image_file", { path: localPath });
-        const blob = new Blob([new Uint8Array(bytes)]);
-        const objectUrl = URL.createObjectURL(blob);
-        const byteSize = bytes.byteLength;
-        this.evictFor(byteSize);
-        this.cache.set(url, objectUrl);
-        this.sizes.set(url, byteSize);
-        this.totalSizeBytes += byteSize;
-        this.touch(url);
+        const buffer = new Uint8Array(bytes);
+        const objectUrl = URL.createObjectURL(new Blob([buffer]));
+        this.store(url, objectUrl, buffer);
         return objectUrl;
       })
       .catch((error: unknown) => {
