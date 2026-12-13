@@ -1012,7 +1012,13 @@ export function EndfieldScreenshotGallery() {
                         return (
                           <article
                             key={screenshot.name}
-                            className="lg-material group relative min-w-0 overflow-hidden rounded-xl border border-separator/60 transition-colors"
+                            /* .lg-material-flat 而非 .lg-material：截图数量随目录
+                             * 增长、网格不分页也不虚拟化，每张卡都是一层活的
+                             * backdrop-filter。卡片 16:10 的主体已被封面图铺满，
+                             * 透过来的壁纸只剩圆角那几像素 —— 模糊在这里既看不出
+                             * 效果，又要为整屏卡片付合成成本（与 feed 卡片同一判断，
+                             * 见 styles/globals.css 的「性能预算」）。 */
+                            className="lg-material-flat group relative min-w-0 overflow-hidden rounded-xl border border-separator/60 transition-colors"
                           >
                             <button
                               type="button"
@@ -1073,7 +1079,11 @@ export function EndfieldScreenshotGallery() {
                                 setDeleteError(null);
                                 setDeleteTarget(screenshot);
                               }}
-                              className="lg-control lg-glass-interactive absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-xl text-danger-text opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
+                              /* 不用 lg-control：它带 backdrop-filter，而这里一张卡
+                               * 一个按钮、卡片数无上限，`opacity-0` 也不保证合成器
+                               * 跳过着色层（隐藏态仍占一层）。改成压在照片上的实色
+                               * 遮罩 —— 与 feed 卡片角标同一套「媒体层纯色」语言。 */
+                              className="absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-xl bg-black/60 text-white opacity-0 [transition:opacity_var(--lg-dur-fast)_var(--lg-ease-standard),background-color_var(--lg-dur-fast)_var(--lg-ease-standard)] hover:bg-danger focus-visible:opacity-100 group-hover:opacity-100"
                             >
                               <MorphIcon icon={Trash2} size={16} aria-hidden />
                             </button>

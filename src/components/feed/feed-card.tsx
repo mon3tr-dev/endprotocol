@@ -29,12 +29,14 @@ import { feedThumbnailUrl, type FeedEntry } from "@/types/feed";
 /** 图片角上的小徽标 —— 刻意**不用**玻璃。
  *
  * 两条硬约束（见 `styles/globals.css` 与 `ui/badge.tsx` 的注释）：
- * 1. `backdrop-filter` 元素互为祖先不得超过一层。卡片是 `.lg-material`
- *    （自带 ::before 模糊），徽标再叠 `.lg-media-chip` 就是第二层。
+ * 1. 卡片是 `.lg-material-flat`（**无模糊**的内容材质，理由见该类的注释）。
+ *    徽标若改用玻璃 chip，就会成为这张卡片里**唯一**的 `backdrop-filter`
+ *    层 —— 而瀑布流不虚拟化、卡片永不卸载，几百张卡一起就是几百个实时
+ *    模糊层，正是这轮内存问题要消掉的那笔开销。
  * 2. 小面积模糊无收益（HIG 克制原则），chip 一律纯色。
  *
  * 所以这里保留半透明实色底：视觉上是「压在图上的一小块」，符合设计系统。
- */
+ * 多写一句 `backdrop-blur-none` 是明示意图——徽标永远不引入模糊。 */
 const MEDIA_BADGE_CLASS =
   "pointer-events-none absolute inline-flex items-center gap-0.5 rounded-md bg-black/55 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white backdrop-blur-none";
 
@@ -196,7 +198,14 @@ export function FeedCard({
         hoverable && isVideo ? () => setHovered(false) : undefined
       }
       className={[
-        "group relative flex w-full cursor-pointer flex-col overflow-hidden rounded-xl border border-separator/60 lg-material text-left",
+        /*
+         * `.lg-material-flat` 而不是 `.lg-material`：推荐流不虚拟化、卡片
+         * 永不卸载，滚几页就是几百张卡同时挂着；每张一个活的
+         * `backdrop-filter` 合成层会把滚动时的内存推到数百 MB。
+         * flat 变体观感同族（噪点 + 边缘高光 + 阴影 + 同档染色），只是
+         * 用更高实度代替「透出壁纸」。理由见 `globals.css` 该类的注释。
+         */
+        "group relative flex w-full cursor-pointer flex-col overflow-hidden rounded-xl border border-separator/60 lg-material-flat text-left",
         "[transition:transform_var(--lg-dur-press)_var(--lg-ease-glide),box-shadow_var(--lg-dur-base)_var(--lg-ease-standard),border-color_var(--lg-dur-base)_var(--lg-ease-standard)]",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
         "wide:hover:-translate-y-0.5 wide:hover:border-primary/40 wide:hover:shadow-lg",

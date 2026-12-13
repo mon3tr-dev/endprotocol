@@ -24,15 +24,16 @@
 | L22–L23 | `FilterKey` 联合类型（六个筛选维度） |
 | L25–L50 | 稀有度配色辅助：`rarityLineColor`、`rarityTone`、`rarityToneClass` |
 | L52–L56 | `FloatSelectOption` 接口 |
-| L58–L181 | `FloatSelect` 浮动下拉筛选组件（含 document.body portal 定位） |
-| L183–L190 | `getSubProperty`：从 tags 中取非主属性作为副属性 |
-| L192–L275 | `OperatorCard`：角色卡片（封面、职业/属性图标、潜能、精化阶段、等级、稀有度色条） |
-| L277–L307 | `CharactersPage` 状态声明、`getPageScroller`、`filters` 状态与 `setFilter`/`resetFilters` |
-| L309–L338 | `loadData` 数据加载；挂载 effect 与 `accountChanged` 事件监听 |
-| L340–L399 | useMemo 派生数据：排序、各维度去重选项（mainAttr 复用 property） |
-| L401–L444 | `filteredCharacters` 组合筛选；`gridAvatarPaths` 图片预取 |
-| L446–L454 | `handleCharClick` / `handleCloseDetail` |
-| L456–L639 | JSX 渲染：标题计数（L458–L468）、加载态（L470–L483）、空数据态（L484–L504）、筛选工具条（L507–L589）、角色网格（L591–L620）、详情 Modal（L624–L635）、回到顶部（L637） |
+| L58–L184 | `FloatSelect` 浮动下拉筛选组件（含 document.body portal 定位） |
+| L186–L193 | `getSubProperty`：从 tags 中取非主属性作为副属性 |
+| L195–L283 | `OperatorCard`：角色卡片（封面、职业/属性图标、潜能、精化阶段、等级、稀有度色条） |
+| L285–L315 | `CharactersPage` 状态声明、`getPageScroller`、`filters` 状态与 `setFilter`/`resetFilters` |
+| L317–L359 | `loadData` 数据加载；挂载 effect 与 `accountChanged` 事件监听 |
+| L361–L407 | useMemo 派生数据：排序（L348 起 `sortedCharacters`）、各维度去重选项（mainAttr 复用 property） |
+| L409–L438 | `filteredCharacters` 组合筛选 |
+| L440–L452 | `gridAvatarPaths` 图片预取 |
+| L454–L462 | `handleCharClick` / `handleCloseDetail` |
+| L464–L658 | JSX 渲染：标题计数（L466–L477）、加载态（L478–L491）、空数据态（L492–L512）、筛选工具条（L517–L604）、角色网格（L624–L632）、详情 Modal（L643–L653）、回到顶部（L655） |
 
 ### 组件与函数清单
 
@@ -48,18 +49,18 @@
 | `FloatSelectOption` | L52 | 下拉选项接口（value/label/tone） |
 | `FloatSelect` | L58 | 通用浮动下拉：L75–L94 点击外部/滚动关闭，L98–L109 按钮定位计算，L111–L180 渲染（L141–L178 portal 到 `document.body`） |
 | `getSubProperty` | L183 | 取 `charData.tags` 中第一个不同于主属性的 tag 作为副属性 |
-| `OperatorCard` | L192 | 单角色卡片；L200 封面取值优先级 illustrationUrl > avatarRtUrl > avatarSqUrl；L238–L246 潜能图标；L251–L262 精化阶段与等级 |
-| `CharactersPage` | L277 | 默认导出页面组件 |
-| ├ `getPageScroller` | L284 | 返回 `document.querySelector("main")`，供 `BackToTopFab` 使用 |
-| ├ `filters` / `setFilter` / `resetFilters` | L289 / L297 / L299 | 六维筛选状态，默认全为 `"all"` |
-| ├ `loadData` | L309 | 读取选中账号 → `roleDataService.getFullCharDetail(id)` → `setCharDetail` |
-| ├ 账号切换 effect | L333–L338 | 监听 `window` `accountChanged` 重新加载 |
-| ├ `sortedCharacters` | L340 | 稀有度降序 → 等级降序 → 中文名 `localeCompare` |
-| ├ `uniqueProfessions` / `uniqueProperties` / `uniqueRarities` / `uniqueWeapons` | L353 / L363 / L371 / L379 | 各维度去重选项（稀有度按数值降序） |
-| ├ `uniqueMainAttrs` | L389 | 直接别名 `uniqueProperties`（与主属性同源） |
-| ├ `uniqueSubAttrs` | L391 | 收集所有角色的 `getSubProperty` 去重排序 |
-| ├ `filteredCharacters` | L401 | 依次按六维筛选（L405–L427），依赖 `sortedCharacters` + `filters` |
-| ├ `gridAvatarPaths` / `useImageRequest` | L432 / L444 | 批量预取网格头像到图片缓存 |
+| `OperatorCard` | L199 | 单角色卡片；L205 封面取值优先级 illustrationUrl > avatarRtUrl > avatarSqUrl；L243–L251 潜能图标；L256–L267 精化阶段与等级。**根元素用 `.lg-material-flat`**（不是 `.lg-material`）：卡片数随账号干员数增长、网格最多 `2xl:grid-cols-7`，而卡片已被 `object-cover` 立绘 100% 铺满 —— 模糊层既看不见又全额占用合成层（规则见 [types_locales_styles.md](types_locales_styles.md)） |
+| `CharactersPage` | L285 | 默认导出页面组件 |
+| ├ `getPageScroller` | L292 | 返回 `document.querySelector("main")`，供 `BackToTopFab` 使用 |
+| ├ `filters` / `setFilter` / `resetFilters` | L297 / L305 / L307 | 六维筛选状态，默认全为 `"all"` |
+| ├ `loadData` | L317 | 读取选中账号 → `roleDataService.getFullCharDetail(id)` → `setCharDetail` |
+| ├ 账号切换 effect | L341–L346 | 监听 `window` `accountChanged` 重新加载 |
+| ├ `sortedCharacters` | L348 | 稀有度降序 → 等级降序 → 中文名 `localeCompare` |
+| ├ `uniqueProfessions` / `uniqueProperties` / `uniqueRarities` / `uniqueWeapons` | L361 / L371 / L379 / L387 | 各维度去重选项（稀有度按数值降序） |
+| ├ `uniqueMainAttrs` | L397 | 直接别名 `uniqueProperties`（与主属性同源） |
+| ├ `uniqueSubAttrs` | L399 | 收集所有角色的 `getSubProperty` 去重排序 |
+| ├ `filteredCharacters` | L409 | 依次按六维筛选（L412–L435），依赖 `sortedCharacters` + `filters` |
+| ├ `gridAvatarPaths` / `useImageRequest` | L440 / L452 | 批量预取网格头像到图片缓存 |
 | ├ `handleCharClick` / `handleCloseDetail` | L446 / L451 | 打开/关闭角色详情 Modal |
 | └ JSX 主体 | L456–L639 | 三分支渲染：加载中 / 无数据 / 列表；L624–L635 挂载 `CharSelectModal`（`initialViewMode="detail"`，`onSave` 为空操作） |
 

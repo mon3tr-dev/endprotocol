@@ -1010,7 +1010,7 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `MEDIA_BADGE_CLASS` | feed-card.tsx 约 35 | 封面角标（视频/多图）。**刻意不用玻璃**：卡片已是 `.lg-material`（自带模糊），再叠 `backdrop-filter` 就违反「互为祖先不得超过一层」的约束，故用 `bg-black/55` 纯色 |
+| `MEDIA_BADGE_CLASS` | feed-card.tsx 约 35 | 封面角标（视频/多图）。**刻意不用玻璃**：卡片是 `.lg-material-flat`（**无模糊**，见 [pages_core.md](pages_core.md) 的「卡片为什么不用模糊材质」），角标一旦带 `backdrop-filter` 就反而成了这张卡片里**唯一**的模糊层 —— 瀑布流几百张卡片同时在场的场景下，这正是要消掉的那笔开销。故用 `bg-black/55` 纯色。**这条已是通用范式**：所有「一卡一层、卡数无上限」的卡片内浮层（角标、悬浮删除键、hover 工具条）都照此写实色，不要再挂 `lg-control`/玻璃 chip —— 截图图库的删除键就是按这条改的（见 [components_dialogs.md](components_dialogs.md)） |
 | `ActionButton` | feed-card.tsx 约 55 | 列表内的点赞/收藏按钮：`aria-pressed` 表达选中态，`stopPropagation` 防止触发「打开详情」 |
 | `FeedCard` | feed-card.tsx 约 128 | 根元素是 `role="button"` 的 `<div>`，因为内含点赞/收藏两个真按钮（`<button>` 不能嵌 `<button>`）。封面高度取 `coverAspect(item)`，这是「错落」的来源。根带 **`data-feed-card`**、封面带 **`data-feed-cover`** —— 供外层量共享元素动画的起点（`onOpen(entry, card)` 交出的是卡片根元素） |
 

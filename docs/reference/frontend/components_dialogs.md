@@ -528,7 +528,9 @@
 - ⚠️ **不要在工具栏与网格之间再加独立提示行**：曾用一条固定 `h-8` 的提示槽放「开启后可筛选 / 未添加账户」，本意是防切换时抖动，但它在「已开启识别且有账户」时没有任何内容，工具栏下方就永远挂着一条空带。这些提示现已并入副标题（同样单行、同样不改变高度），空带随之消失。卡片内的用户 Chip 位固定 `h-5`，识别前留空、识别后填内容，卡片高度不变。
 - 识别由 Rust `ort` + CPU ONNX Runtime 执行，**先只裁左下角页脚**（大部分截图一次命中），页脚取不到 UID 才回退整图；模型与字典首次下载后校验 SHA-256 并复用 Session。截图不上传。
 - 后端只从当前 Windows 用户 `%USERPROFILE%\Pictures\ENDFIELD` 枚举常见图片扩展名；删除只接受单个图片文件名，并校验目标仍在该目录内。不存在的目录表现为空图库。
-- 删除前会明确提示「永久删除、无法撤销」；目录打开由 `revealItemInDir` 执行。图库入口按钮仍是 `lg-media-chip`（压在游戏画面上），图库内部的头部按钮/缩略图卡片改用应用主界面的 `lg-control` / `lg-material` 语言。缩略图删除键用 `opacity-0 group-hover:opacity-100`，不再用 `visibility`（会连带影响 `backdrop-filter`）。文案位于 `launcher.screenshots.*`（中/英文）。
+- 删除前会明确提示「永久删除、无法撤销」；目录打开由 `revealItemInDir` 执行。图库入口按钮仍是 `lg-media-chip`（压在游戏画面上），图库内部的头部按钮改用应用主界面的 `lg-control` 语言。文案位于 `launcher.screenshots.*`（中/英文）。
+- ⚠️ **缩略图卡片用 `.lg-material-flat`，不是 `.lg-material`**：截图数量随目录增长、网格不分页也不虚拟化（`visibleScreenshots.map` 有多少渲染多少），每张卡若都挂 `backdrop-filter` 就是一层常驻的合成层；而这些卡 16:10 的主体已被 `object-cover` 封面图铺满，壁纸只在圆角处漏出几像素 —— 模糊在这里既看不出效果，又全额付合成成本。判断依据是**实例数**而非「内容层不许模糊」，与 feed 卡片同一条规则，见 [types_locales_styles.md](types_locales_styles.md) 的 `.lg-material-flat` 行。
+- ⚠️ **缩略图删除键不用 `lg-control`**：它同样带 `backdrop-filter`，且「一卡一键」照样无上限；`opacity-0` 只是不可见，不保证合成器跳过着色层。现用压在图上的实色浮层 `bg-black/60 text-white hover:bg-danger`（媒体层纯色语言，同 `MEDIA_BADGE_CLASS`）。保留 `opacity-0 group-hover:opacity-100` 而**不用** `visibility`，是因为 `visibility` 会连带影响子元素的 `backdrop-filter`，且键盘 `focus-visible:opacity-100` 需要它保持可聚焦。
 - **不要用 `<label htmlFor>` 包住 `GlassSwitch`**：Radix Switch 本身是 button，label 会再转发一次点击，表现为「开关点了没反应」。当前用普通容器 + 独立可点标题区。
 
 ---
@@ -546,7 +548,7 @@
 | game-background-video.tsx | 77 | `GameBackgroundVideo`（命名 + 默认）、`GameBackgroundVideoProps`、`MAX_REBUILDS` |
 | background-tasks.tsx | 440 | `BackgroundTasksButton`、`formatTaskPercent`、`formatTaskEta`、`formatTaskBytes` |
 | game-page.tsx | 374 | `GamePageContent`、`EMPTY_PAGE_DATA`、`fetchPageData`、`getCachedPageData`、`prefetchOtherGame` |
-| endfield-screenshot-gallery.tsx | 380+ | `EndfieldScreenshotGallery` |
+| endfield-screenshot-gallery.tsx | 1161 | `EndfieldScreenshotGallery` |
 | role-select-modal.tsx | 182 | 默认 `RoleSelectModal` |
 | tab-editor-modal.tsx | 244 | `TabEditorModal` |
 | tab-selector.tsx | 207 | `TabSelector` |

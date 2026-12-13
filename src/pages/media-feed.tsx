@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { GlassButton, GlassSelect, SelectAvatar } from "@/components/ui/glass";
@@ -115,6 +122,31 @@ function readScrollAncestor(element: HTMLElement | null): HTMLElement | null {
     node = node.parentElement;
   }
   return null;
+}
+
+/**
+ * 把滚动容器拉回指定位置，并在高度还没结算完时补两帧。
+ *
+ * # 为什么要补帧
+ *
+ * 写入发生在「瀑布流刚重新挂上」的那一帧：分列结果已按封面比例排好，高度
+ * 基本就位，但列宽（`ResizeObserver`）与字体结算可能晚一帧。高度若还没撑开，
+ * `scrollTop = target` 会被浏览器**夹到**当前能滚到的最大值，落在一个偏上的
+ * 位置上。
+ *
+ * 所以补两帧重试，并且**只在还没到位时**补：到位就立刻停，用户随手滚动
+ * 不会被反复纠正（窗口只有两帧，约 32ms）。
+ */
+function settleScrollTop(scroller: HTMLElement, target: number) {
+  scroller.scrollTop = target;
+  let frames = 0;
+  const step = () => {
+    frames += 1;
+    if (frames > 2 || Math.abs(scroller.scrollTop - target) < 1) return;
+    scroller.scrollTop = target;
+    window.requestAnimationFrame(step);
+  };
+  window.requestAnimationFrame(step);
 }
 
 /**
@@ -422,8 +454,52 @@ export default function MediaFeedPage() {
    */
   const sessionSeqRef = useRef(0);
 
+  /**
+   * 瀑布流的滚动位置（离开瀑布流进内容视图时记下，退回来时还原）。
+   *
+   * # 为什么必须自己记
+   *
+   * 内容视图是**整窗页面**（见文件头 §三个内容视图），它一挂上，瀑布流那棵
+   * 极长的 DOM 就被卸载了。滚动容器是外层 `layouts/dashboard.tsx` 的 `<main>`，
+   * 它不卸载 —— 但内容一矮，浏览器会把 `scrollTop` **夹到**新的最大值（≈0）。
+   * 等退回瀑布流时 DOM 重新长高，`scrollTop` 已经变成 0，于是「从详情退出
+   * 会跳回最上方」。
+   *
+   * 所以退出前把位置量下来，重新挂上后写回去。只记**最底层**那一次：
+   * 详情 → 主页 → 详情这种多级压栈期间瀑布流始终不在场，中途再记会记成 0。
+   */
+  const feedScrollRef = useRef<number | null>(null);
+  /**
+   * 上一次渲染时的视图（`undefined` = 瀑布流），由下面的 layout effect 维护。
+   *
+   * 它有两个用处，都不引新状态：
+   * 1. 判定「**这一帧才刚刚**回到瀑布流」（上一帧有视图、这一帧空了）；
+   * 2. `pushView` 判定「现在是不是正从瀑布流离开」。
+   *
+   * 比在 `setViewStack` 的 updater 里写标记干净得多：updater 在并发渲染下
+   * 可能被重放或丢弃，标记写歪就会在无关时刻把页面拽走。这里只在状态
+   * **真的提交了**之后才成立；而事件回调（点击）永远发生在提交之后，读到的
+   * 一定是当前值 —— 顺带让 `pushView` 的引用保持稳定，不必依赖
+   * `viewStack.length`。
+   */
+  const prevViewRef = useRef<FeedView | undefined>(undefined);
   /** 压入一层内容视图（瀑布流 → 详情 / 搜索 / 主页，或主页 → 详情）。 */
   const pushView = useCallback((view: FeedView) => {
+    /*
+     * 只在「从瀑布流离开」的这一下记位置：之后的压栈（主页 → 详情）不许
+     * 覆盖它。滚动位置必须在这里**同步**读 —— 栈一变，瀑布流整棵 DOM 会在
+     * 这一帧之后卸载，届时 `<main>` 的 `scrollTop` 已被夹到 0。
+     *
+     * `isConnected` 是第二道保险：若连点/连播在 layout effect 跑之前又压了
+     * 一层，`prevViewRef` 还是上一笔的 `undefined`，而哨兵**已经脱离文档**
+     * （`sentinelRef.current` 被清空或指向失联节点）。此时若照记，会把一份
+     * 有效的位置覆盖成 `null`，退出就再也还原不回来了。
+     */
+    const sentinel = sentinelRef.current;
+    if (prevViewRef.current === undefined && sentinel?.isConnected) {
+      const scroller = readScrollAncestor(sentinel);
+      feedScrollRef.current = scroller ? scroller.scrollTop : null;
+    }
     setViewStack((prev) => [...prev, view]);
   }, []);
 
@@ -432,11 +508,53 @@ export default function MediaFeedPage() {
    *
    * 连播会话要一并重置：`listId` 是「一次连播会话」的标识，离开详情再进来
    * 应该是**新会话**，沿用旧的会让服务端接着上次的位置推。
+   *
+   * 滚动位置不需要在这里处理 —— 退回瀑布流时由下面的 layout effect 统一
+   * 还原。那一刻瀑布流还没重新挂上，在这里写 `scrollTop` 会被夹到 0。
    */
   const popView = useCallback(() => {
     setViewStack((prev) => prev.slice(0, -1));
     videoListIdRef.current = "";
   }, []);
+
+  /*
+   * 退回瀑布流后把滚动位置写回去。
+   *
+   * # 触发条件
+   *
+   * 「上一帧栈顶有视图、这一帧空了」= 刚刚从内容视图回到瀑布流。首次挂载
+   * （上一帧也是空）和多级回退的中间步（这一帧仍有视图）都不会进来。
+   *
+   * # 为什么是 `useLayoutEffect`
+   *
+   * 它在 DOM 提交之后、浏览器**绘制之前**同步执行。放在这里恢复，用户看到的
+   * 第一帧就已经在原来的位置上；换成 `useEffect`（绘制后）会先闪一下顶部再
+   * 跳回来，正是要修的那个观感。
+   *
+   * # 为什么这里能量准
+   *
+   * 卡片高度由封面**比例**（`style={{ aspectRatio }}`）决定，不依赖图片解码
+   * 完成 —— 分列结果一渲染，总高就定了。所以提交这一刻的 `scrollHeight`
+   * 已经是最终值，写回去不会被夹。少数情况（列宽/字体晚一帧结算）交给
+   * [`settleScrollTop`] 补两帧。
+   */
+  useLayoutEffect(() => {
+    const prevView = prevViewRef.current;
+    prevViewRef.current = currentView;
+
+    if (currentView) return; // 仍在内容视图里
+    if (!prevView) return; // 本来就在瀑布流
+    /* 记到的是 0（离开时就在顶部）或压根没记过：没什么可还原的 */
+    const target = feedScrollRef.current;
+    if (target == null || target <= 0) return;
+    /*
+     * 走到这里瀑布流那支已经渲染并提交了，哨兵一定在文档里。取不到滚动
+     * 祖先只可能是页面被塞进了别的容器（理论上不存在），静默放弃即可。
+     */
+    const scroller = readScrollAncestor(sentinelRef.current);
+    if (!scroller) return;
+    settleScrollTop(scroller, target);
+  }, [currentView]);
 
   /**
    * 打开某条内容（详情）。
@@ -625,6 +743,12 @@ export default function MediaFeedPage() {
       pageTokenRef.current = "";
       pagesLoadedRef.current = 0;
       pageHeightRef.current = 0;
+      /*
+       * 新会话 = 新列表，旧的滚动位置对新内容没有意义（甚至可能超出新的
+       * 内容高度）。不清掉的话「刷新 / 换分区后再进出一次详情」会把用户
+       * 拽到一个随机的位置上。
+       */
+      feedScrollRef.current = null;
       // 清掉退避计时，否则刷新后要干等上一次失败的 5 秒
       if (retryTimerRef.current) {
         clearTimeout(retryTimerRef.current);
@@ -815,7 +939,16 @@ export default function MediaFeedPage() {
 
   const { kick: kickWatermark } = useScrollWatermark(
     sentinelRef,
-    entries.length > 0,
+    /*
+     * 进内容视图后瀑布流**整棵 DOM 都没了**（哨兵不在文档里），但 `entries`
+     * 还在 —— 只用 `entries.length > 0` 的话这个 effect 不会重跑，监听仍挂在
+     * 外层 `<main>` 上继续按**已卸载**的哨兵算水位：那期间用户在详情里滚动
+     * 会算出一个无意义的「还剩几页」，凭空补页并把列表撑长。
+     *
+     * 把「瀑布流在场」并进开关，退出时清理、回来时重建（重建那一帧正好接上
+     * 已经还原好的滚动位置）。
+     */
+    entries.length > 0 && !currentView,
     () => pagesLoadedRef.current,
     handleWatermark,
   );

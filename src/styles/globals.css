@@ -200,9 +200,16 @@
  *   - 功能层 .lg-regular / .lg-clear / .lg-control / .lg-field
  *     只用于悬浮在内容之上的控件与导航：标题栏、侧栏、FAB、下拉、
  *     tooltip、模态、抽屉、toast、输入控件。
- *   - 内容层 .lg-material* 不使用任何 backdrop-filter——卡片、列表、
- *     设置分区等「本身就是内容」的容器用标准材质，避免层级混乱，
- *     同时把实时模糊实例数压到个位数（性能预算见文件末尾注释）。
+ *   - 内容层 .lg-material / .lg-material-flat：卡片、列表、设置分区等
+ *     「本身就是内容」的容器。内容是无限量的，实时模糊实例数不能跟着
+ *     内容量长，所以这里按**数量**选变体（详见 .lg-material-flat 的
+ *     注释与文件末尾的性能预算）：
+ *       .lg-material       模糊+提亮。一屏只有个位数实例的位置（仪表板
+ *                          卡片、设置分区、面板）用它。
+ *       .lg-material-flat  同一套观感、无 backdrop-filter，靠更高实度
+ *                          补上「透出背景」的信息。实例数无上限的列表
+ *                          （推荐流瀑布流）必须用它。
+ *       两者都不使用 `-sub` / `-row` 以外的嵌套模糊：那两档只做纯色叠加。
  *   - 变体：regular（模糊+提亮，可读性优先，大多数控件）与
  *     clear（高透明，仅悬浮于照片/视频等丰富背景，亮背景由
  *     .lg-clear::after 提供暗化层保对比）。
@@ -346,6 +353,14 @@
     in oklab,
     var(--primary) var(--lg-accent-mix),
     rgb(var(--lg-tint) / var(--lg-alpha-material))
+  );
+  /* 无模糊内容材质（.lg-material-flat）：模糊换实底，实度抬一档。
+   * 没有 backdrop-filter 就没有「透出壁纸」这层信息，只能靠更高的实度维持
+   * 同样的可读性——与 --lg-fill-drawer 同一手法、同一抬升量。 */
+  --lg-fill-material-flat: color-mix(
+    in oklab,
+    var(--primary) var(--lg-accent-mix),
+    rgb(var(--lg-tint) / calc(var(--lg-alpha-material) + 14%))
   );
   --lg-fill-clear: rgb(var(--lg-tint) / var(--lg-alpha-clear));
   --lg-fill-media: rgb(var(--lg-media-tint) / var(--lg-media-alpha));
@@ -781,6 +796,10 @@
  *
  * 嵌套约束：.lg-material-sub / -row 只做纯色叠加（它们总在 material
  * 内部，再叠一层 backdrop-filter 会变成"模糊的模糊"）。
+ *
+ * 数量约束：本类每实例都是一层活的 backdrop-filter，只给**实例数有上限**
+ * 的位置用。列表/瀑布流这类会随滚动无限增长的容器改用 .lg-material-flat
+ * （同族观感、无模糊），理由见下方该类的注释。
  * ------------------------------------------------------------------ */
 .lg-material {
   box-shadow: var(--lg-shadow-material);
@@ -814,6 +833,80 @@
     var(--surface) var(--lg-alpha-material-row),
     transparent
   );
+}
+
+/* ------------------------------------------------------------------
+ * 内容层：无模糊材质（.lg-material-flat）
+ *
+ * 与 .lg-material 同一套观感（噪点 + 边缘高光 + 阴影 + 主题色染色），
+ * 唯一区别是**不叠 backdrop-filter** —— 用更高的实度换掉「透出背景」。
+ *
+ * # 为什么需要它（不是「内容层不能有模糊」）
+ *
+ * 上面那段修正记录说的仍然成立：内容层该有玻璃感，不该被压成纯色。
+ * 但 blur 的代价与**同屏实例数**成正比，而本系统的预算是同屏 ≤ 8 个
+ * （见文件末尾「性能预算」）。仪表板卡片、设置面板这类「一屏几个」
+ * 的位置用 .lg-material 完全没问题；瀑布流不是这类位置：
+ *
+ *   - 推荐流**不做虚拟化**（`media-feed.tsx` 有意如此），已加载的卡片
+ *     永不卸载，滚动 10 页就是几百个 .lg-material 实例同时挂着；
+ *   - 每个实例都是一个活的 backdrop-filter 合成层，WebView2 每帧都要
+ *     重新采样背景。几百个一起，滚动时 Compositor 内存直接飙到数百 MB
+ *     ——这正是「随便划一下占 800MB」的主因。
+ *
+ * 所以这里不是推翻「内容层可以有模糊」，而是承认 blur 必须按**数量**取舍：
+ * 无上限的列表用无模糊变体，有上限的面板继续用 .lg-material。
+ * 现有两个用户：媒体推荐流卡片（`feed/feed-card.tsx`）与截图图库缩略图
+ * （`endfield-screenshot-gallery.tsx`）——两者都是「数量随内容增长 + 卡片
+ * 主体已被封面图占满」，后者连模糊效果都看不见，纯属白付合成成本。
+ * 观感差距在缩略图卡片上几乎察觉不到（卡片本身已经被封面图占满，
+ * 透出的壁纸只有 8px 圆角边缘那点），但内存与滚动帧率差一个量级。
+ *
+ * ⚠️ 换了本类之后，卡内也**不能**再放 `backdrop-filter` 子件（`lg-control`
+ * 按钮、玻璃 chip 之类）：那等于一卡一层、卡数无上限，绕过了这条取舍。
+ * 卡片内的角标/浮层统一用实色，范例是 `feed-card.tsx` 的 MEDIA_BADGE_CLASS。
+ *
+ * # 实现
+ *
+ * 底色直接铺在宿主自己身上，不靠 ::before —— 只有需要 backdrop-filter 的
+ * 变体才需要一层负层级伪元素来采样背景。填充色是自己一份令牌
+ * （--lg-fill-material-flat，实度比 material 高一档），噪点叠在背景里，
+ * 边缘高光仍由 ::before 的 box-shadow 提供（它只画描边，不承担任何
+ * 背景/模糊职责，因此不必担心层叠顺序，也不产生额外的合成层）。
+ * 所以质感和 .lg-material 是同一族，少的只是那一层实时模糊。
+ *
+ * ⚠️ 必须留在 @layer components 里，否则 `background` 会压过 Tailwind 的
+ * `bg-*` 工具类（与 .lg-material 宿主那条透明底是同一条教训）。
+ * ------------------------------------------------------------------ */
+@layer components {
+  .lg-material-flat {
+    /* 底色铺在宿主自己身上，不靠 ::before —— 只有需要 backdrop-filter 的
+     * 变体才需要负层级伪元素。定位上下文仍要建：下面的描边层用 z-index:-1。 */
+    position: relative;
+    z-index: 0;
+    background: var(--lg-noise), var(--lg-fill-material-flat);
+    background-size:
+      120px 120px,
+      auto;
+    box-shadow: var(--lg-shadow-material);
+  }
+  .lg-material-flat::before {
+    /* 边缘高光：与 .lg-material::before 的 box-shadow 同源，
+     * 但只做描边，不承担任何背景/模糊职责。 */
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow: var(--lg-edge-layers);
+  }
+  /* 无原生磨砂平台：模糊本来就没有，抬实度也只是为了「像玻璃」；
+   * 这里直接给不透明面，避免壁纸在相邻卡片间透出条纹。
+   * 与 .dashboard-card-shell 的兜底处理一致。 */
+  html[data-window-effects="fallback"] .lg-material-flat {
+    background: var(--surface);
+  }
 }
 
 /* ------------------------------------------------------------------
@@ -918,7 +1011,11 @@ html[data-window="tray-panel"] body {
 }
 
 /* 玻璃宿主需要定位上下文，负层级伪元素才不会漏进祖先层叠上下文。
- * 放 @layer components：Tailwind 工具类（fixed/sticky/z-*）仍能覆盖。 */
+ * 放 @layer components：Tailwind 工具类（fixed/sticky/z-*）仍能覆盖。
+ *
+ * ⚠️ `.lg-material-flat` 刻意**不在**下面这组里：那组的 `background:
+ * transparent` 会把无模糊材质的底色抹掉（它不靠 ::before 铺底）。
+ * 它自己的 position/z-index/background 已在定义处写进同一层。 */
 @layer components {
   :is(
     .lg-regular,
@@ -2682,9 +2779,16 @@ html[data-narrow-layout="on"] [id^="settings-"] {
 
 
 /* 性能预算备注：
- * - backdrop-filter 同屏实例 ≤ 8（全屏 scrim 计 2）。内容层全部走
- *   .lg-material*（零模糊）后，实时模糊只剩导航/标题栏/浮层/控件，
- *   由旧实现的两位数实例降到个位数。
+ * - backdrop-filter 同屏实例 ≤ 8（全屏 scrim 计 2）。实时模糊只留三类：
+ *   导航/标题栏（.frost-*）、浮层（.lg-regular / .lg-clear / .lg-scrim）、
+ *   以及**实例数有上限**的内容面板（.lg-material）。
+ * - 内容层按数量分两档，这是本预算的核心约束：
+ *     .lg-material       模糊，用于仪表板卡片/设置分区等「一屏几个」的位置；
+ *     .lg-material-flat  无模糊，用于实例数跟内容量一起长的列表
+ *                        （推荐流瀑布流：不虚拟化、卡片永不卸载）。
+ *   此前推荐流每张卡都是 .lg-material，滚几页就是几百个实时模糊层，
+ *   滚动时合成内存涨到数百 MB —— 违反本预算的正是「内容层也用模糊」
+ *   这个组合，而不是模糊本身。
  * - 嵌套禁令：backdrop-filter 元素互为祖先不得超过一层。
  * - 模糊半径全部为静态令牌；运行时改写会触发 WebKitGTK 重合成 bug
  *   （旧 --glass-blur / glass_clarity 链路因此整体移除）。 */

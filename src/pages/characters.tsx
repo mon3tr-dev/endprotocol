@@ -205,7 +205,12 @@ function OperatorCard({
 
   return (
     <div
-      className="group relative aspect-[3/4] rounded-xl overflow-hidden border border-separator/60 lg-material cursor-pointer transition-all duration-300 hover:border-primary/40 hover:shadow-lg hover:-translate-y-0.5"
+      /* .lg-material-flat 而非 .lg-material：干员数量跟账号练度走，网格
+       * 最多 2xl:grid-cols-7，一屏就是几十张卡，全挂 backdrop-filter 会
+       * 远超「一屏 ≤8 个模糊实例」的预算。何况本卡被 object-cover 封面图
+       * 100% 铺满，模糊层根本看不见 —— 纯属白付合成成本（同类取舍见
+       * styles/globals.css 的 .lg-material-flat 与 feed 卡片）。 */
+      className="group relative aspect-[3/4] rounded-xl overflow-hidden border border-separator/60 lg-material-flat cursor-pointer transition-all duration-300 hover:border-primary/40 hover:shadow-lg hover:-translate-y-0.5"
       onClick={onClick}
     >
       <Img
