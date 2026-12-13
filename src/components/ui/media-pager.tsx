@@ -15,21 +15,12 @@ import { ChevronLeftIcon, ChevronRightIcon, PlayIcon } from "@/components/ui/app
 /** 判定「点击」而非「滑动」的位移阈值（px） */
 const SWIPE_SLOP = 8;
 /**
- * 松手后停靠动画时长（ms），与 `transition` 里写的必须一致。
+ * 翻页淡入淡出的时长（ms），与 `transition` 里写的必须一致。
  *
- * 用 320ms 而不是 `--lg-dur-base`（260ms）：这是一整屏画面的横向位移，
- * 260ms 在宽窗口里会读成「被拽过去」；420ms（抽屉档）又太黏。
+ * 取 260ms（= `--lg-dur-base`）。早先这里是横向位移，得用 320ms 才不至于读成
+ * 「被拽过去」；单纯的透明度过渡按 tokens 的淡入档走就够，再长就开始黏手。
  */
-const SETTLE_MS = 320;
-/**
- * 停靠缓动曲线。
- *
- * 与 `--lg-ease-emphasized`（`cubic-bezier(.16,1,.3,1)`）的区别就在收尾：那条
- * 曲线前 40ms 就冲完 70% 的行程，读起来是「啪一下弹过去再慢慢蹭」，一整屏
- * 画面这么走会很跳。停靠是纯位移，按 tokens 的约定该用 `--lg-ease-glide`
- * （`.33,1,.68,1`，起步平缓、无过冲），滑出去的那一段才跟得上手指。
- */
-const SETTLE_EASE = "cubic-bezier(0.33, 1, 0.68, 1)";
+const SETTLE_MS = 260;
 /** 甩动判定速度（px/ms）：超过它就不再只看落点，按甩动方向直接翻一页 */
 const FLING_VX = 0.5;
 /** 松手时至少拖过舞台宽度的这个比例才算「要翻页」 */
@@ -67,28 +58,6 @@ function paintedImageRect(image: HTMLImageElement): DOMRect | null {
 }
 
 /**
- * 读一个元素**当前视觉位置**的横向位移（px）。
- *
- * 停靠动画跑在 CSS 过渡上，`getComputedStyle` 拿到的正是这一帧的插值结果
- * （`matrix(...)` / `matrix3d(...)` 里的第 13 位），这也是唯一能知道「画面
- * 此刻到底在哪」的途径 —— React 状态里存的早就是终点位置了。
- */
-function translateXPx(transform: string): number | null {
-  if (!transform || transform === "none") return null;
-  const matrix3d = /^matrix3d\((.+)\)$/.exec(transform);
-  if (matrix3d) {
-    const parts = matrix3d[1].split(",");
-    return parts.length >= 13 ? Number(parts[12]) : null;
-  }
-  const matrix = /^matrix\((.+)\)$/.exec(transform);
-  if (matrix) {
-    const parts = matrix[1].split(",");
-    return parts.length >= 5 ? Number(parts[4]) : null;
-  }
-  return null;
-}
-
-/**
  * 单张图片（走缓存）。
  *
  * # 适配策略
@@ -111,9 +80,10 @@ function translateXPx(transform: string): number | null {
  * 塞给 `<img>` 在部分 WebView 环境加载不出来（查看器曾因此「放大后一片黑」），
  * 而全站图片本来就该经 `download_image` 落盘缓存。两处必须一致。
  *
- * ⚠️ 这里**不做**任何跟手位移 —— 位移由外层「页容器」整体负责（见
+ * ⚠️ 这里**不做**任何跟手动画 —— 透明度由外层「页容器」整体负责（见
  * `renderPane`）。早先在这一层按 `dragDx * 0.22` 做视差，翻页时图片只挪
- * 一小段就整体换掉，看起来像「闪一下」而不是「翻过去」。
+ * 一小段就整体换掉，看起来像「闪一下」；改成淡入淡出后这一层更该保持静止，
+ * 只让透明度变化，画面本身不位移。
  */
 function PagerImage({
   item,
@@ -249,23 +219,38 @@ interface MediaPagerProps {
  * 舞台边缘」，另一边居中留黑（细节见 `PagerImage`）。不裁画面，也不留大片
  * 空白。
  *
- * # 翻页动画：连续位置模型
+ * # 翻页动画：连续位置模型 + 淡入淡出
  *
  * 翻页的**唯一真值**是连续位置 `pos`（单位是「第几项」，可以是 2.37），不是
- * 一个整数下标。每个可见项按自己与 `pos` 的差 `d = 该项位置 - pos` 摆位：
- * 横向平移 `d * 100%`（`d = 0` 正好居中）。
+ * 一个整数下标。每个可见项按自己与 `pos` 的差 `d = 该项位置 - pos` 算权重：
+ * `d = 0` 时完全在台上，`|d| = 1` 时已经出画。画面本身**不位移**，于是
+ * 「从哪边翻过来」不再需要判定，也就不存在滑错方向的问题。
+ *
+ * 权重怎么落到 `opacity` 上有个坑：相邻两页的 `|d|` 加起来正好是 1，看似
+ * 直接各给 `1 - |d|` 就是互补的交叉淡出，实际不行 —— 正中时两边都是 0.5，
+ * 叠在黑底上总覆盖率只有 0.75，每次翻页都会先暗一下再亮回来。所以把舞台当
+ * 一摞纸：位于**后侧**的那张（`d ≤ 0`）恒为不透明垫底，位于前侧的（`d > 0`）
+ * 按 `1 - d` 压在上面。底不透明 ⇒ 总覆盖率恒为 1，上层的权重正好就是「后一页
+ * 占了多少」，等于按 `pos` 线性混合（细节见轨道 JSX）。
+ *
+ * 判据是 `d` 的**正负**，不是「谁离得最近」。停靠时 `pos` 是一步跳到目标整数
+ * 的，只有不透明度在过渡；要是拿「最近的那张」当底，跳页瞬间新页恰好成了最
+ * 近的一张，它的不透明度还得从 0 动画到 1，两层于是同时变 —— 又退回上面那个
+ * 0.75 的下陷。
  *
  * 于是几种操作天然是同一套动画：
  *
- * - **拖动**：`pos` 跟着手指实时变化，当前页滑出、邻页滑入，1:1 跟手；
+ * - **拖动**：`pos` 跟着手指实时变化，当前页随手指变淡、邻页随之变浓，1:1 跟手；
  * - **松手**：把 `pos` 动画到目标整数（松手前给 `transition`），落点由位移
  *   与甩动速度共同决定；
- * - **箭头**：同样只是「把 `pos` 动画到相邻整数」，天然就是一段横移；
- * - **圆点**：跨多页时中间几页根本没渲染，横移会露出空舞台，改用交叉淡出
- *   （见 `ghost`）。
+ * - **箭头**：同样只是「把 `pos` 动画到相邻整数」，天然就是一次淡入淡出；
+ * - **圆点**：跨多页时中间几页根本没渲染，「淡出旧的、淡入新的」已经够用，
+ *   另外再叠一层旧画面压在上面淡掉，见 `ghost`。
  *
  * 早先只有整数 `index`：拖动时给图片加一点 `dragDx * 0.22` 的视差，松手直接
- * 改下标 —— 画面只在原地蹭了一下就整体换掉，没有「翻过去」的过程。
+ * 改下标 —— 画面只在原地蹭了一下就整体换掉，没有过程。中途还试过整页横移，
+ * 但在循环翻页下「往哪边滑」要额外判定（两项图集里左右邻页是同一张），
+ * 容易做反；淡入淡出没有这个问题。
  *
  * # 无限循环与「虚拟位置」
  *
@@ -278,8 +263,9 @@ interface MediaPagerProps {
  * # 只渲染窗口内的项
  *
  * 只在 `|d| < 1.2` 的项才渲染（最多三项）。全部渲染会把九宫格里的原图一次
- * 全下载下来；而窗口渲染顺带解决了「滑到下一张时它还没加载」——邻页在滑过
- * 来之前就已经在下载了。
+ * 全下载下来；而窗口渲染顺带解决了「翻到下一张时它还没加载」——邻页在淡入
+ * 之前就已经在下载了。`|d| ≥ 1` 的项不透明度已经是 0，多出来的 0.2 是给
+ * 拖动中途缓冲的余量（手指拉到一半停住时，邻页得已经在那儿了）。
  *
  * # 视频
  *
@@ -310,15 +296,15 @@ export function MediaPager({
    */
   const [pos, setPos] = useState(initialIndex);
   const posRef = useRef(initialIndex);
-  /** `none` = 静止（transform 不加过渡）；`drag` = 跟手；`settle` = 正在停靠 */
+  /** `none` = 静止（不加过渡）；`drag` = 跟手；`settle` = 正在淡入淡出 */
   const [phase, setPhase] = useState<"none" | "drag" | "settle">("none");
 
   /**
    * 跨多页跳转时留在屏幕上淡出的**上一项**。
    *
-   * 滑动模型只渲染当前页前后一屏内的画面。点圆点从第 1 张直接跳到第 6 张时，
-   * 中间那几张根本没渲染，若照搬「整体横移」就会露出空舞台。这种跳转既不是
-   * 「翻过去」也不是「滑过去」，用一次交叉淡出更贴近实际发生的事情。
+   * 窗口渲染只保证当前页前后一屏内的画面在。点圆点从第 1 张直接跳到第 6 张时，
+   * 中间那几张根本没渲染，新页是「凭空出现」的。叠一张旧画面压在上面淡掉，
+   * 这一次跳转就有来处了。
    */
   const [ghost, setGhost] = useState<MediaItem | null>(null);
   const [ghostOut, setGhostOut] = useState(false);
@@ -336,8 +322,8 @@ export function MediaPager({
      * 这次按下不接管翻页（单页图集，没有下一页可翻）。
      *
      * 但仍然当「点击」处理，否则顺手动一下就会丢掉一次开大图的机会。
-     * 停靠途中按下**不**算 locked：那时会接着画面当前位置继续跟手
-     * （见 `onPointerDown`），可以被用户按住拖回来。
+     * 淡入淡出没有「视觉位置」可言，停靠途中按下也就无从接着画面继续跟手，
+     * 一律按 locked 处理：当点击（若它没动）或直接等它淡完。
      */
     locked: false,
   });
@@ -382,29 +368,20 @@ export function MediaPager({
   );
 
   /**
-   * 与 `index` 同余、且离 `ref` 最近的整数位置 —— 也就是「这一项此刻该摆在哪」。
+   * 与 `index` 同余、且离 `ref` 最近的整数位置 —— 也就是「这一项此刻在哪一格」。
    *
-   * 首尾相接时不能用 0..n-1 的下标直接算距离：从第 1 张往回滑，邻页是最后一张，
-   * 它的下标是 n-1，按差值摆位会跑到屏幕外几屏远。所以位置允许取任意整数，
+   * 首尾相接时不能用 0..n-1 的下标直接算距离：从第 1 张往前翻，邻页是最后一张，
+   * 它的下标是 n-1，按差值算会跑到好几屏以外。所以位置允许取任意整数，
    * 取**最近的同余值**即可（`pos` 也就不用取模归一）。
    *
-   * `dir`（+1 往后 / -1 往前）只管一件事：**两项时两侧距离正好相等**，
-   * 平滑取整会一律偏向后侧，于是第一张按「上一项」、或从第二张往回滑，
-   * 画面都朝前滑 —— 方向反了。带方向的调用按操作方向挑那一侧。
+   * 这点距离在淡入淡出里只用来算不透明度（`|d|`），而两项图集里那一项落在
+   * 前侧还是后侧，`|d|` 完全一样 —— 因此不需要再按翻页方向挑边。
    */
   const nearestCongruent = useCallback(
-    (target: number, ref: number, dir?: 1 | -1) => {
+    (target: number, ref: number) => {
       if (total <= 0) return target;
       const k = (ref - target) / total;
-      const rounded = Math.round(k);
-      // 正好卡在两页正中（只有两项才会发生）：按操作方向决定靠哪一边
-      if (dir && Math.abs(k - rounded) === 0.5) {
-        const forward = target + Math.ceil(k) * total;
-        return Math.sign(forward - ref) === dir
-          ? forward
-          : target + Math.floor(k) * total;
-      }
-      return target + rounded * total;
+      return target + Math.round(k) * total;
     },
     [total],
   );
@@ -417,16 +394,15 @@ export function MediaPager({
    * 把 `pos` 平滑地挪到 `target`（同余的最近位置）。
    *
    * 箭头、圆点、松手都用它 —— 三种操作只是「目标位置」的来源不同。
-   * `dir` 见 `nearestCongruent`：只在两项图集里决定「往哪边绕」。
    *
-   * 跨度超过一屏（点圆点跳远）时改走交叉淡出：中间那几页没渲染，横移会
-   * 露出空舞台（见 `ghost`）。
+   * 跨度超过一屏（点圆点跳远）时另外压一层旧画面淡掉：中间那几页没渲染，
+   * 新页会凭空出现（见 `ghost`）。
    */
   const goTo = useCallback(
-    (target: number, dir?: 1 | -1) => {
+    (target: number) => {
       if (total === 0) return;
       clearSettleTimer();
-      const next = nearestCongruent(target, posRef.current, dir);
+      const next = nearestCongruent(target, posRef.current);
       const span = Math.abs(next - posRef.current);
 
       if (span > 1.001) {
@@ -438,7 +414,7 @@ export function MediaPager({
           setGhost(leaving);
           setGhostOut(false);
         }
-        // 新页直接摆到位（无位移过渡），只在淡入里出现
+        // 新页直接落位（不参与那一次过渡），靠叠在上面的旧画面淡掉来收尾
         posRef.current = next;
         setPos(next);
         setPhase("none");
@@ -484,9 +460,10 @@ export function MediaPager({
 
       if (!drag.moved) {
         /*
-         * 按住打断了停靠、又原地松手：`pos` 这时停在两页之间（比如 1.4），
-         * 画面一半是这张一半是那张。这时既不能当点击（用户并不是在点图），
-         * 也不能就这么停着，得先滑到最近的一页。
+         * 原地按了一下没动。正常就是「点击」；只有一种例外：`pos` 停在两页
+         * 之间（比如 1.4，上一次拖动被中途打断），画面正在半淡半显，得先
+         * 淡到最近的一页 —— 这时既不能当点击（用户并不是在点图），也不能
+         * 就这么停着。
          */
         const settled = Math.round(posRef.current);
         if (Math.abs(posRef.current - settled) > 0.001) {
@@ -539,14 +516,12 @@ export function MediaPager({
 
       const base = Math.round(drag.startPos);
       const target = advance === 0 ? base : base + advance;
-      const dir = advance === 0 ? undefined : advance > 0 ? 1 : -1;
 
       /*
        * 直接给相邻位置，不需要夹边界：首尾相接，越过去就是绕到另一头。
-       * 用 `goTo` 而不是 `setPos`，这样跟手时的一点点零头也会平滑停到整数。
-       * 带上方向：两项图集里「拖到一半松手」两侧距离相等，得按手势方向绕。
+       * 用 `goTo` 而不是 `setPos`，这样跟手时的一点点零头也会平滑淡到整数。
        */
-      goTo(target, dir);
+      goTo(target);
     },
     [current, goTo, onOpenImage, wrap],
   );
@@ -570,30 +545,33 @@ export function MediaPager({
 
   if (total === 0) return null;
 
-  /** 当前页的 transform 过渡：只有停靠时才有过渡，跟手时必须逐帧直给 */
+  /**
+   * 当前页的透明度过渡：只有淡入淡出时才挂过渡，跟手时必须逐帧直给，
+   * 否则 `pos` 每变一点都去起一段动画，手指会明显脱节。
+   */
   const transition =
-    phase === "settle" ? `transform ${SETTLE_MS}ms ${SETTLE_EASE}` : "none";
+    phase === "settle" ? `opacity ${SETTLE_MS}ms var(--lg-ease-standard)` : "none";
 
   /**
    * 窗口内要渲染的项。
    *
-   * 每项取离 `pos` 最近的同余整数位置；`|d|` 超过 1.2 的不渲染（已在屏外
-   * 一屏多，留着只会多下载图片、多挂解码器）。
+   * 每项取离 `pos` 最近的同余整数位置，`|d|` 就是它在淡入淡出里的「距离」。
+   * `|d| ≥ 1.2` 不渲染 —— 那时早已完全透明，留着只会多下载图片、多挂解码器。
+   *
+   * 这里**不排序**：绘制顺序在 JSX 里按 `d` 定（见那里的注释）。
    */
   const panes = items
     .map((item, itemIndex) => {
       const itemPos = nearestCongruent(itemIndex, pos);
       const d = itemPos - pos;
       /*
-       * key 用 `item.key` 而不是位置：位置会随着绕圈变（同一项从 -0.9 屏
-       * 变成 +1.1 屏），拿位置当 key 会在边界上把整块画面卸载重建一次。
+       * key 用 `item.key` 而不是位置：位置会随着绕圈变（同一项从 -0.9
+       * 变成 +1.1），拿位置当 key 会在边界上把整块画面卸载重建一次。
        * 每项在任一时刻只有一个同余位置，所以 item.key 本来就唯一。
        */
       return { item, itemIndex, d, key: `${item.key}` };
     })
-    .filter((pane) => Math.abs(pane.d) < 1.2)
-    // 居中的画在最上层：拖动时邻页不会盖住当前页的边缘
-    .sort((a, b) => Math.abs(b.d) - Math.abs(a.d));
+    .filter((pane) => Math.abs(pane.d) < 1.2);
 
   /**
    * 渲染一项。
@@ -646,36 +624,22 @@ export function MediaPager({
         if (current?.kind === "video") return;
 
         /*
-         * 单页内容也要接管：此时拖动无意义（只会让唯一画面晃一下再弹回），
+         * 单页内容也要接管：此时拖动无意义（只会让唯一画面变淡一下再回来），
          * 但**点击必须照旧**进大图 —— 大多数图片帖只有一张图。
          */
         const canDrag = total > 1;
 
         /*
-         * 停靠动画进行到一半又按下：**接着画面所在的位置继续跟手**，而不是
-         * 等它滑完再跳到终点。
+         * 淡入淡出进行到一半又按下：让这段过渡**就此结束**，从终点接着跟手。
          *
-         * 过渡正在跑时，`posRef` 里已经是终点值，直接拿它当起点会瞬间跳一下。
-         * 读当前帧的实际位移（`translateXPx`）换算成位置，再撤掉过渡 ——
-         * 视觉上完全连续，用户想「按住它不让它过去」也能做到。
+         * 位移时代还能靠 `getComputedStyle` 反解出「画面此刻在哪」并把跟手接上，
+         * 透明度没有这样的反解：两页都在插值，`posRef` 里早就是终点值。所以
+         * 这里直接撤掉过渡（`phase` 转 `drag` 后 `transition` 变成 `none`），
+         * 画面一步到位落到终点，然后正常跟手 —— 视觉上就是「这次翻页立刻停住」。
          */
-        let startPos = posRef.current;
-        if (canDrag && phase === "settle") {
-          const activePane = rootRef.current?.querySelector<HTMLElement>(
-            '[data-pager-active="true"]',
-          );
-          const width = rootRef.current?.clientWidth ?? 0;
-          if (activePane && width > 0) {
-            const offset = translateXPx(
-              getComputedStyle(activePane).transform,
-            );
-            if (offset !== null) {
-              // 元素自己还被 `d * 100%` 平移着，位置 = 终点位置 - 残余位移
-              startPos = posRef.current + offset / width;
-            }
-          }
-          clearSettleTimer();
-        }
+        if (canDrag && phase === "settle") clearSettleTimer();
+
+        const startPos = posRef.current;
 
         event.currentTarget.setPointerCapture?.(event.pointerId);
         dragRef.current = {
@@ -703,8 +667,8 @@ export function MediaPager({
           /*
            * 纵向为主 → 让给页面滚动。
            *
-           * `locked`（单页 / 停靠途中按下）也要走这一步：不加就把「在视频
-           * 或单图舞台上上下滑了一下」记成了点击，一松手就弹出大图。
+           * `locked`（单页图集）也要走这一步：不加就把「在单图舞台上上下滑了
+           * 一下」记成了点击，一松手就弹出大图。
            */
           if (Math.abs(dy) > Math.abs(dx)) {
             drag.active = false;
@@ -752,31 +716,55 @@ export function MediaPager({
       onPointerCancel={(event) => endDrag(event.timeStamp)}
     >
       {/*
-       * 页面轨道：每项自己按 `d * 100%` 横移，所以「当前页 + 左右邻页」这
-       * 三块拼起来正好是连续的一条带子。轨道本身不做位移 —— 位移分摊到
-       * 每一项上，循环翻页时（邻页是同余的远端项）才不会错位。
+       * 页面轨道：所有页都**叠在同一块舞台**上，谁显谁隐只由不透明度决定
+       * （见组件注释的「连续位置模型」）。轨道本身不位移、不裁切。
        */}
       <div className="relative h-full w-full">
-        {panes.map((pane) => {
-          const active = Math.abs(pane.d) < 0.5;
-          return (
-            <div
-              key={pane.key}
-              className="absolute inset-0"
-              data-pager-active={active ? "true" : undefined}
-              style={{
-                transform: `translate3d(${pane.d * 100}%, 0, 0)`,
-                transition,
-                // 非当前页不接受指针：它们只是滑进来的画面，不该拦点击
-                pointerEvents: active ? "auto" : "none",
-                visibility: Math.abs(pane.d) > 1.05 ? "hidden" : "visible",
-              }}
-              aria-hidden={!active}
-            >
-              {renderPane(pane.item, active)}
-            </div>
-          );
-        })}
+        {/*
+         * 按 `d` 升序排：后侧（`d ≤ 0`）的先画，因此垫在底下当不透明底；
+         * 前侧（`d > 0`）的后画，按权重压在上面淡入。
+         *
+         * 判据是 `d` 的正负而不是「谁离得最近」：停靠时 `pos` 是一步跳到目标
+         * 整数的，若按距离选底，跳页瞬间新页恰好最近，它的不透明度还得从 0
+         * 动画到 1，两层同时变就退回 0.75 的下陷了（见组件注释）。
+         */}
+        {panes
+          .slice()
+          .sort((a, b) => a.d - b.d)
+          .map((pane) => {
+            const active = Math.abs(pane.d) < 0.5;
+            return (
+              <div
+                key={pane.key}
+                className="absolute inset-0 bg-black"
+                data-pager-active={active ? "true" : undefined}
+                style={{
+                  /*
+                   * 淡入淡出的权重：后侧恒 1 当底，前侧 `1 - d`。
+                   *
+                   * 直接把两条权重都交给 `opacity` 是不行的：相邻两页的 `|d|`
+                   * 加起来是 1，正中的瞬间两边都是 0.5，叠到黑底上总覆盖率只有
+                   * 0.75 —— 每次翻页画面会先暗下去再亮回来。
+                   *
+                   * 底不透明 ⇒ 总覆盖率恒为 1；上层权重正好是「后一页占了多少」，
+                   * 等于按 `pos` 线性混合。`d` 跨过 0 时换底，此刻两层都是 1，
+                   * 接得上。
+                   *
+                   * `bg-black` 不能省：每页得是**完整的一帧**（画面 + 黑边），
+                   * 否则图片用 `object-contain` 留下的黑边是透明的，静止时垫在
+                   * 底下的上一页会从这些黑边里透出来，比例一换就能看到。
+                   */
+                  opacity: pane.d <= 0 ? 1 : Math.max(0, 1 - pane.d),
+                  transition,
+                  // 非当前页不接受指针：它们只是淡入的画面，不该拦点击
+                  pointerEvents: active ? "auto" : "none",
+                }}
+                aria-hidden={!active}
+              >
+                {renderPane(pane.item, active)}
+              </div>
+            );
+          })}
 
         {/*
          * 跳页时正在淡出的旧画面（见 `ghost`）。压在轨道之上、指针之下：
@@ -819,7 +807,7 @@ export function MediaPager({
             aria-label={t("media_feed_page.prev_item", "上一项")}
             onClick={(event) => {
               event.stopPropagation();
-              goTo(index - 1, -1);
+              goTo(index - 1);
             }}
             onPointerDown={(event) => event.stopPropagation()}
             className="absolute left-1.5 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white/90 transition-colors hover:bg-black/65"
@@ -831,7 +819,7 @@ export function MediaPager({
             aria-label={t("media_feed_page.next_item", "下一项")}
             onClick={(event) => {
               event.stopPropagation();
-              goTo(index + 1, 1);
+              goTo(index + 1);
             }}
             onPointerDown={(event) => event.stopPropagation()}
             className="absolute right-1.5 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white/90 transition-colors hover:bg-black/65"
