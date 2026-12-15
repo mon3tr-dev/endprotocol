@@ -174,6 +174,7 @@
 | `ACTIVITY_GAMES` | feed-notifications-view.tsx:30 | 分段值 `[0,1,2,3]`；`0` = 全部，**不传 `gameId` 参数** |
 | `UNREAD_BUCKETS` | 约 40 | `FeedUnreadCount` 里六个「消息分组」与其文案 key 的对应表（`system` / `creator` / `activity` / `news` / `income` / `notification`），顺序即展示顺序 |
 | `FeedNotificationsView` | 约 100 | 两段 `FeedSegmented`；互动段用 `fetchSklandUnreadLatest`（而非 `count`，同构但多带 `latestMessage`）；活动段用 `IntersectionObserver` 翻页 + 会话栅栏 |
+| `unreadSessionRef` | 约 135 | **未读请求自己的**会话栅栏。与 `activitySessionRef` 分开：两者端点不同、时机不同，共用一个计数器会让刷新活动列表把未读的序号顶掉；没有它会串号，切账户时旧账号的未读与「最新消息」会画在新账号上 |
 | `latestMessages` | 约 310 | 把各分组的 `latestMessage` 摊平并按 `id` **去重**（seq 309 里 `notificationUnreadCount` 与 `notificationNewsCenterUnreadCount` 是同一条消息 `id="1149"`，不去重会并排两张一样的卡） |
 | `parseNotificationLink` | 约 700 | `skland://detail?id=` → `{itemId}`；`skland://web?url=` → `{url}`；`skland://rn?moduleName=` → 见备注；裸 `http(s)` → `{url}`；其它 → `null` |
 
@@ -189,6 +190,10 @@
   不渲染**（五张「暂无」不传递信息，只会让页面显得是空的）。
 - 互动段的统计卡是 **`lg-material-flat`**（无模糊）而不是玻璃：网格里数量会随接口变化，`backdrop-filter` 的观感差异极小而代价明显。
 - **活动列表懒加载**：默认落在互动段，用户只关心「有没有人赞我」时不该白打一次带设备指纹的签名请求。用 `userId:gameId` 作已加载标记，来回切 Tab 不会把翻了几页的列表清空重来。
+- 🔴 **两个请求各有一把栅栏**：`loadUnread` 用 `unreadSessionRef`、`loadActivities` 用
+  `activitySessionRef`，且**失败分支也在栅栏之后** —— 否则切账户时旧响应会把
+  `unread` 写成上一个账号的（哪怕那是一次失败，也会把新账号的状态清成「失败」）。
+  组件外层的 `key` 带 `userId`（见 `pages_core.md` 的 `FeedView`），这里是纵深防御。
 - 封面是 `RemoteThumb`（`h-16 w-24`）；没有封面时用 `assistant.avatarUrl` 补位，而不是留空框。
 - 活动时间窗（`activityStartAtTs ~ activityEndAtTs`）与 `createdAtTs` **类型不同**（前者字符串、后者数字），展示前都走 `toCount()`。
 - `onOpenLink` 允许返回 `Promise`：`skland://detail` 要先换成完整条目才能进详情视图，这一步是异步的。

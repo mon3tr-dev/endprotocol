@@ -390,7 +390,8 @@
 | `loadMoreRef` | media-feed.tsx:875 | 指向最新 `loadMore`（observer 只建一次 + 预取递归调用自己） |
 | `handleVideoQueueExhausted` | media-feed.tsx:975 | 连播队列到底 → 用 `fetchSklandVideoFeed`（游标 `startId` = 队尾 `item.id`）再拉一页，并**并入主列表**（否则「播了一堆，列表里一条都没有」） |
 | `FeedView` / `viewStack` | media-feed.tsx:358 / 431 | 内容视图栈：`{kind:"detail"\|"search"\|"profile"\|"notifications"\|"collection"\|"volume"}`。空栈 = 瀑布流，栈顶 = 当前视图 |
-| `refreshUnread` | media-feed.tsx:623 | 拉未读角标。⚠️ 用 `unreadTotalCount(count)`（`types/feed.ts`）而**不是** `count.total` —— 后者只统计互动，系统消息/活动通知一条不算，导致「有未读但角标不亮」。失败静默（保持「无角标」而不是留一个过期数字） |
+| `unreadSeqRef` / `unreadOwnerRef` | media-feed.tsx:481 / 488 | 角标的会话栅栏 / 角标当前属于哪个账户。**与 `sessionSeqRef` 分开**：那个管推荐流列表，共用会让「进一次详情」就把列表会话顶掉 |
+| `refreshUnread` | media-feed.tsx:644 | 拉未读角标。⚠️ 用 `unreadTotalCount(count)`（`types/feed.ts`）而**不是** `count.total` —— 后者只统计互动，系统消息/活动通知一条不算，导致「有未读但角标不亮」。失败静默（保持「无角标」而不是留一个过期数字）。**带会话栅栏**：回来时序号变了就整个丢弃（含失败分支），否则切账户时旧响应会把新账号的角标清空 |
 | `pushView` / `popView` / `openEntry` / `openAuthor` | media-feed.tsx:487 / 515 / 565 / 572 | 压栈（**压栈前**读 `scrollTop` 存进 `feedScrollRef`）/ 弹栈（重置连播会话；滚动还原交给 `useLayoutEffect`）/ 打开详情 / 打开主页 |
 | `replaceTopEntry` | media-feed.tsx:1109 | 连播切下一条（**播完自动切**与**上滑手动切**共用）：**替换栈顶**而不是压栈（否则连播一串会堆几十层，返回要按几十次），并置 `animateIn: false` —— 切条那一帧画面已被上一条的滑动/甩出动画带到位，再播一次打开动画就是「刚滑到位又闪一下」 |
 | `accountOptions` | media-feed.tsx:1040 | 账户下拉选项：`{value, label, icon: <SelectAvatar …/>, hint?}`。**头像走 `icon` 而不是拼进 `label`**；`hint` 只在昵称重复时填 `userId`（多服小号同名时分不清） |
@@ -417,6 +418,21 @@
 - **账户下拉带头像**：头像与昵称分别走 `GlassSelectOption.icon` / `.label`，由 `GlassSelect`
   内部放进同一条 `items-center` 的 flex 行；文案行高收到 `leading-tight` 修掉「昵称比头像低半行」的低位差
   （详见 `ui_components.md` 的 `select.tsx` 一节）。
+- **消息 / 数据必须与账户严格对应（2026-12 修）**：内容视图的 `key` 一律带 `userId`
+  （`detail` 是 `"<itemId>:<userId>"`、`search` / `notifications` / `collection` 是
+  `"<kind>:<userId>"`、`profile` / `volume` 同样带）。这些视图内部几乎全是「按某次请求的
+  结果铺开」的 state（搜索结果、聚合区 `head`、未读与最新消息、收藏列表与筛选条件、详情里的
+  `itemRel` 与关注态），只靠 effect 重跑去覆盖的话，新数据回来之前屏幕上挂的仍是**上一个
+  账号**的内容 —— 包括别人的私信标题。重挂载是唯一能一次清干净的写法，也不必给每个新增 state
+  补一条清空逻辑（漏一条就是一个新的串号点）。
+  - **角标另有两道保护**：`refreshUnread` 的会话栅栏（`unreadSeqRef`）丢弃跨账户的迟到响应；
+    账户真的变了时先把 `unreadTotal` 清空再发请求（`unreadOwnerRef` 判断「真的变了」，
+    从内容视图退回首页不会闪）。
+  - 其余各视图（搜索 / 收藏 / 作者主页 / 合集 / 活动列表）各自都有独立的 `*SessionRef`
+    栅栏，**不要合并**：它们请求不同端点、不同时机，共用一个计数器会让一次刷新把另一处的
+    序号顶掉。
+  - 注意账户下拉**只在瀑布流页头渲染**，所以「停在内容视图里切账户」这条路径当前进不来；
+    带 `userId` 的 `key` 是防它将来被挪到全局标题栏时才暴露的。
 - 数据全部来自 `feedService`（10 个只读命令 + 4 个写命令），端点与字段见 [docs/feed_api.md](../../../docs/feed_api.md)。
 - **`list_id` / `listId` 是「会话」而不是「翻页游标」**：下拉刷新必须换新 UUID（新推荐会话），翻页必须复用同一个。两者混用会让服务端把翻页当成新会话，表现为「翻来翻去都是第一页」。
 - **视频连播的游标是 `startId`（内容 id）**，与推荐流的 `pageToken` 不是一套东西；会话参数是 `listId`（**驼峰**）。

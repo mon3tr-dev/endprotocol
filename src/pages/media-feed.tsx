@@ -467,6 +467,26 @@ export default function MediaFeedPage() {
    */
   const [unreadTotal, setUnreadTotal] = useState<number | null>(null);
 
+  /**
+   * 未读请求的会话序号（每次切换账户 +1）。
+   *
+   * ⚠️ 与 [`sessionSeqRef`] **分开**：那个管的是推荐流列表，这里管的是角标。
+   * 两者生命周期不同 —— 角标在「进出内容视图」时也要重拉，而列表不必重来，
+   * 共用一个计数器会让进一次详情就把列表会话顶掉。
+   *
+   * 没有它就会串号：快速切换账户时 A 的慢响应可能晚于 B 落地，角标显示成
+   * A 的未读数；反过来 B 先回来、A 后回来更糟 —— A 的响应会把 B 的角标
+   * **清成空**（失败分支写 `null`）。
+   */
+  const unreadSeqRef = useRef(0);
+  /**
+   * 当前角标属于哪个账户。
+   *
+   * 用来判断「账户真的换了」—— 只有换了才把旧角标清空，避免从内容视图退回
+   * 首页时闪一下（那一路 `userId` 没变，只是 effect 重跑）。
+   */
+  const unreadOwnerRef = useRef("");
+
   /** 翻页游标 + 会话 ID：同一会话内翻页必须复用 listId */
   const pageTokenRef = useRef<string>("");
   const listIdRef = useRef<string>(newSessionId());
@@ -616,13 +636,23 @@ export default function MediaFeedPage() {
    * 失败**静默**（见 `unreadTotal` 的注释）：`fetchSklandUnreadCount` 失败时
    * 返回 `null`，这里保持「没有角标」而不是把旧数字留在那儿 —— 留着一个
    * 过期的数字比没有更糟（用户点进去发现是空的）。
+   *
+   * ⚠️ **带会话栅栏**（[`unreadSeqRef`]）：请求发出前取号，回来时号变了说明
+   * 用户已经切了账户，这次的数字属于上一个账号，必须整个丢弃 —— 包括**失败
+   * 分支**。早期版本没有栅栏，切换账户时旧响应晚到会把新账号的角标清空。
    */
   const refreshUnread = useCallback(async (targetUserId: string) => {
     if (!targetUserId) {
+      // 没有账户：作废任何在飞的请求，并把角标清掉
+      unreadSeqRef.current += 1;
       setUnreadTotal(null);
       return;
     }
+    unreadSeqRef.current += 1;
+    const seq = unreadSeqRef.current;
     const count = await fetchSklandUnreadCount(targetUserId);
+    // 期间又切了账户：这次结果作废，别写进新账号的状态里
+    if (seq !== unreadSeqRef.current) return;
     setUnreadTotal(count ? Math.max(0, unreadTotalCount(count)) : null);
   }, []);
 
@@ -632,10 +662,21 @@ export default function MediaFeedPage() {
    * 只在**首页（瀑布流）**刷新：进消息中心 / 收藏 / 合集时不必重复打这个
    * 请求（它们自己会拉真实数据）。但**从消息中心退回首页时要重拉** ——
    * 用户在那边可能已读过一部分，角标要跟上。
+   *
+   * ⚠️ **切换账户时先把角标清空**再发请求。不清的话，在新账号的数字回来
+   * 之前，标题栏上挂的是**上一个账号**的未读数 —— 用户切过去第一眼看到的
+   * 是别人的数字，这正是「消息和账号对不上」。
+   *
+   * 只在 `userId` **真的变了**时清：从消息中心退回首页也会重跑这个 effect，
+   * 那时账户没变，闪一下再回来是没必要的抖动。
    */
   useEffect(() => {
     if (!userId) return;
     if (currentView) return;
+    if (unreadOwnerRef.current !== userId) {
+      unreadOwnerRef.current = userId;
+      setUnreadTotal(null);
+    }
     void refreshUnread(userId);
   }, [currentView, refreshUnread, userId]);
 
@@ -1256,8 +1297,13 @@ export default function MediaFeedPage() {
       <div className="flex min-h-0 flex-1 flex-col">
         {currentView.kind === "detail" ? (
           <FeedDetailView
-            /* key 用内容 id：切到另一条时整块重挂载，评论/滚动位置/播放器全部重置 */
-            key={currentView.entry.item.id}
+            /*
+             * key 用「内容 id + 账户」：切到另一条时整块重挂载，评论/滚动位置/
+             * 播放器全部重置；换账户也要重挂载 —— 详情里的 `itemRel`
+             * （我点没点过赞/收藏）与关注态都是**账户相关**的，沿用上一个账号
+             * 的实例会把别人的互动状态画在这条内容上。
+             */
+            key={`${currentView.entry.item.id}:${userId}`}
             entry={currentView.entry}
             userId={userId}
             onBack={popView}
@@ -1274,7 +1320,17 @@ export default function MediaFeedPage() {
           />
         ) : currentView.kind === "search" ? (
           <FeedSearchView
-            key="search"
+            /*
+             * key 带 `userId`：切换账户时整块重挂载。
+             *
+             * 这些视图内部全是「按某次请求的结果铺开」的 state（搜索结果、
+             * 搜索聚合区 `head`、未读消息、收藏列表与筛选条件），只靠 effect
+             * 重跑去覆盖的话，在新数据回来之前屏幕上挂的仍是**上一个账号**的
+             * 内容 —— 搜索结果、甚至别人的私信标题。重挂载是唯一能保证一次
+             * 清干净的写法，也不必给每个新增 state 补一条清空逻辑（漏一条就是
+             * 一个新的串号点）。
+             */
+            key={`search:${userId}`}
             userId={userId}
             onBack={popView}
             onOpenEntry={handleOpenEntryFromSearch}
@@ -1286,14 +1342,14 @@ export default function MediaFeedPage() {
           />
         ) : currentView.kind === "notifications" ? (
           <FeedNotificationsView
-            key="notifications"
+            key={`notifications:${userId}`}
             userId={userId}
             onBack={popView}
             onOpenLink={openNotificationLink}
           />
         ) : currentView.kind === "collection" ? (
           <FeedCollectionView
-            key="collection"
+            key={`collection:${userId}`}
             userId={userId}
             onBack={popView}
             onOpenEntry={openEntry}
@@ -1304,7 +1360,7 @@ export default function MediaFeedPage() {
           />
         ) : currentView.kind === "volume" ? (
           <FeedVolumeView
-            key={currentView.volumeId}
+            key={`${currentView.volumeId}:${userId}`}
             userId={userId}
             volumeId={currentView.volumeId}
             onBack={popView}
@@ -1316,7 +1372,11 @@ export default function MediaFeedPage() {
           />
         ) : (
           <FeedUserProfileView
-            key={currentView.authorId}
+            /*
+             * key 也带账户：作者主页里有**关注态与粉丝数**，那是「当前登录的
+             * 我」与这个作者的关系，换账户后必须重新取，不能沿用。
+             */
+            key={`${currentView.authorId}:${userId}`}
             authorId={currentView.authorId}
             userId={userId}
             onBack={popView}

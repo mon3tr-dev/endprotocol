@@ -131,6 +131,16 @@ export function FeedNotificationsView({
   const activityInFlightRef = useRef(false);
   /** 会话栅栏：切游戏/重载时丢弃上一次的迟到响应 */
   const activitySessionRef = useRef(0);
+  /**
+   * 未读请求的会话栅栏。
+   *
+   * 与 [`activitySessionRef`] 分开：两者请求不同端点、不同时机（活动段只在
+   * 切过去时拉），共用一个计数器会让刷新活动列表把未读的序号顶掉。
+   *
+   * ⚠️ 没有它会串号：切换账户时 A 的慢响应可能晚于 B 落地，消息中心就显示
+   * 成上一个账号的未读与「最新消息」—— 那些是别人的私信标题。
+   */
+  const unreadSessionRef = useRef(0);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const loadMoreRef = useRef<() => Promise<void>>(async () => {});
 
@@ -143,9 +153,13 @@ export function FeedNotificationsView({
    */
   const loadUnread = useCallback(async () => {
     if (!userId) return;
+    unreadSessionRef.current += 1;
+    const seq = unreadSessionRef.current;
     setUnreadLoading(true);
     setUnreadFailed(false);
     const result = await fetchSklandUnreadLatest(userId);
+    // 期间切了账户：这次结果属于上一个账号，整个丢弃（含失败分支）
+    if (seq !== unreadSessionRef.current) return;
     if (!result) {
       setUnread(null);
       setUnreadFailed(true);
