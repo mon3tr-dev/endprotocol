@@ -389,7 +389,8 @@
 | `fetchInFlightRef` / `loadMore` | media-feed.tsx:791 / 801 | 翻页并发保护（用 ref 不用 state，避免多一轮渲染）/ 翻页（新拉到的视频帖也并入连播队列） |
 | `loadMoreRef` | media-feed.tsx:875 | 指向最新 `loadMore`（observer 只建一次 + 预取递归调用自己） |
 | `handleVideoQueueExhausted` | media-feed.tsx:975 | 连播队列到底 → 用 `fetchSklandVideoFeed`（游标 `startId` = 队尾 `item.id`）再拉一页，并**并入主列表**（否则「播了一堆，列表里一条都没有」） |
-| `FeedView` / `viewStack` | media-feed.tsx:345 / 431 | 内容视图栈：`{kind:"detail"\|"search"\|"profile"}`。空栈 = 瀑布流，栈顶 = 当前视图 |
+| `FeedView` / `viewStack` | media-feed.tsx:358 / 431 | 内容视图栈：`{kind:"detail"\|"search"\|"profile"\|"notifications"\|"collection"\|"volume"}`。空栈 = 瀑布流，栈顶 = 当前视图 |
+| `refreshUnread` | media-feed.tsx:623 | 拉未读角标。⚠️ 用 `unreadTotalCount(count)`（`types/feed.ts`）而**不是** `count.total` —— 后者只统计互动，系统消息/活动通知一条不算，导致「有未读但角标不亮」。失败静默（保持「无角标」而不是留一个过期数字） |
 | `pushView` / `popView` / `openEntry` / `openAuthor` | media-feed.tsx:487 / 515 / 565 / 572 | 压栈（**压栈前**读 `scrollTop` 存进 `feedScrollRef`）/ 弹栈（重置连播会话；滚动还原交给 `useLayoutEffect`）/ 打开详情 / 打开主页 |
 | `replaceTopEntry` | media-feed.tsx:1109 | 连播切下一条（**播完自动切**与**上滑手动切**共用）：**替换栈顶**而不是压栈（否则连播一串会堆几十层，返回要按几十次），并置 `animateIn: false` —— 切条那一帧画面已被上一条的滑动/甩出动画带到位，再播一次打开动画就是「刚滑到位又闪一下」 |
 | `accountOptions` | media-feed.tsx:1040 | 账户下拉选项：`{value, label, icon: <SelectAvatar …/>, hint?}`。**头像走 `icon` 而不是拼进 `label`**；`hint` 只在昵称重复时填 `userId`（多服小号同名时分不清） |

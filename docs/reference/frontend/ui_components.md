@@ -14,10 +14,13 @@
 | `prefersReducedMotion` | 约 100 | 读 `matchMedia("(prefers-reduced-motion: reduce)")`；无 `matchMedia` 时视为「未要求」 |
 | `closing` / `closingRef` / `closeTimerRef` | 约 624 / 634 / 632 | 关闭动画状态（`closing` 驱动 `.flip-out`）、同帧连点挡板、出栈定时器 |
 | `OVERLAY_ACTION_CLASS` | 约 78 | 视频画面上的浮层按钮（点赞/收藏/评论）。**纯色不用玻璃**：画面是任意颜色，玻璃在上面会糊成一块 |
-| `FeedNextPreview` | 约 104 | 上滑联播的**下一条预览层**：封面 + 标题 + 作者/点赞/时间，**不挂播放器**（避免「划一下试试」也建一路 HLS）。只有当前是视频帖且有下一条时渲染 |
-| `FeedInfoPanel` | 约 160 | 作者 / 正文 / 态度标签 / 互动合计 / 热评 / 评论列表 + 底部固定输入框。**图文帖与视频帖共用一份实现**，只是摆放容器不同 |
-| `FeedDetailViewProps` | 约 501 | `entry`（已收窄为 `FeedEntry`，视图栈保证非空）等，见上 |
-| `FeedDetailView` | 约 547 | 取数（详情 + 第一页评论）、可写点赞/收藏/评论状态、查看器与视频/图文形态切换、连播调度、上滑手势 |
+| `ACTIVE_ACTION_CLASS` | 约 105 | 互动条「已点赞 / 已收藏」态：**实底主色 + `text-primary-foreground`**。⚠️ 不能用 `bg-primary/15 text-primary` —— 那是浅紫压浅紫，亮色封面上对比度不到 2:1，数字读不出来。`lg-solid` 必须带（撤掉 `.lg-control::before` 的玻璃填充，否则主色被二次压暗） |
+| `IDLE_ACTION_CLASS` | 约 111 | 互动条未激活态：`lg-glass-interactive text-foreground` |
+| `OVERLAY_ACTION_ACTIVE_CLASS` | 约 96 | 视频浮层按钮的激活态：圆底 `bg-primary text-primary-foreground`。原来是 `text-primary` 描在 `bg-black/55` 上，暗场景视频里看不出激活 |
+| `FeedNextPreview` | 约 130 | 上滑联播的**下一条预览层**：封面 + 标题 + 作者/点赞/时间，**不挂播放器**（避免「划一下试试」也建一路 HLS）。只有当前是视频帖且有下一条时渲染 |
+| `FeedInfoPanel` | 约 213 | 作者 / 正文 / 态度标签 / 互动合计 / 热评 / 评论列表 + 底部固定输入框。**图文帖与视频帖共用一份实现**，只是摆放容器不同。2026-12 起作者行的按钮是**关注 / 已关注**（不再是「主页」），头像与昵称都可点进作者主页 |
+| `FeedDetailViewProps` | 约 570 | `entry`（已收窄为 `FeedEntry`，视图栈保证非空）等，见上 |
+| `FeedDetailView` | 约 616 | 取数（详情 + 第一页评论）、可写点赞/收藏/关注/评论状态、查看器与视频/图文形态切换、连播调度、上滑手势 |
 | `nextEntry` | 约 943 | `videoQueue[queueIndex + 1]`：上滑手势的目标。没有它时手势**不启用**（滑到一半去等接口只能弹回来） |
 | `swipe` | 约 956 | `useFeedSwipeAdvance({enabled, onAdvance})`。`enabled = canAutoAdvance && nextEntry && !commentsOpen`；`onAdvance` 复用 `advanceRef`，与「播完自动切」走同一条路径 |
 | `EntryPatch` | 约 42 | `{like?, collect?, commentDelta?}`：详情视图 → 列表的回写通道 |
@@ -57,6 +60,23 @@
 - ⚠️ **两套排布必须是同一份 DOM**（用 `wide:` 类切换），不要写 `wide:hidden` / `wide:flex` 两份兄弟节点 ——
   那会把信息面板和评论列表渲染两次（DOM 翻倍、头像各下载一次）。
 - 信息面板内部分两层：**可滚动区**（作者→评论列表）+ **固定的评论输入框**，否则评论一多输入框会被推出视口。
+- **互动条的激活态配色（2026-12 修）**：已点赞 / 已收藏从 `bg-primary/15 text-primary`
+  改成 **`bg-primary text-primary-foreground`**（`ACTIVE_ACTION_CLASS`）。原来那套是
+  浅紫字压在 15% 浅紫底上，在亮色封面透出的背景里对比度不到 2:1，用户明确反馈
+  「点赞收藏后有点看不清」。标签行跟着切成 `text-primary-foreground/80`。
+  ⚠️ 这套改动与 `bg-danger text-danger-foreground` 是同一套语义配对，两种主题都稳过 4.5:1；
+  `lg-solid` 必须保留，否则 `.lg-control::before` 的玻璃 tint 会把主色压成灰紫。
+- **作者行 = 关注入口（2026-12 改）**：原来的「主页」按钮（`view_profile`）换成
+  **关注 / 已关注**，进作者主页改由**头像 + 昵称**承担。关注态来自
+  `entry.userRel.follow`，详情返回后再用 `detailResult.userRel.follow` 覆盖一次
+  （与 `liked` / `collected` 完全同构）。`relation/change` 只回 `{code:0}`，所以是
+  **乐观更新 + 失败严格回滚**。
+  - `authorId === userId`（自己关注自己）时**不渲染按钮**：`FeedInfoPanel` 的
+    `onToggleFollow` 传 `undefined` 即可，按钮自然消失。
+  - 头像用 `<button>` 包住 `RemoteThumb`（不是给缩略图挂 `onClick`，否则键盘用户按不到），
+    ⚠️ **不能嵌进昵称那个 `<button>`** —— 按钮不能嵌套按钮，浏览器会拆掉一个、布局跟着塌。
+  - `onOpenAuthor` 在本组件只有 **1 个参数**（`authorId`），与 `FeedCard` 的
+    `(authorId, avatar?)` 不同 —— 详情页没有卡片可量矩形，共享元素动画退化为普通入场。
 - ⚠️ **详情 effect 的依赖只能有 `itemId`**，不能放 `entry` 对象：点赞/收藏会 `setEntries`，传进来的 `entry` 换了新引用但内容没变，effect 会重跑 → 正文被清空 → 闪一下「加载正文」。
 - 视频走 `HlsVideo`（`autoPlay` + `defaultMuted`：静音起播才不会被 WebView 拦）。
 - `ImageViewer` 是唯一保留的浮层（大图查看器），portal 到 body；
@@ -90,6 +110,7 @@
 | --- | --- | --- |
 | `SUGGEST_DEBOUNCE` | feed-search-view.tsx:42 | 联想防抖 **260ms**（官方是每敲一下就发一次，桌面键盘输入更快必须防抖，否则每个字符都打一次签名请求） |
 | `FeedSearchView` | 约 69 | 顶栏 = 返回键 + 搜索框（常驻，结果滚它不滚）；`browsing`（未提交）时展示热词/联想，提交后展示结果 + 触底翻页 |
+| `characterCards` / `tagCards` / `hasHead` | 约 375 | 从 `head` 派生：`characterCards` 去重并丢掉缺 `id`/`name` 的项（`character` 优先、`arknightsCharacter` 兜底）；`tagCards` 过滤掉没有 `tag.name` 的；`hasHead` 决定整块聚合区是否渲染（全空不占位） |
 
 **备注**：
 
@@ -97,6 +118,20 @@
 - `list_id` 语义同推荐流：**一次搜索换新 UUID，翻页复用同一个**；换新的时机搞错会「翻来翻去都是第一页」。
 - 热词 `icon === 2` 是活动/专题，用主色描边区分。
 - 点作者/点内容都是**压栈**（不是「先关搜索再开详情」）—— 返回键逐层回退。
+- **顶部聚合区（`head`，2026-12 补）**：`search/item` 的响应里除 `list` 外还有
+  `head`（`characterList` / `tagList` / `bannerList` / `activityList` /
+  `userList` / `headlineList`）。早先前端只读 `list`，于是搜「刻俄柏」时官方
+  客户端顶部那张干员卡（立绘 + 星级 + 子职业 + 详情入口）在本应用里完全不存在
+  —— 用户报的「搜索的推荐没有实现」就是这块。
+  - 只在**第一页**取（翻页也带同样的 `head`，重复渲染没有意义），换关键词时
+    清空（属于上一次搜索）。
+  - 只在**有结果**时渲染：`head` 是为关键词服务的补充信息，关键词一条都没搜到
+    时它不该单独占一屏。
+  - `characterKv` 是 1841×546 的**宽幅立绘**（`w-64` 横滑卡片 + 下缘渐变压字），
+    ⚠️ 不能套 `coverAspect()` 的封面比例。
+  - `rarity` 是数字 0–6，用 `"★".repeat()` 前必须夹到 `[0, 6]`。
+  - 点干员卡 → `openInAppBrowser(character.link)`（**同步函数**，不要 `await`/`void`）；
+    点话题胶囊 → 用话题名 `runSearch()` 再搜一次（与热词胶囊同一行为）。
 
 ## `src/components/feed/feed-user-profile-view.tsx`
 **职责**：作者主页**整窗视图**：背景图 + 头像 + 创作者标签 + 简介 + 计数（获赞/收藏/评论/关注/粉丝）+ 游戏等级 + **关注按钮** + **「作品 / 合集」双 Tab**（作品瀑布流 / 合集等宽网格）。
@@ -129,7 +164,7 @@
 **备注**：容器用 `role="group"` + 每个按钮 `aria-pressed`，**刻意不用 `role="tablist"`** —— 这些分段切换的是同页内的数据段，没有配套的 `role="tabpanel"` 与方向键语义，声明成 tablist 会让读屏器期待一套并不存在的键盘交互。
 
 ## `src/components/feed/feed-notifications-view.tsx`
-**职责**：消息中心**整窗视图**：`互动提醒`（未读计数 5 张卡）+ `活动中心`（按游戏筛选的通知列表，触底翻页）。
+**职责**：消息中心**整窗视图**：`互动提醒`（最新消息 + 互动统计卡）+ `活动中心`（按游戏筛选的通知列表，触底翻页）。
 **导出**：`FeedNotificationsView`（props: `userId` / `onBack` / `onOpenLink`）、`parseNotificationLink(link)`。
 
 | 符号 | 位置 | 说明 |
@@ -137,27 +172,60 @@
 | `ACTIVITY_PAGE_SIZE` | feed-notifications-view.tsx:25 | **20** —— `notification/activity/list` 的服务端上限 |
 | `LOAD_MORE_MARGIN` | feed-notifications-view.tsx:27 | 触底提前量 `600px`，与作者主页一致 |
 | `ACTIVITY_GAMES` | feed-notifications-view.tsx:30 | 分段值 `[0,1,2,3]`；`0` = 全部，**不传 `gameId` 参数** |
-| `FeedNotificationsView` | feed-notifications-view.tsx:73 | 两段 `FeedSegmented`；互动段用 `fetchSklandUnreadLatest`（而非 `count`，同构但多带 `latestMessage`）；活动段用 `IntersectionObserver` 翻页 + 会话栅栏 |
-| `parseNotificationLink` | feed-notifications-view.tsx:539 | `skland://detail?id=` → `{itemId}`；`skland://web?url=` → `{url}`；裸 `http(s)` → `{url}`；其它 → `null` |
+| `UNREAD_BUCKETS` | 约 40 | `FeedUnreadCount` 里六个「消息分组」与其文案 key 的对应表（`system` / `creator` / `activity` / `news` / `income` / `notification`），顺序即展示顺序 |
+| `FeedNotificationsView` | 约 100 | 两段 `FeedSegmented`；互动段用 `fetchSklandUnreadLatest`（而非 `count`，同构但多带 `latestMessage`）；活动段用 `IntersectionObserver` 翻页 + 会话栅栏 |
+| `latestMessages` | 约 310 | 把各分组的 `latestMessage` 摊平并按 `id` **去重**（seq 309 里 `notificationUnreadCount` 与 `notificationNewsCenterUnreadCount` 是同一条消息 `id="1149"`，不去重会并排两张一样的卡） |
+| `parseNotificationLink` | 约 700 | `skland://detail?id=` → `{itemId}`；`skland://web?url=` → `{url}`；`skland://rn?moduleName=` → 见备注；裸 `http(s)` → `{url}`；其它 → `null` |
 
 **备注**：
 
-- 互动段的 5 张统计卡是 **`lg-material-flat`**（无模糊）而不是玻璃：网格里数量会随接口变化，`backdrop-filter` 的观感差异极小而代价明显。
+- 🔴 **判空必须两个条件同时成立**：`interactionTotal === 0 && latestMessages.length === 0`
+  才显示 `EmptyState`。原来只看 `interactionTotal`，而服务端的互动计数在多数账号上
+  是五个 0 —— 于是系统消息、创作消息、活动通知明明都有内容，整页却显示「暂时没有
+  新消息」（用户报的「消息中心空白没有获取到消息」）。
+- 🔴 **`unread/count` 的 `total` 字段只统计互动**，不能当角标来源（见 `types/feed.ts`
+  的 `unreadTotalCount()` 与 `docs/feed_api.md` §13.1）。
+- **最新消息排在统计卡上方**：那是用户真正想看的东西；统计卡在互动全 0 时**整块
+  不渲染**（五张「暂无」不传递信息，只会让页面显得是空的）。
+- 互动段的统计卡是 **`lg-material-flat`**（无模糊）而不是玻璃：网格里数量会随接口变化，`backdrop-filter` 的观感差异极小而代价明显。
 - **活动列表懒加载**：默认落在互动段，用户只关心「有没有人赞我」时不该白打一次带设备指纹的签名请求。用 `userId:gameId` 作已加载标记，来回切 Tab 不会把翻了几页的列表清空重来。
 - 封面是 `RemoteThumb`（`h-16 w-24`）；没有封面时用 `assistant.avatarUrl` 补位，而不是留空框。
 - 活动时间窗（`activityStartAtTs ~ activityEndAtTs`）与 `createdAtTs` **类型不同**（前者字符串、后者数字），展示前都走 `toCount()`。
 - `onOpenLink` 允许返回 `Promise`：`skland://detail` 要先换成完整条目才能进详情视图，这一步是异步的。
+- **`skland://rn?moduleName=` 是第三种深链**（2026-12 补）：实测有
+  `AccountPendantEditor`（头像挂件编辑）、`Toolbox`（工具箱）。本应用没有对应
+  的 RN 页面，`Toolbox` 换出网页版
+  （`https://game.skland.com/arknights/tools?header=0&gameId=<id>`）交给内置浏览器，
+  其余**返回 `null`** → 卡片渲染成**禁用态**（而不是埋一个点了没反应的按钮）。
 
 ## `src/components/feed/feed-collection-view.tsx`
-**职责**：我的收藏**整窗视图**：收藏内容的瀑布流 + 取消收藏。
+**职责**：我的收藏**整窗视图**：收藏内容的瀑布流 + 游戏筛选 / 排序 / 关键词搜索 + 取消收藏。
 **导出**：`FeedCollectionView`（props: `userId` / `onBack` / `onOpenEntry` / `onOpenAuthor?`）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `FeedCollectionView` | feed-collection-view.tsx:52 | `COLLECTION_PAGE_SIZE`（=10）分页 + `IntersectionObserver` 600px 触底；内部 `overflow-y-auto scroll-touch`（整窗视图自己滚） |
+| `CollectionSort` / `COLLECTION_GAMES` | 约 30 / 42 | 排序 `"newest"` / `"hottest"`；游戏筛选项 `[0,1,2,3,4,100]`，`0` = 全部（**本地哨兵值，不下发到接口**） |
+| `FeedCollectionView` | 约 62 | `COLLECTION_PAGE_SIZE`（=10）分页 + `IntersectionObserver` 600px 触底；内部 `overflow-y-auto scroll-touch`（整窗视图自己滚） |
+| `visibleItems` | 约 330 | 游戏筛选 + 关键词 + 排序，全部 `useMemo` 本地完成（见备注）；`masonryItems` 由它派生 |
 
 **备注**：
 
+- 🔴 **筛选只能在前端做**：`GET /api/v2/action/list` 在抓包里**只出现过四个参数**
+  （`action=21` / `subjectId` / `pageToken` / `pageSize=10`），从来没有
+  `sortType` / `gameId` / `keyword`。给签名原文加一个未验证的参数会拿到
+  `code=10001`，那会计入失败计数并让**整个账号的 API 停 120 秒** —— 为排序付
+  这个代价明显不划算。分页仍走服务端。
+- **游戏筛选取 `entry.item.gameId`**（`FeedEntry` 本身没有 `game` / `cate` 字段，
+  那两个只有作者作品列表 `user/item/list-v2` 才带）。
+- **排序在过滤后的副本上做**：`items` 必须保持服务端顺序，否则取消收藏后的移除、
+  以及「加载更多」追加的新页都会落在错位置。
+- **关键词匹配**标题 + 正文段落（`documentParagraphs`）+ 作者昵称 + 话题名。
+  正文在列表页通常为空（`document` 只有详情接口才带），实际以标题和作者为主。
+- **必须提示「显示 N / 已加载 M 条」**（`collection_filter_hint`）：收藏是分页的，
+  用户搜不到某条很可能只是还没翻到那一页。UI 上另外给「清除筛选」按钮。
+- 工具条只在**列表有内容**时出现：空收藏时给一排筛选项，点了不会有任何变化。
+- **「筛选后为空」与「空收藏」是两个 `EmptyState`**，共用一段文案会让人以为
+  收藏被清空了。
 - **取消收藏是「成功后才移除」**，不是乐观移除：列表里都是已收藏项，乐观移除失败时会「消失又回来」，整列重排两次比等一下更刺眼。失败只回滚按钮状态。
 - 移除后在底部给 `role="status"` 的说明行（`collection_remove_hint`，4 秒自动收起），让用户知道「不是我点错了」。
 - 点赞/收藏在本地维护自己那份列表状态（同作者主页），因为收藏列表与页面级列表不是同一份数据。

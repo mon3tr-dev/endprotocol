@@ -1063,3 +1063,132 @@ seq 273 / 274。⚠️ **`action=41` 是收藏合集，`action=21` 是收藏内�
 **样例数据**：抓包账号 `sciencekill`（uid **4718764**）；有收藏内容的 uid
 **4257568**；合集作者 **448324**（凛舟poi），合集「干员一图流」
 `volumeId = 2073977771318579200`。
+
+---
+
+## 13. 第二轮体验修复（2026-12-15）：没有新端点，全是读法修正
+
+这一轮**没有新增任何后端命令或 HTTP 端点**。所有改动都是「数据一直拿得到，
+但前端读错了/没读」。逐条记下来，避免以后又改回去。
+
+### 13.1 `unread/count` 的 `total` 只算互动 —— 不能当角标来源
+
+`GET /api/v1/unread/count`（以及 `unread/latest`）的响应里：
+
+```json
+{
+  "reminderUnreadCount": { "liked": "0", "collected": "0", "replied": "0" },
+  "systemMessageUnreadCount": { "hasMore": true, "latestMessage": { … } },
+  "notificationUnreadCount": { "hasMore": true, "latestMessage": { … } },
+  "creatorMessageCount": { "hasMore": true, "latestMessage": { … } },
+  "relationUnreadCount": { "fans": "0" },
+  "atUnreadCount": { "at": "0" },
+  "notificationActivityUnreadCount": { "hasMore": true, "latestMessage": { … } },
+  "notificationNewsCenterUnreadCount": { "hasMore": true, "latestMessage": { … } },
+  "total": "0"
+}
+```
+
+**`total` 是 0，但五个分组都 `hasMore: true` 且各有一条 `latestMessage`。**
+也就是说 `total` 只统计互动提醒（赞 / 收藏 / 回复 / 粉丝 / @），系统消息、
+创作消息、活动、资讯一条都不算。
+
+后果：新账号（没有互动）的铃铛角标永不亮，进消息中心又只看到「暂时没有
+新消息」—— 用户报的「消息中心空白没有获取到消息」正是这两个 bug 叠加。
+
+修法（`src/types/feed.ts` 的 `unreadTotalCount()`）：
+
+```
+角标 = 互动 5 项之和 + 带 hasMore 的分组个数
+```
+
+分组不带宽高，按 1 计即可表达「那边还有没读的」。
+
+### 13.2 `latestMessage` 的渲染规则
+
+每个 bucket 的形状是 `{ hasMore, latestMessage? }`，`latestMessage` 字段见
+`FeedUnreadMessage`。前端要按 `id` **去重**：seq 309 里
+`notificationUnreadCount` 与 `notificationNewsCenterUnreadCount` 指向同一条
+消息（`id` 都是 `"1149"`，标题都是「影拓丰碑：暴君武装」），不去重会出现
+两张一模一样的卡片。
+
+### 13.3 第三种深链：`skland://rn?moduleName=…`
+
+之前只实现了两种：
+
+| 形态 | 例子 | 处理 |
+|------|------|------|
+| `skland://detail?id=` | `skland://detail?id=6563603` | 映射到应用内详情视图 |
+| `skland://web?url=` | `skland://web?url=https%3A%2F%2F…` | 交给内置浏览器 |
+| `skland://rn?moduleName=` | `skland://rn?moduleName=AccountPendantEditor` | **本应用没有对应 RN 页面** |
+
+第三种的 `moduleName` 实测有 `AccountPendantEditor`（头像挂件编辑）、
+`Toolbox`（工具箱）。`Toolbox` 有网页版
+（`https://game.skland.com/arknights/tools?header=0&gameId=<id>`），换出 URL
+后交给内置浏览器；其余模块**返回 `null`**，卡片渲染成禁用态而不是打开 404。
+
+### 13.4 搜索响应的 `head` 聚合区
+
+`GET /api/v2/search/item` 除 `list` 外还有 `head`：
+
+```json
+{
+  "headlineList": [], "bannerList": [], "tagList": [], "userList": [],
+  "characterList": [
+    {
+      "cardId": 277,
+      "kind": "arknightsCharacter",
+      "character": {
+        "id": "char_2013_cerber", "name": "刻俄柏", "subName": "Ceobe",
+        "rarity": 5, "professionIcon": "…", "subProfessionName": "中坚术师",
+        "characterKv": { "url": "…", "width": 1841, "height": 546, "format": "webp" },
+        "link": "https://game.skland.com/arknights/operator/detail?header=0&id=char_2013_cerber"
+      },
+      "arknightsCharacter": { /* 与上面逐字段相同 */ },
+      "list": [ { "kind": 3, "name": "游戏工具", "toolList": [ … ] } ]
+    }
+  ],
+  "activityList": []
+}
+```
+
+要点：
+
+- **`character` 与 `arknightsCharacter` 是同一份数据的两个键**，读的时候优先
+  前者、后者兜底。
+- `characterKv` 是 **1841×546 的宽幅立绘**，比普通封面宽得多，不能套
+  `coverAspect()` 那套封面比例。
+- 字段**随关键词变化**：搜「刻俄柏」时只有 `characterList` 非空，其余五个
+  全是 `[]`。所以前端必须逐个判空，全空时整块不渲染。
+- `rarity` 是数字（0–6），用 `★` 重复绘制时要先夹到 `[0, 6]`。
+
+Rust 侧 `FeedSearchPage.head` 是 `Option<serde_json::Value>` **原样透传**，
+细化的类型只存在于前端（`FeedSearchPage` / `FeedSearchCharacter` 等）。
+
+### 13.5 收藏列表的筛选只能在前端做
+
+`GET /api/v2/action/list` 在抓包里**只出现过四个参数**：
+
+```
+action=21 & subjectId=<uid> & pageToken=<token> & pageSize=10
+```
+
+从来没有 `sortType` / `gameId` / `keyword` 的样本。所以：
+
+> 🔴 **不要**给 `action/list` 加未验证的参数。传错拿到 `code=10001` 会计入
+> 失败计数，整个账号的 API 停 **120 秒** —— 为了让列表排个序付这个代价
+> 明显不划算。
+
+收藏页的游戏筛选 / 排序（最新 / 最热）/ 关键词搜索**全部在已加载的 `items`
+上用 `useMemo` 完成**，分页仍然走服务端。UI 上必须提示「显示 N / 已加载 M
+条」，否则用户搜不到会以为收藏丢了。
+
+### 13.6 关注：`relation/change` 没有返回值可读
+
+`POST /api/v1/relation/change`（body `{"kind":1|2,"userId":"<uid>"}`，
+`1` = 关注、`2` = 取关）只回 `{"code":0}`。既没有新关注状态，也没有新粉丝数。
+
+所以关注必须是**乐观更新 + 失败严格回滚**。前端本地翻转就是唯一真相，请求
+失败要翻回去，否则按钮显示「已关注」而服务端其实没记上。
+
+另一个约束：**自己不能关注自己**，`authorId === userId` 时不要渲染按钮。

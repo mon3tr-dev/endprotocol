@@ -736,6 +736,16 @@
 - 类型定义在 `src/types/feed.ts`（`FeedPage` / `FeedItem` / `FeedItemRts` / `FeedDocument` /
   `FeedUserCenter` / `FeedUserRts` / `FeedSearchPage` / `FeedHotKeyword` / `toCount` /
   `feedThumbnailUrl` / `documentParagraphs` 等）。
+- 2026-12 新增的类型与工具（同在 `src/types/feed.ts`）：
+  - `unreadTotalCount(count)` —— **未读角标的唯一正确来源**。⚠️ 不要用
+    `FeedUnreadCount.total`：那个字段只统计互动（赞/收藏/回复/粉丝/@），
+    系统消息、创作消息、活动、资讯一条都不算，新账号于是「有未读但角标不亮」。
+    这里改成「互动 5 项之和 + 带 `hasMore` 的分组个数」。见 `docs/feed_api.md` §13.1。
+  - `FeedSearchCharacter` / `FeedSearchCharacterCard` / `FeedSearchTagCard` /
+    `FeedCharacterKv` —— 把原本 `unknown[]` 的 `head.characterList` / `head.tagList`
+    细化了。注意 `characterKv` 是 **1841×546 的宽幅立绘**，不能套 `coverAspect()`。
+    `head` 里的字段**随关键词变化**（搜「刻俄柏」时只有 `characterList` 非空），
+    前端必须逐个判空。
 
 ## `src/utils/videoProxy.ts`
 **职责**：森空岛视频（HLS）的代理地址与 hls.js 参数 —— 详情播放器与网格悬停预览**共用同一份**。
@@ -753,4 +763,3 @@
 - ⚠️ **`enableWorker: false` 不能省**：自定义协议 + worker 的组合在部分 WebView 版本上取不到数据（worker 内的 fetch 不受页面协议注册影响），表现为「能加载但永远没画面」。
 - ⚠️ **`PROXY_ORIGIN` 的形态与平台强相关**：写成 `skland-media://` 时 WebView2 根本不拦截，请求直接失败、后端连一条 `[media-proxy]` 日志都没有。这是早期"推流页视频放不出来"的根因。
 - 只代理视频、**不代理图片**：图片走 `<img>` 的 no-cors 加载不受 CORS 限制，而 hls.js 用 XHR 拉 m3u8 会被 CORS 拦下。
-
