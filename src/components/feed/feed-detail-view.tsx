@@ -21,6 +21,7 @@ import {
   newSessionId,
   setSklandFeedCollect,
   setSklandFeedLike,
+  setSklandUserFollow,
   submitSklandFeedComment,
 } from "@/utils/feedService";
 import {
@@ -77,6 +78,36 @@ export interface EntryPatch {
  * 见 globals.css 的设计约束），所以一律半透明实色圆底。 */
 const OVERLAY_ACTION_CLASS =
   "inline-flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white transition-colors hover:bg-black/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60";
+
+/**
+ * 浮层按钮的「已点赞 / 已收藏」态。
+ *
+ * 与信息栏那套 [`ACTIVE_ACTION_CLASS`] 保持同一观感（实底主色 + 反色图标），
+ * 只是浮在视频画面上、没有玻璃层可叠，所以直接换圆底的填充色。原来是
+ * `text-primary` 描在 `bg-black/55` 上 —— 深紫压在深黑上半透明底，暗场景
+ * 的视频里几乎看不出激活了。
+ */
+const OVERLAY_ACTION_ACTIVE_CLASS =
+  "inline-flex h-10 w-10 items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60";
+
+/**
+ * 互动条的「已点赞 / 已收藏」态：**实底主色 + 白字**。
+ *
+ * # 为什么不能只是 `bg-primary/15 text-primary`
+ *
+ * 那套写法（紫字压 15% 紫底）在亮色封面上透出的背景里对比度不到 2:1 ——
+ * 数字（`compact(rts.liked)`）正好继承按钮的 `text-primary`，是浅紫叠浅紫，
+ * 用户在亮封面上根本读不出数字。改成实底后前景是 `--primary-foreground`
+ * （亮色主题白字 / 暗色主题近黑字，见 `globals.css` 的令牌定义），与
+ * `bg-danger text-danger-foreground` 是同一套语义配对，两种主题下都稳过 4.5:1。
+ *
+ * `lg-solid` 仍然要带：它负责撤掉 `.lg-control::before` 那层把主色压暗成灰紫
+ * 的玻璃填充（见 `globals.css` L745-753 的说明），否则实底会被二次着色。
+ */
+const ACTIVE_ACTION_CLASS = "lg-solid bg-primary text-primary-foreground";
+
+/** 互动条的未激活态：玻璃填充 + 常规前景。 */
+const IDLE_ACTION_CLASS = "lg-glass-interactive text-foreground";
 
 /**
  * 鼠标静止多久后收起视频帖的悬浮标题栏（ms）。
@@ -187,6 +218,9 @@ function FeedInfoPanel({
   onToggleLike,
   onToggleCollect,
   onOpenAuthor,
+  following,
+  followBusy,
+  onToggleFollow,
   comments,
   commentPage,
   loadingMore,
@@ -212,6 +246,17 @@ function FeedInfoPanel({
   onToggleCollect: () => void;
   /** 点作者 → 打开作者主页（不传则是纯展示） */
   onOpenAuthor?: (authorId: string) => void;
+  /** 我是否已关注作者（详情页自己维护的本地副本） */
+  following: boolean;
+  /** 关注请求进行中（防连点） */
+  followBusy: boolean;
+  /**
+   * 关注 / 取关。
+   *
+   * 不传 = 不显示关注按钮（三种情况：作者就是我自己、`userId` 缺失、
+   * 外层没有提供关注能力）。
+   */
+  onToggleFollow?: () => void;
   comments: FeedCommentEntry[];
   commentPage: FeedCommentPage | null;
   loadingMore: boolean;
@@ -236,12 +281,37 @@ function FeedInfoPanel({
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto scroll-touch px-4 py-3">
         {/* 作者 —— 整块可点，进作者主页 */}
         <div className="flex items-center gap-2">
-          <RemoteThumb
-            src={entry.user?.avatar}
-            alt={entry.user?.nickname ?? ""}
-            className="h-8 w-8 rounded-full"
-            fallbackClassName="h-8 w-8 rounded-full"
-          />
+          {/*
+           * 头像也是入口。
+           *
+           * 用 `<button>` 包住 `RemoteThumb` 而不是给缩略图加 onClick：
+           * 后者是个 `<img>`/`<div>`，键盘用户按不到、屏幕阅读器也读不出
+           * 「这里是作者主页」。⚠️ 不能把它嵌进昵称那个 `<button>` 里 ——
+           * 按钮不能嵌套按钮，浏览器会替你拆掉其中一个，布局跟着塌。
+           */}
+          {onOpenAuthor && authorId ? (
+            <button
+              type="button"
+              onClick={() => onOpenAuthor(authorId)}
+              title={t("media_feed_page.open_author")}
+              aria-label={t("media_feed_page.open_author")}
+              className="shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+            >
+              <RemoteThumb
+                src={entry.user?.avatar}
+                alt={entry.user?.nickname ?? ""}
+                className="h-8 w-8 rounded-full"
+                fallbackClassName="h-8 w-8 rounded-full"
+              />
+            </button>
+          ) : (
+            <RemoteThumb
+              src={entry.user?.avatar}
+              alt={entry.user?.nickname ?? ""}
+              className="h-8 w-8 rounded-full"
+              fallbackClassName="h-8 w-8 rounded-full"
+            />
+          )}
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold text-foreground">
               {onOpenAuthor && authorId ? (
@@ -264,14 +334,28 @@ function FeedInfoPanel({
                 : ""}
             </p>
           </div>
-          {onOpenAuthor && authorId ? (
+          {/*
+           * 关注 / 已关注。
+           *
+           * 这里原来是一个「主页」按钮 —— 但用户点开详情页之后最想做的
+           * 是把这个人关注上，而「进主页」已经由头像和昵称承担了，重复
+           * 放一个按钮等于白占位置。
+           *
+           * 已关注态用玻璃底（不是实底主色）：关注是个**低频、可逆**的
+           * 状态，染成一大块主色会比点赞按钮更抢眼，反而喧宾夺主。
+           */}
+          {onToggleFollow ? (
             <GlassButton
               size="sm"
-              variant="tertiary"
+              variant={following ? "tertiary" : "primary"}
               className="shrink-0"
-              onPress={() => onOpenAuthor(authorId)}
+              isDisabled={followBusy}
+              onPress={onToggleFollow}
+              aria-pressed={following}
             >
-              {t("media_feed_page.view_profile")}
+              {following
+                ? t("media_feed_page.following")
+                : t("media_feed_page.follow")}
             </GlassButton>
           ) : null}
         </div>
@@ -327,14 +411,16 @@ function FeedInfoPanel({
                 "[transition:color_var(--lg-dur-fast)_var(--lg-ease-standard)]",
                 "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
                 "disabled:opacity-50 disabled:pointer-events-none",
-                liked
-                  ? "lg-solid bg-primary/15 text-primary"
-                  : "lg-glass-interactive text-foreground",
+                liked ? ACTIVE_ACTION_CLASS : IDLE_ACTION_CLASS,
               ].join(" ")}
             >
               <HeartIcon className={liked ? "h-4 w-4 fill-current" : "h-4 w-4"} />
               <span className="font-semibold">{compact(rts?.liked ?? "0")}</span>
-              <span className="text-xs text-muted">
+              <span
+                className={`text-xs ${
+                  liked ? "text-primary-foreground/80" : "text-muted"
+                }`}
+              >
                 {t("media_feed_page.label_likes")}
               </span>
             </button>
@@ -349,9 +435,7 @@ function FeedInfoPanel({
                 "[transition:color_var(--lg-dur-fast)_var(--lg-ease-standard)]",
                 "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
                 "disabled:opacity-50 disabled:pointer-events-none",
-                collected
-                  ? "lg-solid bg-primary/15 text-primary"
-                  : "lg-glass-interactive text-foreground",
+                collected ? ACTIVE_ACTION_CLASS : IDLE_ACTION_CLASS,
               ].join(" ")}
             >
               <BookmarkIcon
@@ -360,7 +444,11 @@ function FeedInfoPanel({
               <span className="font-semibold">
                 {compact(rts?.collected ?? "0")}
               </span>
-              <span className="text-xs text-muted">
+              <span
+                className={`text-xs ${
+                  collected ? "text-primary-foreground/80" : "text-muted"
+                }`}
+              >
                 {t("media_feed_page.label_collects")}
               </span>
             </button>
@@ -621,6 +709,16 @@ export function FeedDetailView({
    */
   const [liked, setLiked] = useState(false);
   const [collected, setCollected] = useState(false);
+  /**
+   * 我是否已关注作者。
+   *
+   * 与 `liked` / `collected` 同样的道理：`entry.userRel.follow` 是列表快照，
+   * 点完关注不会自动变，而 `relation/change` 只回 `{code:0}` 不回新状态。
+   * 所以本地维护一份可写副本。
+   */
+  const [following, setFollowing] = useState(false);
+  /** 关注请求进行中（防连点） */
+  const [followBusy, setFollowBusy] = useState(false);
   /** 是否正在播关闭动画（此时整层挂 `.flip-out` 并忽略交互） */
   const [closing, setClosing] = useState(false);
   /** 同一次「进入详情页」内翻页必须复用同一个 listId */
@@ -726,6 +824,7 @@ export function FeedDetailView({
     // 先用列表项带过来的状态铺底，详情回来后再以服务端快照为准
     setLiked(Boolean(initial?.itemRel.like));
     setCollected(Boolean(initial?.itemRel.collect));
+    setFollowing(Boolean(initial?.userRel?.follow));
 
     void (async () => {
       const [detailResult, commentResult] = await Promise.all([
@@ -743,6 +842,7 @@ export function FeedDetailView({
         // 详情带的是**最新**的服务端状态，覆盖列表项那份可能已过期的快照
         setLiked(Boolean(detailResult.itemRel.like));
         setCollected(Boolean(detailResult.itemRel.collect));
+        setFollowing(Boolean(detailResult.userRel?.follow));
       }
       if (commentResult) {
         setComments(commentResult.list);
@@ -812,6 +912,29 @@ export function FeedDetailView({
     }
     setActionBusy(false);
   }, [actionBusy, collected, itemId, onEntryChanged, userId]);
+
+  /**
+   * 关注 / 取关作者。
+   *
+   * 与点赞收藏同一套：**乐观更新 + 失败严格回滚**。`relation/change` 只回
+   * `{code:0}`，既不回新关注状态也不回新粉丝数，所以本地翻转就是唯一真相，
+   * 失败必须翻回去 —— 否则按钮会显示「已关注」而服务端其实没记上。
+   *
+   * 关注对象是**作者**，不是内容，所以这里不回写列表（`onEntryChanged` 只
+   * 管 `itemRel` / `itemRts`）；同一个作者的另一条内容是否要同步关注态，交
+   * 给下次进详情时以服务端快照为准。
+   */
+  const handleToggleFollow = useCallback(async () => {
+    const authorId = entry?.user?.id ?? entry?.item.userId ?? "";
+    // 自己关注自己：服务端会拒；信息栏也不会渲染这个按钮（见下方 `onToggleFollow`）
+    if (!authorId || followBusy || authorId === userId) return;
+    const next = !following;
+    setFollowBusy(true);
+    setFollowing(next);
+    const ok = await setSklandUserFollow(userId, authorId, next);
+    if (!ok) setFollowing(!next);
+    setFollowBusy(false);
+  }, [entry, followBusy, following, userId]);
 
   /**
    * 发表评论。
@@ -1020,6 +1143,9 @@ export function FeedDetailView({
    */
   const hasMedia = mediaItems.length > 0;
 
+  /** 作者 id：`user.id` 优先，退回内容自带的 `userId`（与信息栏里的算法一致）。 */
+  const entryAuthorId = entry?.user?.id ?? entry?.item.userId ?? "";
+
   const infoPanel = entry ? (
     <FeedInfoPanel
       entry={entry}
@@ -1034,6 +1160,19 @@ export function FeedDetailView({
       onToggleLike={() => void handleToggleLike()}
       onToggleCollect={() => void handleToggleCollect()}
       onOpenAuthor={onOpenAuthor}
+      following={following}
+      followBusy={followBusy}
+      /*
+       * 三个条件缺一不可：
+       * - `userId` 为空 → 没有凭据，点了也只会失败；
+       * - 作者就是我自己 → 服务端会拒（自己不能关注自己）；
+       * - 作者 id 缺失 → 没有目标。
+       */
+      onToggleFollow={
+        entryAuthorId && entryAuthorId !== userId
+          ? () => void handleToggleFollow()
+          : undefined
+      }
       comments={comments}
       commentPage={commentPage}
       loadingMore={loadingMore}
@@ -1262,13 +1401,13 @@ export function FeedDetailView({
                         disabled={actionBusy}
                         onClick={() => void handleToggleLike()}
                         title={t("media_feed_page.like_action")}
-                        className={OVERLAY_ACTION_CLASS}
+                        className={
+                          liked
+                            ? OVERLAY_ACTION_ACTIVE_CLASS
+                            : OVERLAY_ACTION_CLASS
+                        }
                       >
-                        <HeartIcon
-                          className={
-                            liked ? "h-5 w-5 fill-current text-primary" : "h-5 w-5"
-                          }
-                        />
+                        <HeartIcon className={liked ? "h-5 w-5 fill-current" : "h-5 w-5"} />
                       </button>
                       <span className="-mt-1.5 text-[10px] font-semibold text-white/85">
                         {compact(rts?.liked ?? "0")}
@@ -1280,14 +1419,14 @@ export function FeedDetailView({
                         disabled={actionBusy}
                         onClick={() => void handleToggleCollect()}
                         title={t("media_feed_page.collect_action")}
-                        className={OVERLAY_ACTION_CLASS}
+                        className={
+                          collected
+                            ? OVERLAY_ACTION_ACTIVE_CLASS
+                            : OVERLAY_ACTION_CLASS
+                        }
                       >
                         <BookmarkIcon
-                          className={
-                            collected
-                              ? "h-5 w-5 fill-current text-primary"
-                              : "h-5 w-5"
-                          }
+                          className={collected ? "h-5 w-5 fill-current" : "h-5 w-5"}
                         />
                       </button>
                       <span className="-mt-1.5 text-[10px] font-semibold text-white/85">
