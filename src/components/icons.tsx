@@ -16,6 +16,7 @@ import {
   Code,
   FolderOpen,
   Plus,
+  Check,
   ChevronLeft,
   Pencil,
   Trash2,
@@ -96,6 +97,7 @@ export const TagIcon = createMorphIcon(Tag);
 export const FolderIcon = createMorphIcon(Folder);
 export const BellIcon = createMorphIcon(Bell);
 export const PlusIcon = createMorphIcon(Plus);
+export const CheckIcon = createMorphIcon(Check);
 export const ChevronLeftIcon = createMorphIcon(ChevronLeft);
 export const EditIcon = createMorphIcon(Pencil);
 export const TrashIcon = createMorphIcon(Trash2);

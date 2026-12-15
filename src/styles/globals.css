@@ -2506,6 +2506,102 @@ html[data-window-radius="self"] {
 }
 
 /* ------------------------------------------------------------------
+ * 互动按钮的点击反馈（点赞 / 收藏 / 关注）。
+ *
+ * 三个动作都是**乐观翻转**的（点下去本地立刻变，失败再回滚），所以动画必须
+ * 表达「刚刚发生了什么」而不是「正在等结果」：
+ *   - `.lg-action-pop`     —— 激活。图标短促放大再回弹，制造「按下去弹起来」
+ *                             的实感。用 `backwards` 而非 `both`：结束后不再
+ *                             保留动画属性，否则 `transform` 会一直压在元素
+ *                             上，`hover` 的位移再也盖不过去。
+ *   - `.lg-action-unpop`   —— 取消。比激活**轻**：只缩一下（0.88）就回来，
+ *                             不放大。取消是「撤回」，不该和「新增」一样张扬。
+ *   - `.lg-action-burst`   —— 激活瞬间从图标中心扩散出去的一圈光环，只给点赞
+ *                             用（点赞是最高频的正向动作，值得多一层）。
+ *
+ * 三者都作用在**图标元素本身**（不是按钮），这样按钮的玻璃底不会被 `transform`
+ * 提着走 —— 宿主带 `filter`/`transform` 会变成 backdrop root，玻璃当场失效，
+ * 这个坑在 globals.css 的 `.lg-glass-interactive` 一节已经踩过一次。
+ * ------------------------------------------------------------------ */
+@keyframes lg-action-pop {
+  0% {
+    transform: scale(1);
+  }
+  38% {
+    transform: scale(1.32);
+  }
+  68% {
+    transform: scale(0.94);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes lg-action-unpop {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(0.86);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes lg-action-burst {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.35);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.9);
+  }
+}
+
+/* 图标要能绕自身中心缩放：`inline-block` 才吃 `transform`（SVG 本身是
+ * inline 元素），`transform-origin: center` 显式写出来，免得某些布局下
+ * 原点落到基线上、缩放看起来是「往下掉」。
+ *
+ * `will-change` 只挂在两个动画类上、不常驻：常驻会让每个互动图标永久
+ * 提升成一个合成层，详情页里是小事，但同一条规则被复制到列表卡片上时
+ * 就是「几百个永不释放的图层」（与 `.lg-material` 那条内存教训同源）。 */
+.lg-action-icon {
+  display: inline-block;
+  transform-origin: center;
+}
+.lg-action-pop {
+  will-change: transform;
+  animation: lg-action-pop 420ms var(--lg-ease-spring);
+}
+.lg-action-unpop {
+  will-change: transform;
+  animation: lg-action-unpop 280ms var(--lg-ease-standard);
+}
+
+/* 光环：只给**圆形浮层按钮**用（见 feed-detail-view.tsx）。
+ *
+ * 刻意做成「中空环」而不是实心径向渐变：实心版最不透明处正好压在图标上，
+ * 激活瞬间图标会被糊掉 —— 而那一刻用户最想看清的恰恰是图标变成了实心。
+ * 环从 45% 处才开始着色，图标全程清晰。
+ *
+ * 宽度铺满按钮（`inset: 0` + `border-radius: inherit`），只在 40×40 的圆底
+ * 上成立；拉伸到信息栏那种长条按钮上会变成一片横扫的光斑，所以那边不用。 */
+.lg-action-burst {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at center,
+    transparent 45%,
+    color-mix(in srgb, var(--primary) 75%, transparent) 72%,
+    transparent 100%
+  );
+  animation: lg-action-burst 520ms var(--lg-ease-emphasized) forwards;
+}
+
+/* ------------------------------------------------------------------
  * prefers-reduced-motion：收敛「位移」，保留「淡入」。
  * 此前一律压到 0.01ms——等价于把动画全部换成硬切：卡片上跳、开关切换、
  * 下拉展开全部变成瞬时闪现（与「系统里关了动画效果」的观感完全一致）。

@@ -328,6 +328,38 @@
 - 这两个 Hook 原先写在 `pages/media-feed.tsx` 里；卡片/详情拆到 `components/feed/` 后必须外提 ——
   复制一份会出现两套格式化规则，两边数字迟早不一致。
 
+## `src/hooks/useActionFeedback.ts`
+**职责**：互动按钮（点赞 / 收藏 / 关注）的点击反馈 —— 决定图标该播「激活」还是「取消」动画，并给出用于重播光环的序号。
+**导出**：`useActionFeedback`（useActionFeedback.ts:26）、`actionIconClass`（:76）、`ActionPhase`（类型，:22）。
+**主要依赖**：`react`（useState/useEffect/useRef）；CSS 侧依赖 `styles/globals.css` 的 `.lg-action-icon` / `.lg-action-pop` / `.lg-action-unpop` / `.lg-action-burst`。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `ActionPhase` | useActionFeedback.ts:22 | `"pop" \| "unpop" \| null` —— 激活 / 取消 / 静止 |
+| `useActionFeedback` | :26-71 | 入参是当前状态（`liked` / `collected` / `following`），返回 `{phase, burstKey}` |
+| `actionIconClass` | :76-82 | `phase` → 图标类名；`lg-action-icon` 常驻（提供 `inline-block` + `transform-origin`），动画类只在动画期间挂着 |
+
+**备注**：
+
+- 🔴 **`previousRef` 初值必须是 `null` 而不是 `value`**：首次挂载是「把已有状态加载出来」，
+  不是「用户点了一下」。初值取 `value` 会让打开一条**已经点过赞**的帖子先播一次点赞动画，
+  看起来像刚被别人点了一下。
+- **用定时器清 `phase`，不用 `onAnimationEnd`**：动画元素的父级随时可能因列表更新而卸载，
+  `animationend` 不一定来；漏掉一次 `phase` 就永远停在动画态，而 CSS 动画只在类名**变化**时
+  重播 —— 加一个已经存在的类名是空操作，等于该按钮从此哑掉。定时器不会漏。
+- **`burstKey` 递增 + 拼进 `key`** 是重播同一段 CSS 动画的唯一可靠写法。布尔表达不了「再播一次」
+  （`true → true` 类名没变）；另一条路「移除类名 → 强制 reflow → 加回类名」在 React 里既丑
+  又容易和并发渲染打架。
+- **`will-change` 只挂在 `.lg-action-pop` / `.lg-action-unpop` 上，不常驻**：常驻会让每个互动
+  图标永久提升成合成层。详情页里是小事，但同一条规则被复制到列表卡片上就是「几百个永不释放的
+  图层」—— 与 `.lg-material` 那条内存教训同源（见 `ui_components.md` 的玻璃层级说明）。
+- 取消动效（`unpop`，缩到 0.86）刻意比激活（`pop`，放大到 1.32）**轻**：取消是「撤回」，
+  不该和「新增」一样张扬。
+- **失败回滚也会播 `unpop`**：点赞失败时 `liked` 从 `true` 翻回 `false`，动画照常触发。
+  这是想要的 —— 视觉上正好表达「刚才那下被撤销了」，比无声无息地变回去更清楚。
+- `prefers-reduced-motion` 不需要在本文件里处理：`globals.css` 末尾那条全局规则会把
+  `animation-duration` 统一压到 80ms。
+
 ## `src/hooks/useElapsedSeconds.ts`
 **职责**：等待计时 Hook——`active` 为 true 时从 0 开始每秒 +1，变回 false 时归零。给「只有转圈、没有进度」的等待加一个可见的时间刻度，让用户能判断「还在跑」还是「已经卡死」。
 **导出**：`useElapsedSeconds(active: boolean): number`（useElapsedSeconds.ts:13）。

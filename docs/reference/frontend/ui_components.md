@@ -14,9 +14,11 @@
 | `prefersReducedMotion` | 约 100 | 读 `matchMedia("(prefers-reduced-motion: reduce)")`；无 `matchMedia` 时视为「未要求」 |
 | `closing` / `closingRef` / `closeTimerRef` | 约 624 / 634 / 632 | 关闭动画状态（`closing` 驱动 `.flip-out`）、同帧连点挡板、出栈定时器 |
 | `OVERLAY_ACTION_CLASS` | 约 78 | 视频画面上的浮层按钮（点赞/收藏/评论）。**纯色不用玻璃**：画面是任意颜色，玻璃在上面会糊成一块 |
-| `ACTIVE_ACTION_CLASS` | 约 105 | 互动条「已点赞 / 已收藏」态：**实底主色 + `text-primary-foreground`**。⚠️ 不能用 `bg-primary/15 text-primary` —— 那是浅紫压浅紫，亮色封面上对比度不到 2:1，数字读不出来。`lg-solid` 必须带（撤掉 `.lg-control::before` 的玻璃填充，否则主色被二次压暗） |
-| `IDLE_ACTION_CLASS` | 约 111 | 互动条未激活态：`lg-glass-interactive text-foreground` |
+| `ACTIVE_ACTION_CLASS` | 约 111 | 互动条「已点赞 / 已收藏」态：**实底主色 + `text-primary-foreground`**。⚠️ 不能用 `bg-primary/15 text-primary` —— 那是浅紫压浅紫，亮色封面上对比度不到 2:1，数字读不出来。`lg-solid` 必须带（撤掉 `.lg-control::before` 的玻璃填充，否则主色被二次压暗） |
+| `IDLE_ACTION_CLASS` | 约 114 | 互动条未激活态：`lg-glass-interactive text-foreground` |
 | `OVERLAY_ACTION_ACTIVE_CLASS` | 约 96 | 视频浮层按钮的激活态：圆底 `bg-primary text-primary-foreground`。原来是 `text-primary` 描在 `bg-black/55` 上，暗场景视频里看不出激活 |
+| `likeFeedback` / `collectFeedback` / `followFeedback` | 约 289 | 信息栏三个互动按钮的点击反馈（`useActionFeedback`，见 [entry_and_app.md](entry_and_app.md)）。光环只给视频浮层用，长条按钮上只有图标缩放 |
+| `overlayLikeFeedback` / `overlayCollectFeedback` | 约 783 | 视频浮层两个按钮的反馈，**与信息栏是两套独立状态**：位置互不相干，但 `FeedInfoPanel` 是本组件的子节点，共用一份 phase 会「点浮层、信息栏也跟着弹」 |
 | `FeedNextPreview` | 约 130 | 上滑联播的**下一条预览层**：封面 + 标题 + 作者/点赞/时间，**不挂播放器**（避免「划一下试试」也建一路 HLS）。只有当前是视频帖且有下一条时渲染 |
 | `FeedInfoPanel` | 约 213 | 作者 / 正文 / 态度标签 / 互动合计 / 热评 / 评论列表 + 底部固定输入框。**图文帖与视频帖共用一份实现**，只是摆放容器不同。2026-12 起作者行的按钮是**关注 / 已关注**（不再是「主页」），头像与昵称都可点进作者主页 |
 | `FeedDetailViewProps` | 约 570 | `entry`（已收窄为 `FeedEntry`，视图栈保证非空）等，见上 |
@@ -77,6 +79,22 @@
     ⚠️ **不能嵌进昵称那个 `<button>`** —— 按钮不能嵌套按钮，浏览器会拆掉一个、布局跟着塌。
   - `onOpenAuthor` 在本组件只有 **1 个参数**（`authorId`），与 `FeedCard` 的
     `(authorId, avatar?)` 不同 —— 详情页没有卡片可量矩形，共享元素动画退化为普通入场。
+- **点赞 / 收藏 / 关注的点击反馈（2026-12 加）**：`useActionFeedback` 给出 `phase`
+  （`pop` 激活 / `unpop` 取消）与 `burstKey`，图标套 `actionIconClass(phase)`。
+  - **图标上缩放的，不是按钮**：按钮是 `.lg-control` 玻璃宿主，给它挂 `transform`
+    会变成 backdrop root，`::before` 的 `backdrop-filter` 当场采不到背后的壁纸 ——
+    这个坑 `globals.css` 的 `.lg-glass-interactive` 一节已经踩过一次。
+  - **光环（`.lg-action-burst`）只给视频浮层**那种 40×40 圆底按钮。信息栏是
+    「图标 + 数字 + 文字」的长条，`inset: 0` 的径向渐变铺上去会变成一道横扫的光斑。
+  - 光环做成**中空环**而不是实心渐变：实心版最不透明处正好压在图标上，激活瞬间
+    图标被糊掉 —— 而那一刻用户最想看清的正是图标变成了实心。
+  - **关注按钮两端都保留图标**（未关注 `PlusIcon` / 已关注 `CheckIcon`，各自不同的
+    `key`）。写成「未关注才有加号」会让点下去时加号被卸载，元素连同 `key` 一起消失，
+    缩放动画根本没有机会播 —— 表现就是「点了关注，按钮换了文字，什么也没动」。
+    两个 `key` 让 React 重建图标元素，新元素一挂载就带着动画类跑一遍。
+  - 浮层与信息栏**各持一套**反馈状态：共用一份会让「点浮层、信息栏图标也跟着弹」。
+  - 失败回滚同样会播 `unpop`，视觉上正好表达「刚才那下被撤销了」。
+  - `prefers-reduced-motion` 不用在这里处理，`globals.css` 末尾的全局规则会压到 80ms。
 - ⚠️ **详情 effect 的依赖只能有 `itemId`**，不能放 `entry` 对象：点赞/收藏会 `setEntries`，传进来的 `entry` 换了新引用但内容没变，effect 会重跑 → 正文被清空 → 闪一下「加载正文」。
 - 视频走 `HlsVideo`（`autoPlay` + `defaultMuted`：静音起播才不会被 WebView 拦）。
 - `ImageViewer` 是唯一保留的浮层（大图查看器），portal 到 body；

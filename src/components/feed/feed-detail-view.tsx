@@ -8,8 +8,12 @@ import { MediaPager } from "@/components/ui/media-pager";
 import { RemoteThumb } from "@/components/ui/remote-thumb";
 import { ChevronLeftIcon, CommentIcon } from "@/components/ui/app-icon";
 import { FeedViewHeader } from "@/components/feed/feed-view-header";
-import { BookmarkIcon, HeartIcon } from "@/components/icons";
+import { BookmarkIcon, CheckIcon, HeartIcon, PlusIcon } from "@/components/icons";
 import { useCompactCount, useRelativeTime } from "@/hooks/useFeedFormat";
+import {
+  actionIconClass,
+  useActionFeedback,
+} from "@/hooks/useActionFeedback";
 import {
   FEED_SWIPE_VAR,
   useFeedSwipeAdvance,
@@ -275,6 +279,17 @@ function FeedInfoPanel({
   const compact = useCompactCount();
   const authorId = entry.user?.id ?? entry.item.userId;
 
+  /*
+   * 三个互动按钮的点击反馈。
+   *
+   * 只挂在这一层（信息栏），视频浮层那几个按钮**复用同一份 phase** —— 移动端
+   * 浮层与信息栏是同一个状态的两种呈现，用户不可能同时看到，共用一份即可；
+   * 分成两套反而会出现「浮层点了、切回信息栏没有动画」的错位。
+   */
+  const likeFeedback = useActionFeedback(liked);
+  const collectFeedback = useActionFeedback(collected);
+  const followFeedback = useActionFeedback(following);
+
   return (
     <div className={`flex min-h-0 min-w-0 flex-col ${className ?? ""}`}>
       {/* 可滚动区 */}
@@ -352,6 +367,32 @@ function FeedInfoPanel({
               isDisabled={followBusy}
               onPress={onToggleFollow}
               aria-pressed={following}
+              /*
+               * 加号 ↔ 对勾。
+               *
+               * 两端都保留图标，不写成「未关注才有加号」：那样点下去时加号会
+               * 被**卸载**，`key` 连同元素一起没了，scaling 动画根本没有机会
+               * 播出来 —— 表现就是「点关注，按钮瞬间换了文字，什么也没动」。
+               * 换成两个不同的 `key`，React 会重建图标元素，新元素一挂载就
+               * 带着动画类跑一遍，正好是想要的「加进去 → 打上勾」。
+               *
+               * 加号承担「这是可以添加的动作」的提示：按钮是实底主色时，光看
+               * 「关注」二字容易被当成跳转链接。已关注态配对勾则是「已生效」，
+               * 比纯文字更快读。
+               */
+              startContent={
+                following ? (
+                  <CheckIcon
+                    key="following"
+                    className={`h-3.5 w-3.5 ${actionIconClass(followFeedback.phase)}`}
+                  />
+                ) : (
+                  <PlusIcon
+                    key="follow"
+                    className={`h-3.5 w-3.5 ${actionIconClass(followFeedback.phase)}`}
+                  />
+                )
+              }
             >
               {following
                 ? t("media_feed_page.following")
@@ -414,7 +455,16 @@ function FeedInfoPanel({
                 liked ? ACTIVE_ACTION_CLASS : IDLE_ACTION_CLASS,
               ].join(" ")}
             >
-              <HeartIcon className={liked ? "h-4 w-4 fill-current" : "h-4 w-4"} />
+              {/*
+               * 这里只有图标缩放，**不加光环**：这条按钮是「图标 + 数字 +
+               * 文字」的长条，光环铺满它只会变成一道横扫的光斑。光环留给
+               * 视频浮层那种 40×40 的圆底按钮。
+               */}
+              <HeartIcon
+                className={`h-4 w-4 ${actionIconClass(likeFeedback.phase)} ${
+                  liked ? "fill-current" : ""
+                }`}
+              />
               <span className="font-semibold">{compact(rts?.liked ?? "0")}</span>
               <span
                 className={`text-xs ${
@@ -439,7 +489,9 @@ function FeedInfoPanel({
               ].join(" ")}
             >
               <BookmarkIcon
-                className={collected ? "h-4 w-4 fill-current" : "h-4 w-4"}
+                className={`h-4 w-4 ${actionIconClass(collectFeedback.phase)} ${
+                  collected ? "fill-current" : ""
+                }`}
               />
               <span className="font-semibold">
                 {compact(rts?.collected ?? "0")}
@@ -719,6 +771,16 @@ export function FeedDetailView({
   const [following, setFollowing] = useState(false);
   /** 关注请求进行中（防连点） */
   const [followBusy, setFollowBusy] = useState(false);
+  /*
+   * 视频浮层那组按钮的点击反馈，与 `FeedInfoPanel` 里那份是**两套独立状态**。
+   *
+   * 两处渲染的是同一个 `liked`，但组件位置上互不相干（浮层在媒体舞台上、
+   * 信息栏在另一棵子树里），而 `FeedInfoPanel` 是本组件的子节点。若共用一个
+   * phase，就得把状态提到本组件再往下传，浮层点赞会连带信息栏的图标一起弹 ——
+   * 用户只点了一处，屏幕上却动了两处。各自持有，各自只对自己那次点击负责。
+   */
+  const overlayLikeFeedback = useActionFeedback(liked);
+  const overlayCollectFeedback = useActionFeedback(collected);
   /** 是否正在播关闭动画（此时整层挂 `.flip-out` 并忽略交互） */
   const [closing, setClosing] = useState(false);
   /** 同一次「进入详情页」内翻页必须复用同一个 listId */
@@ -1403,11 +1465,22 @@ export function FeedDetailView({
                         title={t("media_feed_page.like_action")}
                         className={
                           liked
-                            ? OVERLAY_ACTION_ACTIVE_CLASS
-                            : OVERLAY_ACTION_CLASS
+                            ? `${OVERLAY_ACTION_ACTIVE_CLASS} relative`
+                            : `${OVERLAY_ACTION_CLASS} relative`
                         }
                       >
-                        <HeartIcon className={liked ? "h-5 w-5 fill-current" : "h-5 w-5"} />
+                        {overlayLikeFeedback.burstKey > 0 && liked ? (
+                          <span
+                            key={overlayLikeFeedback.burstKey}
+                            aria-hidden="true"
+                            className="lg-action-burst"
+                          />
+                        ) : null}
+                        <HeartIcon
+                          className={`h-5 w-5 ${actionIconClass(overlayLikeFeedback.phase)} ${
+                            liked ? "fill-current" : ""
+                          }`}
+                        />
                       </button>
                       <span className="-mt-1.5 text-[10px] font-semibold text-white/85">
                         {compact(rts?.liked ?? "0")}
@@ -1421,12 +1494,21 @@ export function FeedDetailView({
                         title={t("media_feed_page.collect_action")}
                         className={
                           collected
-                            ? OVERLAY_ACTION_ACTIVE_CLASS
-                            : OVERLAY_ACTION_CLASS
+                            ? `${OVERLAY_ACTION_ACTIVE_CLASS} relative`
+                            : `${OVERLAY_ACTION_CLASS} relative`
                         }
                       >
+                        {overlayCollectFeedback.burstKey > 0 && collected ? (
+                          <span
+                            key={overlayCollectFeedback.burstKey}
+                            aria-hidden="true"
+                            className="lg-action-burst"
+                          />
+                        ) : null}
                         <BookmarkIcon
-                          className={collected ? "h-5 w-5 fill-current" : "h-5 w-5"}
+                          className={`h-5 w-5 ${actionIconClass(
+                            overlayCollectFeedback.phase,
+                          )} ${collected ? "fill-current" : ""}`}
                         />
                       </button>
                       <span className="-mt-1.5 text-[10px] font-semibold text-white/85">
