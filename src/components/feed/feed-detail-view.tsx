@@ -362,8 +362,17 @@ function FeedInfoPanel({
           {onToggleFollow ? (
             <GlassButton
               size="sm"
-              variant={following ? "tertiary" : "primary"}
-              className="shrink-0"
+              variant={following ? "secondary" : "primary"}
+              /*
+               * `disabled:opacity-100` 覆盖基础类的 `disabled:opacity-50`。
+               *
+               * 关注是乐观更新的：点下去 `following` 立刻翻 true、按钮当场换成
+               * 已关注样式，同时 `followBusy` 把按钮置为 disabled。若不覆盖，
+               * 这两件事会在同一帧生效 —— 用户看到的是「刚变过去的已关注按钮
+               * 立刻被压成半透明」，等接口回来才恢复。拦连点仍然靠 `isDisabled`
+               * 给出的原生 `disabled`，只是不去改它的外观。
+               */
+              className="shrink-0 disabled:opacity-100"
               isDisabled={followBusy}
               onPress={onToggleFollow}
               aria-pressed={following}
@@ -445,13 +454,25 @@ function FeedInfoPanel({
             <button
               type="button"
               aria-pressed={liked}
+              /*
+               * 请求期间照常 `disabled`（挡住连点、从 Tab 序列里摘掉、读屏器
+               * 会念「不可用」），但**不降透明度**。
+               *
+               * 原本这里挂着 `disabled:opacity-50`：点下去的一瞬间 `actionBusy`
+               * 变 true，按钮整块被压成半透明，几百毫秒后恢复 —— 而这一下正好
+               * 叠在**乐观更新已经生效**的画面上（图标已实心、底色已转主色），
+               * 看起来像「点坏了」，透明度一闪一闪。
+               *
+               * 单击反馈已经由底色切换 + 图标弹跳给出，busy 期不需要再靠变暗
+               * 表达「处理中」；防连点也不依赖外观，`handleToggleLike` 开头的
+               * `if (actionBusy || !itemId) return` 会让重复点击直接早退。
+               */
               disabled={actionBusy}
               onClick={onToggleLike}
               className={[
                 "lg-control inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm",
                 "[transition:color_var(--lg-dur-fast)_var(--lg-ease-standard)]",
                 "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
-                "disabled:opacity-50 disabled:pointer-events-none",
                 liked ? ACTIVE_ACTION_CLASS : IDLE_ACTION_CLASS,
               ].join(" ")}
             >
@@ -478,13 +499,13 @@ function FeedInfoPanel({
             <button
               type="button"
               aria-pressed={collected}
+              /* 同上：拦连点靠 `disabled`，视觉不降透明度，避免点下去闪一下灰。 */
               disabled={actionBusy}
               onClick={onToggleCollect}
               className={[
                 "lg-control inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm",
                 "[transition:color_var(--lg-dur-fast)_var(--lg-ease-standard)]",
                 "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
-                "disabled:opacity-50 disabled:pointer-events-none",
                 collected ? ACTIVE_ACTION_CLASS : IDLE_ACTION_CLASS,
               ].join(" ")}
             >

@@ -95,6 +95,22 @@
   - 浮层与信息栏**各持一套**反馈状态：共用一份会让「点浮层、信息栏图标也跟着弹」。
   - 失败回滚同样会播 `unpop`，视觉上正好表达「刚才那下被撤销了」。
   - `prefers-reduced-motion` 不用在这里处理，`globals.css` 末尾的全局规则会压到 80ms。
+  - **busy 期不降透明度**：信息栏的点赞 / 收藏原先带 `disabled:opacity-50`
+    （`buttonVariants` 基础类也有一份，`GlassButton` 在 `isDisabled` 时命中）。
+    请求期间 `actionBusy` / `followBusy` 置 true，按钮被压成半透明、几百毫秒后
+    恢复 —— 而这一下正好叠在**乐观更新已经生效**的画面上（底色已转主色、
+    图标已实心），看起来像「点坏了」，一次点击里闪两下透明度。现在拦连点仍靠
+    原生 `disabled`，但视觉上不再变暗：信息栏两处直接删掉 `disabled:opacity-50`，
+    关注按钮用 `disabled:opacity-100` 覆盖基础类（`twMerge` 能正确覆盖同名
+    `disabled:` 变体，已实测）。全库没有任何 `:disabled` / `[disabled]` 的
+    CSS 变暗规则，所以覆盖类名就够。
+  - **已关注态用 `secondary`，不是 `tertiary`**：`tertiary` 是
+    `bg-transparent` 且**不带 `lg-control`**（玻璃底只挂在
+    primary/secondary/outline/danger 四个变体上），点完关注后按钮会塌成一块
+    纯透明，只剩灰字「已关注」—— 用户看到的就是「背景直接消失」。`secondary`
+    的 `lg-control lg-glass-interactive` 提供 `::before` 玻璃填充
+    （`--lg-fill-control`），既是「已生效」的次级语义，又不会塌掉。
+    `aria-pressed` 不影响玻璃填充（只有 `aria-checked` 会命中），无需额外处理。
 - ⚠️ **详情 effect 的依赖只能有 `itemId`**，不能放 `entry` 对象：点赞/收藏会 `setEntries`，传进来的 `entry` 换了新引用但内容没变，effect 会重跑 → 正文被清空 → 闪一下「加载正文」。
 - 视频走 `HlsVideo`（`autoPlay` + `defaultMuted`：静音起播才不会被 WebView 拦）。
 - `ImageViewer` 是唯一保留的浮层（大图查看器），portal 到 body；
