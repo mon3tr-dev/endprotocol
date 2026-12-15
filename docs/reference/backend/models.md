@@ -498,6 +498,31 @@ derive 均为 `Serialize, Deserialize, Clone, Debug` + 容器 `rename_all = "cam
 | `FeedSearchSuggestion` | feed.rs:713 | `GET /api/v1/search/suggestion` 的 `data`：**裸字符串数组** |
 | `FeedSearchPage` | feed.rs:720 | `GET /api/v2/search/item` 的 `data`：与 `FeedPage` 同构，多 `head` 聚合区（保留原始 JSON，因为除 `tagList` 外形状未验证） |
 
+### 消息中心 / 收藏 / 合集（第三批抓包新增，`F:\catch2`）
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `FeedUnreadBucket` | feed.rs:773 | `{hasMore}` —— **只表示「有没有」，没有条数**。`systemMessage` / `notification` / `creatorMessage` / `incomeMessage` / `notificationActivity` / `notificationNewsCenter` 六个分组都是这个类型 |
+| `FeedReminderUnreadCount` | feed.rs:783 | `reminderUnreadCount`：`liked` / `collected` / `replied`，**均为字符串数字** |
+| `FeedRelationUnreadCount` | feed.rs:795 | `relationUnreadCount`：`fans`（字符串数字） |
+| `FeedAtUnreadCount` | feed.rs:803 | `atUnreadCount`：`at`（字符串数字） |
+| `FeedUnreadCount` | feed.rs:814 | `GET /api/v1/unread/count` **与** `/unread/latest` 共用的 `data`；方法 `total_count()` 求和出未读总数（首页角标只用它） |
+| `FeedUnreadMessage` | feed.rs:854 | 各分组的 `latestMessage`；方法 `kind_label()` 把数字 `kind` 映射成可读名。⚠️ `activityStartAtTs`/`activityEndAtTs` 是**字符串**，`startAtTs`/`createdAtTs` 是**数字** |
+| `FeedNotificationCover` | feed.rs:908 | 通知封面（`image` 形状与 `FeedImage` 不同，故单独定义） |
+| `FeedNotificationActivity` | feed.rs:942 | 活动中心一项：`notification` + `assistant` |
+| `FeedAssistant` | feed.rs:950 | 发布通知的运营号：`id` / `nickname` / `profile` / `avatarUrl` / `userId`。官方号 `userId = "0"`；`18` = 泰拉信使公署（明日方舟）、`20` = 塔卫二勘测局（终末地） |
+| `FeedNotificationActivityPage` | feed.rs:965 | `GET /api/v1/notification/activity/list` 的 `data`；`pageToken` 是 base64 JSON，原样回传 |
+| `FeedVolumeItemRef` | feed.rs:981 | `volume.items[]`：**只有** `itemId` + `createdAt`，不含内容 |
+| `FeedVolumeSnapshot` | feed.rs:990 | `volume.Snapshots[]` 的一项 |
+| `FeedVolumeCover` | feed.rs:1008 | ⚠️ `width`/`height` 是**数字**（`FeedImage` 的是字符串），且没有 `size`/`format`/`infos` |
+| `FeedVolume` | feed.rs:1024 | 合集主体。⚠️ `Snapshots` 是**大写 S** → `#[serde(rename = "Snapshots", alias = "snapshots", skip_serializing_if = "Vec::is_empty", default)]`；`createdAtTs`/`updatedAtTs` 是**数字**（通知里的是字符串） |
+| `FeedVolumeRts` | feed.rs:1056 | `collected` / `viewed` / `itemNumber`，**全是字符串** |
+| `FeedVolumeRel` | feed.rs:1068 | `collect` —— 我是否收藏了这个**合集** |
+| `FeedVolumeEntry` | feed.rs:1075 | 合集列表一项：`{volume, user, volumeRts, volumeRel, topItems}` |
+| `FeedVolumePage` | feed.rs:1088 | `GET /api/v2/item/volume/list` 的 `data`：`list` / `pageToken` / `pageSize` / `hasMore` |
+| `FeedVolumeDetail` | feed.rs:1101 | `GET /api/v2/item/volume/info` 的 `data`。⚠️ **无 list/pageToken 包装**，顶层直接是 `{volume, user, volumeRts, volumeRel, topItems}` |
+| `de_string_or_number` | feed.rs（私有） | 计数反序列化助手：`"9"` 与 `9` 都能吃。服务端同一字段在不同端点上类型不一致（如 `volumeRts` vs `itemRts`），用它收敛 |
+
 ### 关于「字符串数字」的字段清单
 
 | 字段 | 所在结构 | 类型 |
@@ -511,6 +536,15 @@ derive 均为 `Serialize, Deserialize, Clone, Debug` + 容器 `rename_all = "cam
 | `width` / `height` / `size` | `FeedImage` | `String` |
 | `duration` / `width` / `height` / `size` | `FeedVideoInfo` | `String`（`duration` 是**毫秒**） |
 | `id` / `userId` / `itemId` … | `FeedItem` / `FeedComment` | `String`（而 `gameId` / `cateId` / `viewKind` 是**数字**） |
+| `liked` / `collected` / `replied` | `FeedReminderUnreadCount` | `String` |
+| `fans` | `FeedRelationUnreadCount` | `String` |
+| `at` | `FeedAtUnreadCount` | `String` |
+| `total` | `FeedUnreadCount` | `String` |
+| `activityStartAtTs` / `activityEndAtTs` | `FeedUnreadMessage` | `String`（而同结构里的 `startAtTs` / `createdAtTs` 是**数字**） |
+| `collected` / `viewed` / `itemNumber` | `FeedVolumeRts` | `String` |
+| `itemId` / `createdAt` | `FeedVolumeItemRef` | `String` |
+| `width` / `height` | `FeedVolumeCover` | **数字**（`FeedImage` 的同名字段是字符串） |
+| `createdAtTs` / `updatedAtTs` | `FeedVolume` | **数字**（`FeedItem` 的同名字段是字符串） |
 
 ## `src-tauri/src/models/gacha.rs`
 **职责**：抽卡（寻访）数据模型——ef-webview / ak-webview 两套抽卡记录 API 的响应结构、本地持久化记录文件结构、同步结果与进度事件。

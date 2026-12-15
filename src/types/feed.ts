@@ -541,3 +541,207 @@ export interface VideoFeedCursor {
   startId: string;
   hasMore: boolean;
 }
+
+/* ---------- 消息中心 ---------- */
+
+/**
+ * 通知 cover。
+ *
+ * ⚠️ 与内容的 [`FeedImage`] **不是同一个结构**：没有 `infos` / `kind` / `isAIGC`，
+ * 宽高与字节数是数字。活动封面还会多带 `link` / 时间窗字段。
+ */
+export interface FeedNotificationCover {
+  url: string;
+  width: string | number;
+  height: string | number;
+  size: string | number;
+  format: string;
+  /** 以下只有活动封面才有 */
+  link?: string;
+  startAtTs?: string | number;
+  timingStatus?: number;
+  kind?: string;
+  gameId?: number;
+  activityStartAtTs?: string | number;
+  activityEndAtTs?: string | number;
+  activityTimingStatus?: number;
+  createdAtTs?: string | number;
+  updatedAtTs?: string | number;
+}
+
+/**
+ * 通知中心的一条消息（`latestMessage` / `notification`）。
+ *
+ * ⚠️ `kind` 是「数字 1」或「字符串 `"activity"` / `"newsCenter"`」二选一，
+ * 所以这里保留原始联合类型，取值请走 {@link notificationKind}。
+ */
+export interface FeedUnreadMessage {
+  id: string;
+  kind?: string | number | null;
+  recipientKind?: number;
+  recipientIds?: string[];
+  assistantId?: string;
+  title: string;
+  content: string;
+  cover?: FeedNotificationCover | null;
+  buttonName?: string;
+  buttonLink?: string;
+  link?: string;
+  timingStatus?: number;
+  relevantObjectId?: string;
+  relevantObjectType?: number;
+  appeal?: number;
+  startAtTs?: string | number;
+  createdAtTs?: string | number;
+  updatedAtTs?: string | number;
+  recipientUrl?: string;
+  gameId?: number;
+  activityStartAtTs?: string | number;
+  activityEndAtTs?: string | number;
+  activityTimingStatus?: number;
+}
+
+/**
+ * `kind` 归一化成字符串：数字 → `"1"`，字符串原样，缺失 → 空串。
+ *
+ * 用它可以 `switch` 出 `"activity"` / `"newsCenter"` / 系统消息，而不用在
+ * 每个调用点各写一遍 `typeof === "number"` 的分支。
+ */
+export function notificationKind(message: FeedUnreadMessage): string {
+  const { kind } = message;
+  if (typeof kind === "number") return String(kind);
+  if (typeof kind === "string") return kind;
+  return "";
+}
+
+/** 只关心「有没有更多」的分组（系统消息 / 通知 / 创作消息 / 收益…）。 */
+export interface FeedUnreadBucket {
+  hasMore: boolean;
+  /** 只有 `unread/latest` 才带 */
+  latestMessage?: FeedUnreadMessage | null;
+}
+
+/** `GET /api/v1/unread/count` 与 `/unread/latest` 的 `data`（两者同构）。 */
+export interface FeedUnreadCount {
+  reminderUnreadCount: { liked: string; collected: string; replied: string };
+  systemMessageUnreadCount: FeedUnreadBucket;
+  notificationUnreadCount: FeedUnreadBucket;
+  creatorMessageCount: FeedUnreadBucket;
+  relationUnreadCount: { fans: string };
+  atUnreadCount: { at: string };
+  incomeMessageUnreadCount: FeedUnreadBucket;
+  notificationActivityUnreadCount: FeedUnreadBucket;
+  notificationNewsCenterUnreadCount: FeedUnreadBucket;
+  /** 未读总数（字符串数字） */
+  total: string;
+}
+
+/** 发布通知的运营/机器人账号（`assistant`）。 */
+export interface FeedAssistant {
+  id: string;
+  nickname: string;
+  profile: string;
+  avatarUrl: string;
+  /** 官方账号是 `"0"` */
+  userId: string;
+}
+
+/** 活动列表项：一条通知 + 发布它的运营账号。 */
+export interface FeedNotificationActivity {
+  notification: FeedUnreadMessage;
+  assistant: FeedAssistant;
+}
+
+/** `GET /api/v1/notification/activity/list` 的 `data`。 */
+export interface FeedNotificationActivityPage {
+  list: FeedNotificationActivity[];
+  /** base64 游标，原样回传 */
+  pageToken: string;
+  pageSize: number;
+  hasMore: boolean;
+}
+
+/* ---------- 合集（Volume） ---------- */
+
+/** 合集封面（没有 `size` / `format` / `infos`，宽高是数字）。 */
+export interface FeedVolumeCover {
+  id: string;
+  url: string;
+  width: string | number;
+  height: string | number;
+}
+
+/** 合集内的条目引用（只有 id + 加入时间）。 */
+export interface FeedVolumeItemRef {
+  itemId: string;
+  createdAt: string | number;
+}
+
+/** 合集的历史版本快照（服务端字段名是 **`Snapshots`**，大写 S）。 */
+export interface FeedVolumeSnapshot {
+  title: string;
+  content: string;
+  cover?: FeedVolumeCover | null;
+  avgHue: string;
+  version: number;
+  createdAtTs: string | number;
+  ipLocation: string;
+}
+
+/** 合集主体。 */
+export interface FeedVolume {
+  id: string;
+  title: string;
+  content: string;
+  cover?: FeedVolumeCover | null;
+  avgHue: string;
+  auditStatus: number;
+  status: number;
+  createdAtTs: string | number;
+  updatedAtTs: string | number;
+  userId: string;
+  items: FeedVolumeItemRef[];
+  operationStatus: number;
+  /** ⚠️ 后端用 `#[serde(rename = "Snapshots")]` 显式对齐 */
+  snapshots?: FeedVolumeSnapshot[];
+  version: number;
+  editVersion: number;
+}
+
+/** 合集的互动计数（全是字符串数字）。 */
+export interface FeedVolumeRts {
+  collected: string;
+  viewed: string;
+  itemNumber: string;
+}
+
+/** 我与合集的关系。 */
+export interface FeedVolumeRel {
+  collect: boolean;
+}
+
+/** 合集列表里的一项。 */
+export interface FeedVolumeEntry {
+  volume: FeedVolume;
+  user: FeedUser;
+  volumeRts: FeedVolumeRts;
+  volumeRel: FeedVolumeRel;
+  /** 抓包里是空数组，保留原始结构 */
+  topItems?: unknown;
+}
+
+/** `GET /api/v2/item/volume/list` 的 `data`。 */
+export interface FeedVolumePage {
+  list: FeedVolumeEntry[];
+  pageToken: string;
+  pageSize: number;
+  hasMore: boolean;
+}
+
+/** `GET /api/v2/item/volume/info` 的 `data`（没有 `list` 包装）。 */
+export interface FeedVolumeDetail {
+  volume: FeedVolume;
+  user: FeedUser;
+  volumeRts: FeedVolumeRts;
+  volumeRel: FeedVolumeRel;
+}

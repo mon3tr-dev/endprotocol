@@ -7,9 +7,13 @@ import type {
   FeedGameEntry,
   FeedHotKeyword,
   FeedItemDetail,
+  FeedNotificationActivityPage,
   FeedPage,
   FeedSearchPage,
+  FeedUnreadCount,
   FeedUserCenter,
+  FeedVolumeDetail,
+  FeedVolumePage,
 } from "@/types/feed";
 
 /**
@@ -21,8 +25,9 @@ import type {
  * # 读写分离
  *
  * - **读**（`fetch*` / `search*`）：推荐流、视频连播流、详情、评论、游戏列表、
- *   作者主页、作者作品、搜索（热词/联想/结果）。
- * - **写**（`set*` / `follow*` / `submit*`）：点赞、收藏、关注、发表评论。
+ *   作者主页、作者作品、搜索（热词/联想/结果）、未读计数、活动中心、
+ *   我的收藏、作者合集。
+ * - **写**（`set*` / `follow*` / `submit*`）：点赞、收藏、关注、发表评论、收藏合集。
  *
  * # 写操作是「显式定向」而不是 toggle
  *
@@ -44,6 +49,15 @@ export type FeedSort = "recommend" | "hot";
 
 /** 搜索热词的「全部游戏」哨兵值（**不是** 0 —— 抓包实测是 999）。 */
 export const SEARCH_ALL_GAMES = 999;
+
+/**
+ * **我的收藏**列表每页条数。
+ *
+ * ⚠️ 不是推荐流的 20：抓包 seq 235/296/301 三次都是 `pageSize=10`，
+ * `/api/v2/action/list` 的上限没有单独验证过，保守按实测值来
+ * （超限会走参数校验 → `code=10001` → 计入熔断）。
+ */
+export const COLLECTION_PAGE_SIZE = 10;
 
 /**
  * 生成一次「会话」ID（`list_id` / `listId`）。
@@ -471,5 +485,209 @@ export async function submitSklandFeedComment(
   } catch (error) {
     logError(`Failed to submit comment for ${itemId}`, error, "FeedService");
     return null;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * 消息中心（未读计数 / 最新消息 / 活动中心）
+ *
+ * 全是读操作，无副作用。
+ * ------------------------------------------------------------------------- */
+
+/**
+ * 未读计数（无参数）。
+ *
+ * 失败返回 `null` —— 调用方据此**静默**处理（首页角标拿不到就不显示，
+ * 不要因为收不到未读数就弹错误）。
+ */
+export async function fetchSklandUnreadCount(
+  userId: string,
+): Promise<FeedUnreadCount | null> {
+  if (!userId) return null;
+  try {
+    return await invoke<FeedUnreadCount>("get_skland_unread_count", { userId });
+  } catch (error) {
+    logError("Failed to fetch unread count", error, "FeedService");
+    return null;
+  }
+}
+
+/**
+ * 未读计数 + 每个分组的最新一条消息。
+ *
+ * 与 {@link fetchSklandUnreadCount} 同构，只是分组里多带 `latestMessage`。
+ * 失败返回 `null`。
+ */
+export async function fetchSklandUnreadLatest(
+  userId: string,
+): Promise<FeedUnreadCount | null> {
+  if (!userId) return null;
+  try {
+    return await invoke<FeedUnreadCount>("get_skland_unread_latest", {
+      userId,
+    });
+  } catch (error) {
+    logError("Failed to fetch unread latest", error, "FeedService");
+    return null;
+  }
+}
+
+export interface FetchNotificationActivityOptions {
+  userId: string;
+  /** 不传 = 全部游戏（抓包里就不带这个参数）；1=明日方舟 2=来自星尘 3=终末地 */
+  gameId?: number;
+  pageToken?: string;
+  pageSize?: number;
+}
+
+/**
+ * 活动中心列表（一页）。
+ *
+ * `pageToken` 是 base64 游标，**原样回传**上一页的值。失败返回 `null`。
+ */
+export async function fetchSklandNotificationActivities(
+  options: FetchNotificationActivityOptions,
+): Promise<FeedNotificationActivityPage | null> {
+  const { userId, gameId, pageToken, pageSize } = options;
+  if (!userId) return null;
+  try {
+    return await invoke<FeedNotificationActivityPage>(
+      "get_skland_notification_activities",
+      {
+        userId,
+        gameId: gameId ?? null,
+        pageToken: pageToken ?? "",
+        pageSize,
+      },
+    );
+  } catch (error) {
+    logError("Failed to fetch notification activities", error, "FeedService");
+    return null;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * 我的收藏 / 合集
+ * ------------------------------------------------------------------------- */
+
+/**
+ * 我的收藏列表（一页，`action=21`）。
+ *
+ * 响应与推荐流同构，直接复用 `FeedPage` / `FeedCard` / 瀑布流。
+ * ⚠️ 每页按抓包实测固定 10（后端 `COLLECTION_PAGE_SIZE_MAX` 也会夹）。
+ * 失败返回 `null`。
+ */
+export async function fetchSklandCollectedItems(
+  userId: string,
+  pageToken = "",
+  pageSize = COLLECTION_PAGE_SIZE,
+): Promise<FeedPage | null> {
+  if (!userId) return null;
+  try {
+    return await invoke<FeedPage>("get_skland_collected_items", {
+      userId,
+      pageToken,
+      pageSize,
+    });
+  } catch (error) {
+    logError("Failed to fetch collected items", error, "FeedService");
+    return null;
+  }
+}
+
+/** 合集列表每页条数（抓包 seq 260/266 都是 20）。 */
+export const VOLUME_PAGE_SIZE = 20;
+
+/**
+ * 某个用户的合集列表（一页）。失败返回 `null`。
+ */
+export async function fetchSklandUserVolumes(
+  userId: string,
+  authorId: string,
+  pageToken = "",
+  pageSize = VOLUME_PAGE_SIZE,
+): Promise<FeedVolumePage | null> {
+  if (!userId || !authorId) return null;
+  try {
+    return await invoke<FeedVolumePage>("get_skland_user_volumes", {
+      userId,
+      authorId,
+      pageToken,
+      pageSize,
+    });
+  } catch (error) {
+    logError(`Failed to fetch volumes of ${authorId}`, error, "FeedService");
+    return null;
+  }
+}
+
+/**
+ * 合集详情。失败返回 `null`。
+ */
+export async function fetchSklandVolumeInfo(
+  userId: string,
+  volumeId: string,
+): Promise<FeedVolumeDetail | null> {
+  if (!userId || !volumeId) return null;
+  try {
+    return await invoke<FeedVolumeDetail>("get_skland_volume_info", {
+      userId,
+      volumeId,
+    });
+  } catch (error) {
+    logError(`Failed to fetch volume ${volumeId}`, error, "FeedService");
+    return null;
+  }
+}
+
+/**
+ * 合集内的条目（一页）。结构与推荐流一致。失败返回 `null`。
+ */
+export async function fetchSklandVolumeItems(
+  userId: string,
+  volumeId: string,
+  pageToken = "",
+  pageSize = VOLUME_PAGE_SIZE,
+): Promise<FeedPage | null> {
+  if (!userId || !volumeId) return null;
+  try {
+    return await invoke<FeedPage>("get_skland_volume_items", {
+      userId,
+      volumeId,
+      pageToken,
+      pageSize,
+    });
+  } catch (error) {
+    logError(
+      `Failed to fetch items of volume ${volumeId}`,
+      error,
+      "FeedService",
+    );
+    return null;
+  }
+}
+
+/**
+ * 收藏 / 取消收藏**合集**（`action=41`，显式定向）。
+ *
+ * ⚠️ 与 {@link setSklandFeedCollect} 的 `action=21` **不是同一个码**，
+ * 混用会收藏错对象。失败返回 `false`。
+ */
+export async function setSklandVolumeCollect(
+  userId: string,
+  volumeId: string,
+  on: boolean,
+): Promise<boolean> {
+  if (!volumeId) return false;
+  try {
+    await invoke("collect_skland_volume", { userId, volumeId, on });
+    return true;
+  } catch (error) {
+    logError(
+      `Failed to ${on ? "collect" : "uncollect"} volume ${volumeId}`,
+      error,
+      "FeedService",
+    );
+    return false;
   }
 }

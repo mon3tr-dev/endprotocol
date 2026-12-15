@@ -16,11 +16,18 @@ import { toCount, toMillis } from "@/types/feed";
  * 依赖 `i18n.language` 而不是硬编码「万」：英文环境走 `k`。
  */
 
-/** 相对时间（与 App 语言无关，用 i18n 文案拼） */
+/**
+ * 相对时间（与 App 语言无关，用 i18n 文案拼）。
+ *
+ * 参数放宽到 `string | number`：服务端的时间戳**同一个接口里也可能混用** ——
+ * 例如活动中心 `notification.createdAtTs` 是数字，而
+ * `activityStartAtTs` / `activityEndAtTs` 是字符串。让调用方每次都先包一层
+ * `toMillis` 太容易漏，统一在这里用 `toMillis` 归一。
+ */
 export function useRelativeTime() {
   const { t } = useTranslation();
   return useCallback(
-    (ts: string) => {
+    (ts: string | number | null | undefined) => {
       const ms = toMillis(ts);
       if (!ms) return "";
       const diff = Date.now() - ms;

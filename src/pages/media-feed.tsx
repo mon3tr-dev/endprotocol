@@ -13,15 +13,24 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { LoadingBlock } from "@/components/ui/loading-block";
 import { PageHeader } from "@/components/ui/page-header";
 import { RefreshIcon } from "@/components/ui/app-icon";
-import { SearchIcon } from "@/components/icons";
+import { BellIcon, BookmarkIcon, SearchIcon } from "@/components/icons";
 import { FeedCard } from "@/components/feed/feed-card";
 import { FeedDetailView, type EntryPatch } from "@/components/feed/feed-detail-view";
 import { FeedSearchView } from "@/components/feed/feed-search-view";
 import { FeedUserProfileView } from "@/components/feed/feed-user-profile-view";
+import {
+  FeedNotificationsView,
+  parseNotificationLink,
+} from "@/components/feed/feed-notifications-view";
+import { FeedCollectionView } from "@/components/feed/feed-collection-view";
+import { FeedVolumeView } from "@/components/feed/feed-volume-view";
 import { useMasonryColumns } from "@/hooks/useMasonryColumns";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
+import { openInAppBrowser } from "@/stores/inAppBrowser";
 import { getSklandAccounts, type SklandAccount } from "@/utils/accountService";
 import {
+  fetchSklandFeedItem,
+  fetchSklandUnreadCount,
   fetchSklandVideoFeed,
   fetchSklandFeed,
   newSessionId,
@@ -338,6 +347,9 @@ const VIDEO_QUEUE_MIN = 2;
  * - `detail`：一条内容的详情（视频/图文/纯文字三种形态内部自适应）
  * - `search`：搜索视图
  * - `profile`：作者主页
+ * - `notifications`：消息中心（互动提醒 + 活动中心）
+ * - `collection`：我的收藏
+ * - `volume`：合集详情
  *
  * 栈里只存「看什么」，不存「从哪来」——返回键弹栈即回到上一层，
  * 来源天然由栈顺序表达。
@@ -364,7 +376,10 @@ type FeedView =
       animateIn?: boolean;
     }
   | { kind: "search" }
-  | { kind: "profile"; authorId: string; origin?: DOMRect | null };
+  | { kind: "profile"; authorId: string; origin?: DOMRect | null }
+  | { kind: "notifications" }
+  | { kind: "collection" }
+  | { kind: "volume"; volumeId: string };
 
 /**
  * 森空岛首页媒体推送（推荐流）。
@@ -441,6 +456,15 @@ export default function MediaFeedPage() {
    */
   const [videoQueue, setVideoQueue] = useState<FeedEntry[]>([]);
   const videoListIdRef = useRef<string>("");
+
+  /**
+   * 未读总数（消息中心按钮上的角标）。
+   *
+   * `null` = 还没拿到 / 拿不到。**失败不报错**：未读数是锦上添花的信息，
+   * 一次接口抖动不该在首页弹错误提示，也不该把 `failed` 点亮（那会让用户
+   * 以为推荐流失效了）。拿不到就干脆不显示角标。
+   */
+  const [unreadTotal, setUnreadTotal] = useState<number | null>(null);
 
   /** 翻页游标 + 会话 ID：同一会话内翻页必须复用 listId */
   const pageTokenRef = useRef<string>("");
@@ -573,6 +597,73 @@ export default function MediaFeedPage() {
     (authorId: string, origin?: DOMRect | null) =>
       pushView({ kind: "profile", authorId, origin }),
     [pushView],
+  );
+
+  /** 打开合集详情（从作者主页的「合集」Tab 里点进来）。 */
+  const openVolume = useCallback(
+    (volumeId: string) => pushView({ kind: "volume", volumeId }),
+    [pushView],
+  );
+
+  /**
+   * 刷新未读角标。
+   *
+   * 失败**静默**（见 `unreadTotal` 的注释）：`fetchSklandUnreadCount` 失败时
+   * 返回 `null`，这里保持「没有角标」而不是把旧数字留在那儿 —— 留着一个
+   * 过期的数字比没有更糟（用户点进去发现是空的）。
+   */
+  const refreshUnread = useCallback(async (targetUserId: string) => {
+    if (!targetUserId) {
+      setUnreadTotal(null);
+      return;
+    }
+    const count = await fetchSklandUnreadCount(targetUserId);
+    setUnreadTotal(count ? Math.max(0, toCount(count.total)) : null);
+  }, []);
+
+  /**
+   * 账户就绪 / 切换账户时拉一次未读角标。
+   *
+   * 只在**首页（瀑布流）**刷新：进消息中心 / 收藏 / 合集时不必重复打这个
+   * 请求（它们自己会拉真实数据）。但**从消息中心退回首页时要重拉** ——
+   * 用户在那边可能已读过一部分，角标要跟上。
+   */
+  useEffect(() => {
+    if (!userId) return;
+    if (currentView) return;
+    void refreshUnread(userId);
+  }, [currentView, refreshUnread, userId]);
+
+  /**
+   * 活动 / 通知里的 `link` → 本应用能打开的目标。
+   *
+   * 两类链接（见 `parseNotificationLink`）：
+   * - `skland://detail?id=<itemId>` → 社区帖子。活动接口**只给 id 不给内容**，
+   *   所以先用 `fetchSklandFeedItem` 换回完整条目再压栈 —— `FeedItemDetail`
+   *   是 `FeedEntry` 的超集（同样的 `item` / `user` / `itemRts` / `itemRel`），
+   *   能直接喂给详情视图。取详情失败（帖子被删、无权限）时退回网页版，
+   *   而不是弹一个空壳详情。
+   * - `skland://web?url=...` / 裸 http(s) → 交给内置浏览器。
+   */
+  const openNotificationLink = useCallback(
+    async (link: string) => {
+      const parsed = parseNotificationLink(link);
+      if (!parsed) return;
+
+      if ("url" in parsed) {
+        openInAppBrowser(parsed.url);
+        return;
+      }
+
+      const detail = await fetchSklandFeedItem(userId, parsed.itemId);
+      if (detail) {
+        // 从消息里点进来没有卡片可量 → 不传起点，退化成轻量淡入
+        pushView({ kind: "detail", entry: detail, origin: null });
+        return;
+      }
+      openInAppBrowser(`https://www.skland.com/article?id=${parsed.itemId}`);
+    },
+    [pushView, userId],
   );
 
   /**
@@ -1188,6 +1279,36 @@ export default function MediaFeedPage() {
               openAuthor(authorId, rect && rect.width > 0 ? rect : null);
             }}
           />
+        ) : currentView.kind === "notifications" ? (
+          <FeedNotificationsView
+            key="notifications"
+            userId={userId}
+            onBack={popView}
+            onOpenLink={openNotificationLink}
+          />
+        ) : currentView.kind === "collection" ? (
+          <FeedCollectionView
+            key="collection"
+            userId={userId}
+            onBack={popView}
+            onOpenEntry={openEntry}
+            onOpenAuthor={(authorId, avatar) => {
+              const rect = avatar?.getBoundingClientRect();
+              openAuthor(authorId, rect && rect.width > 0 ? rect : null);
+            }}
+          />
+        ) : currentView.kind === "volume" ? (
+          <FeedVolumeView
+            key={currentView.volumeId}
+            userId={userId}
+            volumeId={currentView.volumeId}
+            onBack={popView}
+            onOpenEntry={openEntry}
+            onOpenAuthor={(authorId, avatar) => {
+              const rect = avatar?.getBoundingClientRect();
+              openAuthor(authorId, rect && rect.width > 0 ? rect : null);
+            }}
+          />
         ) : (
           <FeedUserProfileView
             key={currentView.authorId}
@@ -1197,6 +1318,8 @@ export default function MediaFeedPage() {
             onOpenEntry={openEntry}
             /* 从被点的头像/昵称缩放到主页大头像 */
             origin={currentView.origin ?? null}
+            /* 主页里的「合集」Tab 点进去 → 压入合集详情 */
+            onOpenVolume={openVolume}
           />
         )}
       </div>
@@ -1218,7 +1341,7 @@ export default function MediaFeedPage() {
         description={subtitle}
         className="mb-3"
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <GlassButton
               size="sm"
               variant="secondary"
@@ -1227,6 +1350,49 @@ export default function MediaFeedPage() {
               <SearchIcon className="h-4 w-4" />
               {t("media_feed_page.search_action")}
             </GlassButton>
+
+            {/*
+             * 消息中心 / 我的收藏：icon-only。
+             *
+             * 头部已经有搜索（带文字）+ 账户下拉 + 刷新，再塞两个带文字的按钮
+             * 会把标题那一行挤成两行。这两项是**固定入口**（不随内容变化），
+             * 图标本身（铃铛 / 书签）足够自解释，配合 title 与 aria-label 即可。
+             *
+             * 未读角标只显示**一个数字**（总数），不铺开成 10 个分项：
+             * 首页只需要回答「有没有新东西」，具体分项在消息中心里看。
+             * 超过 99 显示 99+，避免角标撑成一个横条。
+             */}
+            <GlassButton
+              size="sm"
+              variant="secondary"
+              isIconOnly
+              aria-label={t("media_feed_page.notifications_action")}
+              title={t("media_feed_page.notifications_action")}
+              onPress={() => pushView({ kind: "notifications" })}
+              className="relative"
+            >
+              <BellIcon className="h-4 w-4" />
+              {unreadTotal !== null && unreadTotal > 0 ? (
+                <span
+                  aria-hidden
+                  className="absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[9px] font-bold leading-none text-danger-foreground"
+                >
+                  {unreadTotal > 99 ? "99+" : unreadTotal}
+                </span>
+              ) : null}
+            </GlassButton>
+
+            <GlassButton
+              size="sm"
+              variant="secondary"
+              isIconOnly
+              aria-label={t("media_feed_page.collection_action")}
+              title={t("media_feed_page.collection_action")}
+              onPress={() => pushView({ kind: "collection" })}
+            >
+              <BookmarkIcon className="h-4 w-4" />
+            </GlassButton>
+
             {accounts.length > 1 ? (
               <GlassSelect
                 size="sm"

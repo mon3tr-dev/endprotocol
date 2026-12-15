@@ -99,13 +99,13 @@
 - 点作者/点内容都是**压栈**（不是「先关搜索再开详情」）—— 返回键逐层回退。
 
 ## `src/components/feed/feed-user-profile-view.tsx`
-**职责**：作者主页**整窗视图**：背景图 + 头像 + 创作者标签 + 简介 + 计数（获赞/收藏/评论/关注/粉丝）+ 游戏等级 + **关注按钮** + 作品瀑布流。
-**导出**：`FeedUserProfileView`（props: `authorId` / `userId` / `onBack` / `onOpenEntry` / `origin?`）。`origin` 是头像的共享元素起点。
+**职责**：作者主页**整窗视图**：背景图 + 头像 + 创作者标签 + 简介 + 计数（获赞/收藏/评论/关注/粉丝）+ 游戏等级 + **关注按钮** + **「作品 / 合集」双 Tab**（作品瀑布流 / 合集等宽网格）。
+**导出**：`FeedUserProfileView`（props: `authorId` / `userId` / `onBack` / `onOpenEntry` / `onOpenAuthor?` / `onOpenVolume?` / `origin?`）。`origin` 是头像的共享元素起点；`onOpenVolume` 不传则合集卡不可点。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `USER_ITEMS_PAGE_SIZE` / `LOAD_MORE_MARGIN` | feed-user-profile-view.tsx:41 / 43 | 作品**每页必须是 10**（传 20 会 HTTP 400 + `code=10001 参数错误`，整页作品为空）；触底余量 `600px`（视图内滚动，不需要整页那种 1.5 屏） |
-| `FeedUserProfileView` | 约 100 | 拉主页 + 第一页作品；关注乐观更新 + 失败严格回滚（粉丝数同步 ±1，接口不回新计数）；作品区复用 `FeedCard` |
+| `USER_ITEMS_PAGE_SIZE` / `LOAD_MORE_MARGIN` | feed-user-profile-view.tsx:45 / 47 | 作品**每页必须是 10**（传 20 会 HTTP 400 + `code=10001 参数错误`，整页作品为空）；触底余量 `600px`（视图内滚动，不需要整页那种 1.5 屏） |
+| `FeedUserProfileView` | feed-user-profile-view.tsx:97 | 拉主页 + 第一页作品；关注乐观更新 + 失败严格回滚（粉丝数同步 ±1，接口不回新计数）；作品区复用 `FeedCard`；合集 Tab **懒加载**（首次切过去才请求，`VOLUME_PAGE_SIZE` = 20） |
 
 **备注**：
 
@@ -114,6 +114,68 @@
 - 点赞/收藏在这个视图里维护**自己那份**列表状态：主页的作品与页面级列表不是同一份数据，只转发点击会出现「点了没反应」。
 - `authorId` 是社区用户 ID，**不是** `share.link` 里的 `imUid`。
 - 有等级（`level > 0`）的游戏才展示 —— 抓包里 `Lv0` 表示「没玩过」。
+- 关注按钮的图标是 morphicons 的**加号 ⇄ 勾**形变（`startContent` 里的 `MorphIcon`，`Plus`/`Check` 来自 `lucide`，`spring="snappy"`）。两个状态必须共用**同一个** `MorphIcon` 实例、只换 `icon` prop —— 若写成 `following ? <Check/> : <Plus/>` 两个不同元素，React 会重挂载，正向/反向形变都会退化成硬切。
+- **合集区用等宽网格而不是瀑布流**：合集封面是统一方图（`aspect-square`），参差反而让标题对不齐；作品封面比例各异，才需要瀑布流。
+- **`volumeSessionRef` 必须与作品的 `sessionRef` 分开**：切 Tab 会让作品补页的在飞请求被判成旧会话；共用一个栅栏的话「切到合集再切回来，作品就翻不动了」。
+
+## `src/components/feed/feed-segmented.tsx`
+**职责**：feed 内通用的**分段胶囊**（互斥单选），替代各视图里各自手写的 Tab 条。
+**导出**：`FeedSegmented<T extends string | number>`（props: `options: {value, label, dot?}[]` / `value` / `onChange` / `ariaLabel` / `className?`）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `FeedSegmented` | feed-segmented.tsx:42 | 选中 `lg-control lg-solid bg-primary text-primary-foreground`，未选中 `lg-control lg-glass-interactive border-separator/70 text-muted`；`dot` 用于「有新内容」的小圆点 |
+
+**备注**：容器用 `role="group"` + 每个按钮 `aria-pressed`，**刻意不用 `role="tablist"`** —— 这些分段切换的是同页内的数据段，没有配套的 `role="tabpanel"` 与方向键语义，声明成 tablist 会让读屏器期待一套并不存在的键盘交互。
+
+## `src/components/feed/feed-notifications-view.tsx`
+**职责**：消息中心**整窗视图**：`互动提醒`（未读计数 5 张卡）+ `活动中心`（按游戏筛选的通知列表，触底翻页）。
+**导出**：`FeedNotificationsView`（props: `userId` / `onBack` / `onOpenLink`）、`parseNotificationLink(link)`。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `ACTIVITY_PAGE_SIZE` | feed-notifications-view.tsx:25 | **20** —— `notification/activity/list` 的服务端上限 |
+| `LOAD_MORE_MARGIN` | feed-notifications-view.tsx:27 | 触底提前量 `600px`，与作者主页一致 |
+| `ACTIVITY_GAMES` | feed-notifications-view.tsx:30 | 分段值 `[0,1,2,3]`；`0` = 全部，**不传 `gameId` 参数** |
+| `FeedNotificationsView` | feed-notifications-view.tsx:73 | 两段 `FeedSegmented`；互动段用 `fetchSklandUnreadLatest`（而非 `count`，同构但多带 `latestMessage`）；活动段用 `IntersectionObserver` 翻页 + 会话栅栏 |
+| `parseNotificationLink` | feed-notifications-view.tsx:539 | `skland://detail?id=` → `{itemId}`；`skland://web?url=` → `{url}`；裸 `http(s)` → `{url}`；其它 → `null` |
+
+**备注**：
+
+- 互动段的 5 张统计卡是 **`lg-material-flat`**（无模糊）而不是玻璃：网格里数量会随接口变化，`backdrop-filter` 的观感差异极小而代价明显。
+- **活动列表懒加载**：默认落在互动段，用户只关心「有没有人赞我」时不该白打一次带设备指纹的签名请求。用 `userId:gameId` 作已加载标记，来回切 Tab 不会把翻了几页的列表清空重来。
+- 封面是 `RemoteThumb`（`h-16 w-24`）；没有封面时用 `assistant.avatarUrl` 补位，而不是留空框。
+- 活动时间窗（`activityStartAtTs ~ activityEndAtTs`）与 `createdAtTs` **类型不同**（前者字符串、后者数字），展示前都走 `toCount()`。
+- `onOpenLink` 允许返回 `Promise`：`skland://detail` 要先换成完整条目才能进详情视图，这一步是异步的。
+
+## `src/components/feed/feed-collection-view.tsx`
+**职责**：我的收藏**整窗视图**：收藏内容的瀑布流 + 取消收藏。
+**导出**：`FeedCollectionView`（props: `userId` / `onBack` / `onOpenEntry` / `onOpenAuthor?`）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `FeedCollectionView` | feed-collection-view.tsx:52 | `COLLECTION_PAGE_SIZE`（=10）分页 + `IntersectionObserver` 600px 触底；内部 `overflow-y-auto scroll-touch`（整窗视图自己滚） |
+
+**备注**：
+
+- **取消收藏是「成功后才移除」**，不是乐观移除：列表里都是已收藏项，乐观移除失败时会「消失又回来」，整列重排两次比等一下更刺眼。失败只回滚按钮状态。
+- 移除后在底部给 `role="status"` 的说明行（`collection_remove_hint`，4 秒自动收起），让用户知道「不是我点错了」。
+- 点赞/收藏在本地维护自己那份列表状态（同作者主页），因为收藏列表与页面级列表不是同一份数据。
+
+## `src/components/feed/feed-volume-view.tsx`
+**职责**：合集详情**整窗视图**：头区信息卡（封面/标题/简介/条数·浏览·收藏/收藏按钮/作者）+ 条目瀑布流。
+**导出**：`FeedVolumeView`（props: `userId` / `volumeId` / `onBack` / `onOpenEntry` / `onOpenAuthor?`）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `FeedVolumeView` | feed-volume-view.tsx:62 | 两份数据：`fetchSklandVolumeInfo`（头区，**无 list 包装**）+ `fetchSklandVolumeItems`（条目，`VOLUME_PAGE_SIZE`=20 + 触底翻页） |
+
+**备注**：
+
+- 封面用服务端给的 `volume.avgHue` 铺底：`RemoteThumb` 加载前是空框，没有封面的合集（服务端允许）会永远空着 —— 色块看起来是「有设计感」而不是「图挂了」。
+- 收藏按钮 `aria-pressed` 表达状态，实底/玻璃底区分已收藏与未收藏；**写操作只由点击触发**，乐观更新 + 失败回滚。
+- `volume.cover.width`/`height` 是**数字**（`item` 封面的同名字段是字符串），前端类型已收敛为 `string | number`。
+- 作者按钮把头像元素当共享元素起点传给 `onOpenAuthor`（点击那一刻取，弹栈回来时它还在原位）。
 
 ## `src/components/ui/account-avatar.tsx`
 **职责**：账户头像组件，图片加载失败时回退为首字母占位符。
@@ -172,6 +234,7 @@
 | `InfoIcon` | app-icon.tsx:39 | 信息 |
 | `GlobeIcon` | app-icon.tsx:40 | 地球（网络/从系统读取代理） |
 | `LoadingIcon` | app-icon.tsx:41 | 加载圆环（`LoaderCircle`，配 `animate-spin` 使用） |
+| `EyeIcon` | app-icon.tsx:81 | 眼睛（浏览数 / 可见性），feed 合集详情的「浏览」计数用 |
 | `StatusDot` | app-icon.tsx:43 | 状态圆点。props：`tone`（`success/warning/danger/default`）、`pulse`（默认 `false`，`animate-ping` 光晕）、`size`（`sm 8px / md 12px / lg 16px`，默认 `md`）、`className` |
 
 **备注**：与 `status-dot.tsx` 的 `StatusDot` 同名但 API 不同（此处支持 `size` 用 `pulse`，彼处固定 12px 用 `ping`），import 时注意路径。

@@ -17,10 +17,41 @@
 //! 整条内容反序列化失败（列表里一条坏数据不该白屏）。可选字段用
 //! `Option<T>` + `skip_serializing_if`，前端拿到的 JSON 更干净。
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 fn default_zero_i32() -> i32 {
     0
+}
+
+/// 把「数字或字符串」统一反序列化成 `String`。
+///
+/// # 为什么需要它
+///
+/// 同一批接口里数字字段的类型**不统一**，而且服务端还在两批接口之间改了风格：
+///
+/// | 位置 | 抓包里的类型 |
+/// |------|--------------|
+/// | 内容 `cover.width` | 字符串 `"4000"` |
+/// | **通知** `cover.width` | 数字 `692` |
+/// | 通知 `startAtTs` | 数字 `1797330600` |
+/// | 通知 `activityStartAtTs` | 字符串 `"1797264000"` |
+///
+/// 逐个字段写死类型会在下次服务端改风格时整条反序列化失败（列表直接空）。
+/// 这里统一按「能转成字符串就转」处理：前端只需要一种类型，也就不会出现
+/// `"19248" > 10000` 这种字符串比较的坑（前端用 `toCount()` 显式转数字）。
+fn de_string_or_number<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match value {
+        None | Some(serde_json::Value::Null) => String::new(),
+        Some(serde_json::Value::String(text)) => text,
+        Some(serde_json::Value::Number(number)) => number.to_string(),
+        Some(serde_json::Value::Bool(flag)) => flag.to_string(),
+        // 数组/对象出现在标量位置属于服务端异常，按空串处理而不是整条报错
+        Some(_) => String::new(),
+    })
 }
 
 /// `GET /api/v2/rec/index` 的 `data`
@@ -726,6 +757,352 @@ pub struct FeedSearchPage {
     /// 所以这里保留原始 JSON，前端按需取用。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub head: Option<serde_json::Value>,
+}
+
+// ---------------------------------------------------------------------------
+// 消息中心 `GET /api/v1/unread/count`、`GET /api/v1/unread/latest`
+// （抓包 `F:\catch2` seq 183/277/289/292/303/304/308/309/321/322/323/324）
+// ---------------------------------------------------------------------------
+
+/// 只关心「有没有更多」的分组（系统消息 / 通知 / 创作消息 / 收益…）。
+///
+/// 这些分组在 `count` 接口里只有一个 `hasMore`（表示「除总数外还有新消息」），
+/// 真正的明细要按分组单独拉列表，那一层没有抓包，所以只保留这个布尔。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedUnreadBucket {
+    pub has_more: bool,
+    /// 最新一条消息（**只有** `unread/latest` 有；`unread/count` 里没有）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latest_message: Option<FeedUnreadMessage>,
+}
+
+/// 「赞与收藏」提醒的三个计数（`reminderUnreadCount`）。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedReminderUnreadCount {
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub liked: String,
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub collected: String,
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub replied: String,
+}
+
+/// 新粉丝数（`relationUnreadCount`）。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedRelationUnreadCount {
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub fans: String,
+}
+
+/// 收到的 @ 数（`atUnreadCount`）。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedAtUnreadCount {
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub at: String,
+}
+
+/// `GET /api/v1/unread/count` 与 `GET /api/v1/unread/latest` 的 `data`。
+///
+/// 两个接口结构**完全一致**，区别只在 `latest` 的每个分组都带
+/// `latestMessage` 明细（`count` 里该字段缺失）。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedUnreadCount {
+    /// 赞 / 收藏 / 回复
+    pub reminder_unread_count: FeedReminderUnreadCount,
+    /// 系统消息
+    pub system_message_unread_count: FeedUnreadBucket,
+    /// 通知
+    pub notification_unread_count: FeedUnreadBucket,
+    /// 创作消息
+    pub creator_message_count: FeedUnreadBucket,
+    /// 新粉丝
+    pub relation_unread_count: FeedRelationUnreadCount,
+    /// @我的
+    pub at_unread_count: FeedAtUnreadCount,
+    /// 收益消息
+    pub income_message_unread_count: FeedUnreadBucket,
+    /// 活动通知
+    pub notification_activity_unread_count: FeedUnreadBucket,
+    /// 资讯中心通知
+    pub notification_news_center_unread_count: FeedUnreadBucket,
+    /// 未读总数（字符串数字）
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub total: String,
+}
+
+impl FeedUnreadCount {
+    /// 未读总数（解析失败按 0）。
+    pub fn total_count(&self) -> i64 {
+        self.total.trim().parse::<i64>().unwrap_or(0)
+    }
+}
+
+/// 通知中心的一条消息（`latestMessage` / `notification`）。
+///
+/// ⚠️ 类型不统一：`cover.width/height/size` 与 `startAtTs` / `createdAtTs`
+/// 是**数字**，而 `activityStartAtTs` / `activityEndAtTs` 是**字符串**，
+/// `kind` 更是「数字 1」或「字符串 `"activity"` / `"newsCenter"`」二选一。
+/// 所以数值字段统一用 [`de_string_or_number`] 收敛成 `String`，`kind` 保留原始
+/// JSON 由前端判型（见 `kind_label()`）。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedUnreadMessage {
+    pub id: String,
+    /// 消息类型：数字（系统消息）或字符串（`activity` / `newsCenter`）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<serde_json::Value>,
+    pub recipient_kind: i32,
+    pub recipient_ids: Vec<String>,
+    pub assistant_id: String,
+    pub title: String,
+    pub content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover: Option<FeedNotificationCover>,
+    pub button_name: String,
+    pub button_link: String,
+    /// `skland://` 深链（活动/资讯用）
+    pub link: String,
+    pub timing_status: i32,
+    pub relevant_object_id: String,
+    pub relevant_object_type: i32,
+    pub appeal: i32,
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub start_at_ts: String,
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub created_at_ts: String,
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub updated_at_ts: String,
+    pub recipient_url: String,
+    pub game_id: i32,
+    /// 活动开始/结束（字符串时间戳，非活动消息是 `"0"`）
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub activity_start_at_ts: String,
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub activity_end_at_ts: String,
+    /// 1=未开始 2=进行中 3=已结束
+    pub activity_timing_status: i32,
+}
+
+impl FeedUnreadMessage {
+    /// 把 `kind` 归一化成字符串：数字 → `"1"`，字符串原样。
+    pub fn kind_label(&self) -> String {
+        match &self.kind {
+            Some(serde_json::Value::String(text)) => text.clone(),
+            Some(serde_json::Value::Number(number)) => number.to_string(),
+            _ => String::new(),
+        }
+    }
+}
+
+/// 通知封面。
+///
+/// 与内容封面 [`FeedImage`] **不是同一个结构**：这里没有 `infos` / `kind` /
+/// `isAIGC`，宽高与字节数是数字，活动封面还多带 `link` / 时间窗字段。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedNotificationCover {
+    pub url: String,
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub width: String,
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub height: String,
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub size: String,
+    pub format: String,
+    /// 以下字段只有**活动**封面才有
+    pub link: String,
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub start_at_ts: String,
+    pub timing_status: i32,
+    pub kind: String,
+    pub game_id: i32,
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub activity_start_at_ts: String,
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub activity_end_at_ts: String,
+    pub activity_timing_status: i32,
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub created_at_ts: String,
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub updated_at_ts: String,
+}
+
+// ---------------------------------------------------------------------------
+// 活动中心 `GET /api/v1/notification/activity/list`（抓包 seq 311/315/318/319）
+// ---------------------------------------------------------------------------
+
+/// 活动列表项：一条通知 + 发布它的「机器人」账号。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedNotificationActivity {
+    pub notification: FeedUnreadMessage,
+    pub assistant: FeedAssistant,
+}
+
+/// 发布通知的运营/机器人账号（`assistant`）。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedAssistant {
+    pub id: String,
+    pub nickname: String,
+    pub profile: String,
+    pub avatar_url: String,
+    /// 官方账号是 `"0"`
+    pub user_id: String,
+}
+
+/// `GET /api/v1/notification/activity/list` 的 `data`。
+///
+/// ⚠️ `pageToken` 是 base64 的 JSON
+/// （`eyJzdGF0dXMiOjMsInN0YXJ0QXRUcyI6…`），**原样回传**即可，不要解析。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedNotificationActivityPage {
+    pub list: Vec<FeedNotificationActivity>,
+    pub page_token: String,
+    pub page_size: i32,
+    pub has_more: bool,
+}
+
+// ---------------------------------------------------------------------------
+// 合集（Volume）
+// `GET /api/v2/item/volume/list`、`/info`、`/items`
+// （抓包 seq 246/260/265/266/302）
+// ---------------------------------------------------------------------------
+
+/// 合集内条目的引用（`volume.items[]`，只有 id 与加入时间）。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedVolumeItemRef {
+    pub item_id: String,
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub created_at: String,
+}
+
+/// 合集的历史版本快照（`volume.Snapshots[]`）。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedVolumeSnapshot {
+    pub title: String,
+    pub content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover: Option<FeedVolumeCover>,
+    pub avg_hue: String,
+    pub version: i32,
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub created_at_ts: String,
+    pub ip_location: String,
+}
+
+/// 合集封面。
+///
+/// ⚠️ 与 [`FeedImage`] 不同：**没有** `size` / `format` / `infos`，且
+/// `width` / `height` 是**数字**。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedVolumeCover {
+    pub id: String,
+    pub url: String,
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub width: String,
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub height: String,
+}
+
+/// 合集主体。
+///
+/// ⚠️ 字段名 `Snapshots` 是**大写 S**（服务端历史遗留），serde 的
+/// `rename_all = "camelCase"` 会生成 `snapshots`，匹配不上 → 必须显式
+/// `rename`，并保留 `snapshots` 作为 `alias` 兼容将来可能的修正。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedVolume {
+    pub id: String,
+    pub title: String,
+    pub content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover: Option<FeedVolumeCover>,
+    /// 封面主色调（`#a08eb7`），用于没有封面时铺底色
+    pub avg_hue: String,
+    pub audit_status: i32,
+    pub status: i32,
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub created_at_ts: String,
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub updated_at_ts: String,
+    pub user_id: String,
+    /// 合集内的条目（只有 id + 加入时间，内容要另外拉）
+    pub items: Vec<FeedVolumeItemRef>,
+    pub operation_status: i32,
+    #[serde(
+        rename = "Snapshots",
+        alias = "snapshots",
+        skip_serializing_if = "Vec::is_empty",
+        default
+    )]
+    pub snapshots: Vec<FeedVolumeSnapshot>,
+    pub version: i32,
+    pub edit_version: i32,
+}
+
+/// 合集的互动计数（`volumeRts`）。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedVolumeRts {
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub collected: String,
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub viewed: String,
+    #[serde(deserialize_with = "de_string_or_number")]
+    pub item_number: String,
+}
+
+/// 我与合集的关系（`volumeRel`）。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedVolumeRel {
+    pub collect: bool,
+}
+
+/// 合集列表里的一项。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedVolumeEntry {
+    pub volume: FeedVolume,
+    pub user: FeedUser,
+    pub volume_rts: FeedVolumeRts,
+    pub volume_rel: FeedVolumeRel,
+    /// 置顶/预览条目（抓包里是空数组，所以保留原始 JSON）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_items: Option<serde_json::Value>,
+}
+
+/// `GET /api/v2/item/volume/list` 的 `data`。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedVolumePage {
+    pub list: Vec<FeedVolumeEntry>,
+    pub page_token: String,
+    pub page_size: i32,
+    pub has_more: bool,
+}
+
+/// `GET /api/v2/item/volume/info` 的 `data` —— 单个合集 + 作者 + 计数。
+///
+/// 与列表项同构，但不带 `topItems`（所以这里**不**复用
+/// [`FeedVolumeEntry`]，避免多一个永远为空的字段）。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedVolumeDetail {
+    pub volume: FeedVolume,
+    pub user: FeedUser,
+    pub volume_rts: FeedVolumeRts,
+    pub volume_rel: FeedVolumeRel,
 }
 
 #[cfg(test)]

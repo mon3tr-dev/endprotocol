@@ -221,6 +221,16 @@ pub fn run() {
             commands::feed::get_skland_search_hot,
             commands::feed::get_skland_search_suggestions,
             commands::feed::search_skland_feed,
+            // 消息中心（未读计数 / 最新消息 / 活动中心）
+            commands::feed::get_skland_unread_count,
+            commands::feed::get_skland_unread_latest,
+            commands::feed::get_skland_notification_activities,
+            // 我的收藏 / 合集
+            commands::feed::get_skland_collected_items,
+            commands::feed::get_skland_user_volumes,
+            commands::feed::get_skland_volume_info,
+            commands::feed::get_skland_volume_items,
+            commands::feed::collect_skland_volume,
             // 写操作（会真实改变森空岛账号状态，仅由用户点击触发）
             commands::feed::like_skland_feed_item,
             commands::feed::collect_skland_feed_item,

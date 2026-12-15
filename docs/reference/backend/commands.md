@@ -43,20 +43,28 @@
 | `get_arknights_attendance` | commands/arknights.rs:60 | `state`、`role_id: String` | `Result<serde_json::Value, String>` | `AccountService::get_arknights_attendance` → `ArknightsService::attendance_status`（`GET /api/v1/game/attendance?gameId=1&uid=`）。返回体在原始字段外多三项后端算好的 `hasToday` / `todayIndex` / `tomorrowIndex` |
 | `do_batch_attendance` | commands/arknights.rs:118 | `state`、`role_ids: Vec<String>` | `Result<Vec<BatchAttendanceItem>, String>` | **批量签到**：逐个调 `AccountService::do_attendance_for_role`（其内部按角色 `app` 自动分流明日方舟/终末地）。串行执行、每角色独立持锁；单个失败不打断整批，逐条返回 `{roleId, ok, alreadySigned, error}` |
 | `do_arknights_attendance` | commands/arknights.rs:81 | `state`、`role_id: String` | `Result<serde_json::Value, String>` | `AccountService::do_arknights_attendance` → `ArknightsService::do_attendance`（`POST /api/v1/game/attendance`，body `{gameId: 1, uid}`）。返回 `ArknightsAttendanceResult`（`awards[]` + `tomorrowAwards[]`，全补好 `resource.icon`）；今天已签到时 `alreadySigned = true` + 空 `awards`，不报错 |
-| `get_skland_feed` | commands/feed.rs:55 | `state`、`user_id: String`、`game_id: Option<i32>`、`cate_id: Option<i32>`、`sort: Option<String>`、`page_token: Option<String>`、`page_size: Option<i32>`、`list_id: Option<String>` | `Result<FeedPage, String>` | `AccountService::skland_credentials_for_feed`（按需刷新 cred）→ `FeedService::fetch_feed`（`GET /api/v2/rec/index`）。**一次推荐会话 = 一个 `list_id`**：下拉刷新传 `None` 新生成，翻页必须复用同一个值；`pageToken` 首屏传空串。服务端可能返回多于 `pageSize` 的条目（混入运营内容） |
-| `get_skland_video_feed` | commands/feed.rs:91 | `state`、`user_id: String`、`start_id: Option<String>`、`page_size: Option<i32>`、`list_id: Option<String>` | `Result<FeedPage, String>` | `FeedService::fetch_video_feed`（`GET /api/v2/video/rec/index`）。**视频连播流**：游标是 `startId`（**队尾那条的 `item.id`**，首屏传 `None`），会话参数是 **`listId`（驼峰）** —— 与推荐 / 搜索的 `list_id` 不是同一个名。条目额外带 `hotComment` |
-| `get_skland_feed_item` | commands/feed.rs:114 | `state`、`user_id: String`、`item_id: String` | `Result<FeedItemDetail, String>` | `FeedService::fetch_item_detail`（`GET /api/v2/item?id=&teenager=0`）。比列表项多 `document`（正文富文本）与 `hotComment` |
-| `get_skland_feed_comments` | commands/feed.rs:132 | `state`、`user_id: String`、`item_id: String`、`page_token: Option<String>`、`page_size: Option<i32>`、`list_id: Option<String>` | `Result<FeedCommentPage, String>` | `FeedService::fetch_comments`（`GET /api/v2/comment/list-by-item?sortType=hot`）。`listId` 同一详情页内翻页必须复用；返回含 `total` |
-| `get_skland_feed_games` | commands/feed.rs:157 | `state`、`user_id: String` | `Result<Vec<FeedGameEntry>, String>` | `FeedService::fetch_games`（`GET /api/v1/game`）。返回 6 个游戏 + 首页 Tab（关注/推荐/版区）；推荐流筛选用 `gameId` |
-| `get_skland_user_center` | commands/feed.rs:176 | `state`、`user_id: String`、`uid: String` | `Result<FeedUserCenter, String>` | `FeedService::fetch_user_center`（`GET /api/v1/user/center?uid=`）。**作者主页**。响应主体在 **`data.userInfo`** 下；`userRts` 的计数全是字符串，发布数字段服务端叫 `pub`（`#[serde(rename)]`）。`uid` 是社区用户 ID，**不是** `share.link` 里的 `imUid` |
-| `get_skland_user_items` | commands/feed.rs:194 | `state`、`user_id: String`、`author_id: String`、`page_token: Option<String>`、`page_size: Option<i32>` | `Result<FeedPage, String>` | `FeedService::fetch_user_items`（`GET /api/v2/user/item/list-v2`）。作者作品列表：`pageToken` 是**不透明字符串**（不是 `"2"`），**没有** `list_id`；条目多带 `game` / `cate` 内联引用 |
-| `get_skland_search_hot` | commands/feed.rs:223 | `state`、`user_id: String`、`game_id: Option<i32>` | `Result<Vec<FeedHotKeyword>, String>` | `FeedService::fetch_search_hot`（`GET /api/v1/search/hot`）。`game_id` 缺省用 **999 = 全部游戏**（注意推荐流的「全部」是 0）。`icon`：1 普通 / 2 活动专题 |
-| `get_skland_search_suggestions` | commands/feed.rs:242 | `state`、`user_id: String`、`keyword: String` | `Result<Vec<String>, String>` | `FeedService::fetch_search_suggestions`（`GET /api/v1/search/suggestion`）。响应是**裸字符串数组**；空关键词直接返回 `[]` 不发请求 |
-| `search_skland_feed` | commands/feed.rs:259 | `state`、`user_id: String`、`keyword: String`、`game_id: Option<i32>`、`cate_id: Option<i32>`、`view_kind: Option<i32>`、`page_token: Option<String>`、`page_size: Option<i32>`、`list_id: Option<String>` | `Result<FeedSearchPage, String>` | `FeedService::search_items`（`GET /api/v2/search/item`）。`keyword` 必须百分号编码（编码后即签名输入）；`pageToken` 是 `"2"` `"3"` 这种小整数串；响应多一个 `head` 聚合区 |
-| `like_skland_feed_item` | commands/feed.rs:302 | `state`、`user_id: String`、`item_id: String`、`on: bool` | `Result<(), String>` | **写**：`FeedService::set_like`。**显式定向、不是 toggle** —— `on=true` → `POST /api/v1/action/item/like`，`on=false` → `POST /api/v1/action/item/cancel-like`（抓包 `F:\catch1` seq 180/182）。响应只回 `{code:0}` 不含新状态 |
-| `collect_skland_feed_item` | commands/feed.rs:320 | `state`、`user_id: String`、`item_id: String`、`on: bool` | `Result<(), String>` | **写**：`FeedService::set_collect`。`on=true` → `POST /api/v1/action/trigger`，`on=false` → `POST /api/v1/action/cancel`，body 都是 `{action:21, objectId}`（seq 183/185） |
-| `follow_skland_user` | commands/feed.rs:338 | `state`、`user_id: String`、`target_user_id: String`、`on: bool` | `Result<(), String>` | **写**：`FeedService::set_follow`（`POST /api/v1/relation/change`）。`on=true` → `{kind:1, userId}` 关注，`on=false` → `{kind:2, userId}` 取关（seq 173/178）。**公开可见**，对方会收到通知 |
-| `submit_skland_feed_comment` | commands/feed.rs:363 | `state`、`user_id: String`、`item_id: String`、`text: String` | `Result<FeedComment, String>` | **写**：`FeedService::submit_comment`（`POST /api/v2/comment/submit`）。用 `comment_document(text)` 构造富文本块；返回新评论对象 |
+| `get_skland_feed` | commands/feed.rs:57 | `state`、`user_id: String`、`game_id: Option<i32>`、`cate_id: Option<i32>`、`sort: Option<String>`、`page_token: Option<String>`、`page_size: Option<i32>`、`list_id: Option<String>` | `Result<FeedPage, String>` | `AccountService::skland_credentials_for_feed`（按需刷新 cred）→ `FeedService::fetch_feed`（`GET /api/v2/rec/index`）。**一次推荐会话 = 一个 `list_id`**：下拉刷新传 `None` 新生成，翻页必须复用同一个值；`pageToken` 首屏传空串。服务端可能返回多于 `pageSize` 的条目（混入运营内容） |
+| `get_skland_video_feed` | commands/feed.rs:93 | `state`、`user_id: String`、`start_id: Option<String>`、`page_size: Option<i32>`、`list_id: Option<String>` | `Result<FeedPage, String>` | `FeedService::fetch_video_feed`（`GET /api/v2/video/rec/index`）。**视频连播流**：游标是 `startId`（**队尾那条的 `item.id`**，首屏传 `None`），会话参数是 **`listId`（驼峰）** —— 与推荐 / 搜索的 `list_id` 不是同一个名。条目额外带 `hotComment` |
+| `get_skland_feed_item` | commands/feed.rs:116 | `state`、`user_id: String`、`item_id: String` | `Result<FeedItemDetail, String>` | `FeedService::fetch_item_detail`（`GET /api/v2/item?id=&teenager=0`）。比列表项多 `document`（正文富文本）与 `hotComment` |
+| `get_skland_feed_comments` | commands/feed.rs:134 | `state`、`user_id: String`、`item_id: String`、`page_token: Option<String>`、`page_size: Option<i32>`、`list_id: Option<String>` | `Result<FeedCommentPage, String>` | `FeedService::fetch_comments`（`GET /api/v2/comment/list-by-item?sortType=hot`）。`listId` 同一详情页内翻页必须复用；返回含 `total` |
+| `get_skland_feed_games` | commands/feed.rs:159 | `state`、`user_id: String` | `Result<Vec<FeedGameEntry>, String>` | `FeedService::fetch_games`（`GET /api/v1/game`）。返回 6 个游戏 + 首页 Tab（关注/推荐/版区）；推荐流筛选用 `gameId` |
+| `get_skland_user_center` | commands/feed.rs:178 | `state`、`user_id: String`、`uid: String` | `Result<FeedUserCenter, String>` | `FeedService::fetch_user_center`（`GET /api/v1/user/center?uid=`）。**作者主页**。响应主体在 **`data.userInfo`** 下；`userRts` 的计数全是字符串，发布数字段服务端叫 `pub`（`#[serde(rename)]`）。`uid` 是社区用户 ID，**不是** `share.link` 里的 `imUid` |
+| `get_skland_user_items` | commands/feed.rs:196 | `state`、`user_id: String`、`author_id: String`、`page_token: Option<String>`、`page_size: Option<i32>` | `Result<FeedPage, String>` | `FeedService::fetch_user_items`（`GET /api/v2/user/item/list-v2`）。作者作品列表：`pageToken` 是**不透明字符串**（不是 `"2"`），**没有** `list_id`；条目多带 `game` / `cate` 内联引用 |
+| `get_skland_search_hot` | commands/feed.rs:225 | `state`、`user_id: String`、`game_id: Option<i32>` | `Result<Vec<FeedHotKeyword>, String>` | `FeedService::fetch_search_hot`（`GET /api/v1/search/hot`）。`game_id` 缺省用 **999 = 全部游戏**（注意推荐流的「全部」是 0）。`icon`：1 普通 / 2 活动专题 |
+| `get_skland_search_suggestions` | commands/feed.rs:244 | `state`、`user_id: String`、`keyword: String` | `Result<Vec<String>, String>` | `FeedService::fetch_search_suggestions`（`GET /api/v1/search/suggestion`）。响应是**裸字符串数组**；空关键词直接返回 `[]` 不发请求 |
+| `search_skland_feed` | commands/feed.rs:261 | `state`、`user_id: String`、`keyword: String`、`game_id: Option<i32>`、`cate_id: Option<i32>`、`view_kind: Option<i32>`、`page_token: Option<String>`、`page_size: Option<i32>`、`list_id: Option<String>` | `Result<FeedSearchPage, String>` | `FeedService::search_items`（`GET /api/v2/search/item`）。`keyword` 必须百分号编码（编码后即签名输入）；`pageToken` 是 `"2"` `"3"` 这种小整数串；响应多一个 `head` 聚合区 |
+| `like_skland_feed_item` | commands/feed.rs:477 | `state`、`user_id: String`、`item_id: String`、`on: bool` | `Result<(), String>` | **写**：`FeedService::set_like`。**显式定向、不是 toggle** —— `on=true` → `POST /api/v1/action/item/like`，`on=false` → `POST /api/v1/action/item/cancel-like`（抓包 `F:\catch1` seq 180/182）。响应只回 `{code:0}` 不含新状态 |
+| `collect_skland_feed_item` | commands/feed.rs:495 | `state`、`user_id: String`、`item_id: String`、`on: bool` | `Result<(), String>` | **写**：`FeedService::set_collect`。`on=true` → `POST /api/v1/action/trigger`，`on=false` → `POST /api/v1/action/cancel`，body 都是 `{action:21, objectId}`（seq 183/185） |
+| `follow_skland_user` | commands/feed.rs:513 | `state`、`user_id: String`、`target_user_id: String`、`on: bool` | `Result<(), String>` | **写**：`FeedService::set_follow`（`POST /api/v1/relation/change`）。`on=true` → `{kind:1, userId}` 关注，`on=false` → `{kind:2, userId}` 取关（seq 173/178）。**公开可见**，对方会收到通知 |
+| `submit_skland_feed_comment` | commands/feed.rs:538 | `state`、`user_id: String`、`item_id: String`、`text: String` | `Result<FeedComment, String>` | **写**：`FeedService::submit_comment`（`POST /api/v2/comment/submit`）。用 `comment_document(text)` 构造富文本块；返回新评论对象 |
+| `get_skland_unread_count` | commands/feed.rs:299 | `state`、`user_id: String` | `Result<FeedUnreadCount, String>` | `FeedService::fetch_unread_count`（`GET /api/v1/unread/count`，**无参数**）。计数全是**字符串数字**（模型用 `de_string_or_number`），`total_count()` 求未读总数 —— 首页铃铛角标只用它 |
+| `get_skland_unread_latest` | commands/feed.rs:314 | `state`、`user_id: String` | `Result<FeedUnreadCount, String>` | `FeedService::fetch_unread_latest`（`GET /api/v1/unread/latest`）。与 `count` **同构**，但每个分组多带 `latestMessage`；代价相同，所以前端消息中心用这个 |
+| `get_skland_notification_activities` | commands/feed.rs:329 | `state`、`user_id: String`、`game_id: Option<i32>`、`page_token: Option<String>`、`page_size: Option<i32>` | `Result<FeedNotificationActivityPage, String>` | `FeedService::fetch_notification_activities`（`GET /api/v1/notification/activity/list`）。活动中心。**`game_id` 缺省时不拼该参数**（= 全部，抓包里「全部」本来就没这个参数）；`pageSize` 上限 **20**（`NOTIFICATION_PAGE_SIZE_MAX`）。`pageToken` 是 base64 JSON，**原样回传**；条目带 `assistant` 运营号（18 泰拉信使公署 / 20 塔卫二勘测局） |
+| `get_skland_collected_items` | commands/feed.rs:362 | `state`、`user_id: String`、`page_token: Option<String>`、`page_size: Option<i32>` | `Result<FeedPage, String>` | `FeedService::fetch_collected_items`（`GET /api/v2/action/list?action=21&subjectId=<uid>`）。**我的收藏**。响应与 `rec/index` 完全同构，直接复用 `FeedPage` + 瀑布流；`pageSize` 保守 **10**（`COLLECTION_PAGE_SIZE_MAX`） |
+| `get_skland_user_volumes` | commands/feed.rs:385 | `state`、`user_id: String`、`author_id: String`、`page_token: Option<String>`、`page_size: Option<i32>` | `Result<FeedVolumePage, String>` | `FeedService::fetch_user_volumes`（`GET /api/v2/item/volume/list?userId=`）。某人（作者主页）的**合集列表**；`pageSize` 上限 **20**。`volume.Snapshots` 是**大写 S**（`#[serde(rename)]`） |
+| `get_skland_volume_info` | commands/feed.rs:409 | `state`、`user_id: String`、`volume_id: String` | `Result<FeedVolumeDetail, String>` | `FeedService::fetch_volume_info`（`GET /api/v2/item/volume/info?id=`）。**无 `list`/`pageToken` 包装**，`data` 顶层直接是 `{volume, user, volumeRts, volumeRel, topItems}` |
+| `get_skland_volume_items` | commands/feed.rs:424 | `state`、`user_id: String`、`volume_id: String`、`page_token: Option<String>`、`page_size: Option<i32>` | `Result<FeedPage, String>` | `FeedService::fetch_volume_items`（`GET /api/v2/item/volume/items?volumeId=&sortType=1&getAll=false`）。合集内条目，与 `rec/index` 同构；`pageSize` 上限 **20** |
+| `collect_skland_volume` | commands/feed.rs:449 | `state`、`user_id: String`、`volume_id: String`、`on: bool` | `Result<(), String>` | **写**：`FeedService::set_volume_collect`。`on=true` → `POST /api/v1/action/trigger`，`on=false` → `POST /api/v1/action/cancel`，body 都是 **`{action:41, objectId}`**。⚠️ **`41` 是收藏合集，`21` 是收藏内容** —— 混用不报错，只会悄悄收藏错对象 |
 | `capture_start` | commands/capture.rs:3 | 无 | `Result<CaptureStatus, String>` | `utils::capture::start` |
 | `capture_stop` | commands/capture.rs:8 | 无 | `Result<CaptureStatus, String>` | `utils::capture::stop` |
 | `capture_status` | commands/capture.rs:13 | 无 | `Result<CaptureStatus, String>` | `utils::capture::status` |
@@ -1255,12 +1263,88 @@ Tauri 的 `emit` 每次调用就是一次 webview 的 `evaluate_script`：序列
 - ⚠️ **公开发言**，文本立即出现在森空岛并被审核
 - 前端调用方：`src/utils/feedService.ts`（`submitSklandFeedComment`）
 
+### `get_skland_unread_count`
+- 位置：feed.rs:299（async）
+- 参数：`state`、`user_id: String`
+- 返回：`Result<FeedUnreadCount, String>`
+- 逻辑：`FeedService::fetch_unread_count` → `GET /api/v1/unread/count`（**无参数**）
+- 响应分组：`reminderUnreadCount{liked,collected,replied}`、`relationUnreadCount{fans}`、`atUnreadCount{at}` 给**字符串数字**；`systemMessageUnreadCount` / `notificationUnreadCount` / `creatorMessageCount` / `incomeMessageUnreadCount` / `notificationActivityUnreadCount` / `notificationNewsCenterUnreadCount` **只给 `{hasMore}`**，没有条数
+- `total` 是字符串数字；模型提供 `total_count()` 求和，首页铃铛角标**只用它**
+- 模型用 `de_string_or_number` 反序列化，字符串/数字两种形态都能吃
+- 前端调用方：`src/utils/feedService.ts`（`fetchSklandUnreadCount`）；`media-feed.tsx` 的 `refreshUnread`
+
+### `get_skland_unread_latest`
+- 位置：feed.rs:314（async）
+- 参数：`state`、`user_id: String`
+- 返回：`Result<FeedUnreadCount, String>`（与 `count` 同一个模型）
+- 逻辑：`FeedService::fetch_unread_latest` → `GET /api/v1/unread/latest`
+- 与 `count` **完全同构**，但每个分组多带 `latestMessage`（`FeedUnreadMessage`，含 `link` / `cover` / 活动时间窗）；代价相同，所以消息中心用这个
+- 前端调用方：`src/utils/feedService.ts`（`fetchSklandUnreadLatest`）；`feed-notifications-view.tsx` 的互动段
+
+### `get_skland_notification_activities`
+- 位置：feed.rs:329（async）
+- 参数：`state`、`user_id: String`、`game_id: Option<i32>`、`page_token: Option<String>`、`page_size: Option<i32>`
+- 返回：`Result<FeedNotificationActivityPage, String>`
+- 逻辑：`FeedService::fetch_notification_activities` → `GET /api/v1/notification/activity/list?pageSize=20[&gameId][&pageToken]`
+- ⚠️ **`game_id` 缺省时不拼该参数**（= 全部）：抓包里「全部」那个请求本来就没有 `gameId`，硬塞 `0` 会走进后端的条件分支
+- `pageSize` 上限 **20**（`NOTIFICATION_PAGE_SIZE_MAX`，超了服务端截断）
+- `pageToken` 是 base64 的 JSON（`{status,startAtTs,mailboxId}`），**原样回传**，不要解码重编码
+- 条目是 `{notification, assistant}`；`assistant.id` = `18` 森空岛泰拉信使公署（明日方舟）/ `20` 森空岛塔卫二勘测局（终末地）
+- `notification.link` 形如 `skland://detail?id=<itemId>` 或 `skland://web?url=<encoded>`，解析见 `feed-notifications-view.tsx` 的 `parseNotificationLink`
+- 前端调用方：`src/utils/feedService.ts`（`fetchSklandNotificationActivities`）；`feed-notifications-view.tsx` 的活动段
+
+### `get_skland_collected_items`
+- 位置：feed.rs:362（async）
+- 参数：`state`、`user_id: String`、`page_token: Option<String>`、`page_size: Option<i32>`
+- 返回：`Result<FeedPage, String>`
+- 逻辑：`FeedService::fetch_collected_items` → `GET /api/v2/action/list?action=21&subjectId=<uid>&pageToken=&pageSize=`
+- **我的收藏**。响应与 `rec/index` **完全同构**，所以直接复用 `FeedPage` 模型、`FeedCard` 与瀑布流
+- `action=21` = 收藏**内容**（`41` 是收藏**合集**，见 `collect_skland_volume`）
+- `pageSize` 保守 **10**（`COLLECTION_PAGE_SIZE_MAX`）—— 该系列端点上限不统一，取小不会报错
+- 前端调用方：`src/utils/feedService.ts`（`fetchSklandCollectedItems`）；`feed-collection-view.tsx`
+
+### `get_skland_user_volumes`
+- 位置：feed.rs:385（async）
+- 参数：`state`、`user_id: String`、`author_id: String`、`page_token: Option<String>`、`page_size: Option<i32>`
+- 返回：`Result<FeedVolumePage, String>`
+- 逻辑：`FeedService::fetch_user_volumes` → `GET /api/v2/item/volume/list?userId=<uid>&pageToken=&pageSize=`
+- **某人（作者主页）的合集列表**；`pageSize` 上限 **20**（`VOLUME_PAGE_SIZE_MAX`）
+- 条目 `FeedVolumeEntry` = `{volume, user, volumeRts, volumeRel, topItems}`；`volumeRts` 的 `collected` / `viewed` / `itemNumber` **全是字符串**
+- ⚠️ `volume.Snapshots` 是**大写 S**，Rust 侧用 `#[serde(rename = "Snapshots", alias = "snapshots")]`，前端字段名是小写 `snapshots`
+- `volume.cover` 的 `width` / `height` 是**数字**（与 `item` 封面的字符串不同），且没有 `size` / `format` / `infos`
+- 前端调用方：`src/utils/feedService.ts`（`fetchSklandUserVolumes`）；`feed-user-profile-view.tsx` 的「合集」Tab
+
+### `get_skland_volume_info`
+- 位置：feed.rs:409（async）
+- 参数：`state`、`user_id: String`、`volume_id: String`
+- 返回：`Result<FeedVolumeDetail, String>`
+- 逻辑：`FeedService::fetch_volume_info` → `GET /api/v2/item/volume/info?id=<volumeId>`
+- ⚠️ **没有 `list` / `pageToken` 包装**：`data` 顶层直接是 `{volume, user, volumeRts, volumeRel, topItems}`
+- `topItems` 在本批抓包里恒为空数组
+- 前端调用方：`src/utils/feedService.ts`（`fetchSklandVolumeInfo`）；`feed-volume-view.tsx` 头部
+
+### `get_skland_volume_items`
+- 位置：feed.rs:424（async）
+- 参数：`state`、`user_id: String`、`volume_id: String`、`page_token: Option<String>`、`page_size: Option<i32>`
+- 返回：`Result<FeedPage, String>`
+- 逻辑：`FeedService::fetch_volume_items` → `GET /api/v2/item/volume/items?volumeId=&sortType=1&getAll=false&pageToken=&pageSize=`
+- 合集内条目，与 `rec/index` 同构 → 直接复用瀑布流；`pageSize` 上限 **20**
+- 前端调用方：`src/utils/feedService.ts`（`fetchSklandVolumeItems`）；`feed-volume-view.tsx` 条目区
+
+### `collect_skland_volume`
+- 位置：feed.rs:449（async）
+- 参数：`state`、`user_id: String`、`volume_id: String`、`on: bool`
+- 返回：`Result<(), String>`
+- 逻辑：**写**：`FeedService::set_volume_collect`。`on=true` → `POST /api/v1/action/trigger`，`on=false` → `POST /api/v1/action/cancel`，body 都是 `{action:41, objectId:<volumeId>}`
+- ⚠️ **`action=41` 收藏合集，`action=21` 收藏内容**：两者都回 `{"code":0}`，混用**不会报错**，只会悄悄收藏错对象。后端因此分成 `ACTION_COLLECT_ITEM = 21` / `ACTION_COLLECT_VOLUME = 41` 两个常量
+- 响应只回 `{code:0}` 不含新状态，前端乐观更新 + 失败回滚
+- 前端调用方：`src/utils/feedService.ts`（`setSklandVolumeCollect`）；`feed-volume-view.tsx` 的收藏按钮
+
 ---
 
 ## 汇总
 
-- 命令总数：**171**（account 24、launcher 28、capture 7、gacha 7、tray 8、updater 11、image 6、config 8、proxy 6、window 6、card_config 3、attendance 2、color_picker 2、logs 2、system_resource 1、browser 5、diagnostics 6、startup 7、arknights 4、ocr 2、**feed 14**；`mod.rs` 0。源码 171 处注解，`capture_screen`/`finish_screen_pick`/`download_android_apk`/`run_installer`/`save_tab_snapshot` 各含一对 `cfg` 门控版本，按名去重计；`install_apk` 由独立 Tauri 插件注册）。
+- 命令总数：**179**（account 24、launcher 28、capture 7、gacha 7、tray 8、updater 11、image 6、config 8、proxy 6、window 6、card_config 3、attendance 2、color_picker 2、logs 2、system_resource 1、browser 5、diagnostics 6、startup 7、arknights 4、ocr 2、**feed 22**；`mod.rs` 0。源码 179 处注解，`capture_screen`/`finish_screen_pick`/`download_android_apk`/`run_installer`/`save_tab_snapshot` 各含一对 `cfg` 门控版本，按名去重计；`install_apk` 由独立 Tauri 插件注册）。
 - 事件 emit：`launcher-progress`（launcher.rs）、`download-progress`（updater.rs）。
 - 关键配置键：`account_token_*`（含 `cred`/`token`/`hytoken`/`device_token`/`roles[]`/`user_info`；`roles[]` 内含 `bindingUid` 与 `u8Authorized`）、`selected_account_id`、`card_settings.{card_id}`、`tray_user_info`、`proxy_config`（代理设置，写入后同步刷新全局代理缓存），以及前端侧的 `system_resource_defaults` / `todo_lists` / `todo_defaults`（经 config 命令读写）；相关本地文件：`gacha_avatar_map.json`、`total.json`、`backgrounds/bg.webp`。
 - 主要状态（managed state）：`Arc<std::sync::Mutex<ConfigService>>`（config/tray/proxy 直接用）、`Arc<tokio::sync::Mutex<AccountService>>`（account/attendance/card_config/gacha）、`Arc<GachaService>`、`Arc<GameLauncherService>`（无外层锁，长任务由内部 `write_gate` 串行）、`Arc<std::sync::Mutex<SystemResourceService>>`（见 `lib.rs` 的 `setup`）。
-

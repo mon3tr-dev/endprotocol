@@ -1,13 +1,13 @@
 //! 森空岛首页媒体推送（推荐流）服务
 //!
 //! 读：拉取推荐流、视频连播流、内容详情、评论列表、作者主页、作者作品、
-//! 搜索（热词 / 联想 / 结果）。
-//! 写：点赞 / 取消点赞、收藏 / 取消收藏、关注 / 取关、发表评论。
+//! 搜索（热词 / 联想 / 结果）、未读计数、活动中心、我的收藏、作者合集。
+//! 写：点赞 / 取消点赞、收藏 / 取消收藏、关注 / 取关、发表评论、收藏合集。
 //!
 //! # 端点来源
 //!
-//! 全部来自 Android 客户端抓包反推（`F:\catch` 与 `F:\catch1`），逐字段验证见
-//! [`docs/feed_api.md`](../../../../docs/feed_api.md)。
+//! 全部来自 Android 客户端抓包反推（`F:\catch`、`F:\catch1` 与 `F:\catch2`），
+//! 逐字段验证见 [`docs/feed_api.md`](../../../../docs/feed_api.md)。
 //!
 //! | 方法 | 端点 | 用途 |
 //! |------|------|------|
@@ -21,10 +21,17 @@
 //! | `GET` | `/api/v1/search/hot` | **搜索热词** |
 //! | `GET` | `/api/v1/search/suggestion` | **搜索联想** |
 //! | `GET` | `/api/v2/search/item` | **搜索内容** |
+//! | `GET` | `/api/v1/unread/count` | **未读计数** |
+//! | `GET` | `/api/v1/unread/latest` | **各分组最新一条消息** |
+//! | `GET` | `/api/v1/notification/activity/list` | **活动中心** |
+//! | `GET` | `/api/v2/action/list` | **我的收藏**（`action=21`） |
+//! | `GET` | `/api/v2/item/volume/list` | **作者的合集列表** |
+//! | `GET` | `/api/v2/item/volume/info` | **合集详情** |
+//! | `GET` | `/api/v2/item/volume/items` | **合集内条目** |
 //! | `POST` | `/api/v1/action/item/like` | **点赞** |
 //! | `POST` | `/api/v1/action/item/cancel-like` | **取消点赞** |
-//! | `POST` | `/api/v1/action/trigger` | **收藏**（`action=21`） |
-//! | `POST` | `/api/v1/action/cancel` | **取消收藏**（`action=21`） |
+//! | `POST` | `/api/v1/action/trigger` | **收藏**（`action=21` / 合集 `41`） |
+//! | `POST` | `/api/v1/action/cancel` | **取消收藏**（`action=21` / 合集 `41`） |
 //! | `POST` | `/api/v1/relation/change` | **关注 / 取关**（`kind=1` / `kind=2`） |
 //! | `POST` | `/api/v2/comment/submit` | **发表评论** |
 //!
@@ -54,8 +61,9 @@
 use serde_json::json;
 
 use crate::models::feed::{
-    FeedCommentPage, FeedGameEntry, FeedGameList, FeedHotKeyword, FeedItemDetail, FeedPage,
-    FeedSearchPage, FeedSearchSuggestion, FeedUserCenter,
+    FeedCommentPage, FeedGameEntry, FeedGameList, FeedHotKeyword, FeedItemDetail,
+    FeedNotificationActivityPage, FeedPage, FeedSearchPage, FeedSearchSuggestion, FeedUnreadCount,
+    FeedUserCenter, FeedVolumeDetail, FeedVolumePage,
 };
 use crate::services::skland_service::SklandService;
 use crate::utils::AppError;
@@ -90,6 +98,25 @@ pub const USER_ITEMS_PAGE_SIZE_MAX: i32 = 10;
 ///
 /// 其它码值（转发 / 屏蔽…）没有抓包样本，不要猜。
 pub const ACTION_COLLECT: i64 = 21;
+
+/// `action` 码：**收藏合集**（`F:\catch2` seq 273/274 实测：trigger=收藏，cancel=取消）。
+///
+/// ⚠️ 与内容收藏的 21 **不是同一个码**，但共用同一对端点 —— 收藏内容发 21、
+/// 收藏合集发 41，混用会被服务端当成收藏了一个不存在的内容。
+pub const ACTION_COLLECT_VOLUME: i64 = 41;
+
+/// 活动中心列表每页条数上限（抓包 seq 311/315/318/319 全部是 `pageSize=20`）。
+pub const NOTIFICATION_PAGE_SIZE_MAX: i32 = 20;
+
+/// 合集列表 / 合集内条目每页条数上限（抓包 seq 260/266 都是 `pageSize=20`）。
+pub const VOLUME_PAGE_SIZE_MAX: i32 = 20;
+
+/// **我的收藏**列表每页条数上限。
+///
+/// ⚠️ 抓包 seq 235/296/301 三次都是 `pageSize=10`；`/api/v2/action/list`
+/// 的上限没有单独验证过，保守按实测值 10 —— 这个接口的 pageSize 若超限
+/// 会走与 `search/item` 同一类参数校验（`code=10001` 并计入熔断）。
+pub const COLLECTION_PAGE_SIZE_MAX: i32 = 10;
 
 /// `POST /api/v1/relation/change` 的 kind 码：**关注**（`F:\catch1` seq 173 实测）。
 pub const RELATION_FOLLOW: i32 = 1;
@@ -715,6 +742,300 @@ impl FeedService {
             code: -1,
             message: format!("Failed to parse search page: {}", error),
         })
+    }
+
+    // ---------------------------------------------------------------
+    // 消息中心（未读计数 / 最新消息 / 活动中心）
+    // ---------------------------------------------------------------
+
+    /// 未读计数（`GET /api/v1/unread/count`，抓包 `F:\catch2` seq 183/277/289/303/321）。
+    ///
+    /// 无参数。返回 [`FeedUnreadCount`]，各分组在此接口里**只有** `hasMore`，
+    /// 没有 `latestMessage`（要明细走 [`Self::fetch_unread_latest`]）。
+    pub async fn fetch_unread_count(
+        skland: &SklandService,
+        cred: &str,
+        token: &str,
+    ) -> Result<FeedUnreadCount, AppError> {
+        Self::fetch_unread(skland, cred, token, "/api/v1/unread/count", "unread/count").await
+    }
+
+    /// 未读计数 + 每个分组的最新一条消息（`GET /api/v1/unread/latest`，抓包 seq 309/322）。
+    ///
+    /// 结构与 [`Self::fetch_unread_count`] **完全一致**，只是分组里多带
+    /// `latestMessage`。所以两者共用一套解析。
+    pub async fn fetch_unread_latest(
+        skland: &SklandService,
+        cred: &str,
+        token: &str,
+    ) -> Result<FeedUnreadCount, AppError> {
+        Self::fetch_unread(
+            skland,
+            cred,
+            token,
+            "/api/v1/unread/latest",
+            "unread/latest",
+        )
+        .await
+    }
+
+    /// `unread/count` 与 `unread/latest` 的公共实现（两个端点结构同构，只有明细有无的差别）。
+    async fn fetch_unread(
+        skland: &SklandService,
+        cred: &str,
+        token: &str,
+        path: &str,
+        endpoint: &str,
+    ) -> Result<FeedUnreadCount, AppError> {
+        let json = skland
+            .call_skland_api("GET", path, None, None, cred, token, vec![])
+            .await?;
+        let data = Self::extract_data(&json, endpoint)?;
+        serde_json::from_value(data.clone()).map_err(|error| AppError::ApiError {
+            code: -1,
+            message: format!("Failed to parse unread count: {}", error),
+        })
+    }
+
+    /// 活动中心列表（`GET /api/v1/notification/activity/list`，抓包 seq 311/315/318/319）。
+    ///
+    /// `game_id` 传 `None` 表示「全部游戏」（抓包里不带该参数），
+    /// 传 `Some(1|2|3)` 则只看对应版区的活动。
+    ///
+    /// ⚠️ `pageToken` 是 base64 的原样游标，**不要**解析后重拼。
+    pub async fn fetch_notification_activities(
+        skland: &SklandService,
+        cred: &str,
+        token: &str,
+        game_id: Option<i32>,
+        page_token: &str,
+        page_size: i32,
+    ) -> Result<FeedNotificationActivityPage, AppError> {
+        let page_size = page_size.clamp(1, NOTIFICATION_PAGE_SIZE_MAX);
+        // 参数顺序固定：sign 的输入就是这串原文。gameId 只在指定时出现，
+        // 位置与抓包 seq 318 一致（在 pageSize 之后）。
+        let query = match game_id {
+            Some(game_id) => format!(
+                "pageSize={}&gameId={}&pageToken={}",
+                page_size, game_id, page_token
+            ),
+            None => format!("pageSize={}&pageToken={}", page_size, page_token),
+        };
+        log_debug!(
+            "FeedService::fetch_notification_activities: gameId={:?}, pageSize={}",
+            game_id,
+            page_size
+        );
+
+        let json = skland
+            .call_skland_api(
+                "GET",
+                "/api/v1/notification/activity/list",
+                Some(&query),
+                None,
+                cred,
+                token,
+                vec![],
+            )
+            .await?;
+
+        let data = Self::extract_data(&json, "notification/activity/list")?;
+        serde_json::from_value(data.clone()).map_err(|error| AppError::ApiError {
+            code: -1,
+            message: format!("Failed to parse notification activity page: {}", error),
+        })
+    }
+
+    // ---------------------------------------------------------------
+    // 我的收藏 / 合集
+    // ---------------------------------------------------------------
+
+    /// 我的收藏（`GET /api/v2/action/list?action=21&subjectId=<uid>`，抓包 seq 235/296/301）。
+    ///
+    /// # 为什么返回 [`FeedPage`] 而不是新结构
+    ///
+    /// 这个响应与 `/api/v2/rec/index` **逐字段同构**（`list[{item,user,tags,
+    /// itemRel,userRel,itemRts,itemConfig,…}]` + `pageToken/pageSize/hasMore`），
+    /// 所以直接复用推荐流的反序列化与前端卡片，不用维护第二套条目类型。
+    ///
+    /// ⚠️ 抓包实测 `pageSize=10`（seq 235/296/301 都是），上限没有单独验证过，
+    /// 这里按 [`COLLECTION_PAGE_SIZE_MAX`] 夹住，不要套用推荐流的 20。
+    pub async fn fetch_collected_items(
+        skland: &SklandService,
+        cred: &str,
+        token: &str,
+        subject_id: &str,
+        page_token: &str,
+        page_size: i32,
+    ) -> Result<FeedPage, AppError> {
+        let subject_id = Self::require_id(subject_id, "subject_id")?;
+        let page_size = page_size.clamp(1, COLLECTION_PAGE_SIZE_MAX);
+        // 参数顺序与抓包一致（签名输入就是这串原文）。
+        let query = format!(
+            "action={}&subjectId={}&pageToken={}&pageSize={}",
+            ACTION_COLLECT, subject_id, page_token, page_size
+        );
+        log_info!(
+            "FeedService::fetch_collected_items: subjectId={}, pageToken={:?}",
+            subject_id,
+            page_token
+        );
+
+        let json = skland
+            .call_skland_api(
+                "GET",
+                "/api/v2/action/list",
+                Some(&query),
+                None,
+                cred,
+                token,
+                vec![],
+            )
+            .await?;
+
+        let data = Self::extract_data(&json, "action/list")?;
+        serde_json::from_value(data.clone()).map_err(|error| AppError::ApiError {
+            code: -1,
+            message: format!("Failed to parse collected item page: {}", error),
+        })
+    }
+
+    /// 作者/任意用户的合集列表（`GET /api/v2/item/volume/list`，抓包 seq 246/260/302）。
+    pub async fn fetch_user_volumes(
+        skland: &SklandService,
+        cred: &str,
+        token: &str,
+        user_id: &str,
+        page_token: &str,
+        page_size: i32,
+    ) -> Result<FeedVolumePage, AppError> {
+        let user_id = Self::require_id(user_id, "user_id")?;
+        let page_size = page_size.clamp(1, VOLUME_PAGE_SIZE_MAX);
+        let query = format!(
+            "userId={}&pageToken={}&pageSize={}",
+            user_id, page_token, page_size
+        );
+
+        let json = skland
+            .call_skland_api(
+                "GET",
+                "/api/v2/item/volume/list",
+                Some(&query),
+                None,
+                cred,
+                token,
+                vec![],
+            )
+            .await?;
+
+        let data = Self::extract_data(&json, "item/volume/list")?;
+        serde_json::from_value(data.clone()).map_err(|error| AppError::ApiError {
+            code: -1,
+            message: format!("Failed to parse volume page: {}", error),
+        })
+    }
+
+    /// 合集详情（`GET /api/v2/item/volume/info?id=<volumeId>`，抓包 seq 265）。
+    ///
+    /// ⚠️ 这个响应的 `data` **没有** `list/pageToken` 包装，顶层直接是
+    /// `{volume, user, volumeRts, volumeRel, topItems}`。
+    pub async fn fetch_volume_info(
+        skland: &SklandService,
+        cred: &str,
+        token: &str,
+        volume_id: &str,
+    ) -> Result<FeedVolumeDetail, AppError> {
+        let volume_id = Self::require_id(volume_id, "volume_id")?;
+        let query = format!("id={}", volume_id);
+        log_info!("FeedService::fetch_volume_info: id={}", volume_id);
+
+        let json = skland
+            .call_skland_api(
+                "GET",
+                "/api/v2/item/volume/info",
+                Some(&query),
+                None,
+                cred,
+                token,
+                vec![],
+            )
+            .await?;
+
+        let data = Self::extract_data(&json, "item/volume/info")?;
+        serde_json::from_value(data.clone()).map_err(|error| AppError::ApiError {
+            code: -1,
+            message: format!("Failed to parse volume info: {}", error),
+        })
+    }
+
+    /// 合集内的条目（`GET /api/v2/item/volume/items`，抓包 seq 266）。
+    ///
+    /// 响应与推荐流同构，所以同样复用 [`FeedPage`]（前端直接喂 `FeedCard`）。
+    ///
+    /// `sort_type` 抓包实测是 `1`；`get_all` 固定 `false`（分页拉取）。
+    /// 参数顺序 `volumeId → sortType → getAll → pageToken → pageSize` 与抓包一致。
+    pub async fn fetch_volume_items(
+        skland: &SklandService,
+        cred: &str,
+        token: &str,
+        volume_id: &str,
+        page_token: &str,
+        page_size: i32,
+    ) -> Result<FeedPage, AppError> {
+        let volume_id = Self::require_id(volume_id, "volume_id")?;
+        let page_size = page_size.clamp(1, VOLUME_PAGE_SIZE_MAX);
+        let query = format!(
+            "volumeId={}&sortType=1&getAll=false&pageToken={}&pageSize={}",
+            volume_id, page_token, page_size
+        );
+
+        let json = skland
+            .call_skland_api(
+                "GET",
+                "/api/v2/item/volume/items",
+                Some(&query),
+                None,
+                cred,
+                token,
+                vec![],
+            )
+            .await?;
+
+        let data = Self::extract_data(&json, "item/volume/items")?;
+        serde_json::from_value(data.clone()).map_err(|error| AppError::ApiError {
+            code: -1,
+            message: format!("Failed to parse volume item page: {}", error),
+        })
+    }
+
+    /// 收藏 / 取消收藏**合集**（抓包 seq 273 / 274 实测）。
+    ///
+    /// 与收藏内容的端点、body 形状完全一样，只有 action 码不同
+    /// （内容 = 21，合集 = 41，见 [`ACTION_COLLECT_VOLUME`]）。
+    pub async fn set_volume_collect(
+        skland: &SklandService,
+        cred: &str,
+        token: &str,
+        volume_id: &str,
+        on: bool,
+    ) -> Result<(), AppError> {
+        let volume_id = Self::require_id(volume_id, "volume_id")?;
+        let path = if on {
+            "/api/v1/action/trigger"
+        } else {
+            "/api/v1/action/cancel"
+        };
+        log_info!(
+            "FeedService::set_volume_collect: volumeId={}, on={}",
+            volume_id,
+            on
+        );
+
+        let body = json!({ "action": ACTION_COLLECT_VOLUME, "objectId": volume_id });
+        let json = skland
+            .call_skland_api("POST", path, None, Some(body), cred, token, vec![])
+            .await?;
+        Self::ensure_ok(&json, path)
     }
 
     /// 统一「校验业务码 + 取出 data」。

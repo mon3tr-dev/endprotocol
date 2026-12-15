@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Check, Plus } from "lucide";
+import { MorphIcon } from "morphicons/react";
 
 import { GlassButton } from "@/components/ui/glass";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -7,14 +9,17 @@ import { LoadingBlock } from "@/components/ui/loading-block";
 import { RemoteThumb } from "@/components/ui/remote-thumb";
 import { RefreshIcon } from "@/components/ui/app-icon";
 import { FeedCard } from "@/components/feed/feed-card";
+import { FeedSegmented } from "@/components/feed/feed-segmented";
 import { FeedViewHeader } from "@/components/feed/feed-view-header";
-import { useCompactCount } from "@/hooks/useFeedFormat";
+import { useCompactCount, useRelativeTime } from "@/hooks/useFeedFormat";
 import { useSharedElementFlip } from "@/hooks/useSharedElementFlip";
 import { useMasonryColumns } from "@/hooks/useMasonryColumns";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import {
+  VOLUME_PAGE_SIZE,
   fetchSklandUserCenter,
   fetchSklandUserItems,
+  fetchSklandUserVolumes,
   setSklandFeedCollect,
   setSklandFeedLike,
   setSklandUserFollow,
@@ -25,6 +30,7 @@ import {
   toCount,
   type FeedEntry,
   type FeedUserCenter,
+  type FeedVolumeEntry,
 } from "@/types/feed";
 
 /**
@@ -55,6 +61,13 @@ export interface FeedUserProfileViewProps {
    * 退化成轻量淡入。
    */
   origin?: DOMRect | null;
+  /**
+   * 打开某个合集（主页「合集」Tab 里点一张卡）。
+   *
+   * 不传时合集卡不可点（纯展示）—— 让调用方决定要不要提供这一层导航，
+   * 避免组件内部硬编码「压栈」这种只属于 `media-feed.tsx` 的语义。
+   */
+  onOpenVolume?: (volumeId: string) => void;
 }
 
 /**
@@ -87,9 +100,11 @@ export function FeedUserProfileView({
   onBack,
   onOpenEntry,
   origin,
+  onOpenVolume,
 }: FeedUserProfileViewProps) {
   const { t } = useTranslation();
   const compact = useCompactCount();
+  const relative = useRelativeTime();
 
   /*
    * 共享元素打开动画：大头像从卡片上那张小头像缩放而来。
@@ -120,6 +135,36 @@ export function FeedUserProfileView({
    * 否则滚动中重建会漏掉中间的 intersection 事件）。
    */
   const loadMoreRef = useRef<() => Promise<void>>(async () => {});
+
+  /* ---------- 「作品 / 合集」两个 Tab ---------- */
+  const [tab, setTab] = useState<"items" | "volumes">("items");
+  /**
+   * 合集列表。
+   *
+   * **懒加载**：只有切到「合集」Tab 才发请求 —— 多数用户看主页是为了作品，
+   * 每次进主页都多打一次签名请求不划算（签名要读一次设备指纹）。
+   *
+   * `null` = 还没拉过（首次切过去时触发）；`[]` = 拉过且确实为空。
+   * 用 `null` 而不是 `[]` 才能区分「没拉」与「没有」。
+   */
+  const [volumes, setVolumes] = useState<FeedVolumeEntry[] | null>(null);
+  const [volumesLoading, setVolumesLoading] = useState(false);
+  const [volumesFailed, setVolumesFailed] = useState(false);
+  const [volumesHasMore, setVolumesHasMore] = useState(false);
+  const volumeTokenRef = useRef("");
+  const volumesInFlightRef = useRef(false);
+  /** 合集网格的触底哨兵（与作品瀑布流那个分开：同一时刻只有一段在场） */
+  const volumesSentinelRef = useRef<HTMLDivElement | null>(null);
+  /** 指向最新 `loadMoreVolumes` 的 ref（observer 只建一次，不随引用重建） */
+  const loadMoreVolumesRef = useRef<() => Promise<void>>(async () => {});
+  /**
+   * 合集列表**自己的**会话栅栏。
+   *
+   * 不能复用 `sessionRef`（作品列表那把）：`loadVolumes` 一自增就会把正在飞
+   * 的作品补页请求判成「旧会话」丢掉 —— 表现是切一次 Tab 之后作品列表
+   * 翻不动了。两份数据各有各的会话，互不干扰。
+   */
+  const volumeSessionRef = useRef(0);
 
   /**
    * 拉主页 + 第一页作品。
@@ -238,6 +283,119 @@ export function FeedUserProfileView({
     observer.observe(sentinel);
     return () => observer.disconnect();
   }, [items.length > 0, authorId]);
+
+  /* ---------- 合集 Tab 的数据 ---------- */
+
+  /**
+   * 拉这位作者的合集第一页。
+   *
+   * 用**独立的** `volumeSessionRef` 当栅栏（原因见它的声明处）：切作者时旧
+   * 响应会被丢弃，而作品列表那一份不受影响。
+   */
+  const loadVolumes = useCallback(async () => {
+    if (!authorId) return;
+    volumeSessionRef.current += 1;
+    const seq = volumeSessionRef.current;
+    volumeTokenRef.current = "";
+    volumesInFlightRef.current = false;
+
+    setVolumesLoading(true);
+    setVolumesFailed(false);
+    setVolumesHasMore(false);
+
+    const page = await fetchSklandUserVolumes(
+      userId,
+      authorId,
+      "",
+      VOLUME_PAGE_SIZE,
+    );
+    if (seq !== volumeSessionRef.current) return;
+
+    if (!page) {
+      setVolumes([]);
+      setVolumesFailed(true);
+      setVolumesLoading(false);
+      return;
+    }
+    setVolumes(page.list);
+    setVolumesHasMore(page.hasMore);
+    volumeTokenRef.current = page.pageToken;
+    setVolumesLoading(false);
+  }, [authorId, userId]);
+
+  /** 切到「合集」Tab 且还没拉过时，拉一次。 */
+  useEffect(() => {
+    if (tab !== "volumes") return;
+    if (volumes !== null) return;
+    void loadVolumes();
+  }, [loadVolumes, tab, volumes]);
+
+  /**
+   * 切作者时把合集也重置（`null` = 没拉过）。
+   *
+   * 不重置的话，从上一位作者的主页压栈进下一位作者时，会先看到**上一位**
+   * 作者的合集列表 —— 数据错人比空白更糟。
+   */
+  useEffect(() => {
+    setVolumes(null);
+    setVolumesFailed(false);
+    setVolumesHasMore(false);
+    setTab("items");
+    volumeTokenRef.current = "";
+    volumeSessionRef.current += 1;
+  }, [authorId]);
+
+  const loadMoreVolumes = useCallback(async () => {
+    if (!authorId || volumesInFlightRef.current || !volumesHasMore) return;
+    volumesInFlightRef.current = true;
+    const seq = volumeSessionRef.current;
+    setVolumesLoading(true);
+
+    const page = await fetchSklandUserVolumes(
+      userId,
+      authorId,
+      volumeTokenRef.current,
+      VOLUME_PAGE_SIZE,
+    );
+    if (seq !== volumeSessionRef.current) {
+      volumesInFlightRef.current = false;
+      setVolumesLoading(false);
+      return;
+    }
+    if (page) {
+      setVolumes((prev) => {
+        const known = new Set((prev ?? []).map((entry) => entry.volume.id));
+        return [
+          ...(prev ?? []),
+          ...page.list.filter((entry) => !known.has(entry.volume.id)),
+        ];
+      });
+      setVolumesHasMore(page.hasMore);
+      if (page.list.length === 0) setVolumesHasMore(false);
+      volumeTokenRef.current = page.pageToken;
+    } else {
+      setVolumesHasMore(false);
+    }
+    setVolumesLoading(false);
+    volumesInFlightRef.current = false;
+  }, [authorId, userId, volumesHasMore]);
+  loadMoreVolumesRef.current = loadMoreVolumes;
+
+  /** 合集网格触底补页（只在「合集」Tab 且列表已渲染时挂）。 */
+  useEffect(() => {
+    const sentinel = volumesSentinelRef.current;
+    if (!sentinel) return;
+    const observer = new IntersectionObserver(
+      (records) => {
+        if (records.some((record) => record.isIntersecting)) {
+          void loadMoreVolumesRef.current();
+        }
+      },
+      { rootMargin: `${LOAD_MORE_MARGIN} 0px` },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [tab, (volumes ?? []).length > 0]);
 
   // ⚠️ 刻意不做整份 `items` 的图片预热：可见性判断在 `RemoteThumb` 内部
   // （`rootMargin: 400px` 的 `IntersectionObserver`）。在这里按列表整份
@@ -490,12 +648,24 @@ export function FeedUserProfileView({
                   />
                 </div>
 
-                {/* 关注按钮贴着头像右侧、垂直对齐头像中线 */}
+                {/* 关注按钮贴着头像右侧、垂直对齐头像中线。
+                    图标是 morphicons 的「加号 ⇄ 勾」形变：**同一个**
+                    <MorphIcon> 只换 `icon` prop，两个状态必须共用同一个
+                    组件实例，否则 React 会当成两个不同元素重挂载，动画直接
+                    变成硬切。正反向都走 `snappy` 弹簧（带一点回弹）。 */}
                 <GlassButton
                   size="sm"
                   variant={following ? "secondary" : "primary"}
                   isDisabled={followBusy}
                   className="mb-1 shrink-0"
+                  startContent={
+                    <MorphIcon
+                      icon={following ? Check : Plus}
+                      size={16}
+                      spring="snappy"
+                      aria-hidden
+                    />
+                  }
                   onPress={() => void handleToggleFollow()}
                 >
                   {following
@@ -610,79 +780,210 @@ export function FeedUserProfileView({
               </div>
             </div>
 
-            {/* ---------- 作品 ---------- */}
+            {/* ---------- 作品 / 合集 ---------- */}
             <div className="px-4 pt-4 wide:px-8">
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <p className="text-sm font-semibold text-foreground">
-                  {t("media_feed_page.profile_items")}
-                  {/*
-                   * ⚠️ 不显示「共 N 条」：`userRts.pub`（服务端字段名）对**官方账号
-                   * 和普通账号都不可靠** —— 实测老黄酥糖（10+ 作品）与官方号
-                   * 朝陇山（几十条）的抓包/响应里 `pub` 都是 0。真实数量
-                   * `user/item/list-v2` 不给，只能靠 hasMore 翻页。
-                   */}
-                </p>
-                <GlassButton
-                  size="sm"
-                  variant="ghost"
-                  isDisabled={loadingMore || !hasMore}
-                  onPress={() => void loadMore()}
-                >
-                  <RefreshIcon
-                    className={
-                      loadingMore ? "lg-spin h-3.5 w-3.5" : "h-3.5 w-3.5"
-                    }
-                  />
-                  {t("media_feed_page.load_more")}
-                </GlassButton>
+              {/*
+               * 两个 Tab 而不是把合集塞在作品下面：作品列表是**无限流**，
+               * 合集永远会被推到抓不到底的位置。分段切换让两段各自滚到底。
+               */}
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <FeedSegmented
+                  ariaLabel={t("media_feed_page.profile_title")}
+                  options={[
+                    {
+                      value: "items" as const,
+                      label: t("media_feed_page.items_tab"),
+                    },
+                    {
+                      value: "volumes" as const,
+                      label: t("media_feed_page.volumes_tab"),
+                    },
+                  ]}
+                  value={tab}
+                  onChange={setTab}
+                />
+
+                {tab === "items" ? (
+                  <GlassButton
+                    size="sm"
+                    variant="ghost"
+                    isDisabled={loadingMore || !hasMore}
+                    onPress={() => void loadMore()}
+                  >
+                    <RefreshIcon
+                      className={
+                        loadingMore ? "lg-spin h-3.5 w-3.5" : "h-3.5 w-3.5"
+                      }
+                    />
+                    {t("media_feed_page.load_more")}
+                  </GlassButton>
+                ) : (
+                  <GlassButton
+                    size="sm"
+                    variant="ghost"
+                    isDisabled={volumesLoading || !volumesHasMore}
+                    onPress={() => void loadMoreVolumes()}
+                  >
+                    <RefreshIcon
+                      className={
+                        volumesLoading ? "lg-spin h-3.5 w-3.5" : "h-3.5 w-3.5"
+                      }
+                    />
+                    {t("media_feed_page.load_more")}
+                  </GlassButton>
+                )}
               </div>
 
-              {items.length === 0 ? (
-                <p className="py-10 text-center text-xs text-muted">
-                  {t("media_feed_page.profile_no_items")}
-                </p>
+              {tab === "items" ? (
+                items.length === 0 ? (
+                  <p className="py-10 text-center text-xs text-muted">
+                    {t("media_feed_page.profile_no_items")}
+                  </p>
+                ) : (
+                  <>
+                    <div className={`grid items-start gap-3 ${gridClass}`}>
+                      {columns.map((column, columnIndex) => (
+                        <div
+                          key={columnIndex}
+                          className="flex min-w-0 flex-col gap-3"
+                        >
+                          {column.map((item) => (
+                            <FeedCard
+                              key={item.key}
+                              entry={item.entry}
+                              gameLabel={gameLabel(item.entry.item.gameId)}
+                              busy={busyItemId === item.entry.item.id}
+                              onToggleLike={handleToggleLike}
+                              onToggleCollect={handleToggleCollect}
+                              /*
+                               * 压栈而不是「关主页再开详情」：主页是页面不是弹窗，
+                               * 两层可以同时存在于栈里，返回键会回到这张主页。
+                               * 起点取被点卡片的封面，详情媒体舞台从那里长出来。
+                               */
+                              onOpen={(entry, card) => {
+                                const cover = card.querySelector<HTMLElement>(
+                                  "[data-feed-cover]",
+                                );
+                                const rect = (
+                                  cover ?? card
+                                ).getBoundingClientRect();
+                                onOpenEntry(entry, rect);
+                              }}
+                            />
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+
+                    <div ref={sentinelRef} className="h-6" />
+                    {loadingMore ? (
+                      <p className="pb-4 text-center text-xs text-muted">
+                        {t("media_feed_page.loading_more")}
+                      </p>
+                    ) : !hasMore ? (
+                      <p className="pb-4 text-center text-xs text-muted/70">
+                        {t("media_feed_page.no_more")}
+                      </p>
+                    ) : null}
+                  </>
+                )
+              ) : volumesLoading && (volumes ?? []).length === 0 ? (
+                <LoadingBlock
+                  label={t("media_feed_page.loading")}
+                  minHeight={200}
+                />
+              ) : volumesFailed ? (
+                <EmptyState
+                  title={t("media_feed_page.load_failed")}
+                  description={t("media_feed_page.load_failed_desc")}
+                  action={
+                    <GlassButton size="sm" onPress={() => void loadVolumes()}>
+                      {t("media_feed_page.retry")}
+                    </GlassButton>
+                  }
+                  minHeight={200}
+                />
+              ) : (volumes ?? []).length === 0 ? (
+                <EmptyState
+                  title={t("media_feed_page.volumes_empty")}
+                  description={t("media_feed_page.volumes_empty_desc")}
+                  minHeight={200}
+                />
               ) : (
                 <>
-                  <div className={`grid items-start gap-3 ${gridClass}`}>
-                    {columns.map((column, columnIndex) => (
-                      <div
-                        key={columnIndex}
-                        className="flex min-w-0 flex-col gap-3"
-                      >
-                        {column.map((item) => (
-                          <FeedCard
-                            key={item.key}
-                            entry={item.entry}
-                            gameLabel={gameLabel(item.entry.item.gameId)}
-                            busy={busyItemId === item.entry.item.id}
-                            onToggleLike={handleToggleLike}
-                            onToggleCollect={handleToggleCollect}
-                            /*
-                             * 压栈而不是「关主页再开详情」：主页是页面不是弹窗，
-                             * 两层可以同时存在于栈里，返回键会回到这张主页。
-                             * 起点取被点卡片的封面，详情媒体舞台从那里长出来。
-                             */
-                            onOpen={(entry, card) => {
-                              const cover = card.querySelector<HTMLElement>(
-                                "[data-feed-cover]",
-                              );
-                              const rect = (
-                                cover ?? card
-                              ).getBoundingClientRect();
-                              onOpenEntry(entry, rect);
-                            }}
-                          />
-                        ))}
-                      </div>
-                    ))}
-                  </div>
+                  {/*
+                   * 合集用**等宽网格**而不是瀑布流：合集封面是编辑挑的同一
+                   * 尺寸方图（抓包实测 790×790），参差反而让标题对不齐。
+                   */}
+                  <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 wide:grid-cols-4">
+                    {(volumes ?? []).map((entry) => {
+                      const volume = entry.volume;
+                      return (
+                        <li key={volume.id}>
+                          <button
+                            type="button"
+                            disabled={!onOpenVolume}
+                            onClick={() => onOpenVolume?.(volume.id)}
+                            className={[
+                              "group flex w-full flex-col overflow-hidden rounded-xl border border-separator/50 text-left",
+                              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
+                              "[transition:border-color_var(--lg-dur-fast)_var(--lg-ease-standard)]",
+                              onOpenVolume ? "hover:border-separator" : "",
+                            ].join(" ")}
+                          >
+                            <div
+                              className="relative aspect-square w-full overflow-hidden"
+                              style={{ backgroundColor: volume.avgHue || undefined }}
+                            >
+                              {volume.cover?.url ? (
+                                <RemoteThumb
+                                  src={volume.cover.url}
+                                  alt={volume.title}
+                                  className="h-full w-full object-cover"
+                                  fallbackClassName="h-full w-full"
+                                />
+                              ) : (
+                                <div className="flex h-full w-full items-center justify-center text-[10px] text-white/70">
+                                  {t("media_feed_page.volume_no_cover")}
+                                </div>
+                              )}
+                              {/* 条数角标贴在封面右下：不占标题行宽度 */}
+                              <span className="absolute bottom-1.5 right-1.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-white">
+                                {t("media_feed_page.volume_items_count", {
+                                  count: toCount(entry.volumeRts.itemNumber),
+                                })}
+                              </span>
+                            </div>
+                            <div className="flex flex-col gap-0.5 p-2">
+                              <p className="line-clamp-1 text-xs font-semibold text-foreground">
+                                {volume.title}
+                              </p>
+                              <p className="flex items-center gap-2 text-[10px] text-muted/80">
+                                <span className="tabular-nums">
+                                  {compact(entry.volumeRts.viewed)}
+                                </span>
+                                <span className="tabular-nums">
+                                  {compact(entry.volumeRts.collected)}
+                                </span>
+                                <span className="ml-auto truncate">
+                                  {volume.updatedAtTs
+                                    ? relative(volume.updatedAtTs)
+                                    : ""}
+                                </span>
+                              </p>
+                            </div>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
 
-                  <div ref={sentinelRef} className="h-6" />
-                  {loadingMore ? (
+                  <div ref={volumesSentinelRef} className="h-6" />
+                  {volumesLoading ? (
                     <p className="pb-4 text-center text-xs text-muted">
                       {t("media_feed_page.loading_more")}
                     </p>
-                  ) : !hasMore ? (
+                  ) : !volumesHasMore ? (
                     <p className="pb-4 text-center text-xs text-muted/70">
                       {t("media_feed_page.no_more")}
                     </p>

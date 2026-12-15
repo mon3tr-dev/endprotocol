@@ -321,7 +321,7 @@
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `useRelativeTime` | useFeedFormat.ts:20-41 | 秒级字符串时间戳 → 「刚刚 / N 分钟前 / N 小时前 / N 天前」（超出 30 天走 `toLocaleDateString`） |
+| `useRelativeTime` | useFeedFormat.ts:20-49 | 时间戳 → 「刚刚 / N 分钟前 / N 小时前 / N 天前」（超出 30 天走 `toLocaleDateString`）。⚠️ 入参放宽为 **`string \| number \| null \| undefined`**：服务端同一接口里也混用 —— 活动中心 `notification.createdAtTs` 是数字，而 `activityStartAtTs` / `activityEndAtTs` 是字符串；内部统一用 `toMillis` 归一，避免调用方逐个手包 |
 | `useCompactCount` | :45-63 | `19248 → 1.9万`（中文）/ `19.2k`（英文），跟随 `i18n.language` |
 
 **备注**：

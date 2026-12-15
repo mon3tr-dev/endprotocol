@@ -13,6 +13,7 @@ import {
   Copy,
   Menu,
   Bell,
+  Eye,
   Link2,
   Unlink,
   Info,
@@ -77,6 +78,7 @@ export const FullscreenIcon = createMorphIcon(Maximize);
 export const ExitFullscreenIcon = createMorphIcon(Minimize2);
 export const GalleryIcon = createMorphIcon(Images);
 export const CommentIcon = createMorphIcon(MessageCircle);
+export const EyeIcon = createMorphIcon(Eye);
 
 export function StatusDot({
   tone = "default",

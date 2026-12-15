@@ -801,3 +801,265 @@ GET /api/v2/video/rec/index
 | 122~155 / 174 / 179 / 181 / 184 / 201 / 213 / 228 | data-lake 埋点批次（gzip） |
 | 其它 (`sentry` / `jpush` / `cloudauth` / `fengkongcloud` / `geetest` / `easemob` / `qq` / `aliyuncs`) | 启动、推送、风控、IM、日志，与内容无关 |
 
+## 12. 第三批抓包（`F:\catch2`，2026-12-15）：消息中心 / 收藏 / 合集
+
+本批（seq 146–325，`Skland/2.6.0`）补上了三条此前完全缺失的产品线：
+**消息中心**、**我的收藏**、**合集（Volume）**。三者都是社区（`/api/v1` +
+`/api/v2`），与推荐流共用同一套 `call_skland_api` 签名与凭据。
+
+### 12.1 消息中心：未读计数 `GET /api/v1/unread/count`
+
+**无参数**（seq 309）。返回 `data` 顶层是一组分组的计数，每个分组要么是
+「若干数字字段」，要么是 `{hasMore: bool}`：
+
+```json
+{
+  "reminderUnreadCount":   { "liked": "0", "collected": "0", "replied": "0" },
+  "systemMessageUnreadCount": { "hasMore": false },
+  "notificationUnreadCount":  { "hasMore": false },
+  "creatorMessageCount":      { "hasMore": false },
+  "relationUnreadCount":      { "fans": "0" },
+  "atUnreadCount":            { "at": "0" },
+  "incomeMessageUnreadCount": { "hasMore": false },
+  "notificationActivityUnreadCount":  { "hasMore": false },
+  "notificationNewsCenterUnreadCount": { "hasMore": false },
+  "total": "0"
+}
+```
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `reminderUnreadCount.liked` / `.collected` / `.replied` | **字符串数字** | 收到赞 / 收藏 / 回复 |
+| `relationUnreadCount.fans` | **字符串数字** | 新增关注 |
+| `atUnreadCount.at` | **字符串数字** | @ 我的 |
+| `systemMessageUnreadCount` / `notificationUnreadCount` / `creatorMessageCount` / `incomeMessageUnreadCount` / `notificationActivityUnreadCount` / `notificationNewsCenterUnreadCount` | `{hasMore: bool}` | **只给「有没有」，不给条数** |
+| `total` | **字符串数字** | 未读总数 —— 首页角标只用它 |
+
+> ⚠️ 计数全是**字符串**（`"0"`），前端必须走 `toCount()` 再参与运算。
+> 后端模型用 `de_string_or_number` 反序列化，数字/字符串两种形态都能吃。
+
+### 12.2 最新消息 `GET /api/v1/unread/latest`
+
+与 §12.1 **完全同构**，只是每个分组额外带 `latestMessage`（seq 311）。
+本应用用这个端点而不是 `count`：数字两者都有，但 `latest` 多给一条最新消息，
+将来要在消息中心里展开「最新一条」时不必再发一次请求，**代价一样**。
+
+`latestMessage` 的结构（`FeedUnreadMessage`）：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `id` | 字符串 | 消息 id |
+| `kind` | 数字 | 消息类型（`kind_label()` 映射成可读名） |
+| `title` / `content` | 字符串 | 标题 / 摘要 |
+| `link` | 字符串 | 深链，见 §12.4 |
+| `buttonLink` / `buttonText` | 字符串 | 可选的行动按钮 |
+| `cover` | `{id,url,width,height}` | 封面，可能缺省 |
+| `activityStartAtTs` / `activityEndAtTs` | **字符串数字** | 活动时间窗（秒） |
+| `startAtTs` / `createdAtTs` | **数字** | ⚠️ 与上面两个**类型不同** |
+| `isRead` | bool | 是否已读 |
+
+### 12.3 活动中心 `GET /api/v1/notification/activity/list`
+
+```
+GET /api/v1/notification/activity/list?pageSize=20[&gameId=1|2|3][&pageToken=...]
+```
+
+seq 309 / 311 / 313 证明 `pageSize` 上限是 **20**（后端
+`NOTIFICATION_PAGE_SIZE_MAX` 也夹到 20）。
+
+```json
+{
+  "list": [
+    {
+      "notification": { "...": "见 §12.2 的 latestMessage 同构字段" },
+      "assistant": {
+        "id": "18",
+        "nickname": "森空岛泰拉信使公署",
+        "profile": "…",
+        "avatarUrl": "…",
+        "userId": "0"
+      }
+    }
+  ],
+  "pageToken": "eyJzdGF0dXMiOjAsInN0YXJ0QXR0cyI6…",
+  "pageSize": 20,
+  "hasMore": true
+}
+```
+
+- **`assistant`** 是发布通知的运营账号：`18` = 森空岛泰拉信使公署（明日方舟）、
+  `20` = 森空岛塔卫二勘测局（终末地）。官方账号的 `userId` 是 `"0"`。
+- **`gameId` 不传 = 全部**。抓包里「全部」那个请求本来就没有该参数，
+  所以本应用在 `gameId === 0` 时**不拼这个参数**（硬塞 `0` 会走进后端
+  「有 gameId 才拼」的分支，反而可能出错）。
+- `pageToken` 是 base64 的 JSON（`{"status":…,"startAtTs":…,"mailboxId":…}`），
+  **原样回传**即可，不要解码重编码。
+- 终止条件：`hasMore === false`。抓包里最后一页之后 `list` 为空且
+  `hasMore` 为 `false`（两页就能翻完）。
+
+### 12.4 通知里的深链形态
+
+| 形态 | 例子 | 本应用如何处理 |
+|------|------|----------------|
+| 社区帖子 | `skland://detail?id=6563603` | 取 id → `get_skland_feed_item` 换完整条目 → 压入详情视图 |
+| 网页 | `skland://web?url=https%3A%2F%2F...` | 解码 → 内置浏览器 |
+| 裸链接 | `https://...` | 内置浏览器 |
+
+解析逻辑在 `src/components/feed/feed-notifications-view.tsx` 的
+`parseNotificationLink()`；取详情失败（帖子被删 / 无权限）时退回
+`https://www.skland.com/article?id=<itemId>` 网页版，**不弹空壳详情**。
+
+### 12.5 我的收藏 `GET /api/v2/action/list?action=21`
+
+```
+GET /api/v2/action/list?action=21&subjectId=<uid>&pageToken=&pageSize=10
+```
+
+seq 235 / 296 / 301。返回的 `data` 与 `/api/v2/rec/index` **完全同构**
+（`list` + `pageToken` + `pageSize` + `hasMore`，条目是标准
+`{item,user,tags,itemRel,userRel,itemRts,itemConfig}`），所以原本的
+`FeedCard` / 瀑布流 / 点赞 / 打开详情全部直接复用。
+
+| 参数 | 说明 |
+|------|------|
+| `action` | **`21`** = 收藏内容（`41` 是收藏**合集**，别混用） |
+| `subjectId` | 就是当前账户的 `userId` |
+| `pageSize` | 保守取 **10**（见 §12.8 的上限差异） |
+
+> ⚠️ 取消收藏走的是 `POST /api/v1/action/cancel` + `{"action":21,...}`
+> （与第二批结论一致，见 §11.1 —— 点赞/收藏**不是** toggle）。
+
+### 12.6 合集（Volume）
+
+合集是「作者把多条作品整理成一本可翻的册子」，四个端点：
+
+#### (1) 某人的合集列表
+
+```
+GET /api/v2/item/volume/list?userId=<uid>&pageToken=&pageSize=20
+```
+
+seq 246（空）/ 260（4 条）/ 302（空）。`pageSize` 上限 **20**。
+`data` = `{list, pageToken, pageSize, hasMore}`，`list[]` 每项是
+`FeedVolumeEntry`：
+
+```json
+{
+  "volume": { "...": "见下表" },
+  "user":   { "...": "标准 FeedUser" },
+  "volumeRts": { "collected": "9", "viewed": "2286", "itemNumber": "6" },
+  "volumeRel": { "collect": false },
+  "topItems": []
+}
+```
+
+`volume` 实测字段（seq 260 / 265）：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `id` | **字符串** | 19 位雪花 id |
+| `title` / `content` | 字符串 | 标题 / 简介 |
+| `cover` | `{id,url,width,height}` | ⚠️ `width` / `height` 是**数字**（与 `item` 封面的字符串不同），且**没有** `size` / `format` / `infos` |
+| `avgHue` | 字符串 | 主色调 `"#a08eb7"`，无封面时可用它铺底 |
+| `auditStatus` / `status` / `operationStatus` | 数字 | 审核 / 状态 |
+| `createdAtTs` / `updatedAtTs` | **数字** | 与通知里的字符串时间戳不同 |
+| `userId` | **字符串** | 作者 id |
+| `items` | `[{itemId, createdAt}]` | **只有 id + 加入时间**，不含内容 |
+| `Snapshots` | 数组 | ⚠️ **大写 S** —— Rust 模型必须 `#[serde(rename = "Snapshots")]`，前端字段名是小写 `snapshots` |
+| `version` / `editVersion` | 数字 | 版本号 |
+
+`volumeRts` 三个计数**全是字符串**：`collected` / `viewed` / `itemNumber`。
+
+#### (2) 合集详情
+
+```
+GET /api/v2/item/volume/info?id=<volumeId>
+```
+
+seq 265。⚠️ **没有 `list` / `pageToken` 包装**：`data` 顶层直接是
+`{volume, user, volumeRts, volumeRel, topItems}`。
+
+#### (3) 合集内的条目
+
+```
+GET /api/v2/item/volume/items?volumeId=<id>&sortType=1&getAll=false&pageToken=&pageSize=20
+```
+
+seq 266（6 条）。与 `rec/index` **完全同构** → 直接复用瀑布流卡片与分页。
+
+#### (4) 收藏 / 取消收藏合集
+
+```
+POST /api/v1/action/trigger   {"action":41,"objectId":"<volumeId>"}
+POST /api/v1/action/cancel    {"action":41,"objectId":"<volumeId>"}
+```
+
+seq 273 / 274。⚠️ **`action=41` 是收藏合集，`action=21` 是收藏内容** ——
+两者都返回 `{"code":0}`，混用不会报错，只会悄悄收藏错对象。所以后端把它们
+分成 `ACTION_COLLECT_ITEM = 21` 与 `ACTION_COLLECT_VOLUME = 41` 两个常量，
+前端也分成 `setSklandFeedCollect` 与 `setSklandVolumeCollect` 两个函数。
+
+### 12.7 本批新增的四个 UI 页面
+
+| 组件 | 触发器 | 数据来源 |
+|------|--------|----------|
+| `feed-notifications-view.tsx` | 首页头部铃铛 | §12.1 / §12.2 / §12.3 |
+| `feed-collection-view.tsx` | 首页头部书签 | §12.5 |
+| `feed-volume-view.tsx` | 作者主页「合集」Tab 里点一张卡 | §12.6 (2) + (3) |
+| 作者主页新增的「作品 / 合集」Tab | — | §12.6 (1) |
+
+四者都是**视图栈里的整窗页**（`flex min-h-0 flex-1 flex-col` +
+`FeedViewHeader` 返回键），不是弹窗 —— 它们是「进入一个页面看列表」，
+塞进弹窗会把列表压进一个框里。
+
+### 12.8 ⚠️ `pageSize` 上限不统一（踩过的坑）
+
+| 端点 | 上限 | 传超了会怎样 |
+|------|------|--------------|
+| `search/item` | **10** | `code=10001 参数错误`，整页空 |
+| `user/item/list-v2` | **10** | 同上 |
+| `action/list` | 保守 **10** | — |
+| `item/volume/*` | **20** | 截断 |
+| `notification/activity/list` | **20** | 截断 |
+| `rec/index` | **20** | 截断 |
+
+> 🔴 **失败会进熔断**：`code=10001` 计入失败计数，连续几次会让整个账号的
+> API 停 **120 秒**（见 §9）。所以每个端点的上限都在前端写成具名常量
+> （`COLLECTION_PAGE_SIZE = 10`、`VOLUME_PAGE_SIZE = 20`、
+> `ACTIVITY_PAGE_SIZE = 20`），后端再各夹一道常量上限。
+
+### 12.9 第三批仍未实现的端点
+
+本批抓包里出现、但**尚未实现**（或未验证到稳定行为）的端点：
+
+| seq | 端点 | 说明 |
+|-----|------|------|
+| 165 | `/api/v1/moderator/role` | 版主角色 |
+| 184 | `/api/v1/pre-publish/info` | 预发布信息 |
+| 185 | `/api/v1/app/version` | 应用版本 |
+| 187 | `/api/v1/bulletins/list` | 公告列表 |
+| 193 / 196 / 198 | `/api/v1/game/center/*` | 游戏中心三连 |
+| 194 | `/api/v1/conf/resource` | 资源配置 |
+| 195 | `/api/v1/action/attitude/conf` | 表态配置 |
+| 197 | `/api/v1/preload/resource/list` | 预加载资源 |
+| 247 / 301 | `/api/v2/action/collected-volume/list` | 收藏的**合集**列表（与「我的收藏内容」不同） |
+| 295 | `/api/v2/comment/list-by-user` | 某用户的评论列表 |
+| 305 | `/api/v1/game/toolbox` | 游戏工具箱 |
+
+### 12.10 第三批抓包文件索引（`F:\catch2`）
+
+| seq | 内容 |
+|-----|------|
+| 146 | `rec/index` 推荐流 |
+| 235 / 296 / 301 | ★ **`action/list?action=21`**（我的收藏） |
+| 246 / 260 / 302 | ★ **`item/volume/list`**（空 / 4 条 / 空） |
+| 265 | ★ **`item/volume/info?id=2073977771318579200`** |
+| 266 | ★ **`item/volume/items?volumeId=…`**（6 条） |
+| 273 / 274 | ★ **`action/trigger` / `action/cancel`** `action=41`（收藏合集） |
+| 309 | ★ **`unread/count`** |
+| 311 | ★ **`unread/latest`** |
+| 309 / 311 / 313 | ★ **`notification/activity/list`**（分页 + 按游戏筛） |
+
+**样例数据**：抓包账号 `sciencekill`（uid **4718764**）；有收藏内容的 uid
+**4257568**；合集作者 **448324**（凛舟poi），合集「干员一图流」
+`volumeId = 2073977771318579200`。

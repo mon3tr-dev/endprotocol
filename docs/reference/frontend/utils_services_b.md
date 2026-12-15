@@ -686,31 +686,43 @@
 - **读**：`get_skland_feed` / `get_skland_video_feed` / `get_skland_feed_item` /
   `get_skland_feed_comments` / `get_skland_feed_games` / `get_skland_user_center` /
   `get_skland_user_items` / `get_skland_search_hot` / `get_skland_search_suggestions` /
-  `search_skland_feed`；
+  `search_skland_feed` / `get_skland_unread_count` / `get_skland_unread_latest` /
+  `get_skland_notification_activities` / `get_skland_collected_items` /
+  `get_skland_user_volumes` / `get_skland_volume_info` / `get_skland_volume_items`；
 - **写**：`like_skland_feed_item` / `collect_skland_feed_item` / `follow_skland_user` /
-  `submit_skland_feed_comment`。
+  `submit_skland_feed_comment` / `collect_skland_volume`。
 
-端点与字段见 [docs/feed_api.md](../../../docs/feed_api.md)（§11 是第二批抓包）。
+端点与字段见 [docs/feed_api.md](../../../docs/feed_api.md)（§11 第二批、§12 第三批抓包）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `FeedSort` | feedService.ts:43 | `"recommend"` \| `"hot"`（`hot` 未在抓包中验证，按官方取值约定实现） |
-| `SEARCH_ALL_GAMES` | feedService.ts:46 | **999** —— 搜索热词的「全部游戏」。⚠️ 推荐流的「全部」是 `0`，两者不能混用 |
-| `newSessionId()` | feedService.ts:58 | 生成「会话」ID（`crypto.randomUUID()`，老内核走 `Math.random` 兜底）。**推荐流 / 评论 / 搜索共用同一套语义：刷新换新、翻页复用**；视频连播的参数名是 `listId`（驼峰），后端已分别拼好 |
-| `fetchSklandFeed(options)` | feedService.ts:94 | → `FeedPage \| null`。`pageToken` 首屏不传；`listId` **刷新时传 `undefined`（后端新生成）、翻页时必须复用** |
-| `fetchSklandVideoFeed(options)` | feedService.ts:141 | → `FeedPage \| null`。**视频连播流**：`startId` 传**队尾那条的 `item.id`**（首屏不传），`listId` 是连播会话 |
-| `fetchSklandFeedItem(userId, itemId)` | feedService.ts:159 | → `FeedItemDetail \| null`（正文 + 热评） |
-| `fetchSklandFeedComments(options)` | feedService.ts:194 | → `FeedCommentPage \| null`；`listId` 同一详情页内翻页复用 |
-| `fetchSklandFeedGames(userId)` | feedService.ts:217 | → `FeedGameEntry[]`（失败返回 `[]`） |
-| `fetchSklandUserCenter(userId, uid)` | feedService.ts:240 | → `FeedUserCenter \| null`（**作者主页**）。`uid` 是社区用户 ID，不是 `imUid`；空串直接返回 `null` 不发请求 |
-| `fetchSklandUserItems(options)` | feedService.ts:266 | → `FeedPage \| null`（作者作品，`pageToken` 是不透明字符串） |
-| `fetchSklandSearchHot(userId, gameId?)` | feedService.ts:293 | → `FeedHotKeyword[]`（失败 `[]`）。`gameId` 缺省 `SEARCH_ALL_GAMES` |
-| `fetchSklandSearchSuggestions(userId, keyword)` | feedService.ts:309 | → `string[]`。空关键词直接返回 `[]` 不发请求 |
-| `searchSklandFeed(options)` | feedService.ts:341 | → `FeedSearchPage \| null`。空关键词返回 `null` |
-| `setSklandFeedLike(userId, itemId, on)` | feedService.ts:387 | **写**，**显式定向**（非 toggle）→ `boolean`（失败 `false`） |
-| `setSklandFeedCollect(userId, itemId, on)` | feedService.ts:411 | **写**，显式定向 → `boolean` |
-| `setSklandUserFollow(userId, targetUserId, on)` | feedService.ts:434 | **写**，关注/取关（`relation/change`，`kind=1`/`2`）→ `boolean` |
-| `submitSklandFeedComment(userId, itemId, text)` | feedService.ts:458 | **写** → `FeedComment \| null` |
+| `FeedSort` | feedService.ts:48 | `"recommend"` \| `"hot"`（`hot` 未在抓包中验证，按官方取值约定实现） |
+| `SEARCH_ALL_GAMES` | feedService.ts:51 | **999** —— 搜索热词的「全部游戏」。⚠️ 推荐流的「全部」是 `0`，两者不能混用 |
+| `COLLECTION_PAGE_SIZE` | feedService.ts:60 | **10** —— `action/list`（我的收藏）每页条数。该系列上限不统一，取小不报错 |
+| `newSessionId()` | feedService.ts:72 | 生成「会话」ID（`crypto.randomUUID()`，老内核走 `Math.random` 兜底）。**推荐流 / 评论 / 搜索共用同一套语义：刷新换新、翻页复用**；视频连播的参数名是 `listId`（驼峰），后端已分别拼好 |
+| `fetchSklandFeed(options)` | feedService.ts:108 | → `FeedPage \| null`。`pageToken` 首屏不传；`listId` **刷新时传 `undefined`（后端新生成）、翻页时必须复用** |
+| `fetchSklandVideoFeed(options)` | feedService.ts:155 | → `FeedPage \| null`。**视频连播流**：`startId` 传**队尾那条的 `item.id`**（首屏不传），`listId` 是连播会话 |
+| `fetchSklandFeedItem(userId, itemId)` | feedService.ts:173 | → `FeedItemDetail \| null`（正文 + 热评）。消息中心的 `skland://detail?id=` 也用它换完整条目 |
+| `fetchSklandFeedComments(options)` | feedService.ts:208 | → `FeedCommentPage \| null`；`listId` 同一详情页内翻页复用 |
+| `fetchSklandFeedGames(userId)` | feedService.ts:231 | → `FeedGameEntry[]`（失败返回 `[]`） |
+| `fetchSklandUserCenter(userId, uid)` | feedService.ts:254 | → `FeedUserCenter \| null`（**作者主页**）。`uid` 是社区用户 ID，不是 `imUid`；空串直接返回 `null` 不发请求 |
+| `fetchSklandUserItems(options)` | feedService.ts:280 | → `FeedPage \| null`（作者作品，`pageToken` 是不透明字符串） |
+| `fetchSklandSearchHot(userId, gameId?)` | feedService.ts:307 | → `FeedHotKeyword[]`（失败 `[]`）。`gameId` 缺省 `SEARCH_ALL_GAMES` |
+| `fetchSklandSearchSuggestions(userId, keyword)` | feedService.ts:323 | → `string[]`。空关键词直接返回 `[]` 不发请求 |
+| `searchSklandFeed(options)` | feedService.ts:355 | → `FeedSearchPage \| null`。空关键词返回 `null` |
+| `setSklandFeedLike(userId, itemId, on)` | feedService.ts:401 | **写**，**显式定向**（非 toggle）→ `boolean`（失败 `false`） |
+| `setSklandFeedCollect(userId, itemId, on)` | feedService.ts:425 | **写**，显式定向 → `boolean`。body `{action:21}` = 收藏**内容** |
+| `setSklandUserFollow(userId, targetUserId, on)` | feedService.ts:448 | **写**，关注/取关（`relation/change`，`kind=1`/`2`）→ `boolean` |
+| `submitSklandFeedComment(userId, itemId, text)` | feedService.ts:472 | **写** → `FeedComment \| null` |
+| `fetchSklandUnreadCount(userId)` | feedService.ts:503 | → `FeedUnreadCount \| null`。**未读计数**（首页铃铛角标用 `total_count()`） |
+| `fetchSklandUnreadLatest(userId)` | feedService.ts:521 | → `FeedUnreadCount \| null`。与 `count` 同构但多带 `latestMessage`，消息中心用它 |
+| `FetchNotificationActivityOptions` / `fetchSklandNotificationActivities(options)` | feedService.ts:535 / 548 | → `FeedNotificationActivityPage \| null`。`gameId` 缺省**不传该参数**（= 全部）；`pageSize` 上限 20 |
+| `fetchSklandCollectedItems(userId, pageToken, pageSize)` | feedService.ts:580 | → `FeedPage \| null`。**我的收藏**（`action/list?action=21`），与 `rec/index` 同构 |
+| `VOLUME_PAGE_SIZE` | feedService.ts:599 | **20** —— `item/volume/*` 每页条数（服务端上限） |
+| `fetchSklandUserVolumes(options)` | feedService.ts:604 | → `FeedVolumePage \| null`。作者的**合集列表** |
+| `fetchSklandVolumeInfo(userId, volumeId)` | feedService.ts:627 | → `FeedVolumeDetail \| null`。**无 list/pageToken 包装** |
+| `fetchSklandVolumeItems(userId, volumeId, pageToken, pageSize)` | feedService.ts:646 | → `FeedPage \| null`。合集内条目，与 `rec/index` 同构 |
+| `setSklandVolumeCollect(userId, volumeId, on)` | feedService.ts:676 | **写**，显式定向 → `boolean`。body `{action:41}` = 收藏**合集**（⚠️ 与内容的 `21` 不同） |
 
 **备注**：
 

@@ -1,8 +1,9 @@
 //! 森空岛首页媒体推送（推荐流）命令
 //!
 //! 读：推荐流 / 视频连播流 / 内容详情 / 评论列表 / 游戏列表 /
-//! 作者主页 / 作者作品 / 搜索（热词 / 联想 / 结果）。
-//! 写：点赞 / 收藏 / 关注 / 发表评论。
+//! 作者主页 / 作者作品 / 搜索（热词 / 联想 / 结果）/
+//! 未读计数 / 活动中心 / 我的收藏 / 作者合集。
+//! 写：点赞 / 收藏 / 关注 / 发表评论 / 收藏合集。
 //!
 //! **写操作会在森空岛账号上产生真实副作用**（点赞、收藏、关注、公开发言）。
 //! 前端必须由用户显式点击触发，不得在加载、滚动、自动刷新时调用。
@@ -24,8 +25,9 @@ use tokio::sync::Mutex;
 
 use crate::log_debug;
 use crate::models::feed::{
-    FeedComment, FeedCommentPage, FeedGameEntry, FeedHotKeyword, FeedItemDetail, FeedPage,
-    FeedSearchPage, FeedUserCenter,
+    FeedComment, FeedCommentPage, FeedGameEntry, FeedHotKeyword, FeedItemDetail,
+    FeedNotificationActivityPage, FeedPage, FeedSearchPage, FeedUnreadCount, FeedUserCenter,
+    FeedVolumeDetail, FeedVolumePage,
 };
 use crate::services::account_service::AccountService;
 use crate::services::feed_service::{
@@ -282,6 +284,179 @@ pub async fn search_skland_feed(
     };
 
     FeedService::search_items(&skland, &cred, &token, request)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// 消息中心（未读计数 / 最新消息 / 活动中心）
+// ---------------------------------------------------------------------------
+
+/// 未读计数（无参数）。
+///
+/// 用于首页右上角的「有没有新消息」提示：只关心 `total` 与几个分组的 `hasMore`，
+/// 不要为此铺开 10 个数字。
+#[tauri::command]
+pub async fn get_skland_unread_count(
+    state: State<'_, Arc<Mutex<AccountService>>>,
+    user_id: String,
+) -> Result<FeedUnreadCount, String> {
+    let (skland, cred, token) = feed_credentials!(state, user_id);
+
+    FeedService::fetch_unread_count(&skland, &cred, &token)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// 未读计数 + 每个分组的最新一条消息。
+///
+/// 与 [`get_skland_unread_count`] 结构一致，只是分组里多带 `latestMessage`。
+#[tauri::command]
+pub async fn get_skland_unread_latest(
+    state: State<'_, Arc<Mutex<AccountService>>>,
+    user_id: String,
+) -> Result<FeedUnreadCount, String> {
+    let (skland, cred, token) = feed_credentials!(state, user_id);
+
+    FeedService::fetch_unread_latest(&skland, &cred, &token)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// 活动中心列表（一页）。
+///
+/// `game_id` 传 `None` 表示「全部游戏」（抓包里就不带这个参数）。
+#[tauri::command]
+pub async fn get_skland_notification_activities(
+    state: State<'_, Arc<Mutex<AccountService>>>,
+    user_id: String,
+    game_id: Option<i32>,
+    page_token: Option<String>,
+    page_size: Option<i32>,
+) -> Result<FeedNotificationActivityPage, String> {
+    log_debug!(
+        "get_skland_notification_activities: game_id={:?}",
+        game_id
+    );
+    let (skland, cred, token) = feed_credentials!(state, user_id);
+
+    FeedService::fetch_notification_activities(
+        &skland,
+        &cred,
+        &token,
+        game_id,
+        page_token.as_deref().unwrap_or(""),
+        page_size.unwrap_or(DEFAULT_PAGE_SIZE),
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// 我的收藏 / 合集
+// ---------------------------------------------------------------------------
+
+/// 我的收藏列表（一页，`action=21`）。
+///
+/// 响应与推荐流同构，前端可直接复用卡片与瀑布流。
+#[tauri::command]
+pub async fn get_skland_collected_items(
+    state: State<'_, Arc<Mutex<AccountService>>>,
+    user_id: String,
+    page_token: Option<String>,
+    page_size: Option<i32>,
+) -> Result<FeedPage, String> {
+    let (skland, cred, token) = feed_credentials!(state, user_id);
+
+    // subjectId 就是**当前登录账号自己**的 uid：收藏列表是「我收藏了什么」。
+    FeedService::fetch_collected_items(
+        &skland,
+        &cred,
+        &token,
+        &user_id,
+        page_token.as_deref().unwrap_or(""),
+        page_size.unwrap_or(DEFAULT_PAGE_SIZE),
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
+/// 某个用户的合集列表（一页）。
+#[tauri::command]
+pub async fn get_skland_user_volumes(
+    state: State<'_, Arc<Mutex<AccountService>>>,
+    user_id: String,
+    author_id: String,
+    page_token: Option<String>,
+    page_size: Option<i32>,
+) -> Result<FeedVolumePage, String> {
+    log_debug!("get_skland_user_volumes: author_id={}", author_id);
+    let (skland, cred, token) = feed_credentials!(state, user_id);
+
+    FeedService::fetch_user_volumes(
+        &skland,
+        &cred,
+        &token,
+        &author_id,
+        page_token.as_deref().unwrap_or(""),
+        page_size.unwrap_or(DEFAULT_PAGE_SIZE),
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
+/// 合集详情（封面 / 标题 / 正文 / 作者 / 计数 / 我是否已收藏）。
+#[tauri::command]
+pub async fn get_skland_volume_info(
+    state: State<'_, Arc<Mutex<AccountService>>>,
+    user_id: String,
+    volume_id: String,
+) -> Result<FeedVolumeDetail, String> {
+    log_debug!("get_skland_volume_info: volume_id={}", volume_id);
+    let (skland, cred, token) = feed_credentials!(state, user_id);
+
+    FeedService::fetch_volume_info(&skland, &cred, &token, &volume_id)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// 合集内的条目（一页），结构与推荐流一致。
+#[tauri::command]
+pub async fn get_skland_volume_items(
+    state: State<'_, Arc<Mutex<AccountService>>>,
+    user_id: String,
+    volume_id: String,
+    page_token: Option<String>,
+    page_size: Option<i32>,
+) -> Result<FeedPage, String> {
+    let (skland, cred, token) = feed_credentials!(state, user_id);
+
+    FeedService::fetch_volume_items(
+        &skland,
+        &cred,
+        &token,
+        &volume_id,
+        page_token.as_deref().unwrap_or(""),
+        page_size.unwrap_or(DEFAULT_PAGE_SIZE),
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
+/// 收藏 / 取消收藏**合集**（`action=41`，显式定向）。
+///
+/// ⚠️ 与 [`collect_skland_feed_item`] 的 21 不是同一个码，混用会收藏错对象。
+#[tauri::command]
+pub async fn collect_skland_volume(
+    state: State<'_, Arc<Mutex<AccountService>>>,
+    user_id: String,
+    volume_id: String,
+    on: bool,
+) -> Result<(), String> {
+    log_debug!("collect_skland_volume: volume_id={}, on={}", volume_id, on);
+    let (skland, cred, token) = feed_credentials!(state, user_id);
+
+    FeedService::set_volume_collect(&skland, &cred, &token, &volume_id, on)
         .await
         .map_err(|error| error.to_string())
 }
