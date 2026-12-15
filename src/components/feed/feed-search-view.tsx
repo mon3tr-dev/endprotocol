@@ -4,11 +4,13 @@ import { useTranslation } from "react-i18next";
 import { GlassButton } from "@/components/ui/glass";
 import { EmptyState } from "@/components/ui/empty-state";
 import { LoadingBlock } from "@/components/ui/loading-block";
+import { RemoteThumb } from "@/components/ui/remote-thumb";
 import { ChevronLeftIcon, RefreshIcon } from "@/components/ui/app-icon";
 import { SearchIcon } from "@/components/icons";
 import { FeedCard } from "@/components/feed/feed-card";
 import { useMasonryColumns } from "@/hooks/useMasonryColumns";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
+import { openInAppBrowser } from "@/stores/inAppBrowser";
 import {
   fetchSklandSearchHot,
   fetchSklandSearchSuggestions,
@@ -23,6 +25,8 @@ import {
   toCount,
   type FeedEntry,
   type FeedHotKeyword,
+  type FeedSearchCharacter,
+  type FeedSearchPage,
 } from "@/types/feed";
 
 /**
@@ -91,6 +95,13 @@ export function FeedSearchView({
   const [hot, setHot] = useState<FeedHotKeyword[]>([]);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [results, setResults] = useState<FeedEntry[]>([]);
+  /**
+   * 顶部聚合区（角色 / 话题 / 横幅）。
+   *
+   * 只在**第一页**取 —— 翻页请求也带着它，但内容不变，重复渲染没有意义。
+   * 换关键词时清空（属于上一次搜索）。见 `runSearch` / `loadMore`。
+   */
+  const [head, setHead] = useState<FeedSearchPage["head"]>(undefined);
   const [searching, setSearching] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -170,6 +181,7 @@ export function FeedSearchView({
       setSearching(true);
       setFailed(false);
       setResults([]);
+      setHead(undefined);
       setHasMore(false);
 
       const page = await searchSklandFeed({
@@ -186,6 +198,8 @@ export function FeedSearchView({
         return;
       }
       setResults(page.list);
+      /* 聚合区只在第一页取（翻页也带，但内容重复） */
+      setHead(page.head);
       setHasMore(page.hasMore);
       pageTokenRef.current = page.pageToken;
       setSearching(false);
@@ -361,9 +375,42 @@ export function FeedSearchView({
     [t],
   );
 
+  /**
+   * 聚合区里的角色卡（`head.characterList`）。
+   *
+   * 抓包（`F:\catch2` seq 286，搜「刻俄柏」）实测结构：每一项同时带
+   * `character` 与 `arknightsCharacter`，两份内容逐字段相同；`characterKv`
+   * 是 1841×546 的宽幅立绘，适合当横幅而不是方卡。取不到 `character` 的项
+   * 直接丢掉 —— 没有名字和立绘的卡片点开也是干员详情页，用户认不出是谁。
+   */
+  const characterCards = useMemo(() => {
+    const list = head?.characterList;
+    if (!Array.isArray(list)) return [];
+    const seen = new Set<string>();
+    const cards: FeedSearchCharacter[] = [];
+    for (const raw of list) {
+      const character = raw?.character ?? raw?.arknightsCharacter;
+      if (!character?.id || !character.name) continue;
+      if (seen.has(character.id)) continue;
+      seen.add(character.id);
+      cards.push(character);
+    }
+    return cards;
+  }, [head]);
+
+  /** 聚合区里的话题卡（`head.tagList`）。抓包里这个字段常是空数组。 */
+  const tagCards = useMemo(() => {
+    const list = head?.tagList;
+    if (!Array.isArray(list)) return [];
+    return list.filter((card) => Boolean(card?.tag?.name));
+  }, [head]);
+
   /** 是否处于「输入中但还没搜」——这时展示热词/联想而不是结果 */
   const browsing = !submitted;
   const showSuggestions = browsing && suggestions.length > 0;
+
+  /** 有内容可展示时整块聚合区才出现（三个来源都空就不占一行标题位）。 */
+  const hasHead = characterCards.length > 0 || tagCards.length > 0;
 
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden">
@@ -519,6 +566,115 @@ export function FeedSearchView({
               ) : (
                 /* ---------- 结果瀑布流 ---------- */
                 <div className="px-4 py-3 wide:px-6">
+                  {/*
+                   * 聚合推荐区（`head`）。
+                   *
+                   * 这是搜索结果**顶部**那块「不只是帖子」的内容：搜「刻俄柏」
+                   * 时官方客户端会先给一张干员卡（立绘 + 星级 + 子职业 + 详情
+                   * 入口），再往下才是帖子列表。数据一直在响应的 `head` 里，
+                   * 但早先前端只读了 `list`，于是整块功能等于不存在——用户看到
+                   * 的就是「搜索的推荐没有实现」。
+                   *
+                   * 放在结果**上方**、且只在有结果时渲染：`head` 是为关键词服务
+                   * 的补充信息，关键词没搜到东西时它也不该单独占一屏。
+                   */}
+                  {hasHead ? (
+                    <div className="mb-3 flex flex-col gap-2">
+                      {characterCards.length > 0 ? (
+                        <div className="flex gap-2 overflow-x-auto pb-1 scroll-touch">
+                          {characterCards.map((character) => {
+                            const kv = character.characterKv;
+                            return (
+                              <button
+                                key={character.id}
+                                type="button"
+                                onClick={() => {
+                                  if (character.link) openInAppBrowser(character.link);
+                                }}
+                                title={character.name}
+                                className="lg-material-flat relative flex w-64 shrink-0 flex-col justify-end overflow-hidden rounded-xl border border-separator/50 p-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                              >
+                                {/* 立绘横幅：铺满卡片当背景，文字压在下缘 */}
+                                {kv?.url ? (
+                                  <RemoteThumb
+                                    src={kv.url}
+                                    alt={character.name}
+                                    className="absolute inset-0 h-full w-full object-cover opacity-70"
+                                    fallbackClassName="absolute inset-0 h-full w-full"
+                                  />
+                                ) : null}
+                                <span
+                                  aria-hidden
+                                  className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-transparent"
+                                />
+                                <span className="relative flex flex-col gap-0.5">
+                                  <span className="flex items-center gap-1.5">
+                                    <span className="text-sm font-bold text-white">
+                                      {character.name}
+                                    </span>
+                                    {character.subName ? (
+                                      <span className="truncate text-[10px] text-white/70">
+                                        {character.subName}
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                  <span className="flex items-center gap-1.5 text-[10px] text-white/80">
+                                    {/*
+                                     * 星级用 ★ 重复绘制：抓包里是数字 0–6。
+                                     * ⚠️ 必须夹到 `[0, 6]` —— `"★".repeat()`
+                                     * 收到负数会抛 RangeError，收到大数会把
+                                     * 卡片直接撑成一条。`|| 0` 兜住 `undefined`
+                                     * （字段缺失时 JSON 里根本没有这个键）。
+                                     *
+                                     * 整串 ★ 对读屏器是噪音（会被逐字念成
+                                     * 「星星星星星」），所以标 `aria-hidden`，
+                                     * 星级改由紧跟其后的 `sr-only` 文本表达。
+                                     */}
+                                    <span aria-hidden>
+                                      {"★".repeat(
+                                        Math.max(
+                                          0,
+                                          Math.min(6, character.rarity || 0),
+                                        ),
+                                      )}
+                                    </span>
+                                    <span className="sr-only">
+                                      {t("media_feed_page.search_rarity", {
+                                        count: character.rarity || 0,
+                                      })}
+                                    </span>
+                                    {character.subProfessionName ? (
+                                      <span className="truncate">
+                                        {character.subProfessionName}
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+
+                      {tagCards.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {tagCards.map((card) => (
+                            <button
+                              key={card.tag.id}
+                              type="button"
+                              /* 点话题 = 用话题名再搜一次（与热词胶囊同一行为） */
+                              onClick={() => void runSearch(card.tag.name)}
+                              className="lg-control lg-glass-interactive inline-flex shrink-0 items-center gap-1 rounded-full border border-separator/70 px-2.5 py-1 text-[11px] font-medium text-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                            >
+                              <span className="text-primary">#</span>
+                              {card.tag.name}
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+
                   <p className="mb-2 text-xs text-muted">
                     {t("media_feed_page.search_results_for", {
                       keyword: submitted,

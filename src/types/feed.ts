@@ -509,19 +509,79 @@ export interface FeedHotKeyword {
   icon: number;
 }
 
-/** `GET /api/v2/search/item` 的 `data` */
+/**
+ * 角色卡横幅（干员立绘）。
+ *
+ * 实测 `width` / `height` 是**数字**（1841 × 546），比普通封面宽得多，
+ * 所以展示时要显式给宽高比，不能直接用 `coverAspect` 那套封面比例。
+ */
+export interface FeedCharacterKv {
+  url: string;
+  width: string | number;
+  height: string | number;
+  format: string;
+}
+
+/** 干员 / 角色基础信息（`head.characterList[].character`）。 */
+export interface FeedSearchCharacter {
+  id: string;
+  name: string;
+  /** 英文名，可能为空串 */
+  subName?: string;
+  /** 星级（0–6） */
+  rarity: number;
+  professionIcon?: string;
+  darkProfessionIcon?: string;
+  /** 子职业名（「中坚术师」这种） */
+  subProfessionName?: string;
+  characterKv?: FeedCharacterKv | null;
+  /** 干员详情页（`https://game.skland.com/...`） */
+  link?: string;
+}
+
+/** 一张角色聚合卡（`head.characterList` 的一项）。 */
+export interface FeedSearchCharacterCard {
+  cardId: number;
+  /** `"arknightsCharacter"` 之类，用于区分卡片形态 */
+  kind?: string;
+  character?: FeedSearchCharacter | null;
+  /**
+   * 同一份数据的另一个键名（与 `character` 逐字段相同）。
+   *
+   * 抓包里两个键同时存在，内容是同一份 —— 读的时候优先 `character`，
+   * 取不到再退到这里，免得服务端哪天只留一个。
+   */
+  arknightsCharacter?: FeedSearchCharacter | null;
+  /** 卡片附带的资源分组（工具 / 内容 / 合集），结构多变，前端暂不展开 */
+  list?: unknown[];
+}
+
+/** 顶部聚合区里的一条话题。 */
+export interface FeedSearchTagCard {
+  tag: FeedTag;
+  tagRts?: unknown;
+  relation?: FeedUserRel;
+}
+
+/**
+ * `GET /api/v2/search/item` 的 `data`。
+ *
+ * ⚠️ `head` 里的字段**数量与内容随关键词变化**：搜「刻俄柏」时只有
+ * `characterList` 非空（`tagList` / `activityList` / `bannerList` 全是空数组）。
+ * 所以前端必须逐个判空，不能假设某个字段一定存在或一定非空。
+ */
 export interface FeedSearchPage {
   list: FeedEntry[];
   pageToken: string;
   pageSize: number;
   hasMore: boolean;
-  /** 顶部聚合区（话题/用户/角色…）。抓包里除 `tagList` 外都是空数组 */
+  /** 顶部聚合区（角色 / 话题 / 横幅 / 活动 / 用户） */
   head?: {
     headlineList?: unknown[];
     bannerList?: unknown[];
-    tagList?: { tag: FeedTag; tagRts?: unknown; relation?: FeedUserRel }[];
+    tagList?: FeedSearchTagCard[];
     userList?: unknown[];
-    characterList?: unknown[];
+    characterList?: FeedSearchCharacterCard[];
     activityList?: unknown[];
   };
 }
@@ -634,6 +694,37 @@ export interface FeedUnreadCount {
   notificationNewsCenterUnreadCount: FeedUnreadBucket;
   /** 未读总数（字符串数字） */
   total: string;
+}
+
+/**
+ * 「有未读」的通栏总数 —— **不要直接用 `total` 字段**。
+ *
+ * 抓包（`F:\catch2` seq 183 / 277 / 289 / 303 / 309 / 321 / 322 / 324）显示
+ * 服务端的 `total` **只统计互动提醒**（赞/收藏/回复/粉丝/@），五个
+ * `latestMessage` 分组一条都不算。结果是：一个只有系统消息和活动通知的新账号
+ * 拿到的 `total` 是 `"0"`，顶部铃铛永远不亮，用户以为消息中心是空的
+ * （这正是「消息中心空白没有获取到消息」的直接成因）。
+ *
+ * 所以角标改由这里算：互动 5 项之和 + **有 `hasMore` 的分组数**。分组不带
+ * 条数（只有一个 `hasMore`），按 1 计就够表达「那边还有东西没读」。
+ */
+export function unreadTotalCount(count: FeedUnreadCount | null): number {
+  if (!count) return 0;
+  const interactions =
+    toCount(count.reminderUnreadCount?.liked) +
+    toCount(count.reminderUnreadCount?.collected) +
+    toCount(count.reminderUnreadCount?.replied) +
+    toCount(count.relationUnreadCount?.fans) +
+    toCount(count.atUnreadCount?.at);
+  const buckets = [
+    count.systemMessageUnreadCount,
+    count.notificationUnreadCount,
+    count.creatorMessageCount,
+    count.incomeMessageUnreadCount,
+    count.notificationActivityUnreadCount,
+    count.notificationNewsCenterUnreadCount,
+  ].filter((bucket) => bucket?.hasMore).length;
+  return interactions + buckets;
 }
 
 /** 发布通知的运营/机器人账号（`assistant`）。 */

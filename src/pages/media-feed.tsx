@@ -41,6 +41,7 @@ import {
 import {
   FEED_GAME_LABEL_KEY,
   toCount,
+  unreadTotalCount,
   type FeedEntry,
 } from "@/types/feed";
 import { coverAspect } from "@/utils/feedMedia";
@@ -608,6 +609,10 @@ export default function MediaFeedPage() {
   /**
    * 刷新未读角标。
    *
+   * ⚠️ 用的是 [`unreadTotalCount`] 而不是服务端的 `total` —— 那个字段只统计
+   * 互动提醒（赞/收藏/回复/粉丝/@），系统消息与活动通知一条都不算，导致
+   * 「有未读但角标不亮」。详见 `types/feed.ts` 里该函数的注释。
+   *
    * 失败**静默**（见 `unreadTotal` 的注释）：`fetchSklandUnreadCount` 失败时
    * 返回 `null`，这里保持「没有角标」而不是把旧数字留在那儿 —— 留着一个
    * 过期的数字比没有更糟（用户点进去发现是空的）。
@@ -618,7 +623,7 @@ export default function MediaFeedPage() {
       return;
     }
     const count = await fetchSklandUnreadCount(targetUserId);
-    setUnreadTotal(count ? Math.max(0, toCount(count.total)) : null);
+    setUnreadTotal(count ? Math.max(0, unreadTotalCount(count)) : null);
   }, []);
 
   /**

@@ -3,8 +3,9 @@ import { useTranslation } from "react-i18next";
 
 import { EmptyState } from "@/components/ui/empty-state";
 import { LoadingBlock } from "@/components/ui/loading-block";
-import { BookmarkIcon } from "@/components/icons";
+import { SearchIcon, BookmarkIcon } from "@/components/icons";
 import { FeedCard } from "@/components/feed/feed-card";
+import { FeedSegmented } from "@/components/feed/feed-segmented";
 import { FeedViewHeader } from "@/components/feed/feed-view-header";
 import { useMasonryColumns } from "@/hooks/useMasonryColumns";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -15,10 +16,29 @@ import {
   setSklandFeedLike,
 } from "@/utils/feedService";
 import { coverAspect } from "@/utils/feedMedia";
-import { FEED_GAME_LABEL_KEY, toCount, type FeedEntry } from "@/types/feed";
+import {
+  FEED_GAME_LABEL_KEY,
+  documentParagraphs,
+  toCount,
+  toMillis,
+  type FeedEntry,
+} from "@/types/feed";
 
 /** 触底提前量（整窗视图内部滚动，与作者主页一致）。 */
 const LOAD_MORE_MARGIN = "600px";
+
+/**
+ * 排序方式。
+ *
+ * 只有两种，且**完全在本地完成**：服务端 `action/list` 在抓包里只出现过
+ * `action` / `subjectId` / `pageToken` / `pageSize` 四个参数（seq 235 / 296），
+ * 从没带过 `sortType`。擅自加一个没验证过的参数会拿到 `code=10001`，
+ * 那会把整个账号的 API 熔断 120 秒 —— 比「本地排一下」昂贵得多。
+ */
+type CollectionSort = "newest" | "hottest";
+
+/** 收藏游戏的筛选选项。`0` = 全部（本地哨兵值，不下发到接口）。 */
+const COLLECTION_GAMES = [0, 1, 2, 3, 4, 100] as const;
 
 export interface FeedCollectionViewProps {
   /** 取凭据用的森空岛账户 userId（同时就是 `subjectId`） */
@@ -66,6 +86,15 @@ export function FeedCollectionView({
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
   /** 刚被移出列表的条目，用于在底部给一行说明（几秒后自动消失） */
   const [justRemoved, setJustRemoved] = useState(false);
+
+  /* ---------- 筛选 / 排序 / 搜索（全部在本地做） ---------- */
+  /** 游戏筛选：`0` = 全部 */
+  const [gameFilter, setGameFilter] = useState<number>(0);
+  /** 排序：最新 / 最热 */
+  const [sort, setSort] = useState<CollectionSort>("newest");
+  /** 关键词（已提交的那份；输入框是 `queryInput`） */
+  const [keyword, setKeyword] = useState("");
+  const [queryInput, setQueryInput] = useState("");
 
   const pageTokenRef = useRef("");
   const fetchInFlightRef = useRef(false);
@@ -271,14 +300,62 @@ export function FeedCollectionView({
         ? "grid-cols-3"
         : "grid-cols-2";
 
+  /**
+   * 筛选 + 排序 + 搜索后的条目。
+   *
+   * # 为什么全部在本地做
+   *
+   * `GET /api/v2/action/list` 在抓包里只出现过四个固定参数（见
+   * [`COLLECTION_GAMES`] 上方的说明）—— 没有 `gameId` / `sortType` /
+   * `keyword` 任何一样。凭空加参数会 `code=10001` 并触发整账号 API 熔断
+   * 120 秒，代价远高于「在已加载的几十条里过滤一下」。
+   *
+   * # 关键词匹配范围
+   *
+   * 标题 + 正文段落 + 作者昵称 + 话题名。正文列表页通常为空（`document`
+   * 只有详情接口才带），所以真实效果以标题和作者为主 —— 这也是收藏内容
+   * 最容易被想起来的两样东西。
+   */
+  const visibleItems = useMemo(() => {
+    const needle = keyword.trim().toLowerCase();
+    const filtered = items.filter((entry) => {
+      if (gameFilter !== 0 && entry.item.gameId !== gameFilter) return false;
+      if (!needle) return true;
+      const haystack = [
+        entry.item.title,
+        entry.user?.nickname,
+        documentParagraphs(entry.item.document).join(" "),
+        entry.tags.map((tag) => tag.name).join(" "),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(needle);
+    });
+
+    /*
+     * 排序在**过滤后的副本**上做：`items` 本身必须保持服务端顺序，
+     * 否则取消收藏后的移除、以及「加载更多」追加的新页都会落在错位置。
+     */
+    const sorted = [...filtered];
+    if (sort === "newest") {
+      sorted.sort(
+        (a, b) => toMillis(b.item.createdAtTs) - toMillis(a.item.createdAtTs),
+      );
+    } else {
+      sorted.sort((a, b) => toCount(b.itemRts.liked) - toCount(a.itemRts.liked));
+    }
+    return sorted;
+  }, [gameFilter, items, keyword, sort]);
+
   const masonryItems = useMemo(
     () =>
-      items.map((entry) => ({
+      visibleItems.map((entry) => ({
         key: entry.item.id,
         aspect: coverAspect(entry.item),
         entry,
       })),
-    [items],
+    [visibleItems],
   );
   const columns = useMasonryColumns(masonryItems, layoutColumns);
 
@@ -296,6 +373,92 @@ export function FeedCollectionView({
         title={t("media_feed_page.collection_title")}
         onBack={onBack}
       />
+
+      {/*
+       * 工具条：搜索框 + 游戏筛选 + 排序。
+       *
+       * 只在**列表有内容**时出现 —— 收藏为空时给一排筛选项，用户点了也
+       * 不会有任何变化，只会以为筛选坏了。
+       */}
+      {!failed && items.length > 0 ? (
+        <div className="shrink-0 border-b border-separator/50 px-3 py-2 sm:px-4 wide:px-6">
+          <div className="flex items-center gap-1.5">
+            <div className="lg-field flex min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2">
+              <SearchIcon className="h-3.5 w-3.5 shrink-0 text-muted" />
+              <input
+                type="search"
+                value={queryInput}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setQueryInput(value);
+                  // 清空输入即视为取消搜索（不必等回车）
+                  if (!value.trim()) setKeyword("");
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    setKeyword(queryInput);
+                  }
+                }}
+                placeholder={t("media_feed_page.collection_search_placeholder")}
+                aria-label={t("media_feed_page.collection_search_placeholder")}
+                className="min-w-0 flex-1 bg-transparent py-1.5 text-sm text-foreground placeholder:text-muted/70 focus:outline-none"
+              />
+              {keyword ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQueryInput("");
+                    setKeyword("");
+                  }}
+                  className="shrink-0 rounded px-1 text-xs text-muted hover:text-foreground"
+                  aria-label={t("media_feed_page.collection_search_clear")}
+                >
+                  {t("media_feed_page.collection_search_clear")}
+                </button>
+              ) : null}
+            </div>
+
+            <FeedSegmented
+              ariaLabel={t("media_feed_page.collection_sort")}
+              className="shrink-0"
+              value={sort}
+              onChange={setSort}
+              options={[
+                { value: "newest", label: t("media_feed_page.collection_sort_newest") },
+                { value: "hottest", label: t("media_feed_page.collection_sort_hottest") },
+              ]}
+            />
+          </div>
+
+          <FeedSegmented
+            ariaLabel={t("media_feed_page.collection_game_filter")}
+            className="mt-1.5"
+            value={gameFilter}
+            onChange={setGameFilter}
+            options={COLLECTION_GAMES.map((id) => {
+              const key = FEED_GAME_LABEL_KEY[id];
+              return { value: id, label: key ? t(key) : String(id) };
+            })}
+          />
+
+          {/*
+           * 筛选后的计数说明。
+           *
+           * 必须说清「这是从**已加载**的 N 条里筛出来的」—— 收藏是分页的，
+           * 用户搜不到某条很可能只是还没翻到那一页。把「已加载」写出来，
+           * 比让人以为那条收藏丢了要好。
+           */}
+          {gameFilter !== 0 || keyword.trim() ? (
+            <p role="status" className="mt-1.5 text-[11px] text-muted">
+              {t("media_feed_page.collection_filter_hint", {
+                shown: visibleItems.length,
+                total: items.length,
+              })}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="min-h-0 flex-1 overflow-y-auto scroll-touch">
         {loading && items.length === 0 ? (
@@ -321,6 +484,32 @@ export function FeedCollectionView({
             title={t("media_feed_page.collection_empty")}
             description={t("media_feed_page.collection_empty_desc")}
             minHeight={320}
+          />
+        ) : visibleItems.length === 0 ? (
+          /*
+           * 有收藏、但当前筛选/关键词一条都不匹配。
+           *
+           * 与上面的「空收藏」分开：这两个状态对用户的含义完全不同，共用
+           * 一段文案会让人以为收藏被清空了。
+           */
+          <EmptyState
+            icon={<SearchIcon />}
+            title={t("media_feed_page.collection_filter_empty")}
+            description={t("media_feed_page.collection_filter_empty_desc")}
+            minHeight={280}
+            action={
+              <button
+                type="button"
+                onClick={() => {
+                  setGameFilter(0);
+                  setKeyword("");
+                  setQueryInput("");
+                }}
+                className="lg-control lg-glass-interactive rounded-xl border border-separator/70 px-3 py-1.5 text-xs text-foreground"
+              >
+                {t("media_feed_page.collection_filter_reset")}
+              </button>
+            }
           />
         ) : (
           <div className="px-3 py-3 sm:px-4 wide:px-6">

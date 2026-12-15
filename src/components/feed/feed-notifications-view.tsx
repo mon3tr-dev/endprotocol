@@ -17,8 +17,10 @@ import { logError } from "@/utils/logger";
 import {
   FEED_GAME_LABEL_KEY,
   toCount,
+  type FeedUnreadBucket,
   type FeedNotificationActivity,
   type FeedUnreadCount,
+  type FeedUnreadMessage,
 } from "@/types/feed";
 
 /** 活动中心每页条数（抓包实测 20，后端 `NOTIFICATION_PAGE_SIZE_MAX` 也夹到 20）。 */
@@ -28,6 +30,37 @@ const LOAD_MORE_MARGIN = "600px";
 
 /** 活动中心的分段：全部 / 各游戏 */
 const ACTIVITY_GAMES = [0, 1, 2, 3] as const;
+
+/**
+ * 「最新消息」分组与 `FeedUnreadCount` 字段的对应关系，以及各自的文案 key。
+ *
+ * 顺序 = 展示顺序：系统消息 → 创作消息 → 活动 → 资讯 → 收益。
+ * （资讯与活动在抓包里经常是同一个 `id` 的两份拷贝 —— 见下面的去重。）
+ */
+const UNREAD_BUCKETS = [
+  { key: "system", field: "systemMessageUnreadCount", labelKey: "notifications_bucket_system" },
+  { key: "creator", field: "creatorMessageCount", labelKey: "notifications_bucket_creator" },
+  {
+    key: "activity",
+    field: "notificationActivityUnreadCount",
+    labelKey: "notifications_bucket_activity",
+  },
+  {
+    key: "news",
+    field: "notificationNewsCenterUnreadCount",
+    labelKey: "notifications_bucket_news",
+  },
+  { key: "income", field: "incomeMessageUnreadCount", labelKey: "notifications_bucket_income" },
+  {
+    key: "notification",
+    field: "notificationUnreadCount",
+    labelKey: "notifications_bucket_notification",
+  },
+] as const satisfies ReadonlyArray<{
+  key: string;
+  field: keyof FeedUnreadCount;
+  labelKey: string;
+}>;
 
 type Tab = "interactions" | "activity";
 
@@ -281,6 +314,46 @@ export function FeedNotificationsView({
     0,
   );
 
+  /**
+   * 把各分组的 `latestMessage` 摊平成一张「最新消息」列表。
+   *
+   * # 为什么要去重
+   *
+   * 抓包（seq 309）里 `notificationUnreadCount` 与
+   * `notificationNewsCenterUnreadCount` 是**同一条消息**（`id` 都是 `"1149"`，
+   * 标题都是「影拓丰碑：暴君武装」）。不去重就是同一张卡并排出现两次，看起来
+   * 像是渲染 bug。
+   *
+   * # 为什么要看 `hasMore`
+   *
+   * `hasMore` 是「这一组还有更多未读」的唯一信号 —— 分组本身不带条数。
+   * 有 `hasMore` 但没有 `latestMessage`（接口细节变化）时仍然给一行占位，
+   * 而不是让整组静默消失。
+   */
+  const latestMessages = useMemo(() => {
+    if (!unread) return [];
+    const seen = new Set<string>();
+    const rows: {
+      key: string;
+      labelKey: string;
+      message: FeedUnreadMessage;
+    }[] = [];
+    for (const bucket of UNREAD_BUCKETS) {
+      const value = unread[bucket.field] as FeedUnreadBucket | undefined;
+      const message = value?.latestMessage;
+      if (!message) continue;
+      /* 同一条消息同时出现在多个分组：只留第一次（按 UNREAD_BUCKETS 的顺序） */
+      if (seen.has(message.id)) continue;
+      seen.add(message.id);
+      rows.push({
+        key: `${bucket.key}-${message.id}`,
+        labelKey: bucket.labelKey,
+        message,
+      });
+    }
+    return rows;
+  }, [unread]);
+
   const gameOptions = useMemo(
     () =>
       ACTIVITY_GAMES.map((id) => {
@@ -373,7 +446,15 @@ export function FeedNotificationsView({
               description={t("media_feed_page.load_failed_desc")}
               minHeight={240}
             />
-          ) : interactionTotal === 0 ? (
+          ) : interactionTotal === 0 && latestMessages.length === 0 ? (
+            /*
+             * ⚠️ 判空必须**两个条件都成立**。
+             *
+             * 原来只看 `interactionTotal === 0` —— 而服务端的互动计数常年是
+             * 全 0（新账号没有赞/收藏/回复），于是整页显示「暂时没有新消息」，
+             * 哪怕系统消息和活动通知里明明有新内容。用户的反馈「消息中心空白
+             * 没有获取到消息」就是这么来的。
+             */
             <EmptyState
               icon={<BellIcon />}
               title={t("media_feed_page.notifications_empty")}
@@ -381,33 +462,118 @@ export function FeedNotificationsView({
               minHeight={240}
             />
           ) : (
-            /*
-             * 统计小卡：两列（窄屏）/ 五列（桌面）。
-             *
-             * 用 `lg-material-flat` 而不是玻璃：这里是**网格里可能有很多个**
-             * 的容器（5 个现在够少，但数量随接口变），无模糊变体的观感几乎
-             * 一样，却省掉一层 `backdrop-filter`。见 globals.css 该类的注释。
-             */
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
-              {interactionCards.map((card) => (
-                <div
-                  key={card.key}
-                  className="lg-material-flat flex flex-col gap-1 rounded-xl border border-separator/50 p-3"
-                >
-                  <span className="flex items-center gap-1.5 text-[11px] text-muted">
-                    {card.icon}
-                    {card.label}
-                  </span>
-                  <span className="text-xl font-bold tabular-nums text-foreground">
-                    {compact(String(card.value))}
-                  </span>
-                  {card.value === 0 ? (
-                    <span className="text-[10px] text-muted/70">
-                      {t("media_feed_page.notifications_none")}
-                    </span>
-                  ) : null}
+            <div className="flex flex-col gap-3">
+              {/*
+               * 最新消息排在最上面。
+               *
+               * 这是用户打开消息中心**真正想看**的东西；下面的互动统计在多数
+               * 账号上是五个 0，放在首屏等于拿一屏「暂无」挡在内容前面。
+               */}
+              {latestMessages.length > 0 ? (
+                <div className="flex flex-col gap-1.5">
+                  <p className="text-xs font-semibold text-muted">
+                    {t("media_feed_page.notifications_latest")}
+                  </p>
+                  <ul className="flex flex-col gap-2">
+                    {latestMessages.map((row) => {
+                      const message = row.message;
+                      const cover = message.cover?.url ?? "";
+                      const link = message.link || message.buttonLink || "";
+                      const hasLink = Boolean(parseNotificationLink(link));
+                      return (
+                        <li key={row.key}>
+                          <button
+                            type="button"
+                            /*
+                             * 无法识别的深链（例如 `skland://rn?moduleName=...`
+                             * 这类站内功能页）仍然渲染成卡片但禁用 —— 布局一致，
+                             * 但不会给用户一个点了没反应的控件。
+                             */
+                            disabled={!hasLink}
+                            onClick={() => {
+                              if (hasLink) void onOpenLink(link);
+                            }}
+                            className={[
+                              "lg-material-flat flex w-full items-stretch gap-3 overflow-hidden rounded-xl border border-separator/50 p-2.5 text-left",
+                              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
+                              "[transition:background-color_var(--lg-dur-fast)_var(--lg-ease-standard)]",
+                              hasLink ? "hover:border-separator" : "opacity-90",
+                            ].join(" ")}
+                          >
+                            {cover ? (
+                              <RemoteThumb
+                                src={cover}
+                                alt=""
+                                className="h-16 w-24 shrink-0 rounded-lg object-cover"
+                                fallbackClassName="h-16 w-24 shrink-0 rounded-lg"
+                              />
+                            ) : (
+                              /* 无封面（系统消息之类）：用分类图标补位，不留空洞 */
+                              <span
+                                aria-hidden
+                                className="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
+                              >
+                                <BellIcon size={20} />
+                              </span>
+                            )}
+
+                            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                              <span className="text-[10px] font-semibold uppercase tracking-wide text-primary">
+                                {t(`media_feed_page.${row.labelKey}`)}
+                              </span>
+                              <p className="line-clamp-1 text-[13px] font-semibold text-foreground">
+                                {message.title}
+                              </p>
+                              <p className="line-clamp-2 text-[11px] leading-snug text-muted">
+                                {message.content}
+                              </p>
+                              <span className="mt-auto flex flex-wrap items-center gap-x-2 text-[10px] text-muted/70">
+                                {message.buttonName ? (
+                                  <span className="truncate">
+                                    {message.buttonName}
+                                  </span>
+                                ) : null}
+                                {message.createdAtTs ? (
+                                  <span>{relative(message.createdAtTs)}</span>
+                                ) : null}
+                              </span>
+                            </div>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
                 </div>
-              ))}
+              ) : null}
+
+              {/*
+               * 统计小卡：两列（窄屏）/ 五列（桌面）。
+               *
+               * 互动全 0 时不渲染 —— 五张「暂无」卡片不传递任何信息，只会让
+               * 页面显得是空的（这正是用户报的那个「空白」）。
+               *
+               * 用 `lg-material-flat` 而不是玻璃：这里是**网格里可能有很多个**
+               * 的容器（5 个现在够少，但数量随接口变），无模糊变体的观感几乎
+               * 一样，却省掉一层 `backdrop-filter`。见 globals.css 该类的注释。
+               */}
+              {interactionTotal > 0 ? (
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+                  {interactionCards.map((card) => (
+                    <div
+                      key={card.key}
+                      className="lg-material-flat flex flex-col gap-1 rounded-xl border border-separator/50 p-3"
+                    >
+                      <span className="flex items-center gap-1.5 text-[11px] text-muted">
+                        {card.icon}
+                        {card.label}
+                      </span>
+                      <span className="text-xl font-bold tabular-nums text-foreground">
+                        {compact(String(card.value))}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
             </div>
           )
         ) : (
@@ -530,9 +696,12 @@ export function FeedNotificationsView({
 /**
  * 把活动/通知里的 `link` 归一化成「本应用能打开的形态」。
  *
- * 抓包里两类：
+ * 抓包里三类：
  * - `skland://detail?id=6563603` → 内容是社区帖子，可映射到本应用详情视图；
  * - `skland://web?url=https%3A%2F%2F...` → 网页，只能交给浏览器。
+ * - `skland://rn?moduleName=Toolbox&gameId=1` → **站内原生功能页**（工具箱、
+ *   头像挂件编辑器、任务中心…）。本应用没有对应的 RN 页面可跳，但其中一部分
+ *   有网页版，能换出 URL 就交给内置浏览器；换不出来就当作不可跳转。
  *
  * 返回 `{ itemId }` 或 `{ url }`；都无法识别时返回 `null`（调用方静默忽略）。
  */
@@ -554,6 +723,21 @@ export function parseNotificationLink(
       const params = new URLSearchParams(query);
       const url = params.get("url") ?? "";
       if (url) return { url };
+      return null;
+    }
+    if (raw.startsWith("skland://rn")) {
+      const query = raw.slice(raw.indexOf("?") + 1);
+      const params = new URLSearchParams(query);
+      /*
+       * 站内 RN 模块。目前能查到的对应网页版只有工具箱（`game.skland.com`
+       * 的 tools 页）；其余模块（头像挂件编辑器、任务中心）没有公开网页入口，
+       * 返回 `null` 让卡片退化成禁用态，而不是打开一个 404。
+       */
+      const module = params.get("moduleName") ?? "";
+      const gameId = params.get("gameId") ?? "1";
+      if (module === "Toolbox") {
+        return { url: `https://game.skland.com/arknights/tools?header=0&gameId=${gameId}` };
+      }
       return null;
     }
     if (raw.startsWith("http://") || raw.startsWith("https://")) {
