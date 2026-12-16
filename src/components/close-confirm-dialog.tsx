@@ -34,7 +34,7 @@ export function CloseConfirmDialog({
 
   return (
     <GlassAlertDialog isOpen={isOpen} onOpenChange={onOpenChange}>
-      <GlassAlertDialog.Backdrop>
+      <GlassAlertDialog.Backdrop className="z-[410]">
         <GlassAlertDialog.Container>
           <GlassAlertDialog.Dialog className="sm:max-w-[400px]">
             <GlassAlertDialog.CloseTrigger />

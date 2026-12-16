@@ -418,7 +418,7 @@
 | 二维码浮层 | game-sidebar-rail.tsx:299-334 | **单独 portal 到 body**（不能挂在常驻条里：既会被 `overflow-hidden` 裁掉，也会因常驻条带 `transform` 而使 `position: fixed` 退化为相对该祖先定位）；`pointer-events-none` 纯展示层，保持展开的能力由上面的几何命中提供；**渲染条件带 `hoveredItem?.qr_url`**（无二维码不渲染）。`qr_url` 图片 `h-36 w-36` 白底，加载失败时隐藏图片 |
 
 **备注**：
-- 无 `invoke` / `listen`。两处 `createPortal(..., document.body)`，外层 `z-30`（低于 `InAppBrowser` 的 `z-40`，浏览器打开时整条栏被覆盖）。
+- 无 `invoke` / `listen`。两处 `createPortal(..., document.body)`，外层 `z-30`（低于 `InAppBrowser` 的 `z-[400]`，浏览器打开时整条栏被覆盖）。
 - 整层在收起态为 `pointer-events-none`，不遮挡标题栏右上角的窗口控制按钮。
 - i18n key：`launcher.sidebar.title`、`launcher.sidebar.open_hint`、`launcher.sidebar.scan_only`（均带中文兜底）。
 - 二维码图片直接用官方 CDN 地址（`pic.url`），加载失败时隐藏图片，不做本地缓存。
@@ -446,7 +446,7 @@
 
 **备注**：
 - 无 `invoke` / `listen`（只读写 localStorage 的 `launcher_game`）。
-- 一处 `createPortal(..., document.body)`，外层 `z-30`（低于 `InAppBrowser` 的 `z-40`）。
+- 一处 `createPortal(..., document.body)`，外层 `z-30`（低于 `InAppBrowser` 的 `z-[400]`）。
 - i18n key：`launcher.select_game_title`（组标签）、`launcher.game_group_endfield` / `launcher.game_group_arknights`（按钮文案，与标题栏同源）、`launcher.game_not_configured_hint`（未配置游戏的 title 追加提示）。
 - 竖向带判定刻意不用「相对当前矩形 ±150px」，而是相对**视口中线**——条子与中线同心，窗口再矮也不会因为条子贴近标题栏而误展开。
 

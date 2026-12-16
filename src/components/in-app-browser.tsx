@@ -537,7 +537,25 @@ export function InAppBrowser() {
   if (!isOpen) return null;
 
   return (
-    <div className="absolute inset-0 z-40 flex flex-col">
+    /*
+     * `fixed` 而不是 `absolute`：本组件现在挂在 `layouts/dashboard.tsx` 的
+     * fragment 里、三个前台分支之外，父级只有 `<></>`（无 `relative` 容器）。
+     * `fixed` 直接以视口为参照，天然铺满整窗，也不受祖先 `transform`
+     * 的影响（页面推移带 `transform` 会把 `absolute` 后代一起推走，
+     * 而原生子 Webview 是按视口坐标贴图的，一推就错位）。
+     *
+     * `z-[400]`：必须高于所有弹层 —— 浏览器经常从弹窗/抽屉里被调起
+     * （设置 → 账号 → 详情弹窗里点简介链接，`CustomModal` 是 `z-[100]`；
+     * 启动设置 `z-[320]`；各类 `GlassAlertDialog` 覆盖到 `z-[300]`）。
+     * 原来是 `z-40`，从弹窗里打开会被整层压死：工具栏看不见也关不掉，
+     * 和「点了没反应」是同一个观感。上限避开 `tooltip z-[9000]`、
+     * 下拉 `z-[9999]`、消息面板 `z-[10005]`、更新弹窗 `z-[10010]`、
+     * 图片查看器 `z-[10020]` 这些真正「永远在最上」的层。
+     *
+     * 弹窗打开时整条工具栏要能被原生 Webview 之外的 DOM 覆盖，所以这里
+     * 只让工具栏可点，`CloseConfirmDialog` 自己的 backdrop 会提到更高。
+     */
+    <div className="fixed inset-0 z-[400] flex flex-col">
       {/*
        * 玻璃工具栏：整条覆盖标题栏高度（h-11），空白区即窗口拖拽区。
        * 布局保持在 Webview 区域之外，避免被原生层覆盖。

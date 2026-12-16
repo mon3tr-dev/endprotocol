@@ -16,6 +16,8 @@
 标题栏与窄屏顶栏保留（窗口拖拽/关闭按钮、返回、消息入口不能丢），退出推流走标题栏的模式拨杆。
 
 **导出**：`export default function DashboardLayout`（默认导出，React 组件，接收 `{ children }`）。
+内部拆成两层：`DashboardLayout` 只是一个 fragment——`<DashboardShell>{children}</DashboardShell>` + `<InAppBrowser />`；
+三个前台的整页渲染全在**未导出**的 `DashboardShell` 里。
 
 **主要依赖**：
 - 项目内：`@/components/custom-titlebar`（`CustomTitlebar`）、`@/components/dashboard-sidebar`（`Sidebar`）、`@/components/in-app-browser`（`InAppBrowser`）、`@/components/game-action-panel`（`GameActionPanel`）、`@/components/game-sidebar-rail`（`GameSidebarRail`，游戏模式右侧官方社媒栏）、`@/stores/launcherMode`（模式、背景媒体与 `game_bg_mode` 的可订阅 store，含 `setGameBgMode`）、`@/stores/inAppBrowser`（`openInAppBrowser`/`suspendInAppBrowser`/`resumeInAppBrowser`）、`@/utils/launcherService`（`getNoticeContent`/`getBackgroundImage` 与 `GameChannel`/`BannerItem`/`AnnouncementItem`/`SidebarItem` 类型）、`@/utils/platform`（`isWindowsPlatform`）、`@/utils/startupProgress`（`trackStartupTask`）。
@@ -26,6 +28,7 @@
 | --- | --- | --- |
 | `DashboardLayoutProps` | dashboard.tsx:56-58 | 接口，仅含 `children: React.ReactNode` |
 | `DashboardLayout` | dashboard.tsx:60 | 页面外壳组件：见下方「内部结构」 |
+| `DashboardShell` | dashboard.tsx:~115 | 内部组件（未导出）：真正的三前台外壳（森空岛 / 游戏 / 数据三个 early-return 分支都在这里）。**不含** `InAppBrowser` |
 | `MobileTopBar` | dashboard.tsx:~672 | 内部组件（未导出）：**窄屏顶栏**——左侧**下拉箭头**（打开「更多工具」顶部抽屉，箭头方向与展开方向一致）、居中标题 `ENDPROTOCOL`、右侧铃铛（消息中心，与桌面标题栏同一个入口）。props `onOpenDrawer: () => void` |
 | `MORE_TOOLS` | dashboard.tsx:~740 | 「更多工具」矩阵的次级入口表：干员/蚀刻章/地区/帝江号/公开招募/基地/游戏数据/设置/开发者，每项 `{ key, path, labelKey, Icon }`，顺序即网格顺序 |
 | `MobileMoreTools` | dashboard.tsx:~772 | 内部组件（未导出）：顶部抽屉内容的**矩阵（网格）**——`grid grid-cols-4` 排列「图标 + 短标签」，全宽贴顶；按 `isNavVisible` 与当前账户游戏过滤（开发者入口仅开发者模式开启时出现）；点击先 `runDashboardLeaveHandler()`（标签页截图）再跳转并关抽屉。**滚动链路**：调用方容器必须是 `flex flex-col`（`flex-1 min-h-0 overflow-hidden`），本层用 `flex-1 min-h-0 overflow-y-auto` 才能从抽屉的 `max-h-[85dvh]` 分到受限高度并真正滚动 —— 块级父容器下 `flex-1`/`h-full` 都解析成 auto，工具一多就会被裁掉而滚不动 |
@@ -64,8 +67,8 @@
 - 264-492 行：**GAME MODE 分支**：
   - 296-305 行：标题栏右侧区（`controlsOnly`）——固定不动，不跟页面走；覆盖层容器 `self-end` 只占右侧控件自身宽度（整宽的 `pointer-events-auto` + drag region 会盖住页面层品牌区，模式拨杆点不动）。
   - 307-... 行：**页面层**（`pages.map`）：每页一个 `absolute inset-0` 容器，`transform` 为该页当前的位移、`zIndex` 出栈页 0 / 入栈页 1（useMemo 依赖含 `pageDataVersion`——初次拉到页面数据后 bump 触发重算，否则刷新后背景/公告一直是空的）；页内含全屏背景（`<video autoPlay loop muted playsInline>`，或图片分支用 CSS 背景层：`background-size: cover` + `background-position: center` + `background-repeat: no-repeat`，即保持原始宽高比、取 `max(W/w, H/h)` 等比缩放到恰好完全覆盖视口、不留空白，溢出的长边方向居中裁掉；再叠加渐变遮罩；无资源时使用 CSS 渐变占位）、标题栏品牌区（`brandOnly`）、背景模式切换器、`GamePageContent`（右侧社媒栏 + 终末地截图图库入口 + 底部横幅公告盒 + 操作面板）。
-  - **`InAppBrowser` 必须挂在页面层之外（根层）**——它要全屏覆盖含标题栏，而这只有根层叠上下文里才成立。页面层带 `zIndex`（`enter ? 1 : 0`），自身就是一个层叠上下文，里面写 `z-40` 只在该层内部排序、对外只表现为「父层的 z-index」；标题栏右侧区是根层 `z-20`，`20 > 1`，于是铃铛与窗口按钮永远压在内置浏览器工具栏之上——浏览器的关闭按钮正好落在铃铛那一格，点 × 打开的是消息面板、浏览器关不掉（用户报的「关闭按钮和消息按钮重合了」）。挂在页面层外还顺带修掉两处同源问题：页面层带 `transform`（推移）会把 `absolute` 后代一起推走，原生子 Webview 按视口坐标贴图就会错位；推移期间两页同场，挂在页面层里会**同时存在两个** `InAppBrowser` 实例。
-  - 页面层之后：`InAppBrowser`（内置浏览器全屏覆盖层，`absolute inset-0 z-40`）——**只挂载一份、必须在页面层之外**（理由见上方页面层条目）；然后是 `GameSwitchRail`（左侧贴边游戏切换栏）——同样**只挂载一份、放在页面层之外**：它本身 portal 到 body、fixed 贴左边缘，不随页面推移；放进页面层会导致每次切换随新页重新挂载出收起态的新实例（portal 后入者的 DOM 顺序在上，盖住旧实例），表现为切一下游戏左侧栏就收回去、要再动一下鼠标才重新展开。
+  - **`InAppBrowser` 不挂在这里**（也不挂在任何前台分支里）——见下方「`DashboardShell` 之后」条目。这里只提它当初为什么曾挂在页面层之外：页面层带 `zIndex`（`enter ? 1 : 0`），自身就是一个层叠上下文，里面写 `z-40` 只在该层内部排序、对外只表现为「父层的 z-index」；标题栏右侧区是根层 `z-20`，`20 > 1`，于是铃铛与窗口按钮会压在内置浏览器工具栏之上——浏览器的关闭按钮正好落在铃铛那一格，点 × 打开的是消息面板、浏览器关不掉（用户报的「关闭按钮和消息按钮重合了」）。页面层还带 `transform`（推移），会把 `absolute` 后代一起推走，原生子 Webview 按视口坐标贴图就会错位；推移期间两页同场，挂在页面层里会**同时存在两个** `InAppBrowser` 实例。
+  - 页面层之后：`GameSwitchRail`（左侧贴边游戏切换栏）——**只挂载一份、放在页面层之外**：它本身 portal 到 body、fixed 贴左边缘，不随页面推移；放进页面层会导致每次切换随新页重新挂载出收起态的新实例（portal 后入者的 DOM 顺序在上，盖住旧实例），表现为切一下游戏左侧栏就收回去、要再动一下鼠标才重新展开。
   - **游戏模式不挂磨砂层**：背景是视频，标题栏保持背景本身清晰（原先的 `.frost-main frost-titlebar-only` 已移除）。
 - 494-609 行：**DATA MODE 分支**（默认业务界面）：
   - 497 行：`dashboard-background` 背景层；515 行：`CustomTitlebar`（**仅在非窄屏模式渲染**：`hidden wide:block`）。
@@ -79,6 +82,29 @@
   - **底部导航条**：`<MobileBottomNav game={activeGameAccountGame} />`（`hidden narrow:block`）。**原先的「右下角浮动菜单按钮」已撤除** —— 它和仪表板的「添加卡片」FAB（同样固定在右下角）会重叠，两个半透明圆钮叠在一起互相遮挡。底部导航条最右一格是**「我的」**（跳 `/account`，展示头像 / 昵称 / 等级等基础信息，与一般应用一致）；次级工具入口收进顶栏下拉箭头的「更多工具」顶部抽屉。胶囊高 **62px**（`h-[62px]`，52px 时滑块指示器的框线与文字贴死、58px 实测仅剩 2dp，62px 留 4dp，详见 [components_sidebar_charts.md](components_sidebar_charts.md)）；`DashboardFAB` 与 `BackToTopFab` 的移动端 `bottom` 都按这个高度抬高让位（前者 `5.5rem`，实测与胶囊间距 18dp），改胶囊高度要一起复核。
   - **`activeGameAccountGame`**：当前选中**账户**的游戏（`endfield` / `arknights`），与 `activeGame`（启动器的游戏页）不是一回事 —— 前者决定「哪些页面 / 卡片对当前账户可用」（侧栏过滤），后者决定「游戏模式里显示哪个游戏」。由 `getSelectedAccount()` + `getAccounts()` 取出，并监听 window `accountChanged` 刷新（账户切换后底部导航要立刻换掉上个账户允许的入口）。
 - 612-735 行：背景模式切换器实现——触发区常量（612-614）、选项表 `BG_MODE_OPTIONS`（616-635）、`GameBackgroundSwitch`（637-735）：固定定位在 `top-12`（标题栏下方）居中，隐藏态 `-translate-y-2 scale-95 opacity-0 pointer-events-none`，显示态复位（`transition-all duration-300 ease-out` 浮出动画）；胶囊容器内为滑动主色指示块 + 两个图标按钮（`h-8 w-9`，`MorphIcon size=16`），激活态按有效媒体类型显示，激活图标使用 `text-primary-foreground`。
+
+**`DashboardShell` 之后：`InAppBrowser` 的挂载约束**（⚠️ 改这里之前先读完）：
+
+```tsx
+// dashboard.tsx 末尾
+export default function DashboardLayout({ children }: DashboardLayoutProps) {
+  return (
+    <>
+      <DashboardShell>{children}</DashboardShell>
+      <InAppBrowser />
+    </>
+  );
+}
+```
+
+- **必须挂在三个前台分支之外**（森空岛 / 游戏 / 数据），也就是 `DashboardShell` 的**外面**。三个分支各自 `return` 整页、是 early return，谁先命中谁返回，后面的内容根本不会被求值 —— 挂进任何一个分支就等于「只有那个前台里点链接才有反应」，其它前台调 `openInAppBrowser` 只静默改掉 store，界面毫无变化，表现就是**链接点了没反应**。
+- 历史教训（这条 bug 出现过一次）：`2c3411c` 把浏览器放进 game 页面层；`4b100c2` 把它提到 game 分支根层（当时只有 game / data 两个分支，所以没漏）；`129a4ce` 新增森空岛分支时**插在 game 分支之前**，early return 一跳过，森空岛前台就彻底没有内置浏览器了 —— 而作者主页 / 合集 / 通知里的简介链接全在森空岛前台，于是「简介里的链接点了没反应」。**新增任何前台分支时必须复核这里。**
+- 一份实例：放在 fragment 里只有一份，前台切换不会重建原生 Webview（挂进分支则会随分支切换卸载重挂）。
+- **`fixed inset-0 z-[400]`**（不再是 `absolute inset-0 z-40`）：
+  - `fixed`：父级现在只是 `<></>`，没有 `relative` 容器可依赖；`fixed` 直接以视口为参照铺满整窗，也不受祖先 `transform`（页面推移）影响 —— 原生子 Webview 按视口坐标贴图，被推一下就会错位。
+  - `z-[400]`：浏览器经常从弹窗/抽屉里被调起（设置 → 账号 → 详情弹窗里点简介链接，`CustomModal` 是 `z-[100]`；`game-launch-settings` 到 `z-[320]`；各类 `GlassAlertDialog` 覆盖到 `z-[300]`）。原来的 `z-40` 会被整层压死，工具栏看不见也关不掉 —— 和「点了没反应」是同一个观感。上限要避开 `tooltip z-[9000]`、各类下拉 `z-[9999]`、标题栏消息面板 `z-[10005]`、更新弹窗 `z-[10010]`、图片查看器 `z-[10020]`：这些是真正「永远在最上」的层。
+  - 浏览器自带的关闭确认弹窗（`components/close-confirm-dialog.tsx`）必须仍可点，所以它的 `GlassAlertDialog.Backdrop` 显式提到 `z-[410]`（高于浏览器、低于 tooltip）。改这两个 z 值时**必须一起改**。
+- 浏览器仍是**普通覆盖层、不是 portal**；原生子 Webview 永远画在 DOM 之上，`z-index` 对它无效，所以 z 只决定工具栏 / loading 这些 DOM 部分与其它弹层的先后，`measureBounds` 量矩形时也仍以工具栏下沿为 y 的下限。
 
 **备注**：
 - **invoke 命令**：本文件无直接 `invoke(...)`；间接经 `launcherService` 调用 `launcher_get_notice_content`（公告 + Banner + 右侧栏）与 `launcher_get_background_image`（背景）。

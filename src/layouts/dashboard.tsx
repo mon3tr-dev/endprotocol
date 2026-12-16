@@ -105,7 +105,15 @@ interface PageLayer {
   backgroundSrc: { src: string; showVideo: boolean } | null;
 }
 
-export default function DashboardLayout({ children }: DashboardLayoutProps) {
+/**
+ * 仪表板外壳：三个前台（森空岛 / 游戏 / 数据）各有一个整页 `return`。
+ *
+ * ⚠️ **不要在这里挂 `InAppBrowser`**，也不要给任何一个分支单独挂 —— 内置浏览器
+ * 的唯一挂载点在下面 `DashboardLayout` 的 fragment 里，也就是三个分支之外。
+ * 理由见该处注释（简言之：分支是 early return，挂在分支内就等于「只有那个
+ * 前台才有内置浏览器」）。
+ */
+function DashboardShell({ children }: DashboardLayoutProps) {
   const location = useLocation();
   // 抽屉头部与窄屏顶栏都要 i18n 文案 —— 主组件里必须自己取一份 `t`，
   // 内部组件（MobileTopBar / GameBackgroundSwitch）各有各的 useTranslation。
@@ -534,22 +542,6 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
         ))}
 
         {/*
-         * In-app browser overlay —— **必须挂在页面层之外**（见下方长注释）。
-         *
-         * 它要「全屏覆盖（含标题栏）」，而这只有在**根层叠上下文**里才成立：
-         * 页面层带 `z-index`（推移时 `enter ? 1 : 0`），自己就是一个层叠上下文，
-         * 里面写 `z-40` 只在该层内部排序，对外只表现为「父层的 z-index」。
-         * 标题栏右侧区是根层的 `z-20`，20 > 1，于是铃铛与窗口按钮永远压在
-         * 内置浏览器的工具栏之上 —— 浏览器自带的关闭按钮正好落在铃铛那一格，
-         * 点下去关的是消息面板，浏览器的 × 完全点不到。
-         *
-         * 顺带修掉两个同源问题：页面层带 `transform`（推移），`absolute` 后代
-         * 会被一起推走，原生子 Webview 按视口坐标贴图就会错位；推移期间两页同场，
-         * 挂在页面层里还会**同时存在两个** InAppBrowser 实例。
-         */}
-        <InAppBrowser />
-
-        {/*
          * 左侧游戏切换栏：**只挂载一份**，放在页面层之外（终末地 / 明日方舟）。
          *
          * 它本身 portal 到 body、fixed 贴左边缘，根本不随页面推移移动，
@@ -759,6 +751,32 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     </div>
   );
 }
+
+/**
+ * 仪表板布局 = 三个前台外壳 + **全前台共用的内置浏览器**。
+ *
+ * ⚠️ `InAppBrowser` 必须挂在这里（三份 early-return 之外），不能挂进任何一个
+ * 前台分支。三个分支（森空岛 / 游戏 / 数据）各自 `return` 整页，谁先命中谁
+ * 返回，后面的内容根本不会被求值：挂进某个分支，就等于「只有那个前台里点链接
+ * 才有反应」，其它前台调 `openInAppBrowser` 只会静默改掉 store，界面毫无变化。
+ *
+ * 这正是用户报的「简介里的链接点了没反应」：`2c3411c` 把浏览器放进 game 页面层，
+ * `4b100c2` 把它提到 game 分支根层（当时只有 game / data 两个分支，所以没漏），
+ * 之后 `129a4ce` 在 game 分支**之前**插入了森空岛分支，early return 一跳过，
+ * 森空岛前台就彻底没有内置浏览器了 —— 而作者主页 / 合集 / 通知里的简介链接
+ * 全在森空岛前台。
+ *
+ * 放在这里只有一份实例，前台切换不会重建原生 Webview。
+ */
+export default function DashboardLayout({ children }: DashboardLayoutProps) {
+  return (
+    <>
+      <DashboardShell>{children}</DashboardShell>
+      <InAppBrowser />
+    </>
+  );
+}
+
 /**
  * 窄屏顶栏：左侧下拉箭头（打开「更多工具」顶部抽屉）+ 标题 + 右侧铃铛。
  *

@@ -239,7 +239,7 @@
 | `webviewSeq` | 39 | label 递增序列，避免新旧实例撞 label |
 | `WEBVIEW_BACKGROUND` | 49 | 创建参数里的原生层底色（RGBA 元组，白色不透明）：未绘制区须与站点色调一致，否则深色底配深色字不可读 |
 | `WebviewHandle`（接口） | 52-56 | `{ webview, settled }`；`settled` 在 `tauri://created` / `tauri://error` 任一落定后 resolve |
-| `InAppBrowser`（export） | 58-601 | 无 props；未打开时返回 `null` |
+| `InAppBrowser`（export） | 68-720 | 无 props；未打开时返回 `null` |
 
 **内部结构**：
 - 64-80 行：`containerRef`（占位容器）、`toolbarRef`（玻璃工具栏，用于量出原生层不得越过的下沿）、`handleRef`（Webview 句柄）、`iframeRef`（降级分支）。
@@ -257,14 +257,21 @@
 - 378-412 行：`listen("browser://page-load")` 驱动 loading 与地址栏回填，并在 `started`/`finished` 两个时机各 `syncBounds()` 一次（加载完成时布局可能已变化：loading 条收起、页面撑出滚动条）。
 - 420-428 行：`syncUrlFromWebview` 在地址栏点击时回读真实地址（补 SPA `pushState` 不触发 on_page_load 的盲区）。
 - 432-490 行：`handleBack`/`handleForward`/`handleRefresh`/`handleOpenExternal`（非 Tauri 回落到 `iframe.contentWindow`）。
-- 496 行：`!isOpen` 时返回 `null`。
-- 505-568 行：玻璃工具栏（`ref={toolbarRef}`）。**布局保持在 Webview 区域之外**（原生层会覆盖 DOM），空白区即窗口拖拽区（`data-tauri-drag-region="deep"`，按钮由 Tauri `drag.js` 自动排除，地址栏等容器显式 `data-tauri-drag-region="false"`）；不用 `-webkit-app-region`，它在 WebKitGTK（Linux 发行版）上不生效。窗口控制组在 `isTauri()` 时渲染。
-- 626-630 行：`loading` 时的顶部脉冲进度条。
-- 637-648 行：占位容器 `div ref={containerRef}`；`!isTauri()` 时在容器内渲染降级 `iframe`（`sandbox="allow-same-origin allow-scripts allow-popups allow-forms allow-modals allow-downloads"`，`onLoad` 关闭 loading）。
+- 537 行：`!isOpen` 时返回 `null`。
+- 540-557 行：根节点 `fixed inset-0 z-[400] flex flex-col`（**不是 portal**，直接铺满视口；`fixed` 而非 `absolute` 见下方挂载约束）。
+- 568-681 行：玻璃工具栏（`ref={toolbarRef}`）。**布局保持在 Webview 区域之外**（原生层会覆盖 DOM），空白区即窗口拖拽区（`data-tauri-drag-region="deep"`，按钮由 Tauri `drag.js` 自动排除，地址栏等容器显式 `data-tauri-drag-region="false"`）；不用 `-webkit-app-region`，它在 WebKitGTK（Linux 发行版）上不生效。窗口控制组在 `isTauri()` 时渲染。
+- 689-693 行：`loading` 时的顶部脉冲进度条。
+- 699-710 行：占位容器 `div ref={containerRef}`；`!isTauri()` 时在容器内渲染降级 `iframe`（`sandbox="allow-same-origin allow-scripts allow-popups allow-forms allow-modals allow-downloads"`，`onLoad` 关闭 loading）。
+- 712-717 行：`CloseConfirmDialog`（浏览器自带的关闭确认，backdrop 提到 `z-[410]`）。
 
-**备注**：`invoke` 命令（见 [../backend/commands.md](../backend/commands.md)）：`browser_go_back`、`browser_go_forward`、`browser_reload`、`browser_navigate`、`browser_current_url`（经 `@/utils/browserViewService` 包装）；窗口控制走 `minimize_window`、`toggle_maximize_window`、`minimize_to_tray`、`app_quit`；`listen` 事件：`browser://page-load`（后端 `lib.rs` 的 `on_page_load` 桥接）；配置键：`close_action`；无 `postMessage` 依赖。开合状态仍来自 `@/stores/inAppBrowser` 的订阅。地址栏导航不改写浏览器 history（仅 store + Webview）。原生层会覆盖 DOM，因此高于浏览器区域的浮层（标题栏消息浮窗 z-[10005]、弹窗 z-[100]/z-[200]）在浏览器打开时会不可见，属已知取舍。
+**备注**：`invoke` 命令（见 [../backend/commands.md](../backend/commands.md)）：`browser_go_back`、`browser_go_forward`、`browser_reload`、`browser_navigate`、`browser_current_url`（经 `@/utils/browserViewService` 包装）；窗口控制走 `minimize_window`、`toggle_maximize_window`、`minimize_to_tray`、`app_quit`；`listen` 事件：`browser://page-load`（后端 `lib.rs` 的 `on_page_load` 桥接）；配置键：`close_action`；无 `postMessage` 依赖。开合状态仍来自 `@/stores/inAppBrowser` 的订阅。地址栏导航不改写浏览器 history（仅 store + Webview）。**层级取舍**：浏览器自身是 `z-[400]`，高于普通弹窗（`z-[100]`）/ 抽屉（`z-[200]`）/ 启动设置（`z-[320]`），低于 tooltip（`z-[9000]`）、消息浮窗（`z-[10005]`）、更新弹窗（`z-[10010]`）、图片查看器（`z-[10020]`）；但原生子 Webview **永远画在 DOM 之上**，`z-index` 对它无效，所以浏览器打开期间这些浮层即使 z 更高，只要落在 Webview 矩形内仍会被原生层盖住，属已知取舍（工具栏这一类 DOM 部件则靠 `measureBounds` 把 Webview 的 y 钳在工具栏下沿之下，不会互相遮挡）。
 
-> ⚠️ **本组件必须挂在根层叠上下文**（`layouts/dashboard.tsx` 里放在页面层 `pages.map` **之外**）。它不是 portal，而是 `absolute inset-0 z-40` 的普通覆盖层；一旦套进带 `zIndex` 的页面层，`z-40` 就只在该层内部排序、对外只表现为父层的 `z-index`（推移时 0/1），于是根层的标题栏右侧区（`z-20`）会压住整条工具栏——浏览器自带的关闭按钮正好落在铃铛那一格，点 × 打开的是消息面板、浏览器关不掉。同理不能挂在带 `transform` 的容器里：原生子 Webview 按视口坐标贴图，会被祖先的推移位移带偏。
+> ⚠️ **本组件必须挂在三个前台分支之外**（`layouts/dashboard.tsx` 里 `<DashboardShell>` 的**外面**，即 `DashboardLayout` 的 fragment 中）。它不是 portal，而是 `fixed inset-0 z-[400]` 的普通覆盖层。两条独立的要求：
+>
+> 1. **不能放进任何一个 early-return 分支**。`DashboardShell` 里森空岛 / 游戏 / 数据三个分支各自 `return` 整页，谁先命中谁返回、后面的内容不求值；挂进分支里就等于「只有那个前台点链接才有反应」，其它前台调 `openInAppBrowser` 只静默改掉 store、界面毫无变化（实际事故：`129a4ce` 把森空岛分支插在 game 分支之前，森空岛前台从此没有内置浏览器，作者主页简介里的链接全部点不动）。
+> 2. **不能挂在带 `transform` 的容器里**：原生子 Webview 按视口坐标贴图，会被祖先的推移位移带偏；也不能套进带 `zIndex` 的页面层 —— 那样 `z-*` 只在该层内部排序、对外只表现为父层的 `z-index`（推移时 0/1），根层的标题栏右侧区（`z-20`）就会压住整条工具栏，浏览器自带的关闭按钮正好落在铃铛那一格，点 × 打开的是消息面板、浏览器关不掉。
+>
+> `z-[400]` 是为了从弹窗/抽屉里调起时（账号详情 `CustomModal` 是 `z-[100]`、启动设置 `z-[320]`、各类 alert `z-[300]`）不被压死 —— 原先的 `z-40` 会让工具栏看不见也关不掉。上限避开 `tooltip z-[9000]` / 下拉 `z-[9999]` / 消息面板 `z-[10005]` / 更新弹窗 `z-[10010]` / 图片查看器 `z-[10020]`。`components/close-confirm-dialog.tsx` 的 backdrop 相应提到 `z-[410]`，两个值必须同步改。
 
 > ⚠️ 窗口控制必须走 app command（`minimize_window` / `toggle_maximize_window`），**不能**改用 `plugin:window|*` 前端 API：后者受 capability 作用域约束（子 webview 会继承 `main` 的 ACL），且 `is-maximized` 等 getter 在本项目 capability 下未授权（实测报 `window.is-maximized not allowed`）。app command 不经 capabilities 授权，行为稳定。
 

@@ -164,7 +164,9 @@
 ### 森空岛资料弹窗（account.tsx:193-424、1708-1764、2826-2863）
 按 userId 惰性拉取 `get_skland_user_info`（带请求去重与错误缓存，可 force 重试）和 `get_skland_games`（后端 12h 缓存）。展示头像 + 挂件（挂件存在时容器放大到 104px 以套住 64px 头像）、昵称/UID/IP 归属地/创作者标识、简介、游戏等级网格（等级 0 不显示，优先用等级图标）、6 宫格社区数据。
 
-简介（`skland_bio`，account.tsx:499-508）用 `ui/collapsible-text.tsx` 的 `CollapsibleText`（`lines={4}`）：超过 4 行折叠并给「展开 / 收起」，里面的 `http(s)` 链接可点。这里**不传 `onOpenLink`**，所以链接一律开内置浏览器 —— 账户页没有 feed 视图栈，站内帖子无处可压。
+简介（`skland_bio`，account.tsx:499-508）用 `ui/collapsible-text.tsx` 的 `CollapsibleText`（`lines={4}`）：超过 4 行折叠并给「展开 / 收起」，里面的 `http(s)` 链接可点。这里**不传 `onOpenLink`**，所以链接一律开内置浏览器（`CollapsibleText` 内部的默认兜底 `openInAppBrowser(href)`）—— 账户页没有 feed 视图栈，站内帖子无处可压。
+
+> ⚠️ 这条路径要能用，依赖 `InAppBrowser` 挂在**所有前台分支之外**（见 [pages_core.md](pages_core.md) 的挂载约束）。账户页属于 data 前台，而内置浏览器曾经只挂在 game 分支里 —— 从设置 → 账号 → 详情弹窗里点简介链接会毫无反应。同时该弹窗是 `CustomModal`（`z-[100]`），浏览器的 `z-[400]` 必须高于它，否则工具栏看不见也关不掉。
 
 ### 抽卡授权（account.tsx，绑定后新增步骤）
 绑定角色成功（`saveRoles`）后不直接关闭弹窗，而是进入「授权抽卡数据」页：
