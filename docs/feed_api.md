@@ -945,11 +945,26 @@ seq 309 / 311 / 313 证明 `pageSize` 上限是 **20**（后端
 |------|------|----------------|
 | 社区帖子 | `skland://detail?id=6563603` | 取 id → `get_skland_feed_item` 换完整条目 → 压入详情视图 |
 | 网页 | `skland://web?url=https%3A%2F%2F...` | 解码 → 内置浏览器 |
-| 裸链接 | `https://...` | 内置浏览器 |
+| 站内帖子的**网页版** | `https://www.skland.com/article?id=6546879` | 取 `id` → 与「社区帖子」同一条分支（应用内详情） |
+| 裸链接 | `https://...`（其它主机 / 其它路径） | 内置浏览器 |
 
 解析逻辑在 `src/components/feed/feed-notifications-view.tsx` 的
 `parseNotificationLink()`；取详情失败（帖子被删 / 无权限）时退回
 `https://www.skland.com/article?id=<itemId>` 网页版，**不弹空壳详情**。
+
+> **帖子网页版的识别规则**（`src/utils/textLinks.ts` 的 `sklandArticleId()`）：
+> 主机必须是 `skland.com` 或其子域（`www.` / `game.` / 裸域），路径必须是
+> `/article`（可带尾斜杠），查询串里的 `id` 必须是**纯数字**；`utm_*` 之类
+> 分享参数不影响解析。任一条件不满足就退回内置浏览器 —— `/tag`、`/toolbox`
+> 这些页面在本应用里没有落点，而 `id` 非数字时打开详情只会得到一个取不到
+> 数据的空壳。
+>
+> 这条分支的**主要触发源不是通知**：简介类字段（`FeedUser.profile`、
+> `volume.content`、账号页的 `SklandUserInfo.profile`）都是**纯字符串**，
+> 用户会把帖子地址直接敲在里面。`ui/collapsible-text.tsx` 用
+> `splitTextLinks()` 把 `http(s)` 片段渲染成可点按钮，点击经各视图的
+> `onOpenLink` 转发到同一个 `openNotificationLink()`，于是「简介里贴的帖子
+> 链接」和「消息里的帖子深链」走的是同一条路径。
 
 > **正文里的链接（§3.2 的 `link` 行内元素）是另一套判定**：只有 `http(s)`
 > 才渲染成可点按钮（走内置浏览器）；`skland://tag?id=`（话题）与 `bilibili`

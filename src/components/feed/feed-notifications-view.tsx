@@ -14,6 +14,7 @@ import {
   fetchSklandUnreadLatest,
 } from "@/utils/feedService";
 import { logError } from "@/utils/logger";
+import { sklandArticleId } from "@/utils/textLinks";
 import {
   FEED_GAME_LABEL_KEY,
   toCount,
@@ -717,6 +718,10 @@ export function FeedNotificationsView({
  *   头像挂件编辑器、任务中心…）。本应用没有对应的 RN 页面可跳，但其中一部分
  *   有网页版，能换出 URL 就交给内置浏览器；换不出来就当作不可跳转。
  *
+ * 另有一类**网页形态的站内帖子**：`https://www.skland.com/article?id=6546879`。
+ * 它出现在简介、分享文案这类用户手打的文本里（不是通知的 `link` 字段），
+ * 交给浏览器会先加载整站再跳到帖子，能直接映射成详情视图就没有理由绕远路。
+ *
  * 返回 `{ itemId }` 或 `{ url }`；都无法识别时返回 `null`（调用方静默忽略）。
  */
 export function parseNotificationLink(
@@ -755,6 +760,9 @@ export function parseNotificationLink(
       return null;
     }
     if (raw.startsWith("http://") || raw.startsWith("https://")) {
+      // 站内帖子网页版 → 应用内详情（其余 http(s) 仍然交给浏览器）
+      const articleId = sklandArticleId(raw);
+      if (articleId) return { itemId: articleId };
       return { url: raw };
     }
   } catch (error) {

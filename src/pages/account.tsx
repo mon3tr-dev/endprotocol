@@ -18,6 +18,7 @@ import {
 import { SimplePagination } from "@/components/simple-pagination";
 import { CONTAINER_HEIGHT } from "@/components/cards/card-container";
 import { StatusDot, type StatusDotTone } from "@/components/ui/status-dot";
+import { CollapsibleText } from "@/components/ui/collapsible-text";
 import {
   StatusBadge,
   SYNC_STATUS_META,
@@ -501,9 +502,11 @@ function SklandProfileDetails({
           <h3 className="text-xs font-semibold uppercase text-muted">
             {t("settings.account.skland_bio")}
           </h3>
-          <p className="whitespace-pre-wrap break-words text-sm text-foreground/85">
-            {userInfo.profile}
-          </p>
+          <CollapsibleText
+            text={userInfo.profile}
+            lines={4}
+            className="text-sm text-foreground/85"
+          />
         </div>
       )}
 

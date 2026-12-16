@@ -195,7 +195,7 @@
 
 ## `src/components/feed/feed-user-profile-view.tsx`
 **职责**：作者主页**整窗视图**：背景图 + 头像 + 创作者标签 + 简介 + 计数（获赞/收藏/评论/关注/粉丝）+ 游戏等级 + **关注按钮** + **「作品 / 合集」双 Tab**（作品瀑布流 / 合集等宽网格）。
-**导出**：`FeedUserProfileView`（props: `authorId` / `userId` / `onBack` / `onOpenEntry` / `onOpenAuthor?` / `onOpenVolume?` / `origin?`）。`origin` 是头像的共享元素起点；`onOpenVolume` 不传则合集卡不可点。
+**导出**：`FeedUserProfileView`（props: `authorId` / `userId` / `onBack` / `onOpenEntry` / `onOpenAuthor?` / `onOpenVolume?` / `onOpenLink?` / `origin?`）。`origin` 是头像的共享元素起点；`onOpenVolume` 不传则合集卡不可点；`onOpenLink` 不传则简介里的链接直接开内置浏览器。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
@@ -212,6 +212,10 @@
 - 关注按钮的图标是 morphicons 的**加号 ⇄ 勾**形变（`startContent` 里的 `MorphIcon`，`Plus`/`Check` 来自 `lucide`，`spring="snappy"`）。两个状态必须共用**同一个** `MorphIcon` 实例、只换 `icon` prop —— 若写成 `following ? <Check/> : <Plus/>` 两个不同元素，React 会重挂载，正向/反向形变都会退化成硬切。
 - **合集区用等宽网格而不是瀑布流**：合集封面是统一方图（`aspect-square`），参差反而让标题对不齐；作品封面比例各异，才需要瀑布流。
 - **`volumeSessionRef` 必须与作品的 `sessionRef` 分开**：切 Tab 会让作品补页的在飞请求被判成旧会话；共用一个栅栏的话「切到合集再切回来，作品就翻不动了」。
+- 简介走 `CollapsibleText`（`lines={4}`，`max-w-2xl` 限宽）：超过 4 行折叠并给展开/收起，
+  里面的 `http(s)` 链接可点。`onOpenLink` 由 `media-feed.tsx` 传
+  `openNotificationLink`，因此 `https://www.skland.com/article?id=…` 会**改走应用内
+  帖子详情**而不是内置浏览器。
 
 ## `src/components/feed/feed-segmented.tsx`
 **职责**：feed 内通用的**分段胶囊**（互斥单选），替代各视图里各自手写的 Tab 条。
@@ -236,7 +240,7 @@
 | `FeedNotificationsView` | 约 100 | 两段 `FeedSegmented`；互动段用 `fetchSklandUnreadLatest`（而非 `count`，同构但多带 `latestMessage`）；活动段用 `IntersectionObserver` 翻页 + 会话栅栏 |
 | `unreadSessionRef` | 约 135 | **未读请求自己的**会话栅栏。与 `activitySessionRef` 分开：两者端点不同、时机不同，共用一个计数器会让刷新活动列表把未读的序号顶掉；没有它会串号，切账户时旧账号的未读与「最新消息」会画在新账号上 |
 | `latestMessages` | 约 310 | 把各分组的 `latestMessage` 摊平并按 `id` **去重**（seq 309 里 `notificationUnreadCount` 与 `notificationNewsCenterUnreadCount` 是同一条消息 `id="1149"`，不去重会并排两张一样的卡） |
-| `parseNotificationLink` | 约 700 | `skland://detail?id=` → `{itemId}`；`skland://web?url=` → `{url}`；`skland://rn?moduleName=` → 见备注；裸 `http(s)` → `{url}`；其它 → `null` |
+| `parseNotificationLink` | 约 722 | `skland://detail?id=` → `{itemId}`；`skland://web?url=` → `{url}`；`skland://rn?moduleName=` → 见备注；站点**帖子网页版**（`skland.com/article?id=<数字>`，经 `sklandArticleId`）→ `{itemId}`；其余裸 `http(s)` → `{url}`；其它 → `null` |
 
 **备注**：
 
@@ -257,6 +261,11 @@
 - 封面是 `RemoteThumb`（`h-16 w-24`）；没有封面时用 `assistant.avatarUrl` 补位，而不是留空框。
 - 活动时间窗（`activityStartAtTs ~ activityEndAtTs`）与 `createdAtTs` **类型不同**（前者字符串、后者数字），展示前都走 `toCount()`。
 - `onOpenLink` 允许返回 `Promise`：`skland://detail` 要先换成完整条目才能进详情视图，这一步是异步的。
+- **`https://www.skland.com/article?id=…` 也算「可进详情」**：`parseNotificationLink`
+  在 http(s) 兜底**之前**先过 `sklandArticleId()`（`utils/textLinks.ts`），命中的
+  `id` 与 `skland://detail` 走同一条 `{ itemId }` 分支。这条分支的触发源是**简介里
+  用户手打的链接**（作者主页 / 合集详情经 `onOpenLink` 转发过来），不是通知的
+  `link` 字段。
 - **`skland://rn?moduleName=` 是第三种深链**（2026-12 补）：实测有
   `AccountPendantEditor`（头像挂件编辑）、`Toolbox`（工具箱）。本应用没有对应
   的 RN 页面，`Toolbox` 换出网页版
@@ -297,7 +306,7 @@
 
 ## `src/components/feed/feed-volume-view.tsx`
 **职责**：合集详情**整窗视图**：头区信息卡（封面/标题/简介/条数·浏览·收藏/收藏按钮/作者）+ 条目瀑布流。
-**导出**：`FeedVolumeView`（props: `userId` / `volumeId` / `onBack` / `onOpenEntry` / `onOpenAuthor?`）。
+**导出**：`FeedVolumeView`（props: `userId` / `volumeId` / `onBack` / `onOpenEntry` / `onOpenAuthor?` / `onOpenLink?`）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
@@ -309,6 +318,8 @@
 - 收藏按钮 `aria-pressed` 表达状态，实底/玻璃底区分已收藏与未收藏；**写操作只由点击触发**，乐观更新 + 失败回滚。
 - `volume.cover.width`/`height` 是**数字**（`item` 封面的同名字段是字符串），前端类型已收敛为 `string | number`。
 - 作者按钮把头像元素当共享元素起点传给 `onOpenAuthor`（点击那一刻取，弹栈回来时它还在原位）。
+- 合集简介是 `CollapsibleText`（`lines={3}`）：原来写死 `line-clamp-3` 且**没有展开
+  入口**，超过三行的简介等于永久丢失；现在溢出才给「展开 / 收起」，链接同样可点。
 
 ## `src/components/ui/account-avatar.tsx`
 **职责**：账户头像组件，图片加载失败时回退为首字母占位符。
@@ -451,6 +462,30 @@
 | `Checkbox` | checkbox.tsx:63 | 视觉与 GlassCheckbox 相同，仅回调 API 不同 |
 
 **备注**：两者都是受控组件（不传状态则始终未选中）；视觉方块固定 18x18。
+
+## `src/components/ui/collapsible-text.tsx`
+**职责**：纯文本的「超行折叠 + 链接识别」显示块 —— 超过 `lines` 行时折叠并给「展开 / 收起」，`http(s)://` 片段渲染成可点按钮。
+**导出**：`CollapsibleText`、`CollapsibleTextProps`
+**主要依赖**：`react-i18next`（`messages.expand` / `messages.collapse`）、`@/components/ui/app-icon`（`ChevronDownIcon`）、`@/stores/inAppBrowser`（`openInAppBrowser`，无 `onOpenLink` 时的兜底）、`@/utils/textLinks`（`splitTextLinks`）、`@/utils/logger`（`logError`）、`@/lib/utils`（`cn`）
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `TextLinkSegment`（在 `textLinks.ts`） | textLinks.ts:21 | `{ text, href? }`，`href` 缺省即纯文本 |
+| `CollapsibleTextProps` | collapsible-text.tsx:55 | `text`（必填，`\n` 经 `whitespace-pre-wrap` 保留）、`lines?`（默认 3）、`className`（正文样式，**可见块与标尺共用**）、`containerClassName`（限宽加这里，见备注）、`onOpenLink?`、`linkify?`（默认 true） |
+| `handleLink` | collapsible-text.tsx:98 | 先 `stopPropagation`（简介常被整块可点容器包着），有 `onOpenLink` 就上抛，否则 `openInAppBrowser` |
+| `renderContent` | collapsible-text.tsx:115 | 按 `splitTextLinks` 结果逐段渲染；链接是 `<button>`（**不能 `<a>` 套在按钮里**，见 `feed-detail-view.tsx:312`） |
+| `collapsedHeightRef` | collapsible-text.tsx:95 | 最近一次**折叠态**量到的可见高度（展开后自身量不出来，靠它判断还值不值得收起） |
+| `CollapsibleText` | collapsible-text.tsx:74 | 折叠用内联 `-webkit-line-clamp`（Tailwind 的 `line-clamp-*` 是静态值，行数要可配）；`useLayoutEffect` + `ResizeObserver` 量溢出 |
+
+**备注**：
+
+- 🔴 **溢出检测靠「标尺节点」而不是 `scrollHeight`**：`-webkit-line-clamp` 会把超出行数的内容不参与布局地裁掉，`scrollHeight` 是否反映真实高度各引擎不一致，直接拿它判断会出现「永远不显示展开按钮」或「永远显示」。所以额外渲染一份**不加 clamp、绝对定位、`opacity-0`** 的同内容块当标尺，比它的 `scrollHeight` 与折叠块 `clientHeight`。
+- 🔴 **标尺必须 `inert`**：它内部也有可点链接（`<button>`），不进无障碍树、不能被 Tab 走到，否则读屏器会把同一段简介念两遍、键盘用户会撞进一层看不见的按钮。
+- `lines` 不可用 Tailwind 类名拼（`line-clamp-${n}` 会被 JIT 扫不到），一律内联样式。
+- 🔴 **限宽（`max-w-2xl` 之类）必须放 `containerClassName`，不能放 `className`**：`className` 同时作用于可见块与标尺，而标尺是 `absolute inset-x-0` 相对外层铺满的 —— 限宽写在 `className` 上只会缩可见块，标尺仍按外层宽度排版、折行更少，量出来的「展开高度」偏小，长简介会**永远判定为不溢出**（作者主页就是这么踩到的）。
+- 文字换人（切到另一个作者）时用 `useEffect` 收回展开态；`ResizeObserver` 在窗口拉宽后重新量，避免「已经不溢出了还挂着收起」。
+- 没用到的 `LinkRun` / `ASSET_CLASS` 那一套留在 `feed-rich-text.tsx`：那边吃的是 `FeedInlineRun`（服务端已标好的行内元素），这里是纯文本猜链接，两条路径的输入形状不同，不强行合并。
+- `account.tsx` 的账户简介（`skland_bio`）也用它（`lines={4}`，不传 `onOpenLink`）。
 
 ## `src/components/ui/confirm-dialog.tsx`
 **职责**：以 Promise 形式替代 `window.confirm` 的编程式确认弹窗（Host + 触发函数），另含开发者警告弹窗。

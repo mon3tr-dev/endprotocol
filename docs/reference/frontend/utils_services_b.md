@@ -791,6 +791,28 @@
     `FeedInlineRun[][]`（每段一行）。`documentParagraphs()` **保留原语义**（纯文本段落，
     供搜索关键词匹配用，见 `feed-collection-view.tsx`），`commentBodyText` 已删除。
 
+## `src/utils/textLinks.ts`
+**职责**：纯文本里的链接识别 —— 把一段字符串切成「文字 / 链接」交替的片段，并认出森空岛**站内帖子**的网页地址。
+**导出**：`splitTextLinks(text): TextLinkSegment[]`、`sklandArticleId(raw): string | null`、`TextLinkSegment`（类型）。
+**主要依赖**：无（`URL` 是运行时内置；无 IPC、无网络）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `TextLinkSegment` | textLinks.ts:21 | `{ text: string; href?: string }`；`href` 缺省即纯文本片段 |
+| `urlPattern`（私有） | textLinks.ts:40 | ``https?:\/\/[^\s<>"'\u3000-\u303f\uff01-\uff65]+``（实际字符类还排除了反引号、`\u2014`、弯引号 `\u2018-\u201f`、`\u2026`），**每次调用新建**（带 `g` 的正则有 `lastIndex` 状态，模块级共享会互相污染） |
+| `TRAILING_PUNCTUATION` / `OPENING`（私有） | textLinks.ts:51 / 80 | 尾部可剥标点集合；括号类按**配对**判断，`…/Foo_(bar)` 结尾的 `)` 属于地址 |
+| `trimHrefTail`（私有） | textLinks.ts:94 | 从尾部剥掉句末标点，括号类只在「比另一半多」时才剥 |
+| `splitTextLinks` | textLinks.ts:115 | 不产出空片段；无链接时返回单个纯文本片段；`https://` 后无内容不算链接 |
+| `SKLAND_HOST`（私有） | textLinks.ts:138 | `(^|\.)skland\.com$`，覆盖裸域 / `www.` / `game.` |
+| `sklandArticleId` | textLinks.ts:151 | 协议限 http(s) + 主机匹配 + 路径 `/article`（可带尾斜杠）+ `id` 必须是**纯数字**；任一不满足返回 `null` |
+
+**备注**：
+- 🔴 **全角标点必须在正则里排除，不能只在尾部剥**：中文简介常写「详见 https://x.com/a。谢谢」，URL 与句子标点之间**没有空格**，`。` 夹在地址和「谢谢」中间，尾部剥离剥不到，整串会变成一个点开报错的地址。`\u3000-\u303f`、弯引号 `\u2018-\u201f`、`\u2014`、`\u2026`、`\uff01-\uff65` 因此一律当作 URL 的终点。
+- 半角 `)` / `]` / `,` / `.` / `!` 则故意先吃进 URL 再剥 —— 正则里直接排除会把 `https://en.wikipedia.org/wiki/Foo_(bar)` 这类合法地址截断。
+- `sklandArticleId` 只认 `/article` 路径：`/tag`、`/toolbox` 这些页面没有帖子详情可跳，仍然交给内置浏览器；`id` 非数字时宁可走网页版，也不在应用内弹一个取不到数据的空详情。查询串里的 `utm_*` 等分享参数不影响解析（只取 `id`）。
+- 调用方：`src/components/ui/collapsible-text.tsx`（`splitTextLinks` 渲染可点片段）、`src/components/feed/feed-notifications-view.tsx` 的 `parseNotificationLink`（`sklandArticleId` 把帖子网页版映射成 `{ itemId }`）。
+- 没有引第三方 linkify 依赖：需求只覆盖 `http(s)` 一种形态，引库反而要处理协议白名单、尾部标点这些同样的边界。已知取舍：邮箱与裸域名（不带协议头的 `skland.com/article?id=…`）**不识别**为链接 —— 抓包里简介全是纯文字，先把误报压到 0，需要时再放开协议前缀这一条件。
+
 ## `src/utils/videoProxy.ts`
 **职责**：森空岛视频（HLS）的代理地址与 hls.js 参数 —— 详情播放器与网格悬停预览**共用同一份**。
 **导出**：`toProxyUrl`（videoProxy.ts:43）、`needsVideoProxy`（:48）、`playableVideoUrl`（:56）、`createHlsConfig`（:68）。

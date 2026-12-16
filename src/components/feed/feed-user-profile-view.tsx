@@ -4,6 +4,7 @@ import { Check, Plus } from "lucide";
 import { MorphIcon } from "morphicons/react";
 
 import { GlassButton } from "@/components/ui/glass";
+import { CollapsibleText } from "@/components/ui/collapsible-text";
 import { EmptyState } from "@/components/ui/empty-state";
 import { LoadingBlock } from "@/components/ui/loading-block";
 import { RemoteThumb } from "@/components/ui/remote-thumb";
@@ -68,6 +69,13 @@ export interface FeedUserProfileViewProps {
    * 避免组件内部硬编码「压栈」这种只属于 `media-feed.tsx` 的语义。
    */
   onOpenVolume?: (volumeId: string) => void;
+  /**
+   * 简介里的链接被点击。
+   *
+   * 不传时组件内直接开内置浏览器；feed 侧传入以便把
+   * `https://www.skland.com/article?id=…` 改走应用内帖子详情。
+   */
+  onOpenLink?: (url: string) => void;
 }
 
 /**
@@ -101,6 +109,7 @@ export function FeedUserProfileView({
   onOpenEntry,
   origin,
   onOpenVolume,
+  onOpenLink,
 }: FeedUserProfileViewProps) {
   const { t } = useTranslation();
   const compact = useCompactCount();
@@ -697,9 +706,15 @@ export function FeedUserProfileView({
                   ) : null}
                 </div>
                 {author?.profile ? (
-                  <p className="max-w-2xl whitespace-pre-wrap text-sm leading-relaxed text-foreground/80">
-                    {author.profile}
-                  </p>
+                  <CollapsibleText
+                    text={author.profile}
+                    lines={4}
+                    onOpenLink={onOpenLink}
+                    /* 限宽必须加在外层：加在 className 上只缩内容块，标尺照样满宽，
+                       量出来的行数会比真实展开后少，简介永远「不溢出」 */
+                    containerClassName="max-w-2xl"
+                    className="text-sm leading-relaxed text-foreground/80"
+                  />
                 ) : null}
                 <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted/80">
                   {author?.latestIpLocation ? (

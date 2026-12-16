@@ -1369,6 +1369,8 @@ export default function MediaFeedPage() {
               const rect = avatar?.getBoundingClientRect();
               openAuthor(authorId, rect && rect.width > 0 ? rect : null);
             }}
+            /* 简介里的站内帖子链接 → 应用内详情，其余走内置浏览器 */
+            onOpenLink={openNotificationLink}
           />
         ) : (
           <FeedUserProfileView
@@ -1385,6 +1387,7 @@ export default function MediaFeedPage() {
             origin={currentView.origin ?? null}
             /* 主页里的「合集」Tab 点进去 → 压入合集详情 */
             onOpenVolume={openVolume}
+            onOpenLink={openNotificationLink}
           />
         )}
       </div>

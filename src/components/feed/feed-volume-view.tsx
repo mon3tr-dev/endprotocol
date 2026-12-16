@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { EmptyState } from "@/components/ui/empty-state";
+import { CollapsibleText } from "@/components/ui/collapsible-text";
 import { LoadingBlock } from "@/components/ui/loading-block";
 import { RemoteThumb } from "@/components/ui/remote-thumb";
 import { EyeIcon } from "@/components/ui/app-icon";
@@ -37,6 +38,12 @@ export interface FeedVolumeViewProps {
   onBack: () => void;
   onOpenEntry: (entry: FeedEntry, origin?: DOMRect | null) => void;
   onOpenAuthor?: (authorId: string, avatar?: HTMLElement) => void;
+  /**
+   * 合集简介里的链接被点击。
+   *
+   * 不传时组件内直接开内置浏览器；feed 侧传入以便把站内帖子链接改走应用内详情。
+   */
+  onOpenLink?: (url: string) => void;
 }
 
 /**
@@ -65,6 +72,7 @@ export function FeedVolumeView({
   onBack,
   onOpenEntry,
   onOpenAuthor,
+  onOpenLink,
 }: FeedVolumeViewProps) {
   const { t } = useTranslation();
   const compact = useCompactCount();
@@ -408,9 +416,13 @@ export function FeedVolumeView({
                       {volume.title}
                     </h2>
                     {volume.content ? (
-                      <p className="mt-1 line-clamp-3 text-xs leading-relaxed text-muted">
-                        {volume.content}
-                      </p>
+                      <CollapsibleText
+                        text={volume.content}
+                        lines={3}
+                        onOpenLink={onOpenLink}
+                        containerClassName="mt-1"
+                        className="text-xs leading-relaxed text-muted"
+                      />
                     ) : null}
 
                     {/* 统计：条数 / 浏览 / 收藏 */}
