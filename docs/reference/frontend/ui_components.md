@@ -26,7 +26,7 @@
 | `nextEntry` | 约 943 | `videoQueue[queueIndex + 1]`：上滑手势的目标。没有它时手势**不启用**（滑到一半去等接口只能弹回来） |
 | `swipe` | 约 956 | `useFeedSwipeAdvance({enabled, onAdvance})`。`enabled = canAutoAdvance && nextEntry && !commentsOpen`；`onAdvance` 复用 `advanceRef`，与「播完自动切」走同一条路径 |
 | `EntryPatch` | 约 42 | `{like?, collect?, commentDelta?}`：详情视图 → 列表的回写通道 |
-| `stageBackdrop` | 约 1174 | 舞台 mica 底色的 `--stage-*` 变量，由 `useStageBackdrop` 按**第一项媒体**（图或视频封面）算出，写到舞台容器 `style` 上。详情这一层也算一份是为了**「下一条」预览层**：它靠 `translateY(100%)` 滑上来，露出的边角必须与舞台同色，否则拖动途中能看到一条分界线。视频帖传 `forceDark` |
+| `stageBackdrop` | 约 1174 | 舞台 mica 底色的 `--stage-*` 变量，由 `useStageBackdrop` 按**第一项媒体**（图或视频封面）算出。铺在**包住顶栏与舞台的那层 div**（约 1329）上，而不是只铺舞台 —— 视频帖的悬浮顶栏与浮层互动数字是舞台的**兄弟节点**，变量铺在舞台上它们读不到，会回落到 `:root` 的浅色兜底，表现就是「视频播放时顶部一条白色渐变条」。舞台那一层（约 1449）仍写一份，值相同。视频帖传 `forceDark` |
 | `FeedInfoPanel.paragraphs` | 约 213 | 正文/热评/评论列表统一走 `FeedRichParagraphs`（`feed-rich-text.tsx`），每段是 `FeedInlineRun[][]`，由 `documentRuns` / `commentBodyRuns` 产出 |
 
 **备注**：
@@ -132,24 +132,31 @@
   - `prefers-reduced-motion` 下**直接出栈**，不留 260ms 的全透明死等；`closingRef` 挡同帧连点。
 
 ## `src/components/feed/feed-rich-text.tsx`
-**职责**：把 `document` / `comment` 富文本的行内元素（`text` / `emoji` / `sticker` / `link` / `at`）渲染成一段可读文字。原先只认 `kind === "text"`，纯表情/贴纸评论会**整条渲染成空**（抓包 263 篇正文里 40 篇如此）。
-**导出**：`FeedInlineRuns`（props: `runs: FeedInlineRun[]`）、`FeedRichParagraphs`（props: `paragraphs: FeedInlineRun[][]` / `className?` / `align?`）。
+**职责**：把 `document` / `comment` 富文本的行内元素（`text` / `emoji` / `sticker` / `link` / `at`）渲染成一段可读文字。原先只认 `kind === "text"`，纯表情/贴纸评论会**整条渲染成空**（抓包 263 篇正文里 40 篇如此）。表情与贴纸**显示真实图片**（2026-12 接入，见 `utils_services_b.md` 的 `stickerAssets.ts`）。
+**导出**：`FeedInlineRuns`（props: `runs: FeedInlineRun[]`）、`FeedRichParagraphs`（props: `paragraphs: FeedInlineRun[][]` / `className?` / `paragraphClassName?`）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `LinkRun` | feed-rich-text.tsx:48 | `http(s)` 链接渲染成 `<button>`，点击走 `openInAppBrowser`；`skland://` 深链（话题 `skland://tag?id=…`）渲染成**不可点的**主色 span —— 应用内没有对应页面，能点却什么都不发生更糟 |
-| `Run` | :83 | 单个 `FeedInlineRun`。`emoji` / `sticker` 画成行内小块（贴纸资产映射暂未接入，见 `feed_api.md` 的 `sticker-category/list`）；`at` 用主色；`bold` / `italic` / `strikeThrough` / `underline` 逐项转 CSS |
-| `isNeutral(color)` | :117 | 丢掉「近黑」的 `color`。服务端给正文默认色下发的是硬编码 `#222222`（130/151 次），深色主题下照搬会让整段文字变黑 |
-| `isDarkSurface()` | :138 | 读 `<html class>` 判断当前是否深色主题（`isNeutral` 只在深色下丢弃近黑） |
-| `FeedInlineRuns` | :144 | 一行内联元素，`<span>` 序列 |
-| `FeedRichParagraphs` | :170 | 段落列表，每段一个 `<p>`；空段落跳过 |
+| `LINK_CLASS` / `ASSET_CLASS` / `STICKER_IMG_CLASS` | feed-rich-text.tsx:39 / 43 / 54 | 链接样式；表情的**文字胶囊**兜底样式；表情/贴纸**真图**样式（`h-[1.35em]` 按字号缩放 + `align-[-0.32em]` 压到基线中段，避免把行撑开） |
+| `LinkRun` | :62 | `http(s)` 链接渲染成 `<button>`，点击走 `openInAppBrowser`；`skland://` 深链（话题 `skland://tag?id=…`）渲染成**不可点的**主色 span —— 应用内没有对应页面，能点却什么都不发生更糟 |
+| `StickerRun` | :105 | `emoji` / `sticker`：`useStickerImage(run.assetId)` 拿 **blob URL** 画 `<img>`（`alt`/`title` 用文案，图裂时浏览器显示文案、读屏器读得懂）；拿不到图（离线 / 清单无此 id / 下载失败）退回 `ASSET_CLASS` 文字胶囊 |
+| `RuleRun` | :123 | `horizontalLine` 块 → `<hr className="my-3 h-px border-0 bg-separator/70">`。`kind` 编号 2/4 只是样式档位，统一画成一条细线 |
+| `Run` | :128 | 单个 `FeedInlineRun` 的分发。`rule` → `RuleRun`；`at` 用主色；`bold` / `italic` / `strikeThrough` / `underline` 逐项转 CSS |
+| `isNeutral(color)` | :161 | 丢掉「近黑」的 `color`。服务端给正文默认色下发的是硬编码 `#222222`（130/151 次），深色主题下照搬会让整段文字变黑 |
+| `isDarkSurface()` | :182 | 读 `<html class>` 判断当前是否深色主题（`isNeutral` 只在深色下丢弃近黑） |
+| `FeedInlineRuns` | :188 | 一行内联元素，`<span>` 序列 |
+| `FeedRichParagraphs` | :218 | 段落列表，每段一个 `<p>`；空段落跳过；**分隔线段不套 `<p>`**（`<hr>` 不是 `<p>` 的合法子元素，浏览器会提前闭合它） |
 
 **备注**：
 - 行内元素 → `FeedInlineRun` 的归一化在 `types/feed.ts`（`documentRuns` / `commentBodyRuns`），
   本文件**只负责渲染**，不做结构解析。
 - `link.text` 是裸字符串（不是 `{ text }`），`display_text` / `inlineRun` 里都单独开了分支。
-- 贴纸/表情目前渲染的是 `text` 字段（服务端给的「干杯」「加油」这类描述），
-  真正的 webp 资产要靠 `GET /api/v1/sticker-category/list` 建映射表，尚未接入。
+- **表情/贴纸是真图**：`FeedInlineRun.assetId` 是贴纸清单里的资源 id，交给
+  `src/utils/stickerAssets.ts` 解析成 `cdn + "/" + path`，再经 `useCachedImage` →
+  后端 `download_image` 取本地 blob（CDN 要 Referer，裸 `<img src>` 会裂图）。
+  服务端给的 `text`（「干杯」「加油」）只作为不可用时的兜底与无障碍文案。
+- `StickerRun` 必须**单独成组件**：`Run` 对 `text` 片段是提前 return 的，
+  hook 不能写在条件分支里。
 
 ## `src/components/feed/feed-view-header.tsx`
 **职责**：详情 / 搜索 / 作者主页三个整窗视图共用的顶栏 —— **左上角返回键** + 标题 + 右侧动作区。
@@ -484,7 +491,7 @@
 - `lines` 不可用 Tailwind 类名拼（`line-clamp-${n}` 会被 JIT 扫不到），一律内联样式。
 - 🔴 **限宽（`max-w-2xl` 之类）必须放 `containerClassName`，不能放 `className`**：`className` 同时作用于可见块与标尺，而标尺是 `absolute inset-x-0` 相对外层铺满的 —— 限宽写在 `className` 上只会缩可见块，标尺仍按外层宽度排版、折行更少，量出来的「展开高度」偏小，长简介会**永远判定为不溢出**（作者主页就是这么踩到的）。
 - 文字换人（切到另一个作者）时用 `useEffect` 收回展开态；`ResizeObserver` 在窗口拉宽后重新量，避免「已经不溢出了还挂着收起」。
-- 没用到的 `LinkRun` / `ASSET_CLASS` 那一套留在 `feed-rich-text.tsx`：那边吃的是 `FeedInlineRun`（服务端已标好的行内元素），这里是纯文本猜链接，两条路径的输入形状不同，不强行合并。
+- 没用到的 `LinkRun` / `ASSET_CLASS` 那一套留在 `feed-rich-text.tsx`：那边吃的是 `FeedInlineRun`（服务端已标好的行内元素），这里是纯文本猜链接，两条路径的输入形状不同，不强行合并。（`ASSET_CLASS` 现在只是表情真图加载不出来时的兜底胶囊。）
 - `account.tsx` 的账户简介（`skland_bio`）也用它（`lines={4}`，不传 `onOpenLink`）。
 
 ## `src/components/ui/confirm-dialog.tsx`

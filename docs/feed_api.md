@@ -23,7 +23,7 @@ App 冷启动到「推荐流里的某条内容被点赞/收藏/评论」的全�
 |---|-----|------|------|
 | 1 | 195 | `GET /api/v1/im/login-sign` | IM 登录票据（长连接用，与内容无关） |
 | 2 | 203 | `GET /api/v1/rn/version/check` | RN 热更检查 |
-| 3 | 205 | `GET /api/v1/sticker-category/list` | 表情包（评论用） |
+| 3 | 205 | `GET /api/v1/sticker-category/list` | 表情包清单（评论/正文里的 `emoji` / `sticker` 靠它换真图） |
 | 4 | 208/240 | `GET /api/v1/conf/resource` | 皮肤/资源包版本（签到动画等） |
 | 5 | 212 | `GET /api/v1/abtest/hit?caller=client` | **实验开关**，决定信息流形态 |
 | 6 | 215/232 | `GET /api/v1/user/config` | 隐私/订阅/个性化推荐开关 |
@@ -268,7 +268,7 @@ GET https://zonai.skland.com/api/v2/rec/index
 |--------|---------|------|------|
 | `text` | 384 | `text: { kind, inlineElements[] }` | 段落。`text.kind` 见下文，值通常是 `"body"` |
 | `image` | 98 | `image: { … }` | **与 `FeedImage` 同构**（`url` / `id` / `width` / `height` / `infos[]` / `description`），可直接复用 `preferredImageUrl` |
-| `horizontalLine` | 4 | `{"kind":"4"}` | 分隔线，**没有任何其它字段** —— 别把它建模成必填结构 |
+| `horizontalLine` | 4 | `{"kind":"4"}` | 分隔线，**没有任何其它字段** —— 别把它建模成必填结构。`kind` 见过 `"2"` / `"4"` 两档，只是样式编号，语义相同；前端渲染成 `<hr>`（`documentRuns` 产出 `kind: "rule"` 的空片段） |
 
 > 评论里的 document **只有 `text` 块**（96 text / 46 emoji / 4 sticker / 19 link 行内元素，
 > 没有 `at`、没有块级图片）。
@@ -305,6 +305,17 @@ GET https://zonai.skland.com/api/v2/rec/index
 > `kind === "text"` 的块，这些内容整篇渲染为空）。前端因此改用 `documentRuns`
 > 把五种行内元素统一成 `FeedInlineRun`，见
 > `docs/reference/frontend/types_locales_styles.md`。
+
+###### `emoji` / `sticker` 的图片地址（2026-12 已接入）
+
+`id` 是贴纸清单里的资源标识，图片地址 = 该分类的 `cdn` + `"/"` + 图片的 **`path`**
+（**不是** `id` / `name`；`path` 是内容哈希 `e9bd….webp`，`id` 是业务标识
+`endfield_collab_4__endfield_collab_4_01`，只有前者在 CDN 上存在）。
+
+清单来自 `GET /api/v1/sticker-category/list`（无参、无鉴权、响应带
+`access-control-allow-origin: *`），`data.list` 33 个分类 + 独立的 `data.emoji`
+35 张，共 **557 张**；抓包出现过的 37 个 id **全部命中**，不需要兜底路径。
+前端实现见 `docs/reference/frontend/utils_services_b.md` 的 `stickerAssets.ts` 一节。
 
 ---
 

@@ -1317,6 +1317,16 @@ export function FeedDetailView({
       ].join(" ")}
     >
       <div
+        /*
+         * 舞台变量铺在**这一层**，不是舞台那一层。
+         *
+         * 视频帖的悬浮顶栏（下面的 `absolute inset-x-0 top-0`）与媒体舞台是
+         * **兄弟节点**，媒体舞台自己身上的 `--stage-*` 它一个字都拿不到 ——
+         * 于是回落到 `:root` 的浅色兜底（白纱 scrim），在近黑的视频画面上就是
+         * 一条刺眼的白渐变条。铺在这一层的共同祖先上，顶栏、舞台、浮层上的
+         * 点赞/收藏/评论数字才吃到同一份 `forceDark` 的黑色系。
+         */
+        style={stageBackdrop}
         className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
         onPointerMove={isVideo ? revealChrome : undefined}
       >
@@ -1348,9 +1358,12 @@ export function FeedDetailView({
           <div
             className={[
               /*
-               * 压暗条走 `--stage-scrim-*`（与翻页器底部那条同一组变量）：
-               * 视频舞台固定近黑底，变量在深色支下仍是黑，行为不变；
-               * 但浅色支万一被复用也不会出现「白底 + 黑渐变」的脏块。
+               * 压暗条走 `--stage-scrim-*`（与翻页器底部那条同一组变量）。
+               *
+               * ⚠️ 这组变量必须在**父级**（上面那层包住顶栏与舞台的 div）铺开，
+               * 不能只铺舞台：`--stage-*` 是按元素继承的，铺在兄弟节点上的
+               * 变量这里读不到，会安静地回落到 `:root` 的浅色兜底 ——
+               * 表现就是「视频播放时顶部一条白色渐变条」。
                */
               "absolute inset-x-0 top-0 z-[4] flex items-center gap-1.5",
               "[background-image:linear-gradient(to_bottom,var(--stage-scrim-from),var(--stage-scrim-via),transparent)]",
@@ -1406,8 +1419,10 @@ export function FeedDetailView({
                 /*
                  * 底色是 mica（`lg-stage-mica`，见 hooks/useStageBackdrop）：
                  * 近黑/近白的底 + 图片边缘主题色，不再是纯黑。
-                 * 自定义属性直接写在这一层，下面的「下一条」预览层与翻页器
-                 * 都能继承到同一组颜色。
+                 *
+                 * 同一组自定义属性上面那层父级也铺了一份 —— 那是给**兄弟节点**
+                 * 用的（视频悬浮顶栏、浮层上的互动数字）。这一层再写一遍是为了
+                 * 兜住「舞台不在那个父级下」的情况（大图查看器等），值完全一样。
                  */
                 "lg-stage-mica relative min-h-0 w-full overflow-hidden",
                 isVideo

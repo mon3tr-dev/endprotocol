@@ -3,6 +3,7 @@ import type { CSSProperties, MouseEvent } from "react";
 import { openInAppBrowser } from "@/stores/inAppBrowser";
 import type { FeedInlineRun } from "@/types/feed";
 import { logError } from "@/utils/logger";
+import { useStickerImage } from "@/utils/stickerAssets";
 
 /**
  * 富文本行内片段渲染（正文 / 评论共用）。
@@ -15,12 +16,16 @@ import { logError } from "@/utils/logger";
  * `undefined` 后整段变成空串 —— 用户看到的就是「带特殊字符或活动链接的评论
  * 一片空白」。这里改成按 kind 取对应载荷，并保留加粗/斜体/删除线/下划线/颜色。
  *
- * # 表情与贴纸为什么显示文字而不是图
+ * # 表情与贴纸显示真实图片
  *
- * 表情/贴纸的真实资源要先拉 `GET /api/v1/sticker-category/list`（20 个分类、
- * 几百张 webp）才能从 `id` 拼出 CDN 地址。为了在评论里显示一两个表情就常驻
- * 一份贴纸清单不划算，而且离线时清单拉不到就会退化成空白。服务端本身给了
- * `emoji.text` / `sticker.text`（「加油」「干杯」），直接用它当文案最稳。
+ * 服务端只给 `id` + `text`（「加油」「干杯」），图片地址要用
+ * `GET /api/v1/sticker-category/list` 的 `cdn + "/" + path` 拼出来 —— 详见
+ * [`stickerAssets.ts`](@/utils/stickerAssets)。取图仍然走
+ * `useCachedImage` → 后端 `download_image`：CDN 要 Referer，裸 `<img src>` 会裂图。
+ *
+ * 图没下来（离线 / 清单里没有这个 id / 下载失败）时退回 `text` 画的文字胶囊。
+ * 这不是兜底洁癖：表情在正文里是「一句话的主体」，显示不出来时读者至少要知道
+ * 原文是「干杯」而不是一段空白。
  *
  * # 链接
  *
@@ -39,7 +44,16 @@ const ASSET_CLASS =
   "mx-0.5 inline-flex items-baseline rounded bg-foreground/[0.07] px-1 text-[0.92em] leading-normal text-foreground/75";
 
 /**
- * 单条链接片段。
+ * 表情 / 贴纸图片的尺寸：**按字号缩放**而不是固定 px。
+ *
+ * 正文是 `text-sm`、评论是 `text-sm`、块引用可能更小，写死 `h-5 w-5` 会让
+ * 同一张表情在不同位置一大一小。`1.35em` 比行高（`leading-relaxed` ≈ 1.625em）
+ * 略小，表情不会把行撑开；`align-[-0.32em]` 把图片往下压，视觉上落在正文的
+ * 基线中段（纯 `vertical-align: baseline` 会让图片整体偏高，像上标）。
+ */
+const STICKER_IMG_CLASS = "mx-0.5 inline-block h-[1.35em] w-auto max-w-none align-[-0.32em]";
+
+/** 单条链接片段。
  *
  * `skland://` 这种不可跳转的深链渲染成 `<span>` 而不是禁用按钮 —— 禁用按钮
  * 会带 `disabled` 语义（读屏器念「不可用」），而它其实只是**没有对应页面**，
@@ -79,12 +93,42 @@ function LinkRun({ run }: { run: FeedInlineRun }) {
   );
 }
 
+/**
+ * 表情 / 贴纸：先试着显示真图，拿不到就退回文字胶囊。
+ *
+ * 抽成独立组件而不是在 `Run` 里调 hook —— hook 不能在条件分支里调用，而 `Run`
+ * 对 `text` 片段是提前 return 的。
+ *
+ * `<img>` 显式写 `alt`（用文案）而不是空：图裂时浏览器会显示 alt 文本，正好
+ * 等价于原来的胶囊；读屏器读到的也是「加油」而不是一串哈希 id。
+ */
+function StickerRun({ run }: { run: FeedInlineRun }) {
+  const src = useStickerImage(run.assetId);
+
+  if (!src) {
+    return <span className={ASSET_CLASS}>{run.text}</span>;
+  }
+
+  return <img src={src} alt={run.text} title={run.text} className={STICKER_IMG_CLASS} draggable={false} />;
+}
+
+/**
+ * 分隔线（`horizontalLine` 块）。
+ *
+ * 服务端给的是 `{"kind":"2"}` / `{"kind":"4"}` 两档样式编号，实测只是粗细/间距
+ * 的差别，语义完全一样，这里统一画成一条中性色细线。用 `<hr>` 而不是带
+ * 上下边框的空 `div`：它是**结构上的分隔**，读屏器会念出来，样式上也不用和
+ * `whitespace-pre-wrap` 的段落挤在一起。
+ */
+function RuleRun() {
+  return <hr className="my-3 h-px w-full border-0 bg-separator/70" />;
+}
+
 /** 一段文字里的单个行内片段。 */
 function Run({ run }: { run: FeedInlineRun }) {
   if (run.kind === "link") return <LinkRun run={run} />;
-  if (run.kind === "emoji" || run.kind === "sticker") {
-    return <span className={ASSET_CLASS}>{run.text}</span>;
-  }
+  if (run.kind === "emoji" || run.kind === "sticker") return <StickerRun run={run} />;
+  if (run.kind === "rule") return <RuleRun />;
   if (run.kind === "at") {
     return <span className="text-primary">@{run.text}</span>;
   }
@@ -166,6 +210,10 @@ interface FeedRichParagraphsProps {
  * `whitespace-pre-wrap` 必须保留 —— 服务端的块内 `\n` 是真换行（评论里的多行
  * 排版全靠它）。`break-words` 是因为评论里常出现长活动链接，不打断会把整块
  * 内容撑出面板。
+ *
+ * ⚠️ **分隔线段不套 `<p>`**：`<hr>` 不是 `<p>` 的合法子元素，浏览器解析
+ * `<p><hr></p>` 时会提前闭合 `<p>`，React 侧能建出来、但 HTML 语义是坏的
+ * （读屏器与「复制正文」都会错乱）。分隔线本身就是块级元素，直接平铺即可。
  */
 export function FeedRichParagraphs({
   paragraphs,
@@ -175,16 +223,21 @@ export function FeedRichParagraphs({
   if (paragraphs.length === 0) return null;
   return (
     <div className={className}>
-      {paragraphs.map((runs, index) => (
-        <p
-          key={index}
-          className={["whitespace-pre-wrap break-words", paragraphClassName ?? ""]
-            .filter(Boolean)
-            .join(" ")}
-        >
-          <FeedInlineRuns runs={runs} />
-        </p>
-      ))}
+      {paragraphs.map((runs, index) => {
+        if (runs.length === 1 && runs[0].kind === "rule") {
+          return <RuleRun key={index} />;
+        }
+        return (
+          <p
+            key={index}
+            className={["whitespace-pre-wrap break-words", paragraphClassName ?? ""]
+              .filter(Boolean)
+              .join(" ")}
+          >
+            <FeedInlineRuns runs={runs} />
+          </p>
+        );
+      })}
     </div>
   );
 }

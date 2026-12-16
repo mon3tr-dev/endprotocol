@@ -64,10 +64,13 @@ export interface FeedVideo {
 /**
  * 表情 / 贴纸 / @提及 的行内载荷。
  *
- * 三者形状一致（`id` + `text`），`text` 就是**可直接显示的文案** —— 表情是
- * 「加油」这种短词，贴纸是「干杯」，@提及是被提及者的昵称。图片资源需要
- * 额外拉一整套贴纸清单（`GET /api/v1/sticker-category/list`）才能拼出 CDN
- * 地址，为了在评论里显示一个表情去拉清单不划算，这里一律用文案呈现。
+ * 三者形状一致（`id` + `text`），但用途不同：
+ * - `emoji` / `sticker`：`id` 是贴纸清单里的资源标识
+ *   （`skland_emoji__Wupa_call`、`cls&skd-1__cls&skd-1_13`），`text` 是它的
+ *   **文案兜底**（「加油」「干杯」）。真实图片地址要靠
+ *   [`stickerAssets.ts`](@/utils/stickerAssets) 拉 `GET /api/v1/sticker-category/list`
+ *   才能拼出来（`cdn + "/" + path`），拼不到时才退回 `text` 画胶囊。
+ * - `at`：`id` 是被提及者的 uid，`text` 是昵称，没有图片资源。
  */
 export interface FeedInlineAsset {
   id: string;
@@ -485,9 +488,23 @@ export function feedThumbnailUrl(item: FeedItem): string {
  * 明确的布尔/字符串上。渲染层不需要再关心服务端到底下发了哪几个键。
  */
 export interface FeedInlineRun {
-  kind: "text" | "emoji" | "sticker" | "link" | "at";
-  /** 必非空（空片段在生成时就被丢掉） */
+  /**
+   * `rule` 不是服务端的行内元素，而是 `horizontalLine` **块**在段落流里的
+   * 占位（见 `documentRuns`）。分隔线在正文里是「独立一行、没有文字」，
+   * 用扁平化的 `FeedInlineRun[][]` 表达时只能这么做；渲染层见到它就画
+   * `<hr>`，不要去找 `text` 的内容。
+   */
+  kind: "text" | "emoji" | "sticker" | "link" | "at" | "rule";
+  /** 必非空（空片段在生成时就被丢掉）；`rule` 是空串 */
   text: string;
+  /**
+   * 仅 `emoji` / `sticker` 存在：贴纸清单里的资源 id，交给
+   * [`stickerAssets.ts`](@/utils/stickerAssets) 换成图片。
+   *
+   * 与 `text` 是**并列**关系而不是取代关系 —— 图没下来（离线、清单里没有
+   * 这个 id）时仍要用 `text` 画文字胶囊，两者缺一不可。
+   */
+  assetId?: string;
   /** 仅 `kind === "link"` 且服务端给了地址时存在 */
   href?: string;
   color?: string;
@@ -521,6 +538,8 @@ function inlineRun(el: FeedInlineElement): FeedInlineRun | null {
 
   const run: FeedInlineRun = { kind, text };
   if (kind === "link" && el.link?.link) run.href = el.link.link;
+  if (kind === "emoji" && el.emoji?.id) run.assetId = el.emoji.id;
+  if (kind === "sticker" && el.sticker?.id) run.assetId = el.sticker.id;
   if (el.color) run.color = el.color;
   if (el.bold) run.bold = true;
   if (el.italic) run.italic = true;
@@ -532,8 +551,12 @@ function inlineRun(el: FeedInlineElement): FeedInlineRun | null {
 /**
  * 富文本 → 段落数组，每段是一串带样式的行内片段。
  *
- * 只处理 `text` 块：`image` 块的图片内容与 `item.imageList` 重复（图集已经
- * 由翻页器单独渲染），`horizontalLine` 是纯分隔线，正文里用段间距表达即可。
+ * 只处理 `text` 与 `horizontalLine` 两种块：
+ * - `image` 块的图片内容与 `item.imageList` 重复（98 个 image 块的 `url`
+ *   实测**全部**能在同一篇的 `imageList` 里找到），图集已经由翻页器单独渲染，
+ *   正文里再画一遍就是同一张图出现两次。
+ * - `horizontalLine` 是正文作者手插的分隔线（抓包里 4 处，`{"kind":"2"}` /
+ *   `{"kind":"4"}` 是样式档位，语义相同），用一条 `kind: "rule"` 的空片段表示。
  *
  * 拼接后整段为空白的部分会被丢掉 —— 服务端会下发只有换行符的块，留着会
  * 在正文里变成一片空行。
@@ -543,7 +566,12 @@ export function documentRuns(doc?: FeedDocument | null): FeedInlineRun[][] {
   const paragraphs: FeedInlineRun[][] = [];
   for (const id of doc.blockIds) {
     const block = doc.blockMap?.[id];
-    if (!block || block.kind !== "text") continue;
+    if (!block) continue;
+    if (block.kind === "horizontalLine") {
+      paragraphs.push([{ kind: "rule", text: "" }]);
+      continue;
+    }
+    if (block.kind !== "text") continue;
     const runs = (block.text?.inlineElements ?? [])
       .map(inlineRun)
       .filter((run): run is FeedInlineRun => run !== null);

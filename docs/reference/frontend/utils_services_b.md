@@ -774,7 +774,8 @@
     `head` 里的字段**随关键词变化**（搜「刻俄柏」时只有 `characterList` 非空），
     前端必须逐个判空。
 - 富文本类型与归一化（同在 `src/types/feed.ts`，2026-12 按 263 篇正文 + 114 条评论抓包重写）：
-  - `FeedInlineAsset` `{ id, text }` —— `emoji` / `sticker` 共用的载荷。
+  - `FeedInlineAsset` `{ id, text }` —— `emoji` / `sticker` / `at` 共用的载荷；
+    `emoji`/`sticker` 的 `id` 交给 `utils/stickerAssets.ts` 换真图，`text` 只作兜底文案。
   - `FeedInlineLink` `{ link, text }` —— ⚠️ **`text` 是裸字符串**，不是 `{ text }`，
     与另外三种载荷形状不一致，`display_text` / `inlineRun` 都单独开了分支。
   - `FeedInlineElement` —— `kind` 必有，**其余样式键全部可选**（`bold` / `italic` /
@@ -785,11 +786,51 @@
   - `FeedBlock` —— `kind` 可为 `text` / `image` / `horizontalLine`；`align?`、`text?`、
     `image?`、`horizontalLine?` **全部可选**（`horizontalLine` 块的载荷就是 `{"kind":"4"}`，
     没有任何别的字段）。
-  - `FeedInlineRun` `{ kind: "text"|"emoji"|"sticker"|"link"|"at", text, href?, color?, bold?, italic?, strikeThrough?, underline? }`
-    —— 渲染层的扁平表示，`feed-rich-text.tsx` 只消费它。
+  - `FeedInlineRun` `{ kind: "text"|"emoji"|"sticker"|"link"|"at"|"rule", text, assetId?, href?, color?, bold?, italic?, strikeThrough?, underline? }`
+    —— 渲染层的扁平表示，`feed-rich-text.tsx` 只消费它。`assetId` 仅 `emoji` /
+    `sticker` 有（贴纸清单里的资源 id，交给 `stickerAssets.ts` 换成图片）；
+    `kind: "rule"` 是 `horizontalLine` **块**在段落流里的占位（空 `text`），
+    渲染层见到它画 `<hr>`。
   - `documentRuns(document)` / `commentBodyRuns(comment)` —— 把块/行内元素归一成
-    `FeedInlineRun[][]`（每段一行）。`documentParagraphs()` **保留原语义**（纯文本段落，
-    供搜索关键词匹配用，见 `feed-collection-view.tsx`），`commentBodyText` 已删除。
+    `FeedInlineRun[][]`（每段一行）。处理 `text` 与 `horizontalLine` 两种块
+    （4 处分隔线）；`image` 块跳过 —— 98 个 image 块的 `url` 实测**全部**能在
+    同一篇的 `imageList` 里找到，图集已由翻页器单独渲染。
+    `documentParagraphs()` **保留原语义**（纯文本段落，供搜索关键词匹配用，
+    见 `feed-collection-view.tsx`），`commentBodyText` 已删除。
+
+## `src/utils/stickerAssets.ts`
+**职责**：把富文本里 `emoji` / `sticker` 行内元素的 **id 解析成真实图片地址**（2026-12 接入）。表情/贴纸以前直接画服务端给的 `text`（「干杯」「加油」）当胶囊，现在显示成套 webp 美术资源。
+**导出**：类型（无）；函数 `loadStickerCatalog()`、`cachedStickerUrl(id)`、`clearStickerCatalog()`、hook `useStickerImage(id)`。
+**主要依赖**：浏览器 `fetch`（清单接口）、`@/hooks/useCachedImage`（真正取图）、`@/utils/logger`（`logDebug` / `logError`）。**无 Tauri 命令直调、无 Rust 侧改动**。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `STICKER_CATALOG_URL` | stickerAssets.ts:39 | `https://zonai.skland.com/api/v1/sticker-category/list`。**无参、无鉴权、无请求头** |
+| `FAILURE_COOLDOWN_MS` | :48 | 60s。清单在正文/评论里被**每一段**消费，一次断网会导致几十个组件同时重试，冷却期内直接返回已拒绝的 promise |
+| `buildCatalog`（私有） | :88 | 摊平成 `id → cdn + "/" + path`。`data.list`（33 个贴纸分类）与独立的 `data.emoji`（35 个表情）是**并列**两块，都要并进来；`cdn` 按分类各取各的（实测都是 `https://bbs.hycdn.cn/asset/sticker`，但不假设一致）。拼地址用 **`path`**（内容哈希 `e9bd….webp`）而不是 `id` / `name` |
+| `loadStickerCatalog` | :113 | 首次 `fetch`，之后走模块级 memo；并发消费方合流到同一个 `inflight` promise，只打一次接口；失败按 `failedAt` 进冷却 |
+| `cachedStickerUrl` | :149 | 同步查已加载的清单，返回 `string \| undefined` |
+| `clearStickerCatalog` | :155 | 清空清单 + 合流位 + 冷却（调试 / 换网络后手动重试） |
+| `useStickerImage` | :169 | `(id?: string) => string`。id → CDN 地址 → `useCachedImage` → **blob URL**；拿不到返回**空串** |
+
+**备注**：
+- **接口不需要登录**：裸 `curl`（不带任何请求头）实测 200 / 约 86KB。响应带
+  `access-control-allow-origin: *`，且 `tauri.conf.json` 的 `app.security.csp = null`，
+  所以 WebView 里可以直接 `fetch`。**不需要**走 Rust 的 `fetch_url` 转发。
+- **557 张图，无兜底路径**：33 个分类 + `emoji` 共 557 条 `id`；抓包里出现过的
+  37 个 id（`skland_emoji__*`、`cls&skd-1__*`、`ak_doctor__*`、`endfield-*`、
+  `paopaotuantuan-*`、`Uppa*`、`Orbipom-*`、`POPUCOM-1`、`ExAstris-01`、
+  `StrongholdProtocol_1`、`Uppa_Friends-1`）**全部命中**。
+- 🔴 **图片必须走缓存链**：`bbs.hycdn.cn` 要 `Referer` 才放行，裸
+  `<img src="https://…">` 在 WebView 里会裂图。本文件只负责「id → CDN 地址」，
+  取图交给 `useCachedImage` → `cacheManager` → 后端 `download_image`
+  （那里统一加了 `Referer: https://game.skland.com/`）。
+- 表情图会落到磁盘缓存的 `misc` 子目录（`subDir: ""` 经
+  `resolve_url_subdir` 未命中后兜底），文件名是 `path` 的内容哈希，跨分类不会重名。
+- **空串的语义是「显示文字」**：「清单还没拉到」「清单里没有这个 id」「图片下载
+  失败」三种情况对渲染层是同一件事 —— 退回 `text` 胶囊。刻意不区分「加载中」和
+  「失败」，否则每个表情都要先占一个空位，网速慢时正文里会先出现一排空洞。
+- 消费方：`src/components/feed/feed-rich-text.tsx` 的 `StickerRun`。
 
 ## `src/utils/textLinks.ts`
 **职责**：纯文本里的链接识别 —— 把一段字符串切成「文字 / 链接」交替的片段，并认出森空岛**站内帖子**的网页地址。
