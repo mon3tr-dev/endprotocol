@@ -260,8 +260,33 @@
    * 明亮壁纸一压就没了，整块界面变成实心板。 */
   --lg-media-tint: 16 18 24;
   --lg-media-alpha: 40%; /* 对齐旧 bg-black/40 的观感 */
+  /* 媒体舞台浮层控件的**兜底**配色（页码徽标/箭头/圆点/底部压暗）。
+   * 正常情况下由 utils/imageTheme.ts 按「舞台底色 + 浅深主题」算出并覆盖，
+   * 这里只是 JS 还没跑完（图片未解码）时的初值 —— 必须与浅色舞台
+   * （近白底）配套，否则会出现「近白底 + 白字」的不可读组合。 */
+  --stage-fg: rgb(15 15 18);
+  --stage-fg-soft: rgb(15 15 18 / 0.86);
+  --stage-fg-muted: rgb(15 15 18 / 0.68);
+  --stage-dot-off: rgb(15 15 18 / 0.32);
+  --stage-chip-bg: rgb(255 255 255 / 0.72);
+  --stage-arrow-bg: rgb(255 255 255 / 0.66);
+  --stage-arrow-bg-hover: rgb(255 255 255 / 0.88);
+  --stage-scrim-from: rgb(255 255 255 / 0.82);
+  --stage-scrim-via: rgb(255 255 255 / 0.42);
+  /* 舞台底色兜底：浅色主题取近白（与 .lg-stage-mica 的取色规则一致）。
+   * 主题色叠加层 --stage-glow 默认透明，JS 算出色之后才有值。 */
+  --stage-base: #fbfbfc;
+  --stage-glow: transparent;
   --lg-alpha-material-sub: 50%;
   --lg-alpha-material-row: 30%;
+  /* 评论行（feed 详情）专用的实度档。
+   *
+   * `-row` 的 30% 是为「卡片里一行按钮」定的：底下一两层玻璃，透出来还是
+   * 同一套界面。评论不一样 —— 它直接压在详情面板的噪点层上，一段长评
+   * 十几行，30% 时正文（foreground/90）与背后噪点的对比度掉到 ≲ 3:1，
+   * 滚动时整片字在噪点上跳。72% 让每条评论自成一块可读的底，又仍能看出
+   * 面板的颜色。 */
+  --lg-alpha-material-comment: 72%;
   --lg-scrim-alpha: 0.35; /* clear 在亮背景的暗化层（HIG: ~35%） */
 
   /* ---- ③ 边缘 1px 内高光 + 外阴影（四档，全部 theme 化） ----
@@ -487,6 +512,21 @@
   --lg-tag-fg: var(--foreground);
   --lg-alpha-material-sub: 52%;
   --lg-alpha-material-row: 40%;
+  /* 深色舞台（近黑底）的浮层控件兜底配色：白色系，见 :root 的注释 */
+  --stage-fg: rgb(255 255 255);
+  --stage-fg-soft: rgb(255 255 255 / 0.9);
+  --stage-fg-muted: rgb(255 255 255 / 0.75);
+  --stage-dot-off: rgb(255 255 255 / 0.4);
+  --stage-chip-bg: rgb(0 0 0 / 0.55);
+  --stage-arrow-bg: rgb(0 0 0 / 0.45);
+  --stage-arrow-bg-hover: rgb(0 0 0 / 0.65);
+  --stage-scrim-from: rgb(0 0 0 / 0.75);
+  --stage-scrim-via: rgb(0 0 0 / 0.35);
+  --stage-base: #0a0a0d;
+  /* 深色下 surface 本身就是近黑，「实度」加的是**亮度**：行级 40% 已经能
+   * 读出边界，评论再高一点会变成一块明显的灰板压在白字后面。56% 是与
+   * 浅色 72% 观感对齐后的值（深色 tint 自带压暗，同样的可读性需要的实度更低）。 */
+  --lg-alpha-material-comment: 56%;
   --lg-interactive-soft: color-mix(in oklab, #ffffff 6%, transparent);
   --lg-interactive: color-mix(in oklab, #ffffff 11%, transparent);
   --lg-interactive-strong: color-mix(in oklab, #ffffff 20%, transparent);
@@ -833,6 +873,67 @@
     var(--surface) var(--lg-alpha-material-row),
     transparent
   );
+}
+
+/* 评论行底色（高于 -row 的实度，理由见 --lg-alpha-material-comment 的注释）。
+ *
+ * 与 -row / -sub 一样**只做纯色叠加**，不叠 backdrop-filter —— 它同样
+ * 总在 .lg-material 内部（见上方嵌套约束）。
+ *
+ * 第一层是噪点：评论是长文本块，纯色底 + 玻璃后面的大面积同色壁纸会显出
+ * 色带（banding），噪点把梯度打散；`background-size` 必须跟着写两档，
+ * 否则 SVG 噪点会被拉伸到整块面积。 */
+.lg-material-comment {
+  background:
+    var(--lg-noise),
+    color-mix(
+      in oklch,
+      var(--surface) var(--lg-alpha-material-comment),
+      transparent
+    );
+  background-size:
+    120px 120px,
+    auto;
+}
+
+/* ------------------------------------------------------------------
+ * 媒体舞台的 mica 底色（图片/视频的留边区）
+ *
+ * 原来留边是纯黑（`bg-black` / `bg-black/85`），在黑图上看不出边界、在
+ * 亮图上又像贴了一块黑板。这里换成 mica 的做法：**近黑或近白的底**，
+ * 在四周微微掺入图片自己的主题色。
+ *
+ * 颜色由 JS 算出来（`utils/imageTheme.ts` 采图片**边缘**像素，边缘才是
+ * 与留边接壤的部分），以两个自定义属性传进来：
+ *
+ *   --stage-base  底色（近黑/近白，带主题色的色相偏移）
+ *   --stage-glow  主题色（已带透明度）
+ *
+ * 为什么渐变是「中心透明、四周有颜色」：图片在 `object-contain` 下居中
+ * 铺满，中间被画面挡住，看得见的只有四周的留边。把主题色放在外圈、
+ * 中心留空，颜色就正好落在接壤的那一带，也就是 mica 那种「边缘渗出」
+ * 的观感；反过来（中间浓、四周淡）颜色会被画面盖住，等于白算。
+ *
+ * 噪点一层的理由同 `.lg-material-comment`：大面积低对比渐变在 WebView
+ * 的 8bit 合成里会出色带，噪点把梯度打散。
+ *
+ * ⚠️ 这是**不透明**背景（含 alpha 的 --stage-glow 叠在实色 base 上）。
+ * 翻页轨道里每个页容器都必须保持完全不透明，否则 `object-contain` 留下
+ * 的透明边会让垫在底下的上一页从缝里透出来（见 media-pager.tsx 的注释）。
+ * ------------------------------------------------------------------ */
+.lg-stage-mica {
+  background-color: var(--stage-base, #0a0a0d);
+  background-image:
+    var(--lg-noise),
+    radial-gradient(
+      130% 115% at 50% 50%,
+      transparent 38%,
+      var(--stage-glow, transparent) 100%
+    );
+  background-size:
+    120px 120px,
+    auto;
+  background-repeat: repeat, no-repeat;
 }
 
 /* ------------------------------------------------------------------

@@ -1,7 +1,7 @@
 # 通用 UI 组件库 — 文件功能参考
 
 > 逐文件精读源码生成。行号基于当前工作区版本，仅用于快速定位。
-> 覆盖 `src/components/ui/` 全部 38 个文件（新增 `radio-group.tsx`、`game-badge.tsx`） + `src/components/` 下 3 个基础文件（共 41 个），以及 `src/components/crash-report-host.tsx` 崩溃提示宿主。
+> 覆盖 `src/components/ui/` 全部 38 个文件（新增 `radio-group.tsx`、`game-badge.tsx`） + `src/components/` 下 3 个基础文件（共 41 个），以及 `src/components/crash-report-host.tsx` 崩溃提示宿主、`src/components/feed/feed-rich-text.tsx` 富文本行内渲染。
 
 ## `src/components/feed/feed-detail-view.tsx`
 **职责**：内容详情**整窗视图**（不是弹窗）。占满 `<main>` 内容区，左上角统一返回键（`FeedViewHeader`）；图文帖走「左媒体 / 右信息」两栏，视频帖走「沉浸式」（媒体铺满 + 浮层按钮 + 右侧滑出评论面板，返回键浮在画面上）。
@@ -26,12 +26,18 @@
 | `nextEntry` | 约 943 | `videoQueue[queueIndex + 1]`：上滑手势的目标。没有它时手势**不启用**（滑到一半去等接口只能弹回来） |
 | `swipe` | 约 956 | `useFeedSwipeAdvance({enabled, onAdvance})`。`enabled = canAutoAdvance && nextEntry && !commentsOpen`；`onAdvance` 复用 `advanceRef`，与「播完自动切」走同一条路径 |
 | `EntryPatch` | 约 42 | `{like?, collect?, commentDelta?}`：详情视图 → 列表的回写通道 |
+| `stageBackdrop` | 约 1174 | 舞台 mica 底色的 `--stage-*` 变量，由 `useStageBackdrop` 按**第一项媒体**（图或视频封面）算出，写到舞台容器 `style` 上。详情这一层也算一份是为了**「下一条」预览层**：它靠 `translateY(100%)` 滑上来，露出的边角必须与舞台同色，否则拖动途中能看到一条分界线。视频帖传 `forceDark` |
+| `FeedInfoPanel.paragraphs` | 约 213 | 正文/热评/评论列表统一走 `FeedRichParagraphs`（`feed-rich-text.tsx`），每段是 `FeedInlineRun[][]`，由 `documentRuns` / `commentBodyRuns` 产出 |
 
 **备注**：
 
 - **整窗视图而不是弹窗**（2026-12 改）：早期是固定尺寸玻璃弹窗。改成页面后
   媒体能吃到整个窗口（视频尤其明显），退出方式收敛成**一个返回键**，
   也不再需要「玻璃弹窗不能叠玻璃弹窗」那套互斥规矩。
+- **媒体舞台底色是 mica 而不是纯黑**：舞台容器用 `.lg-stage-mica`，
+  由 `utils/imageTheme.ts` 从画面**接壤边带**采出的主题色 + 近黑/近白中性底合成，
+  详见 `utils_services_b.md` 的 `imageTheme.ts` 一节与 `hooks/useStageBackdrop.ts`。
+  视频帖的悬浮顶栏与浮层互动按钮同样改读 `--stage-fg*`，浅色舞台下自动反色。
 - **视频帖形态**：媒体吃满整块（`isVideo` 时 `flex-1`），点赞/收藏/评论是浮在画面右侧的按钮列
   （`bottom-24`，同时避开播放器控制条与翻页器圆点），评论面板默认收起、点评论按钮从右侧滑出。
   视频帖**不显示页码与档位角标**（`buildDetailMediaItems` 把配图摘掉 + `MediaPager.hideChrome`），
@@ -124,6 +130,26 @@
   - 时序用 `setTimeout`（`CLOSE_ANIM_MS`）而不是 `onAnimationEnd`：元素被外层连带卸载、
     或被 `prefers-reduced-motion` 压成 80ms 时 `animationend` 不可靠，漏一次就永远关不掉。
   - `prefers-reduced-motion` 下**直接出栈**，不留 260ms 的全透明死等；`closingRef` 挡同帧连点。
+
+## `src/components/feed/feed-rich-text.tsx`
+**职责**：把 `document` / `comment` 富文本的行内元素（`text` / `emoji` / `sticker` / `link` / `at`）渲染成一段可读文字。原先只认 `kind === "text"`，纯表情/贴纸评论会**整条渲染成空**（抓包 263 篇正文里 40 篇如此）。
+**导出**：`FeedInlineRuns`（props: `runs: FeedInlineRun[]`）、`FeedRichParagraphs`（props: `paragraphs: FeedInlineRun[][]` / `className?` / `align?`）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `LinkRun` | feed-rich-text.tsx:48 | `http(s)` 链接渲染成 `<button>`，点击走 `openInAppBrowser`；`skland://` 深链（话题 `skland://tag?id=…`）渲染成**不可点的**主色 span —— 应用内没有对应页面，能点却什么都不发生更糟 |
+| `Run` | :83 | 单个 `FeedInlineRun`。`emoji` / `sticker` 画成行内小块（贴纸资产映射暂未接入，见 `feed_api.md` 的 `sticker-category/list`）；`at` 用主色；`bold` / `italic` / `strikeThrough` / `underline` 逐项转 CSS |
+| `isNeutral(color)` | :117 | 丢掉「近黑」的 `color`。服务端给正文默认色下发的是硬编码 `#222222`（130/151 次），深色主题下照搬会让整段文字变黑 |
+| `isDarkSurface()` | :138 | 读 `<html class>` 判断当前是否深色主题（`isNeutral` 只在深色下丢弃近黑） |
+| `FeedInlineRuns` | :144 | 一行内联元素，`<span>` 序列 |
+| `FeedRichParagraphs` | :170 | 段落列表，每段一个 `<p>`；空段落跳过 |
+
+**备注**：
+- 行内元素 → `FeedInlineRun` 的归一化在 `types/feed.ts`（`documentRuns` / `commentBodyRuns`），
+  本文件**只负责渲染**，不做结构解析。
+- `link.text` 是裸字符串（不是 `{ text }`），`display_text` / `inlineRun` 里都单独开了分支。
+- 贴纸/表情目前渲染的是 `text` 字段（服务端给的「干杯」「加油」这类描述），
+  真正的 webp 资产要靠 `GET /api/v1/sticker-category/list` 建映射表，尚未接入。
 
 ## `src/components/feed/feed-view-header.tsx`
 **职责**：详情 / 搜索 / 作者主页三个整窗视图共用的顶栏 —— **左上角返回键** + 标题 + 右侧动作区。
@@ -1090,6 +1116,7 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 | `hideChrome`（prop） | media-pager.tsx | `true` 时不渲染**任何**翻页控件：页码徽标、左右箭头、底部圆点行、`▶ 视频 720P` 档位角标。详情弹窗的视频帖用它（视频是主体，页码/角标只是噪音） |
 | `onVideoTap`（prop） | media-pager.tsx | 透传给 `HlsVideo.onStageClick`。返回 `true` 表示点击已被消费（详情弹窗用它做「评论区开着时点视频 = 收起评论区」，且**不暂停**） |
 | `onVideoEnded`（prop） | media-pager.tsx | 透传给 `HlsVideo.onEnded`（详情连播）。传了它就不循环单条视频，否则 `ended` 不触发。与「媒体翻页首尾相接」无关 |
+| `useStageBackdrop`（内部调用） | media-pager.tsx 约 570 | 舞台底色（mica）：按**当前项**取图片（视频取封面，封面缺失时退回 `preferredVideoInfo().url`），交给 `hooks/useStageBackdrop` 算出 9 个 `--stage-*` 自定义属性，写到根节点 `style` 上。视频项传 `forceDark = true`（播放器画面外框本身是黑的，留边近白会在边界留一圈亮边，且浮层白字需要暗底）。**只跟 `index` 走**，不给窗口里前后页各算一份 |
 
 **备注**：
 - **翻页动画用连续位置模型 + 交叉淡入淡出**：唯一真值是 `pos`（单位是「第几项」，可以是 2.37），不是整数下标。
@@ -1103,7 +1130,7 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
   底不透明 ⇒ 总覆盖率恒为 1，上层权重正好等于「后一页占了多少」，即按 `pos` 线性混合。
   判据必须是 `d` 的正负而**不是**「谁离得最近」：停靠时 `pos` 是一步跳到目标整数的，只有不透明度在过渡；
   若按距离选底，跳页瞬间新页恰好成了最近的一张，它的不透明度还得从 0 动画到 1，两层同时变就退回那个 0.75 的下陷。
-  每页容器带 `bg-black`：一页得是**完整的一帧**（画面 + 黑边），否则 `object-contain` 留下的黑边是透明的，
+  每页容器带不透明底色（现在是 `.lg-stage-mica`，原来是 `bg-black`）：一页得是**完整的一帧**（画面 + 留边），否则 `object-contain` 留下的留边是透明的，
   垫在底下的上一页会从黑边里透出来，比例一换就能看到。
 - **图片按「一边贴边」最大化**：`object-contain` + `h-full w-full` 让受限的那一边正好顶到舞台边缘，
   另一边居中留黑。不用 `object-cover` 是因为它虽然四边都贴边，但要裁掉画面（九宫格里被裁的可能
@@ -1132,6 +1159,13 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 - ⚠️ **组件自己不定高**：早期它按内容比例撑开、再用 `STAGE_MAX_HEIGHT` / `IMAGE_MAX_HEIGHT` 封顶，
   结果是「竖图帖弹窗高、横图帖弹窗矮」。现在舞台由调用方给定（详情弹窗是一块固定区域），
   组件只负责把内容 `object-contain` 塞进去 —— 这是「每条内容打开后弹窗一样大」的前提。
+- **舞台底色不再是纯黑**：根节点用 `.lg-stage-mica`（近黑/近白中性底 + 图片**边缘**主色的径向微弱染色，
+  mica 观感），颜色由 `utils/imageTheme.ts` 从画面接壤边带采样得出，见该文件与
+  `hooks/useStageBackdrop.ts` 的说明。浮层控件（页码徽标/箭头/圆点/底部压暗/加载文案）
+  全部改用 `--stage-fg*` / `--stage-chip-bg` / `--stage-arrow-bg*` / `--stage-scrim-*`，
+  浅色舞台下自动切成近黑前景 —— **不要再写死 `text-white` / `bg-black/45`**。
+  每页容器也带 `.lg-stage-mica`（**必须不透明**，理由见下一条），但它继承根节点的变量，
+  不单独取色。
 - **圆点/档位信息浮在画面底部**（绝对定位 + 渐变），不占额外高度；视频项抬到 `bottom-14`，
   避开播放器自己的进度条/音量/全屏按钮。
 - **为什么把视频并进来**：原先视频单独占左栏下方一块，视频帖左栏很高、图片帖很矮，
@@ -1252,6 +1286,7 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 | `originRect`（prop） | image-viewer.tsx | 被点击那张大图的屏幕矩形，供入场 FLIP 动画用；`null` 时退化成默认的轻微放大 |
 | `activeOrigin` / `computedOriginRef` | image-viewer.tsx | 本次入场实际使用的起点矩形 / 上一次**算过**的起点（按引用比较）。点底部缩略图条会换一个新 `DOMRect`，从而重播动画；普通左右翻页起点不变，**不重播**（否则每翻一张都闪） |
 | `entryFrom` | image-viewer.tsx | 算出来的 `{x, y, scale}`，写进 `--viewer-from-x/y/scale` |
+| `stageBackdrop` | image-viewer.tsx 约 262 | 查看器底色的 `--stage-*` 变量（`useStageBackdrop(image?.url, stageRef)`）。根层原本是 `bg-black/95`，现改为 `.lg-stage-mica`（近黑/近白 + 图片边缘主题色）。**不传 `forceDark`**：浅色主题下留白更像相框。顶栏/工具栏/加载文案/左右箭头/底部缩略图全部改读 `--stage-fg*` / `--stage-arrow-bg*` / `--stage-dot-off` |
 
 **交互**：
 - 滚轮 / 双击 / 按钮 / 双指捏合 → 缩放；放大后可拖拽平移（`cursor: grab/grabbing`）

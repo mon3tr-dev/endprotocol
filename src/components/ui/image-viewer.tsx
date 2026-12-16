@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { createPortal } from "react-dom";
 
 import { useCachedImage } from "@/hooks/useCachedImage";
+import { useStageBackdrop } from "@/hooks/useStageBackdrop";
 import { logError } from "@/utils/logger";
 import {
   ChevronLeftIcon,
@@ -259,6 +260,18 @@ export function ImageViewer({
   const cached = useCachedImage(image?.url);
 
   /**
+   * 查看器底色：与翻页器/详情舞台同一套 mica（近黑/近白 + 图片边缘主题色）。
+   *
+   * 查看器是**全屏浮层**，原来铺 `bg-black/95` —— 用户反馈「图片背景不要用黑色」。
+   * 这里传 `image.url`（裸 URL 即可，`extractImageTheme` 内部走 `useCachedImage`
+   * 拿到的 blob 地址做采样）与 `stageRef`，让边带权重按真实舞台比例算。
+   *
+   * ⚠️ 不传 `forceDark`：查看器里图片自己占了绝大部分画面，浅色主题下留白观感
+   * 更像相框；顶栏/按钮全部走 `--stage-fg*`，自动反色。
+   */
+  const stageBackdrop = useStageBackdrop(image?.url, stageRef);
+
+  /**
    * 夹紧位移。
    *
    * 边界按**实际渲染尺寸**算：`stage` 是容器，图片按 `object-contain` 贴合，
@@ -426,9 +439,11 @@ export function ImageViewer({
 
   return createPortal(
     <div
-      /* 背景纯黑由图片自己决定，不额外加毛玻璃把图糊掉。
-         `viewer-shell-in` 让黑底快速浮现（不做缩放，否则整屏内容一起抖）。 */
-      className="viewer-shell-in fixed inset-0 z-[10020] flex flex-col bg-black/95"
+      /* 底色是 mica（`lg-stage-mica`）：近黑/近白中性底 + 图片**边缘**主题色，
+         不再是纯黑。不加 `backdrop-filter` 把图糊掉。
+         `viewer-shell-in` 让底色快速浮现（不做缩放，否则整屏内容一起抖）。 */
+      className="viewer-shell-in lg-stage-mica fixed inset-0 z-[10020] flex flex-col"
+      style={stageBackdrop}
       role="dialog"
       aria-modal="true"
       aria-label={alt || "image viewer"}
@@ -436,14 +451,14 @@ export function ImageViewer({
     >
       {/* 顶栏：计数 + 工具。图标一律走 morphicons，不用字符画。 */}
       <div
-        className="flex shrink-0 items-center gap-2 px-3 py-2 text-white/90"
+        className="flex shrink-0 items-center gap-2 px-3 py-2 text-[color:var(--stage-fg-soft)]"
         /* 顶栏自身也算「非图片区域」，点它同样关闭；但按钮上会 stopPropagation */
         onClick={handleBlankClick}
       >
         <span className="text-xs font-medium tabular-nums">
           {index + 1} / {total}
         </span>
-        <span className="text-[11px] text-white/50 tabular-nums">
+        <span className="text-[11px] text-[color:var(--stage-fg-muted)] tabular-nums">
           {Math.round(scale * 100)}%
           {rotation % 360 !== 0 ? ` / ${rotation % 360}°` : ""}
         </span>
@@ -571,18 +586,18 @@ export function ImageViewer({
           {cached.loading ? (
             /* 加载态：原图上 600KB+，从 CDN 拉需要时间，给个明确提示
                而不是留一块黑 */
-            <div className="flex flex-col items-center gap-2 text-white/60">
-              <div className="h-6 w-6 animate-spin rounded-full border-2 border-white/25 border-t-white/80" />
+            <div className="flex flex-col items-center gap-2 text-[color:var(--stage-fg-muted)]">
+              <div className="h-6 w-6 animate-spin rounded-full border-2 border-[color:var(--stage-dot-off)] border-t-[color:var(--stage-fg-soft)]" />
               <span className="text-xs">
                 {t("image_viewer.loading", "加载中…")}
               </span>
             </div>
           ) : cached.failed ? (
-            <div className="flex flex-col items-center gap-2 text-white/60">
+            <div className="flex flex-col items-center gap-2 text-[color:var(--stage-fg-muted)]">
               <span className="text-sm">
                 {t("image_viewer.failed", "图片加载失败")}
               </span>
-              <span className="max-w-[60ch] break-all text-center text-[10px] text-white/35">
+              <span className="max-w-[60ch] break-all text-center text-[10px] text-[color:var(--stage-fg-muted)] opacity-70">
                 {image?.url}
               </span>
             </div>
@@ -645,7 +660,7 @@ export function ImageViewer({
                 event.stopPropagation();
                 goPrev();
               }}
-              className="absolute left-2 top-1/2 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white/90 transition-colors hover:bg-black/65"
+              className="absolute left-2 top-1/2 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-[color:var(--stage-arrow-bg)] text-[color:var(--stage-fg-soft)] transition-colors hover:bg-[color:var(--stage-arrow-bg-hover)]"
             >
               <ChevronLeftIcon size={20} />
             </button>
@@ -656,7 +671,7 @@ export function ImageViewer({
                 event.stopPropagation();
                 goNext();
               }}
-              className="absolute right-2 top-1/2 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white/90 transition-colors hover:bg-black/65"
+              className="absolute right-2 top-1/2 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-[color:var(--stage-arrow-bg)] text-[color:var(--stage-fg-soft)] transition-colors hover:bg-[color:var(--stage-arrow-bg-hover)]"
             >
               <ChevronRightIcon size={20} />
             </button>
@@ -748,7 +763,7 @@ function ToolButton({
         event.stopPropagation();
         onClick();
       }}
-      className="inline-flex h-8 min-w-8 items-center justify-center rounded-lg bg-white/10 px-2 text-white/90 transition-colors hover:bg-white/20"
+      className="inline-flex h-8 min-w-8 items-center justify-center rounded-lg bg-[color:var(--stage-arrow-bg)] px-2 text-[color:var(--stage-fg-soft)] transition-colors hover:bg-[color:var(--stage-arrow-bg-hover)]"
     >
       {children}
     </button>

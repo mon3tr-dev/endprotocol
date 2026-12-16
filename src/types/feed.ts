@@ -61,31 +61,84 @@ export interface FeedVideo {
   isAIGC: boolean;
 }
 
-/** 富文本行内元素 */
+/**
+ * 表情 / 贴纸 / @提及 的行内载荷。
+ *
+ * 三者形状一致（`id` + `text`），`text` 就是**可直接显示的文案** —— 表情是
+ * 「加油」这种短词，贴纸是「干杯」，@提及是被提及者的昵称。图片资源需要
+ * 额外拉一整套贴纸清单（`GET /api/v1/sticker-category/list`）才能拼出 CDN
+ * 地址，为了在评论里显示一个表情去拉清单不划算，这里一律用文案呈现。
+ */
+export interface FeedInlineAsset {
+  id: string;
+  text: string;
+}
+
+/** 链接的行内载荷。`link` 是目标地址（`https://…` 或 `skland://…`）。 */
+export interface FeedInlineLink {
+  link: string;
+  text: string;
+}
+
+/**
+ * 富文本行内元素。
+ *
+ * ⚠️ **除 `kind` 外全部字段都可能缺失**。这不是偷懒的宽松定义，而是实测结论：
+ * 抓包语料里 `text` 元素出现过的键组合有 9 种（`kind,text` 最简；带样式的
+ * 从 `bold,kind,text` 到 `bold,color,italic,kind,strikeThrough,text,underline`
+ * 都有），`link` / `emoji` / `sticker` / `at` 则**完全没有** `text` 载荷。
+ *
+ * 早期把样式键写成必填，导致渲染层只认 `el.text.text`：表情、贴纸、链接、
+ * @提及 一律取到 `undefined` → 整条评论渲染成空行（这正是「有特殊字符或
+ * 活动链接就显示不了」的原因）。
+ */
 export interface FeedInlineElement {
-  bold: boolean;
-  italic: boolean;
-  strikeThrough: boolean;
-  underline: boolean;
-  color: string;
+  /** `text` / `emoji` / `sticker` / `link` / `at` */
   kind: string;
-  text: { text: string };
+  /** `text` 元素的正文载荷；其它 kind 不带 */
+  text?: { text: string };
+  /** `kind === "link"` 时的链接载荷 */
+  link?: FeedInlineLink;
+  /** `kind === "emoji"` 时的表情载荷 */
+  emoji?: FeedInlineAsset;
+  /** `kind === "sticker"` 时的贴纸载荷 */
+  sticker?: FeedInlineAsset;
+  /** `kind === "at"` 时的 @提及载荷 */
+  at?: FeedInlineAsset;
+  /** 以下样式键全部可选（服务端只在非默认值时才下发） */
+  bold?: boolean;
+  italic?: boolean;
+  strikeThrough?: boolean;
+  underline?: boolean;
+  /** 十六进制色值，如 `#FA6E5A`；缺省表示用正文色 */
+  color?: string;
 }
 
 /** 富文本块内文本 */
 export interface FeedText {
-  inlineElements: FeedInlineElement[];
+  inlineElements?: FeedInlineElement[];
+  /** `body` / `title` / `quote` … */
   kind: string;
 }
 
-/** 富文本块 */
+/**
+ * 富文本块。
+ *
+ * 实测语料里出现过三种 `kind`，载荷各不相同：
+ * - `text` → `text.inlineElements`
+ * - `image` → `image`（形状与 `FeedImage` 完全一致）
+ * - `horizontalLine` → `horizontalLine`（`{ kind: "4" }`，仅作分隔线）
+ */
 export interface FeedBlock {
   id: string;
   parentId: string;
-  align: string;
-  /** `text` / `image` / …（目前只验证了 `text`） */
+  /** `left` / `center` …；`image` 块偶尔不下发 */
+  align?: string;
+  /** `text` / `image` / `horizontalLine` */
   kind: string;
-  text: FeedText;
+  text?: FeedText;
+  image?: FeedImage;
+  horizontalLine?: { kind: string };
 }
 
 /** 正文富文本（类 Notion 块结构） */
@@ -424,7 +477,90 @@ export function feedThumbnailUrl(item: FeedItem): string {
   return image.url;
 }
 
-/** 取富文本纯文本（段落数组）。 */
+/**
+ * 富文本行内片段：可直接渲染的一段文字 + 它的样式与目标。
+ *
+ * 与 `FeedInlineElement` 的区别是「已经归一化」：四种非 `text` 的 kind 都变成
+ * 普通可显示文本（`text` 字段一定有值），链接额外带 `href`，样式键都落到
+ * 明确的布尔/字符串上。渲染层不需要再关心服务端到底下发了哪几个键。
+ */
+export interface FeedInlineRun {
+  kind: "text" | "emoji" | "sticker" | "link" | "at";
+  /** 必非空（空片段在生成时就被丢掉） */
+  text: string;
+  /** 仅 `kind === "link"` 且服务端给了地址时存在 */
+  href?: string;
+  color?: string;
+  bold?: boolean;
+  italic?: boolean;
+  strikeThrough?: boolean;
+  underline?: boolean;
+}
+
+/**
+ * 单个行内元素 → 渲染片段。载荷缺失（服务端字段不全）时返回 `null` 而不是
+ * 空串，避免在段落里留下无意义的占位。
+ */
+function inlineRun(el: FeedInlineElement): FeedInlineRun | null {
+  const kind = el.kind === "emoji" || el.kind === "sticker" || el.kind === "link" || el.kind === "at"
+    ? el.kind
+    : "text";
+
+  const text =
+    kind === "emoji"
+      ? el.emoji?.text ?? ""
+      : kind === "sticker"
+        ? el.sticker?.text ?? ""
+        : kind === "link"
+          ? el.link?.text ?? ""
+          : kind === "at"
+            ? el.at?.text ?? ""
+            : el.text?.text ?? "";
+
+  if (!text) return null;
+
+  const run: FeedInlineRun = { kind, text };
+  if (kind === "link" && el.link?.link) run.href = el.link.link;
+  if (el.color) run.color = el.color;
+  if (el.bold) run.bold = true;
+  if (el.italic) run.italic = true;
+  if (el.strikeThrough) run.strikeThrough = true;
+  if (el.underline) run.underline = true;
+  return run;
+}
+
+/**
+ * 富文本 → 段落数组，每段是一串带样式的行内片段。
+ *
+ * 只处理 `text` 块：`image` 块的图片内容与 `item.imageList` 重复（图集已经
+ * 由翻页器单独渲染），`horizontalLine` 是纯分隔线，正文里用段间距表达即可。
+ *
+ * 拼接后整段为空白的部分会被丢掉 —— 服务端会下发只有换行符的块，留着会
+ * 在正文里变成一片空行。
+ */
+export function documentRuns(doc?: FeedDocument | null): FeedInlineRun[][] {
+  if (!doc?.blockIds?.length) return [];
+  const paragraphs: FeedInlineRun[][] = [];
+  for (const id of doc.blockIds) {
+    const block = doc.blockMap?.[id];
+    if (!block || block.kind !== "text") continue;
+    const runs = (block.text?.inlineElements ?? [])
+      .map(inlineRun)
+      .filter((run): run is FeedInlineRun => run !== null);
+    if (runs.length === 0) continue;
+    if (runs.every((run) => !run.text.trim())) continue;
+    paragraphs.push(runs);
+  }
+  return paragraphs;
+}
+
+/**
+ * 取富文本纯文本（段落数组）。
+ *
+ * 只保留 `kind === "text"` 的片段 —— 用于**搜索**（`feed-collection-view`
+ * 把正文拼进 haystack）。表情 / 贴纸 / @提及 的文案不参与匹配，否则搜「加油」
+ * 会命中一堆只发了个表情的帖子。显示请用 `documentRuns`。
+ */
 export function documentParagraphs(doc?: FeedDocument | null): string[] {
   if (!doc?.blockIds?.length) return [];
   return doc.blockIds
@@ -439,9 +575,9 @@ export function documentParagraphs(doc?: FeedDocument | null): string[] {
     .filter((line) => line.trim().length > 0);
 }
 
-/** 评论正文纯文本。 */
-export function commentBodyText(comment?: FeedComment | null): string {
-  return documentParagraphs(comment?.document).join("\n");
+/** 评论正文段落（带样式片段）。 */
+export function commentBodyRuns(comment?: FeedComment | null): FeedInlineRun[][] {
+  return documentRuns(comment?.document);
 }
 
 /** `gameId` → i18n key 后缀（0=全部, 1=明日方舟, 3=终末地, 100/101=社区）。 */

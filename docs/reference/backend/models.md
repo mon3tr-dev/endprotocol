@@ -479,7 +479,8 @@ derive 均为 `Serialize, Deserialize, Clone, Debug` + 容器 `rename_all = "cam
 | `FeedItemRel` | feed.rs:322 | **我**是否 `like` / `collect` |
 | `FeedItemRts` | feed.rs:346 | **点赞/收藏/评论计数**：`liked` / `collected` / `commented` 均为字符串；`attitudes[]` 是 6 种态度细分 |
 | `FeedAttitude` | feed.rs:357 | `default`/`kiss`/`call`/`agree`/`cry`/`shock` + `count` + `weight` |
-| `FeedDocument` / `FeedBlock` / `FeedText` | feed.rs:377 / 409 / 421 | 类 Notion 富文本；`document.plain_text()` 按 `blockIds` 顺序抽纯文本 |
+| `FeedDocument` / `FeedBlock` / `FeedText` | feed.rs:377 / 409 / 421 | 类 Notion 富文本；`document.plain_text()` 按 `blockIds` 顺序抽纯文本。`FeedBlock` 的 `kind` 有 `text` / `image` / `horizontalLine` 三种，**`align` / `text` / `image` / `horizontal_line` 全是 `Option`**（分隔线块的 JSON 只有 `{"kind":"4"}`）。`FeedText::plain_text` 走 `FeedInlineElement::display_text()`，所以表情/贴纸/链接/@ 的文字都能抽出来（旧实现只取 `kind == "text"`，纯表情评论会抽成空串） |
+| `FeedInlineElement` / `FeedInlineAsset` / `FeedInlineLink` | feed.rs 约 430 / 445 / 452 | 行内元素：`kind` = `text` / `emoji` / `sticker` / `link` / `at`，**样式键（`bold` / `italic` / `strikeThrough` / `underline` / `color`）全部 `Option`** —— 服务端只在非默认时才下发。`FeedInlineAsset { id, text }` 给 `emoji` / `sticker`；`FeedInlineLink { link, text }` 里 ⚠️ **`text` 是裸字符串**（唯一形状不一样的一种，`display_text` 里对 `"link"` 分支提前返回）。`color` 实测只有 `#222222`（正文默认色，前端深色主题下需丢弃）/ `#FA6E5A` / `#46AAFA` / `#90C208` |
 | `FeedItemDetail` | feed.rs:465 | `GET /api/v2/item` 的 `data`，比列表项多 `document` 与 `hotComment` |
 | `FeedCommentPage` / `FeedCommentEntry` / `FeedComment` | feed.rs:495 / 507 / 522 | `GET /api/v2/comment/list-by-item`；`total` 仅此处有 |
 | `FeedCommentRts` | feed.rs:556 | 评论的 `liked` / `commented`（字符串） |

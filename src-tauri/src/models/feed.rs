@@ -416,14 +416,15 @@ pub struct FeedDocument {
 impl FeedDocument {
     /// 按 `blockIds` 顺序抽出纯文本段落。
     ///
-    /// 只处理 `kind == "text"` 的块（抓包里详情/评论正文全是这种）。
-    /// 图片块、@提及、表情、链接块**未验证**，遇到时会被跳过而不是报错。
+    /// 只处理 `kind == "text"` 的块。抓包确认块级 `kind` 一共出现三种：
+    /// `text`、`image`（载荷与 [`FeedImage`] 同形）、`horizontalLine`
+    /// （`{"kind":"4"}`，纯分隔线）。后两种不含正文，跳过即可。
     pub fn plain_text(&self) -> Vec<String> {
         self.block_ids
             .iter()
             .filter_map(|id| self.block_map.get(id))
             .filter(|block| block.kind == "text")
-            .map(|block| block.text.plain_text())
+            .map(|block| block.text.as_ref().map(|t| t.plain_text()).unwrap_or_default())
             .filter(|line| !line.trim().is_empty())
             .collect()
     }
@@ -441,9 +442,14 @@ pub struct FeedBlock {
     pub id: String,
     pub parent_id: String,
     pub align: String,
-    /// `text` / `image` / …（目前只验证了 `text`）
+    /// `text` / `image` / `horizontalLine`
     pub kind: String,
-    pub text: FeedText,
+    /// 仅 `kind == "text"` 时存在
+    pub text: Option<FeedText>,
+    /// 仅 `kind == "image"` 时存在（与 `item.imageList` 里的图重复）
+    pub image: Option<FeedImage>,
+    /// 仅 `kind == "horizontalLine"` 时存在，`kind` 字段是分隔线样式编号
+    pub horizontal_line: Option<serde_json::Value>,
 }
 
 /// 块内文本
@@ -456,11 +462,16 @@ pub struct FeedText {
 }
 
 impl FeedText {
+    /// 块内纯文本。
+    ///
+    /// 行内 `kind` 一共五种：`text` / `emoji` / `sticker` / `link` / `at`，
+    /// 只有 `text` 带 `text.text` 载荷；其余三种图片类元素与链接、@提及
+    /// 各自带 `id` + `text`（`text` 就是可直接显示的短文案，如「加油」「干杯」
+    /// 或被提及者昵称）。这里全部取出来，否则纯表情评论会变成空串。
     pub fn plain_text(&self) -> String {
         self.inline_elements
             .iter()
-            .filter(|el| el.kind == "text")
-            .map(|el| el.text.text.as_str())
+            .filter_map(|el| el.display_text())
             .collect::<Vec<_>>()
             .concat()
     }
@@ -470,13 +481,56 @@ impl FeedText {
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct FeedInlineElement {
+    /// 样式键**全部可选** —— 服务端只在非默认值时才下发
     pub bold: bool,
     pub italic: bool,
     pub strike_through: bool,
     pub underline: bool,
     pub color: String,
+    /// `text` / `emoji` / `sticker` / `link` / `at`
     pub kind: String,
-    pub text: FeedInlineText,
+    /// 仅 `kind == "text"` 时存在
+    pub text: Option<FeedInlineText>,
+    /// 仅 `kind == "link"` 时存在
+    pub link: Option<FeedInlineLink>,
+    /// 仅 `kind == "emoji"` 时存在
+    pub emoji: Option<FeedInlineText>,
+    /// 仅 `kind == "sticker"` 时存在
+    pub sticker: Option<FeedInlineText>,
+    /// 仅 `kind == "at"` 时存在
+    pub at: Option<FeedInlineText>,
+}
+
+impl FeedInlineElement {
+    /// 该元素可直接显示的文案（`link` / `emoji` / `sticker` / `at` 都有 `text`）。
+    pub fn display_text(&self) -> Option<&str> {
+        let payload = match self.kind.as_str() {
+            "emoji" => self.emoji.as_ref(),
+            "sticker" => self.sticker.as_ref(),
+            // 链接的 `text` 是裸字符串，不是 `{ "text": … }`
+            "link" => {
+                return self
+                    .link
+                    .as_ref()
+                    .map(|l| l.text.as_str())
+                    .filter(|t| !t.is_empty())
+            }
+            "at" => self.at.as_ref(),
+            _ => self.text.as_ref(),
+        };
+        payload.map(|t| t.text.as_str()).filter(|t| !t.is_empty())
+    }
+}
+
+/// 链接载荷（`kind == "link"`）：目标是 `https://…` 或 `skland://…`
+///
+/// ⚠️ `text` 是**裸字符串**，与 `emoji` / `sticker` / `at` 的 `{ "text": … }`
+/// 不同：`{"bold":true,"kind":"link","link":{"link":"skland://tag?id=1653","text":"#蘑菇清点大作战"}}`
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedInlineLink {
+    pub link: String,
+    pub text: String,
 }
 
 /// 行内元素的文本载荷
@@ -1200,6 +1254,33 @@ mod tests {
             vec!["我看你对着任务简报发愁".to_string(), "就扔了".to_string()]
         );
         assert_eq!(doc.to_text(), "我看你对着任务简报发愁\n就扔了");
+    }
+
+    /// 富文本：表情 / 贴纸 / 链接 / @提及 都要落进纯文本，样式键全缺也要能解析。
+    #[test]
+    fn document_plain_text_keeps_non_text_inline_kinds() {
+        let raw = r##"{
+            "blockIds": ["b1", "b2"],
+            "blockMap": {
+                "b1": {"id":"b1","kind":"text","text":{"kind":"body","inlineElements":[
+                    {"kind":"sticker","sticker":{"id":"cls&skd-1__cls&skd-1_13","text":"干杯"}},
+                    {"kind":"sticker","sticker":{"id":"cls&skd-1__cls&skd-1_13","text":"干杯"}}]}},
+                "b2": {"id":"b2","kind":"text","text":{"kind":"body","inlineElements":[
+                    {"bold":true,"kind":"link","link":{"link":"skland://tag?id=1653","text":"#蘑菇清点大作战"}},
+                    {"kind":"emoji","emoji":{"id":"skland_emoji__Wupa_call","text":"加油"}},
+                    {"kind":"at","at":{"id":"5450726","text":"冥龙之影"}}]}},
+                "b3": {"id":"b3","kind":"image","align":"left","image":{"id":"i1","url":"https://x/y.png"}},
+                "b4": {"id":"b4","kind":"horizontalLine","horizontalLine":{"kind":"4"}}
+            }
+        }"##;
+        let doc: FeedDocument = serde_json::from_str(raw).expect("parse doc");
+        assert_eq!(
+            doc.plain_text(),
+            vec![
+                "干杯干杯".to_string(),
+                "#蘑菇清点大作战加油冥龙之影".to_string()
+            ]
+        );
     }
 
     /// `viewKind=1` 的视频内容：`duration` 是**毫秒字符串**，优先挑 720P。

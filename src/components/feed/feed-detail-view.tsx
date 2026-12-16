@@ -8,8 +8,10 @@ import { MediaPager } from "@/components/ui/media-pager";
 import { RemoteThumb } from "@/components/ui/remote-thumb";
 import { ChevronLeftIcon, CommentIcon } from "@/components/ui/app-icon";
 import { FeedViewHeader } from "@/components/feed/feed-view-header";
+import { FeedRichParagraphs } from "@/components/feed/feed-rich-text";
 import { BookmarkIcon, CheckIcon, HeartIcon, PlusIcon } from "@/components/icons";
 import { useCompactCount, useRelativeTime } from "@/hooks/useFeedFormat";
+import { useStageBackdrop } from "@/hooks/useStageBackdrop";
 import {
   actionIconClass,
   useActionFeedback,
@@ -29,10 +31,11 @@ import {
   submitSklandFeedComment,
 } from "@/utils/feedService";
 import {
-  commentBodyText,
-  documentParagraphs,
+  commentBodyRuns,
+  documentRuns,
   feedThumbnailUrl,
   toCount,
+  type FeedInlineRun,
   type FeedCommentEntry,
   type FeedCommentPage,
   type FeedEntry,
@@ -167,7 +170,12 @@ function FeedNextPreview({
   return (
     <div
       className={[
-        "absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-hidden bg-black",
+        /*
+         * 底色跟着舞台的 mica 走（自定义属性从详情舞台继承下来），
+         * 而不是写死一块黑：预览层滑上来时露出的边角必须和舞台同色，
+         * 否则拖动途中会看到一条明显的分界。
+         */
+        "lg-stage-mica absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-hidden",
         className ?? "",
       ].join(" ")}
       aria-hidden
@@ -180,10 +188,10 @@ function FeedNextPreview({
         showLoadingText
       />
       <div className="flex max-w-[86%] flex-col items-center gap-1 px-3 text-center">
-        <p className="line-clamp-2 text-sm font-semibold text-white/90">
+        <p className="line-clamp-2 text-sm font-semibold text-[color:var(--stage-fg-soft)]">
           {entry.item.title || entry.user?.nickname || ""}
         </p>
-        <p className="inline-flex items-center gap-1.5 text-[11px] text-white/55">
+        <p className="inline-flex items-center gap-1.5 text-[11px] text-[color:var(--stage-fg-muted)]">
           <span>{entry.user?.nickname}</span>
           <span aria-hidden>·</span>
           <span className="inline-flex items-center gap-0.5">
@@ -241,7 +249,7 @@ function FeedInfoPanel({
   rts: FeedItemRts | undefined;
   loading: boolean;
   error: boolean;
-  paragraphs: string[];
+  paragraphs: FeedInlineRun[][];
   hotComment: FeedCommentEntry | undefined;
   liked: boolean;
   collected: boolean;
@@ -419,16 +427,11 @@ function FeedInfoPanel({
         ) : error ? (
           <p className="text-sm text-danger">{t("media_feed_page.load_failed")}</p>
         ) : paragraphs.length > 0 ? (
-          <div className="flex flex-col gap-1.5">
-            {paragraphs.map((line, index) => (
-              <p
-                key={index}
-                className="whitespace-pre-wrap text-sm leading-relaxed text-foreground"
-              >
-                {line}
-              </p>
-            ))}
-          </div>
+          <FeedRichParagraphs
+            paragraphs={paragraphs}
+            className="flex flex-col gap-1.5"
+            paragraphClassName="text-sm leading-relaxed text-foreground"
+          />
         ) : null}
 
         {/* 态度点赞细分 */}
@@ -538,9 +541,15 @@ function FeedInfoPanel({
           </div>
         ) : null}
 
-        {/* 热门评论 */}
+        {/*
+         * 热门评论。
+         *
+         * 底色用 `.lg-material-comment` 而不是 `bg-primary/5`：后者几乎全透，
+         * 叠在面板的噪点/壁纸上时正文与背景的对比度只剩 1.1:1，评论区一长
+         * 就整片糊在一起。
+         */}
         {hotComment ? (
-          <div className="rounded-lg border border-primary/25 bg-primary/5 px-3 py-2">
+          <div className="lg-material-comment rounded-lg border border-primary/25 px-3 py-2">
             <p className="mb-1 text-[11px] font-semibold text-primary">
               {t("media_feed_page.hot_comment")}
             </p>
@@ -551,9 +560,11 @@ function FeedInfoPanel({
                 {compact(hotComment.commentRts.liked)}
               </span>
             </p>
-            <p className="mt-0.5 whitespace-pre-wrap text-sm text-foreground/90">
-              {commentBodyText(hotComment.comment)}
-            </p>
+            <FeedRichParagraphs
+              paragraphs={commentBodyRuns(hotComment.comment)}
+              className="mt-0.5 flex flex-col gap-1"
+              paragraphClassName="text-sm text-foreground/90"
+            />
           </div>
         ) : null}
 
@@ -594,7 +605,7 @@ function FeedInfoPanel({
             comments.map((comment) => (
               <div
                 key={comment.comment.id}
-                className="lg-material-row flex gap-2 rounded-lg border border-separator/40 px-3 py-2"
+                className="lg-material-comment flex gap-2 rounded-lg border border-separator/40 px-3 py-2"
               >
                 <RemoteThumb
                   src={comment.user.avatar}
@@ -616,9 +627,11 @@ function FeedInfoPanel({
                       {relative(comment.comment.createdAtTs)}
                     </span>
                   </div>
-                  <p className="mt-0.5 whitespace-pre-wrap text-sm text-foreground/90">
-                    {commentBodyText(comment.comment)}
-                  </p>
+                  <FeedRichParagraphs
+                    paragraphs={commentBodyRuns(comment.comment)}
+                    className="mt-0.5 flex flex-col gap-1"
+                    paragraphClassName="text-sm text-foreground/90"
+                  />
                   <div className="mt-1 flex items-center gap-3 text-[11px] text-muted">
                     <span className="inline-flex items-center gap-1">
                       <HeartIcon className="h-3 w-3" />
@@ -1091,7 +1104,7 @@ export function FeedDetailView({
 
   const rts = detail?.itemRts ?? entry?.itemRts;
   const paragraphs = useMemo(
-    () => documentParagraphs(detail?.item.document),
+    () => documentRuns(detail?.item.document),
     [detail],
   );
   const hotComment = detail?.hotComment;
@@ -1147,6 +1160,28 @@ export function FeedDetailView({
   }, [mediaItems]);
   /** 是否视频帖（决定「沉浸式」还是「左右两栏」） */
   const isVideo = mediaItems.some((item) => item.kind === "video");
+
+  /**
+   * 舞台的 mica 底色（近黑/近白 + 边缘主题色）。
+   *
+   * 在**详情这一层**也算一份（而不仅是 `MediaPager` 内部）：舞台本身、
+   * 「下一条」预览层都要用同一组自定义属性 —— 预览层靠 `translateY(100%)`
+   * 滑上来，它露出的边角必须与舞台同色，否则拖动途中能看到一条分界线。
+   *
+   * 取第一张图（或第一条视频的封面）：这一层只需要「大概什么颜色」，
+   * 翻页时 `MediaPager` 内部会按当前项再算一份更准的。
+   */
+  const stageBackdrop = useStageBackdrop(
+    mediaItems.length > 0
+      ? mediaItems[0].kind === "image"
+        ? preferredImageUrl(mediaItems[0].image)
+        : (mediaItems[0].video.cover
+            ? preferredImageUrl(mediaItems[0].video.cover)
+            : "") || undefined
+      : undefined,
+    undefined,
+    isVideo,
+  );
 
   /**
    * 连播是否可用。
@@ -1312,7 +1347,13 @@ export function FeedDetailView({
         {isVideo ? (
           <div
             className={[
-              "absolute inset-x-0 top-0 z-[4] flex items-center gap-1.5 bg-gradient-to-b from-black/75 via-black/35 to-transparent",
+              /*
+               * 压暗条走 `--stage-scrim-*`（与翻页器底部那条同一组变量）：
+               * 视频舞台固定近黑底，变量在深色支下仍是黑，行为不变；
+               * 但浅色支万一被复用也不会出现「白底 + 黑渐变」的脏块。
+               */
+              "absolute inset-x-0 top-0 z-[4] flex items-center gap-1.5",
+              "[background-image:linear-gradient(to_bottom,var(--stage-scrim-from),var(--stage-scrim-via),transparent)]",
               "[transition:opacity_var(--lg-dur-base)_var(--lg-ease-standard),transform_var(--lg-dur-base)_var(--lg-ease-standard)]",
               chromeVisible
                 ? "translate-y-0 opacity-100"
@@ -1362,7 +1403,13 @@ export function FeedDetailView({
                * 各自整体位移，越界部分在这里被裁掉。
                */
               className={[
-                "relative min-h-0 w-full overflow-hidden bg-black/85",
+                /*
+                 * 底色是 mica（`lg-stage-mica`，见 hooks/useStageBackdrop）：
+                 * 近黑/近白的底 + 图片边缘主题色，不再是纯黑。
+                 * 自定义属性直接写在这一层，下面的「下一条」预览层与翻页器
+                 * 都能继承到同一组颜色。
+                 */
+                "lg-stage-mica relative min-h-0 w-full overflow-hidden",
                 isVideo
                   ? "flex-1"
                   : "h-[38dvh] shrink-0 wide:h-auto wide:flex-1 wide:shrink",
@@ -1383,11 +1430,12 @@ export function FeedDetailView({
                * 交给外层滚动；也不能常驻 `pan-x` —— 它和翻页器自己的 `pan-y`
                * 在祖先链上取交集后变成 `none`，图文帖横滑翻页会跟着变钝。
                */
-              style={
-                isVideo && nextEntry && !commentsOpen
-                  ? { touchAction: "none" }
-                  : undefined
-              }
+              style={{
+                ...stageBackdrop,
+                ...(isVideo && nextEntry && !commentsOpen
+                  ? { touchAction: "none" as const }
+                  : {}),
+              }}
             >
               {/*
                * 「下一条」预览层：垫在当前条**下面**，靠 `translateY(100%)`
@@ -1503,7 +1551,7 @@ export function FeedDetailView({
                           }`}
                         />
                       </button>
-                      <span className="-mt-1.5 text-[10px] font-semibold text-white/85">
+                      <span className="-mt-1.5 text-[10px] font-semibold text-[color:var(--stage-fg-soft)]">
                         {compact(rts?.liked ?? "0")}
                       </span>
 
@@ -1532,7 +1580,7 @@ export function FeedDetailView({
                           )} ${collected ? "fill-current" : ""}`}
                         />
                       </button>
-                      <span className="-mt-1.5 text-[10px] font-semibold text-white/85">
+                      <span className="-mt-1.5 text-[10px] font-semibold text-[color:var(--stage-fg-soft)]">
                         {compact(rts?.collected ?? "0")}
                       </span>
 
@@ -1545,7 +1593,7 @@ export function FeedDetailView({
                       >
                         <CommentIcon className="h-5 w-5" />
                       </button>
-                      <span className="-mt-1.5 text-[10px] font-semibold text-white/85">
+                      <span className="-mt-1.5 text-[10px] font-semibold text-[color:var(--stage-fg-soft)]">
                         {compact(rts?.commented ?? "0")}
                       </span>
                     </div>

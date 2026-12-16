@@ -262,8 +262,49 @@ GET https://zonai.skland.com/api/v2/rec/index
 }
 ```
 
-> 只实现了「段落 + 纯文本」的读取。**图片块、@提及、表情、链接块均未验证**
-> （抓包里的详情正文是空的 `blockMap: {}`，评论里的 document 只有 text 块）。
+#### 3.1 块类型（`blockMap[*].kind`，已按 263 篇正文 / 114 条评论抓包核实）
+
+| `kind` | 出现次数 | 载荷 | 说明 |
+|--------|---------|------|------|
+| `text` | 384 | `text: { kind, inlineElements[] }` | 段落。`text.kind` 见下文，值通常是 `"body"` |
+| `image` | 98 | `image: { … }` | **与 `FeedImage` 同构**（`url` / `id` / `width` / `height` / `infos[]` / `description`），可直接复用 `preferredImageUrl` |
+| `horizontalLine` | 4 | `{"kind":"4"}` | 分隔线，**没有任何其它字段** —— 别把它建模成必填结构 |
+
+> 评论里的 document **只有 `text` 块**（96 text / 46 emoji / 4 sticker / 19 link 行内元素，
+> 没有 `at`、没有块级图片）。
+
+#### 3.2 行内元素（`inlineElements[*]`）
+
+`kind` 必有，其余**样式键全部可选**（服务端只在非默认值时才下发，共观察到 9 种
+键组合，唯一保证存在的是 `kind` + 该 kind 对应的载荷）：
+
+| `kind` | 载荷 | 示例 |
+|--------|------|------|
+| `text` | `text: { text }` | `{"bold":true,"kind":"text","text":{"text":"这下看懂了"}}` |
+| `emoji` | `emoji: { id, text }` | `{"emoji":{"id":"skland_emoji__Wupa_call","text":"加油"}}` |
+| `sticker` | `sticker: { id, text }` | `{"sticker":{"id":"cls&skd-1__cls&skd-1_13","text":"干杯"}}` |
+| `link` | `link: { link, text }`，**`text` 是裸字符串** | `{"bold":true,"kind":"link","link":{"link":"skland://tag?id=1653","text":"#蘑菇清点大作战"}}` |
+| `at` | `at: { id, text }` | `{"at":{"id":"5450726","text":"冥龙之影"}}` |
+
+样式键（全部可选，`bool` 型缺省即 `false`）：`bold` / `italic` / `strikeThrough` /
+`underline` / `color`。
+
+`color` 实测取值只有 4 个：`#222222`（130 次，正文默认色）、`#FA6E5A`（15）、
+`#46AAFA`（5）、`#90C208`（1）。**`#222222` 在深色主题下必须丢弃** —— 它服务端
+硬编码的正文色，照搬会让深色界面上的整段文字变成黑色（前端 `isNeutral(color)`
+负责这一层）。
+
+`link.link` 的 scheme 有 5 类：`https://act.skland.com/…`（活动页）、
+`https://www.skland.com/article…`、`skland://tag?id=1653`（话题）、
+`https://endfield.hypergryph.com/…`、`bilibili`（B 站跳转）。
+
+> ⚠️ **`link.text` 是裸字符串，不是 `{ "text": … }`** —— 这是整份文档里唯一与
+> `emoji` / `sticker` / `at` 不一致的载荷形状，前后端都单独为它写了一条分支。
+>
+> 影响面：263 篇正文里有 **40 篇**只由 sticker / emoji 组成（旧实现只读
+> `kind === "text"` 的块，这些内容整篇渲染为空）。前端因此改用 `documentRuns`
+> 把五种行内元素统一成 `FeedInlineRun`，见
+> `docs/reference/frontend/types_locales_styles.md`。
 
 ---
 
@@ -476,7 +517,8 @@ EndProtocol 现有的 `SklandService::call_skland_api` 已经能覆盖
 | 7 | **删除自己的评论** | — | 删除刚发的评论 |
 | 8 | **关注流 / 版区流** | 首页另外两个 Tab | 切到「关注」「版区」各刷一次 |
 | 9 | **`sortType=2`（热榜）** | 未验证 | 版区内切换排序 |
-| 10 | **图片/视频块富文本** | 正文只渲染 `text` 块；`image` 块被跳过（已见 seq 204 的 `kind:"image"`，未接渲染） | 打开一条**带图正文**的帖子详情 |
+| 10 | ~~富文本块/行内类型~~ | ✅ **已解决**（`F:\catch` 263 篇正文 + 114 条评论）：块 `text`/`image`/`horizontalLine`，行内 `text`/`emoji`/`sticker`/`link`/`at` 全部核实，见 §3.1、§3.2 | — |
+| 10b | **正文内 `image` 块的渲染** | 类型与后端模型已支持（`FeedBlock.image`），但详情正文**尚未**把块内图片画出来 —— 配图仍只走 `item.imageList` | 找一条「正文里插图、`imageList` 为空」的帖子对照 |
 | 11 | ~~视频播放（HLS）~~ | ✅ **已接入 hls.js**（`components/ui/hls-video.tsx`） | 可选：确认 `auth_key` 过期后的表现 |
 | 12 | **楼中楼翻页** | — | 展开 `subComments` |
 | 13 | **`list_id` 复用规则** | 是否必须每次新 UUID | 对照多次刷新的抓包 |
@@ -908,6 +950,12 @@ seq 309 / 311 / 313 证明 `pageSize` 上限是 **20**（后端
 解析逻辑在 `src/components/feed/feed-notifications-view.tsx` 的
 `parseNotificationLink()`；取详情失败（帖子被删 / 无权限）时退回
 `https://www.skland.com/article?id=<itemId>` 网页版，**不弹空壳详情**。
+
+> **正文里的链接（§3.2 的 `link` 行内元素）是另一套判定**：只有 `http(s)`
+> 才渲染成可点按钮（走内置浏览器）；`skland://tag?id=`（话题）与 `bilibili`
+> 渲染成**不可点的**主色文字 —— 应用内既没有话题页也没有 B 站页，
+> 做成可点却什么都不发生比不可点更糟。见 `components/feed/feed-rich-text.tsx`
+> 的 `LinkRun`。
 
 ### 12.5 我的收藏 `GET /api/v2/action/list?action=21`
 

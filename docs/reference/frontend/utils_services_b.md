@@ -197,6 +197,33 @@
 
 **备注**：无 Tauri 命令直调、无 HTTP 端点（全部委托给 `cacheManager`）；无缓存目录与日志写入。占位样式：默认 `bg-default-200 animate-pulse`，`transparentPlaceholder` 时 `bg-transparent`（:76–79）。
 
+## `src/utils/imageTheme.ts`
+**职责**：从图片**边缘**采样主题色，合成媒体舞台的 mica 底色（近黑/近白中性底 + 微弱主题色径向染色）。用于 `MediaPager` / 详情舞台 / 「下一条」预览层，替代原来的纯黑留边。
+**导出**：类型 `ImageTheme`、`StageBackdrop`；函数 `edgeWeights`、`extractImageTheme`、`stageBackdrop`、`stageBackdropVars`、`clearImageThemeCache`。
+**主要依赖**：`./logger`（`logDebug`）、浏览器 `Image` / `HTMLCanvasElement` / `getImageData`。**无 Tauri 命令、无 HTTP 请求**（图片来自 `imageCacheManager` 的 blob URL）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `SAMPLE_SIZE` | imageTheme.ts:37 | 64。采样画布边长，再大只是多花解码时间 |
+| `EDGE_BAND` | :45 | 0.12。边带厚度占边长比例（64px 画布上约 7~8px）：太薄被描边/水印带偏，太厚退化成「全图平均」 |
+| `ImageTheme` | :48 | `{ accent, chroma }`。`accent` 是边带主色 `#rrggbb`；`chroma` 是 oklch 彩度，低于 0.02 视为灰阶图、不染色 |
+| `StageBackdrop` | :63 | `{ base, glow, tinted, chrome }`。`base` 近黑/近白底；`glow` 带透明度的主题色；`chrome` 是 9 个浮层控件的颜色 |
+| `toHex` / `toLinear` | :80 / :88 | sRGB ↔ 十六进制；`toLinear` 是 oklch 变换用的线性化 |
+| `chromaOf` | :101 | sRGB → oklch **只求彩度**（不求色相，省掉反向变换） |
+| `edgeWeights` | :126 | 按 `object-contain` 算出图片在舞台上真正的绘制矩形，返回四条边的权重。⚠️ 权重 ∝ 该方向内缩量 × 边长，并加基础权重 1（比例一致时四边等权）。竖图左右边在屏幕外、上下边贴背景，反之亦然 |
+| `sampleEdges` | 约 175 | 四条边带取平均。alpha < 8 跳过；半透明按 `alpha/255` 折减；**四角取 `max` 而不是求和**（否则角上像素被算两遍） |
+| `extractImageTheme` | 约 220 | `(url, box?) => Promise<ImageTheme \| null>`。`new Image()` → `decode()` → `drawImage(…, 64, 64)` → `getImageData`。结果按「URL + 舞台比例粗桶」缓存，并发请求合流（`inflight`）；解码失败缓存 `null` 并降级为纯中性底 |
+| `stageBackdrop` | 约 300 | `(theme, dark, forceDark?) => StageBackdrop`。底色 = `color-mix(in oklch, <accent> 12%, #0a0a0d / #fbfbfc)`；`glow` = accent 与黑（深色）或白（浅色）混合后的 22% 透明色。`forceDark` 强制走近黑分支（视频舞台用） |
+| `stageBackdropVars` | 约 370 | 把成品配色摊成 `--stage-base` / `--stage-glow` + `chrome` 的 9 个 `--stage-*`，直接当 `style` 用 |
+| `clearImageThemeCache` | 约 400 | 清空缓存（主题切换/调试用） |
+
+**备注**：
+- **为什么只采边缘**：`object-contain` 下留边紧贴画面边缘，眼睛看的是「边缘 → 留边」的过渡。整图平均色在「深色海报 + 中心亮主体」时会给出画面四角根本没有的颜色，接缝处就会跳。用户的原话是「主题色应当主要考虑与背景接壤部分」。
+- **为什么底色不直接用主题色**：大面积高饱和色块会盖过画面（截图/文档图尤其明显），所以底色取极暗/极亮中性色 + 主题色色相微调 + 一层次级径向渐变 —— 即 mica 的做法。
+- **采样不会被 CORS 污染**：图片走 `useCachedImage` → `cacheManager.load`（CDN 要 Referer，只能后端下载）→ **blob URL**，与页面同源，`getImageData` 不抛 `SecurityError`。⚠️ **不要**改成直接读 CDN URL。
+- **缓存键含舞台比例**：同一 URL 在详情舞台与查看器里的留边方向不同，只按 URL 缓存会让先算的结果覆盖后一次。
+- 消费方：`src/hooks/useStageBackdrop.ts`（React 侧）、`.lg-stage-mica`（`styles/globals.css`）。
+
 ## `src/utils/screenshotGalleryService.ts`
 **职责**：终末地截图图库与 Rust OCR 子系统的 IPC 封装及返回类型。失败会记录到前端日志并继续向调用方抛错，由图库显示错误态。
 **导出**：类型 `EndfieldScreenshot`、`EndfieldScreenshotGallery`、`ScreenshotOcrSource`、`ScreenshotOcrRecognition`、`BatchOcrItem`、`OcrModelInfo`、`OcrModelDownloadProgress`、`OcrStatus`；函数 `getEndfieldScreenshots`、`initializeScreenshotOcr`、`getScreenshotOcrModelInfo`、`getScreenshotOcrStatus`、`listenScreenshotOcrProgress`、`recognizeEndfieldScreenshot`、`recognizeEndfieldScreenshots`、`deleteEndfieldScreenshot`。
@@ -746,6 +773,23 @@
     细化了。注意 `characterKv` 是 **1841×546 的宽幅立绘**，不能套 `coverAspect()`。
     `head` 里的字段**随关键词变化**（搜「刻俄柏」时只有 `characterList` 非空），
     前端必须逐个判空。
+- 富文本类型与归一化（同在 `src/types/feed.ts`，2026-12 按 263 篇正文 + 114 条评论抓包重写）：
+  - `FeedInlineAsset` `{ id, text }` —— `emoji` / `sticker` 共用的载荷。
+  - `FeedInlineLink` `{ link, text }` —— ⚠️ **`text` 是裸字符串**，不是 `{ text }`，
+    与另外三种载荷形状不一致，`display_text` / `inlineRun` 都单独开了分支。
+  - `FeedInlineElement` —— `kind` 必有，**其余样式键全部可选**（`bold` / `italic` /
+    `strikeThrough` / `underline` / `color`）。抓包里共 9 种键组合，唯一保证存在的是
+    `kind` + 该 kind 的载荷。旧实现把 `text: { text }` 当必填，遇到纯表情/贴纸行
+    直接 `undefined` 崩掉。
+  - `FeedText` —— `kind` + `inlineElements?`。
+  - `FeedBlock` —— `kind` 可为 `text` / `image` / `horizontalLine`；`align?`、`text?`、
+    `image?`、`horizontalLine?` **全部可选**（`horizontalLine` 块的载荷就是 `{"kind":"4"}`，
+    没有任何别的字段）。
+  - `FeedInlineRun` `{ kind: "text"|"emoji"|"sticker"|"link"|"at", text, href?, color?, bold?, italic?, strikeThrough?, underline? }`
+    —— 渲染层的扁平表示，`feed-rich-text.tsx` 只消费它。
+  - `documentRuns(document)` / `commentBodyRuns(comment)` —— 把块/行内元素归一成
+    `FeedInlineRun[][]`（每段一行）。`documentParagraphs()` **保留原语义**（纯文本段落，
+    供搜索关键词匹配用，见 `feed-collection-view.tsx`），`commentBodyText` 已删除。
 
 ## `src/utils/videoProxy.ts`
 **职责**：森空岛视频（HLS）的代理地址与 hls.js 参数 —— 详情播放器与网格悬停预览**共用同一份**。

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { HlsVideo } from "@/components/ui/hls-video";
 import { useCachedImage } from "@/hooks/useCachedImage";
+import { useStageBackdrop } from "@/hooks/useStageBackdrop";
 import {
   imageSize,
   preferredImageUrl,
@@ -103,9 +104,9 @@ function PagerImage({
         className="flex h-full w-full flex-col items-center justify-center gap-2"
         aria-busy="true"
       >
-        <div className="h-6 w-6 animate-spin rounded-full border-2 border-white/25 border-t-white/80" />
-        {/* 详情里的画面是整块黑的，只转圈会让人以为播放器挂了 —— 配一行字 */}
-        <span className="text-[11px] font-medium text-white/70">
+        <div className="h-6 w-6 animate-spin rounded-full border-2 border-[color:var(--stage-dot-off)] border-t-[color:var(--stage-fg-soft)]" />
+        {/* 舞台底色随主题变化，只转圈会让人以为播放器挂了 —— 配一行字 */}
+        <span className="text-[11px] font-medium text-[color:var(--stage-fg-muted)]">
           {t("media_feed_page.loading")}
         </span>
       </div>
@@ -152,7 +153,11 @@ function PagerPoster({
   const cached = useCachedImage(cover ? preferredImageUrl(cover) : undefined);
 
   return (
-    <div className="flex h-full w-full items-center justify-center bg-black">
+    /*
+     * 不铺底色：外层页容器已经是一整块 `.lg-stage-mica`（不透明的 mica 底
+     * + 边缘主题色），封面用 `object-contain` 留出的边它自己会透出来。
+     */
+    <div className="flex h-full w-full items-center justify-center">
       {cached.resolved ? (
         <img
           src={cached.resolved}
@@ -553,6 +558,30 @@ export function MediaPager({
     phase === "settle" ? `opacity ${SETTLE_MS}ms var(--lg-ease-standard)` : "none";
 
   /**
+   * 舞台底色：从**当前项**的边缘提色，得出近黑/近白的底 + 一层微弱主题色
+   * （见 `hooks/useStageBackdrop` 与 `utils/imageTheme`）。
+   *
+   * 图片取 `preferredImageUrl`（与 `PagerImage` 同一档位），视频取封面 ——
+   * 抽色只需要「这块画面大概什么颜色」，封面就够，没必要等视频解码。
+   *
+   * 只跟 `index` 走、不给窗口里的前后页各算一份：舞台只有一种底色，三种
+   * 底色随翻页互相切换会比原来的纯黑更晃眼。
+   *
+   * 视频项强制近黑底（`forceDark`）：播放器画面外框本身是黑的，留边近白
+   * 会在边界留一圈亮边；浮层的白字也需要暗底。
+   */
+  const stageBackdrop = useStageBackdrop(
+    current
+      ? current.kind === "image"
+        ? preferredImageUrl(current.image)
+        : (current.video.cover ? preferredImageUrl(current.video.cover) : "") ||
+          preferredVideoInfo(current.video)?.url
+      : undefined,
+    rootRef,
+    current?.kind === "video",
+  );
+
+  /**
    * 窗口内要渲染的项。
    *
    * 每项取离 `pos` 最近的同余整数位置，`|d|` 就是它在淡入淡出里的「距离」。
@@ -588,11 +617,15 @@ export function MediaPager({
     }
     /*
      * 视频舞台铺满整块（`object-contain` 由播放器内部的 `<video>` 负责，
-     * 所以横屏视频在竖长舞台上会上下留黑边，而不是被裁掉）。
+     * 所以横屏视频在竖长舞台上会上下留边，而不是被裁掉）。
+     *
+     * 这一层**不铺底色**：比例框之外的区域交给外层 `.lg-stage-mica`
+     * （近黑/近白 + 视频封面的边缘主题色），框内由 `HlsVideo` 自己铺黑 ——
+     * 播放器内部的留边用纯黑是各家播放器的通行做法，不必染色。
      */
     return (
       <div
-        className="h-full w-full overflow-hidden bg-black"
+        className="h-full w-full overflow-hidden"
         style={{ aspectRatio: videoAspect }}
       >
         <HlsVideo
@@ -616,8 +649,13 @@ export function MediaPager({
   return (
     <div
       ref={rootRef}
-      className="relative h-full w-full select-none overflow-hidden bg-black/85"
-      style={{ touchAction: "pan-y" }}
+      /*
+       * 底色走 `.lg-stage-mica`（近黑/近白 + 边缘主题色），不再是 `bg-black/85`：
+       * 纯黑留边在深色图上分不出画面与背景，在亮图上又像垫了块黑板。
+       * 颜色由 `useStageBackdrop` 给，见该 hook 与 utils/imageTheme。
+       */
+      className="lg-stage-mica relative h-full w-full select-none overflow-hidden"
+      style={{ touchAction: "pan-y", ...stageBackdrop }}
       onPointerDown={(event) => {
         if (event.button !== 0 && event.pointerType === "mouse") return;
         // 视频项不接管指针：否则点播放条、拖进度条都会被当成翻页手势
@@ -736,7 +774,14 @@ export function MediaPager({
             return (
               <div
                 key={pane.key}
-                className="absolute inset-0 bg-black"
+                /*
+                 * 每页都是**完整的一帧**（画面 + 留边），底色必须是同一块
+                 * `.lg-stage-mica`：轨道上层用 `object-contain` 留出的边是
+                 * 透明的，静止时底下那一页会从这些边里透出来，比例一换就能
+                 * 看到两层画面错位。所以这里不能省底色，只能跟着舞台换成
+                 * 同一块 mica 底（同一组 CSS 变量，颜色完全一致）。
+                 */
+                className="lg-stage-mica absolute inset-0"
                 data-pager-active={active ? "true" : undefined}
                 style={{
                   /*
@@ -789,7 +834,7 @@ export function MediaPager({
 
       {/* 计数徽标（纯文本 + morphicons 图标，不用字符画） */}
       {!hideChrome && total > 1 ? (
-        <span className="pointer-events-none absolute right-2 top-2 inline-flex items-center gap-1 rounded-md bg-black/55 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white">
+        <span className="pointer-events-none absolute right-2 top-2 inline-flex items-center gap-1 rounded-md bg-[color:var(--stage-chip-bg)] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[color:var(--stage-fg)]">
           {current?.kind === "video" ? <PlayIcon size={10} /> : null}
           {index + 1} / {total}
         </span>
@@ -810,7 +855,7 @@ export function MediaPager({
               goTo(index - 1);
             }}
             onPointerDown={(event) => event.stopPropagation()}
-            className="absolute left-1.5 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white/90 transition-colors hover:bg-black/65"
+            className="absolute left-1.5 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-[color:var(--stage-arrow-bg)] text-[color:var(--stage-fg-soft)] transition-colors hover:bg-[color:var(--stage-arrow-bg-hover)]"
           >
             <ChevronLeftIcon size={16} />
           </button>
@@ -822,7 +867,7 @@ export function MediaPager({
               goTo(index + 1);
             }}
             onPointerDown={(event) => event.stopPropagation()}
-            className="absolute right-1.5 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white/90 transition-colors hover:bg-black/65"
+            className="absolute right-1.5 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-[color:var(--stage-arrow-bg)] text-[color:var(--stage-fg-soft)] transition-colors hover:bg-[color:var(--stage-arrow-bg-hover)]"
           >
             <ChevronRightIcon size={16} />
           </button>
@@ -842,7 +887,12 @@ export function MediaPager({
       {!hideChrome ? (
         <div
           className={[
-            "pointer-events-none absolute inset-x-0 z-[1] flex items-center gap-2 bg-gradient-to-t from-black/75 via-black/35 to-transparent px-2 pb-1.5 pt-8",
+            /*
+             * 底部压暗层的颜色同样跟着舞台走：浅色主题下舞台是近白的，
+             * 一条黑色渐变会变成一道突兀的裂缝，改用白纱。
+             */
+            "pointer-events-none absolute inset-x-0 z-[1] flex items-center gap-2 px-2 pb-1.5 pt-8",
+            "[background-image:linear-gradient(to_top,var(--stage-scrim-from),var(--stage-scrim-via),transparent)]",
             current?.kind === "video" ? "bottom-14" : "bottom-0",
           ].join(" ")}
         >
@@ -862,8 +912,8 @@ export function MediaPager({
                   onPointerDown={(event) => event.stopPropagation()}
                   className={
                     i === index
-                      ? "h-1.5 w-4 rounded-full bg-white transition-all duration-300"
-                      : "h-1.5 w-1.5 rounded-full bg-white/40 transition-all duration-300"
+                      ? "h-1.5 w-4 rounded-full bg-[color:var(--stage-fg)] transition-all duration-300"
+                      : "h-1.5 w-1.5 rounded-full bg-[color:var(--stage-dot-off)] transition-all duration-300"
                   }
                 />
               ))}
@@ -873,8 +923,8 @@ export function MediaPager({
           )}
 
           {current?.kind === "video" ? (
-            <span className="flex shrink-0 items-center gap-2 text-[11px] text-white/75">
-              <span className="inline-flex items-center gap-1 font-semibold text-white">
+            <span className="flex shrink-0 items-center gap-2 text-[11px] text-[color:var(--stage-fg-muted)]">
+              <span className="inline-flex items-center gap-1 font-semibold text-[color:var(--stage-fg)]">
                 <PlayIcon size={11} />
                 {t("media_feed_page.badge_video")}
               </span>

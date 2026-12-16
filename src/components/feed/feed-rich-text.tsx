@@ -1,0 +1,190 @@
+import type { CSSProperties, MouseEvent } from "react";
+
+import { openInAppBrowser } from "@/stores/inAppBrowser";
+import type { FeedInlineRun } from "@/types/feed";
+import { logError } from "@/utils/logger";
+
+/**
+ * 富文本行内片段渲染（正文 / 评论共用）。
+ *
+ * # 为什么需要这一层
+ *
+ * 森空岛正文是「块 + 行内元素」结构，行内元素有五种 kind（`text` / `emoji` /
+ * `sticker` / `link` / `at`），而且**样式键全部可选**。早期渲染层只取
+ * `el.text.text`：表情、贴纸、链接、@提及 这四种都没有 `text` 载荷，取到
+ * `undefined` 后整段变成空串 —— 用户看到的就是「带特殊字符或活动链接的评论
+ * 一片空白」。这里改成按 kind 取对应载荷，并保留加粗/斜体/删除线/下划线/颜色。
+ *
+ * # 表情与贴纸为什么显示文字而不是图
+ *
+ * 表情/贴纸的真实资源要先拉 `GET /api/v1/sticker-category/list`（20 个分类、
+ * 几百张 webp）才能从 `id` 拼出 CDN 地址。为了在评论里显示一两个表情就常驻
+ * 一份贴纸清单不划算，而且离线时清单拉不到就会退化成空白。服务端本身给了
+ * `emoji.text` / `sticker.text`（「加油」「干杯」），直接用它当文案最稳。
+ *
+ * # 链接
+ *
+ * - `http(s)://` → 内置浏览器（`openInAppBrowser`）。评论里的活动链接是用户
+ *   最想点开的东西，交给系统浏览器会把用户踢出应用。
+ * - `skland://` → **不可点**，只做高亮。这是森空岛自己的深链（`skland://tag?id=`
+ *   这类标签页在本应用里没有落点），点了没反应比点了出事好。
+ */
+
+/** 链接的视觉样式：主色 + 下划线，两种链接共用。 */
+const LINK_CLASS =
+  "text-primary underline decoration-primary/40 underline-offset-2 [transition:color_var(--lg-dur-fast)_var(--lg-ease-standard)]";
+
+/** 表情 / 贴纸的「胶囊」样式：淡底，与正文区分但不喧宾夺主。 */
+const ASSET_CLASS =
+  "mx-0.5 inline-flex items-baseline rounded bg-foreground/[0.07] px-1 text-[0.92em] leading-normal text-foreground/75";
+
+/**
+ * 单条链接片段。
+ *
+ * `skland://` 这种不可跳转的深链渲染成 `<span>` 而不是禁用按钮 —— 禁用按钮
+ * 会带 `disabled` 语义（读屏器念「不可用」），而它其实只是**没有对应页面**，
+ * 高亮展示即可。
+ */
+function LinkRun({ run }: { run: FeedInlineRun }) {
+  const href = run.href ?? "";
+  const external = href.startsWith("http://") || href.startsWith("https://");
+
+  const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    if (!external) return;
+    try {
+      openInAppBrowser(href);
+    } catch (error) {
+      logError("Failed to open feed inline link", error, "FeedRichText");
+    }
+  };
+
+  if (!external) {
+    return (
+      <span className={LINK_CLASS} title={href || undefined}>
+        {run.text}
+      </span>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={handleClick}
+      title={href}
+      className={`${LINK_CLASS} cursor-pointer hover:decoration-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40`}
+    >
+      {run.text}
+    </button>
+  );
+}
+
+/** 一段文字里的单个行内片段。 */
+function Run({ run }: { run: FeedInlineRun }) {
+  if (run.kind === "link") return <LinkRun run={run} />;
+  if (run.kind === "emoji" || run.kind === "sticker") {
+    return <span className={ASSET_CLASS}>{run.text}</span>;
+  }
+  if (run.kind === "at") {
+    return <span className="text-primary">@{run.text}</span>;
+  }
+
+  const style: CSSProperties = {};
+  if (run.color) style.color = run.color;
+  // 服务端下发的颜色是按**浅色**背景挑的（`#222222` 占绝大多数），暗色主题下
+  // 正文色是浅色，照抄会得到一段几乎看不见的黑字 —— 暗色下只认非中性色
+  // （彩色的强调色两种主题都读得出来），近黑/近白一律交给正文色。
+  if (run.color && isNeutral(run.color) && isDarkSurface()) delete style.color;
+
+  const className = [
+    run.bold ? "font-semibold" : "",
+    run.italic ? "italic" : "",
+    run.underline ? "underline underline-offset-2" : "",
+    run.strikeThrough ? "line-through" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  if (Object.keys(style).length === 0 && !className) return <>{run.text}</>;
+  return (
+    <span className={className || undefined} style={Object.keys(style).length > 0 ? style : undefined}>
+      {run.text}
+    </span>
+  );
+}
+
+/** `#rrggbb` / `#rgb` 是否接近黑或白（低饱和 + 极亮/极暗）。 */
+function isNeutral(color: string): boolean {
+  const hex = color.trim().replace(/^#/, "");
+  const full =
+    hex.length === 3
+      ? hex
+          .split("")
+          .map((c) => c + c)
+          .join("")
+      : hex;
+  if (full.length !== 6) return false;
+  const r = Number.parseInt(full.slice(0, 2), 16);
+  const g = Number.parseInt(full.slice(2, 4), 16);
+  const b = Number.parseInt(full.slice(4, 6), 16);
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return false;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const saturation = max - min;
+  return saturation < 24 && (max < 96 || min > 176);
+}
+
+/** 当前是否暗色主题（与 `utils/theme.ts` 同一判据：`<html class="dark">`）。 */
+function isDarkSurface(): boolean {
+  if (typeof document === "undefined") return false;
+  return document.documentElement.classList.contains("dark");
+}
+
+/** 一个段落：把片段串起来。 */
+export function FeedInlineRuns({ runs }: { runs: FeedInlineRun[] }) {
+  return (
+    <>
+      {runs.map((run, index) => (
+        <Run key={index} run={run} />
+      ))}
+    </>
+  );
+}
+
+interface FeedRichParagraphsProps {
+  /** 段落数组（`documentRuns` / `commentBodyRuns` 的输出） */
+  paragraphs: FeedInlineRun[][];
+  /** 段落容器（外层 `div`）的样式 */
+  className?: string;
+  /** 单个段落（`p`）的样式 */
+  paragraphClassName?: string;
+}
+
+/**
+ * 多段富文本：一段一个 `<p>`，段内是行内片段。
+ *
+ * `whitespace-pre-wrap` 必须保留 —— 服务端的块内 `\n` 是真换行（评论里的多行
+ * 排版全靠它）。`break-words` 是因为评论里常出现长活动链接，不打断会把整块
+ * 内容撑出面板。
+ */
+export function FeedRichParagraphs({
+  paragraphs,
+  className,
+  paragraphClassName,
+}: FeedRichParagraphsProps) {
+  if (paragraphs.length === 0) return null;
+  return (
+    <div className={className}>
+      {paragraphs.map((runs, index) => (
+        <p
+          key={index}
+          className={["whitespace-pre-wrap break-words", paragraphClassName ?? ""]
+            .filter(Boolean)
+            .join(" ")}
+        >
+          <FeedInlineRuns runs={runs} />
+        </p>
+      ))}
+    </div>
+  );
+}

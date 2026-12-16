@@ -315,6 +315,21 @@
 - 起手点在控件上（`input`/`button`/`[role=slider]` 等）时不接管：进度条、音量、
   全屏按钮的拖动不能被误判成切条。
 
+## `src/hooks/useStageBackdrop.ts`
+**职责**：把 `utils/imageTheme.ts` 的取色结果接进 React —— 给定一个图片 URL（和可选的舞台元素），返回一组可以直接铺在 `style` 上的 `--stage-*` 自定义属性。
+**导出**：`useStageBackdrop(url, target?, forceDark?) => CSSProperties`。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `useCachedImage`（复用） | 见 `imageLoader` 一节 | 拿**blob URL** 而不是裸 CDN URL：canvas 采样靠它规避 CORS 污染 |
+| `useIsDarkTheme`（复用） | 见本文件主题一节 | `MutationObserver` 盯 `<html class>`，主题一换立刻重算 |
+| `useStageBackdrop` | useStageBackdrop.ts:1 | `(url: string \| undefined, target?: RefObject<HTMLElement \| null>, forceDark = false)`. 首次挂载时用 `getBoundingClientRect` 把舞台盒子量进 `boxRef`（只量一次），调 `extractImageTheme(url, box)`，再 `stageBackdrop(theme, dark, forceDark)` → `stageBackdropVars(...)` |
+
+**备注**：
+- `url` 为空 / 解码失败时返回**空对象**，此时由 `.lg-stage-mica` 的兜底变量（`:root` 与 `.dark` 里各一套）决定颜色 —— 不会出现「近白底 + 白字」。
+- 盒子的宽高比决定四条边带的权重，所以 `target` 尽量传（详情页舞台传 `undefined`，只要求「大概什么颜色」）。
+- `forceDark` 目前只给视频舞台：播放器画面外框本身是黑的，留边近白会在边界留一圈亮边。
+
 ## `src/hooks/useFeedFormat.ts`
 **职责**：Feed 展示用的格式化 Hook —— 相对时间与数字缩写，供网格卡片与详情视图共用。
 **导出**：`useRelativeTime`（useFeedFormat.ts:20）、`useCompactCount`（:45）。
