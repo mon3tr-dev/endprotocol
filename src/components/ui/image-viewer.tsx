@@ -71,9 +71,12 @@ interface ImageViewerProps {
  *
  * - 滚轮 / 双指捏合 / 双击 / 按钮：缩放（1x ~ 8x）
  * - 放大后拖拽平移；缩放到 1x 时拖拽不透（图片已贴合视口）
+ * - **原地点击图片才切换放大 / 还原**；只要拖过（超过 `CLICK_SLOP`）就一律
+ *   保持当前缩放与位置，松手只做边界吸附 —— 拖拽不会改变缩放
  * - 旋转按 90° 步进（照片横竖方向纠正），旋转后**缩放与位移保留**
  * - 左右方向键 / 翻页按钮 / 水平滑动切换上一张下一张
- * - **点空白处关闭**（图片以外的任何位置；点图片本体是缩放，不关闭）
+ * - **点空白处关闭**（图片以外的任何位置；点图片本体是缩放，不关闭）。
+ *   拖拽松手后浏览器补发的那次 click 会被吞掉，不会误关
  * - Esc 关闭；关闭时重置缩放/旋转，避免下次打开还是歪的
  *
  * # 不同尺寸的图片如何适配
@@ -122,7 +125,21 @@ export function ImageViewer({
     baseY: 0,
     moved: false,
     pointerId: -1,
+    /** 按下点是不是图片本体（false = 舞台空白 / 加载态 / 错误文案） */
+    onImage: false,
   });
+  /**
+   * 「这次拖拽松手后补发的那一次 click 要吞掉」。
+   *
+   * 指针按下与抬起落在同一个元素上时，浏览器**总会**补发一个 click，哪怕
+   * 中间拖了很远。这个 click 会冒泡到舞台/居中层/根层上的 `handleBlankClick`，
+   * 于是「拖完照片一松手，放大视图就被关掉」。
+   *
+   * 用「只吞一次」的标记而不是时间窗：`click` 紧跟在 `pointerup` 之后同步派发，
+   * 下一个手势的 `pointerdown`（根层的 capture 监听）会清掉残留标记，所以既不会
+   * 误吞真正的点击，也不会因为浏览器没派发 click 而永久失效。
+   */
+  const suppressClickRef = useRef(false);
   /** 双指捏合的上一次间距（null 表示还没开始捏合） */
   const pinchRef = useRef<{ dist: number; scale: number } | null>(null);
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -351,9 +368,19 @@ export function ImageViewer({
    * 自身**（而不是图片、按钮这些子元素）上都算点空白。早先只在根层判断，
    * 而舞台和居中层都是 `flex-1 / w-full` 铺满的 —— 点在图片旁边其实命中的
    * 是居中层，`target !== currentTarget` 不成立，于是「点空白没反应」。
+   *
+   * ⚠️ **拖拽松手后的那次 click 必须忽略**：指针在舞台里按下、拖走、再抬起，
+   * 浏览器仍然会补发一个 click；因为舞台做过 `setPointerCapture`，这个 click
+   * 的 target 就是舞台本身，正好满足 `target === currentTarget` —— 结果就是
+   * 「拖完照片一松手，查看器被关掉」。所以先看 `suppressClickRef`：拖拽过就
+   * 跳过这次点击，标记由下一次手势的 `pointerdown` 清掉（见根层的 capture 监听）。
+   *
+   * 这里**刻意不消费**标记：同一发 click 会依次冒泡过居中层 / 舞台 / 根层三个
+   * 处理器，各层都得看到同一个结论，否则最内层吞掉、外层又按 `target` 判关闭。
    */
   const handleBlankClick = useCallback(
     (event: React.MouseEvent<HTMLElement>) => {
+      if (suppressClickRef.current) return;
       if (event.target === event.currentTarget) onClose();
     },
     [onClose],
@@ -417,24 +444,65 @@ export function ImageViewer({
 
   const canPan = scale > MIN_SCALE;
 
-  const endDrag = () => {
+  /**
+   * 结束一次拖拽 / 点击。
+   *
+   * 传入松手的坐标，是为了兜住「`pointermove` 被省掉」的情况：某些 WebView 在
+   * 快速甩动时只派发极少的 move，甚至一个都没有，此时光靠 `onPointerMove` 置的
+   * `moved` 会漏判，于是松手又按「点击」处理、把放大撤掉了。用起止点距离复查一次，
+   * 比依赖中间事件可靠。
+   */
+  const endDrag = (releaseX?: number, releaseY?: number) => {
     const drag = dragRef.current;
     if (!drag.active) return;
     drag.active = false;
     setDragging(false);
 
-    // 没移动过 = 点击图片：放大 / 还原
+    if (
+      !drag.moved &&
+      releaseX !== undefined &&
+      releaseY !== undefined &&
+      Math.abs(releaseX - drag.startX) + Math.abs(releaseY - drag.startY) >
+        CLICK_SLOP
+    ) {
+      drag.moved = true;
+    }
+
+    /*
+     * 没移动过 = 原地点击：放大 / 还原。
+     *
+     * 只有按在**图片本体**上才算「点图片切换缩放」；按在图片旁边的空白处只留给
+     * 「点空白关闭」，不顺手改缩放。
+     *
+     * 只要真的移动过就**什么都不做** —— 缩放与位移原样保留。用户反馈的就是
+     * 「拖完照片，放大被关掉了」，所以这里绝不能在 moved 分支里回退 scale。
+     */
     if (!drag.moved) {
+      if (!drag.onImage) return;
+      // 点图片不是「点空白」，这一发 click 不能走进关闭分支
+      suppressClickRef.current = true;
       const next = scale > MIN_SCALE ? 1 : DOUBLE_CLICK_SCALE;
       applyScale(next);
       if (next <= MIN_SCALE) setOffset({ x: 0, y: 0 });
       return;
     }
 
+    // 拖拽过：吞掉松手后浏览器补发的那个 click，否则会命中「点空白关闭」
+    suppressClickRef.current = true;
+
     // 吸附到合法范围（拖拽期间已经实时夹紧，这里只是补一次动画标记）
     setSettling(true);
     if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
     settleTimerRef.current = setTimeout(() => setSettling(false), SNAP_MS);
+  };
+
+  /** 手势被打断（pointercancel / 捏合接管）：只复位拖拽状态，不碰缩放 */
+  const abortDrag = () => {
+    const drag = dragRef.current;
+    if (!drag.active) return;
+    drag.active = false;
+    setDragging(false);
+    suppressClickRef.current = true;
   };
 
   return createPortal(
@@ -448,6 +516,11 @@ export function ImageViewer({
       aria-modal="true"
       aria-label={alt || "image viewer"}
       onClick={handleBlankClick}
+      /* 新手势开始 = 上一次「吞 click」标记作废。避免浏览器没补发 click
+         （例如触屏手势被取消）时，把下一次真正的空白点击也吞掉。 */
+      onPointerDownCapture={() => {
+        suppressClickRef.current = false;
+      }}
     >
       {/* 顶栏：计数 + 工具。图标一律走 morphicons，不用字符画。 */}
       <div
@@ -515,6 +588,8 @@ export function ImageViewer({
         onWheel={(event) => {
           // 滚轮缩放：向下缩小、向上放大
           event.preventDefault();
+          // 缩放会改变可平移余量，正在拖的那一段基准已失效，直接作废
+          abortDrag();
           zoomBy(event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
         }}
         onPointerDown={(event) => {
@@ -522,6 +597,9 @@ export function ImageViewer({
           // 双指捏合交给 touch 事件；这里只处理单指/鼠标拖拽
           const el = event.currentTarget;
           el.setPointerCapture?.(event.pointerId);
+          /* 记下按在图片上还是空白上：空白处的静止点击只关闭、不切缩放
+             （否则点旁边空白会顺手把 1x 拉到 2.5x，关窗动画里还闪一下）。 */
+          const target = event.target as HTMLElement | null;
           dragRef.current = {
             active: true,
             startX: event.clientX,
@@ -530,6 +608,7 @@ export function ImageViewer({
             baseY: offset.y,
             moved: false,
             pointerId: event.pointerId,
+            onImage: target?.tagName === "IMG",
           };
           setDragging(true);
         }}
@@ -539,6 +618,9 @@ export function ImageViewer({
           const dx = event.clientX - drag.startX;
           const dy = event.clientY - drag.startY;
 
+          /* `moved` 的语义是「指针离开了按下点」，**不是**「图片被移动过」：
+             1x 时没有可平移的余量（`canPan` 为 false），但这一下依然属于拖拽
+             而不是点击，松手后既不能切换缩放、也不能当成点空白关闭。 */
           if (!drag.moved && Math.abs(dx) + Math.abs(dy) > CLICK_SLOP) {
             drag.moved = true;
           }
@@ -552,12 +634,16 @@ export function ImageViewer({
           } catch {
             /* 已释放 */
           }
-          endDrag();
+          endDrag(event.clientX, event.clientY);
         }}
-        onPointerCancel={() => endDrag()}
+        /* 手势被系统/浏览器抢走（触屏滑动、来电浮层…）：既不算点击也不算拖拽，
+           原样收尾就好，绝不能顺手把缩放切掉。 */
+        onPointerCancel={abortDrag}
         /* 双指捏合：用 touch 事件（pointer events 在多指时语义较弱） */
         onTouchStart={(event) => {
           if (event.touches.length !== 2) return;
+          // 捏合接管：终止单指拖拽，免得松手时被当成「点击图片」切换缩放
+          abortDrag();
           const [a, b] = [event.touches[0], event.touches[1]];
           pinchRef.current = {
             dist: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),

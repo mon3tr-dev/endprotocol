@@ -1360,30 +1360,36 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 > 这类极端比例。不夹的话超长图会把一列撑到几屏高、超宽图会缩成几像素的细缝。
 
 ## `src/components/ui/image-viewer.tsx`
-**职责**：全屏图片查看器 —— 缩放（1x~8x）、拖拽平移、旋转（90° 步进）、多图翻页、**点空白关闭**。
+**职责**：全屏图片查看器 —— 缩放（1x~8x）、拖拽平移、旋转（90° 步进）、多图翻页、**点空白关闭**；**拖拽只平移，不改缩放**。
 
 **导出**：`ImageViewer`（props: `images` / `index: number \| null` / `onIndexChange` / `onClose` / `alt`）、`ImageViewerImage`（接口）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `MIN_SCALE` / `MAX_SCALE` | image-viewer.tsx:7-8 | `1` / `8` |
-| `ZOOM_STEP` | image-viewer.tsx:10 | `1.25`，滚轮/按钮/捏合的单档倍率 |
-| `DOUBLE_CLICK_SCALE` | image-viewer.tsx:12 | `2.5`，双击放大目标 |
-| `ROTATE_STEP` | image-viewer.tsx:14 | `90`，每档旋转角度 |
-| `ThumbImage` | image-viewer.tsx:约 600 | 底部缩略图（走 `useCachedImage`，避免一排裂图） |
-| `clampOffset` | image-viewer.tsx:约 200 | **边界夹紧**：按「图片 contain 后的实际显示尺寸 × scale」，旋转 90/270 时宽高互换；`scale<=1` 直接归零 |
-| `applyScale` | image-viewer.tsx:约 175 | 夹到 [1,8]；缩回 1x 时位移归零 |
-| `zoomBy` | image-viewer.tsx:约 240 | 相对倍率缩放，并按新 scale 重新夹紧位移 |
-| `handleBlankClick` | image-viewer.tsx:约 280 | 点空白处关闭：根层 / 顶栏 / 舞台 / 居中层**各自**判 `target === currentTarget` |
+| `MIN_SCALE` / `MAX_SCALE` | image-viewer.tsx:20-21 | `1` / `8` |
+| `ZOOM_STEP` | image-viewer.tsx:23 | `1.25`，滚轮/按钮/捏合的单档倍率 |
+| `DOUBLE_CLICK_SCALE` | image-viewer.tsx:25 | `2.5`，双击放大目标 |
+| `ROTATE_STEP` | image-viewer.tsx:27 | `90`，每档旋转角度 |
+| `CLICK_SLOP` / `SNAP_MS` | image-viewer.tsx:29-31 | `4`px 判定「点击 vs 拖拽」的位移阈值 / `180`ms 边界吸附动画时长 |
+| `ThumbImage` | image-viewer.tsx:815 | 底部缩略图（走 `useCachedImage`，避免一排裂图） |
+| `clampOffset` | image-viewer.tsx:301 | **边界夹紧**：按「图片 contain 后的实际显示尺寸 × scale」，旋转 90/270 时宽高互换；`scale<=1` 直接归零 |
+| `applyScale` | image-viewer.tsx:267 | 夹到 [1,8]；缩回 1x 时位移归零 |
+| `zoomBy` | image-viewer.tsx:335 | 相对倍率缩放，并按新 scale 重新夹紧位移 |
+| `dragRef` | image-viewer.tsx:120 | `{ active, startX/Y, baseX/Y, moved, pointerId, onImage }`。⚠️ `moved` 表示「指针离开按下点超过 `CLICK_SLOP`」，**不是**「图片真的被平移」——1x 时 `canPan` 为 false，但拖过照样算拖拽；`onImage` 记录按下点是否是 `<img>` 本体 |
+| `suppressClickRef` | image-viewer.tsx:142 | 「吞掉拖拽松手后浏览器补发的那一次 click」；由 `endDrag` / `abortDrag` 置位，**下一次手势的 `pointerdown`（根层 capture）复位** —— 不用定时器，免得多一次计时器清理 |
+| `handleBlankClick` | image-viewer.tsx:381 | 点空白处关闭：根层 / 顶栏 / 舞台 / 居中层**各自**判 `target === currentTarget`；`suppressClickRef` 为真时直接返回（**不消费**标记 —— 同一发 click 会依次路过三个处理器，各层必须得到同一结论） |
+| `endDrag` | image-viewer.tsx:455 | 松手收尾。`moved === false` **且 `onImage`** 才切缩放（放大→还原 / 还原→`2.5x`）——按空白不算点图片，直接留给关闭；`moved === true` 时**只吸附不改缩放**，并置 `suppressClickRef`。额外用松手坐标复查一次位移，兜住「WebView 甩动时省掉 pointermove」导致 `moved` 漏判 |
+| `abortDrag` | image-viewer.tsx:498 | 手势被打断（`pointercancel`、双指捏合接管、滚轮缩放）时只复位拖拽状态 + 置 `suppressClickRef`，**绝不碰缩放** |
 | `originRect`（prop） | image-viewer.tsx | 被点击那张大图的屏幕矩形，供入场 FLIP 动画用；`null` 时退化成默认的轻微放大 |
 | `activeOrigin` / `computedOriginRef` | image-viewer.tsx | 本次入场实际使用的起点矩形 / 上一次**算过**的起点（按引用比较）。点底部缩略图条会换一个新 `DOMRect`，从而重播动画；普通左右翻页起点不变，**不重播**（否则每翻一张都闪） |
 | `entryFrom` | image-viewer.tsx | 算出来的 `{x, y, scale}`，写进 `--viewer-from-x/y/scale` |
-| `stageBackdrop` | image-viewer.tsx 约 262 | 查看器底色的 `--stage-*` 变量（`useStageBackdrop(image?.url, stageRef)`）。根层原本是 `bg-black/95`，现改为 `.lg-stage-mica`（近黑/近白 + 图片边缘主题色）。**不传 `forceDark`**：浅色主题下留白更像相框。顶栏/工具栏/加载文案/左右箭头/底部缩略图全部改读 `--stage-fg*` / `--stage-arrow-bg*` / `--stage-dot-off` |
+| `stageBackdrop` | image-viewer.tsx:289 | 查看器底色的 `--stage-*` 变量（`useStageBackdrop(image?.url, stageRef)`）。根层原本是 `bg-black/95`，现改为 `.lg-stage-mica`（近黑/近白 + 图片边缘主题色）。**不传 `forceDark`**：浅色主题下留白更像相框。顶栏/工具栏/加载文案/左右箭头/底部缩略图全部改读 `--stage-fg*` / `--stage-arrow-bg*` / `--stage-dot-off` |
 
 **交互**：
 - 滚轮 / 双击 / 按钮 / 双指捏合 → 缩放；放大后可拖拽平移（`cursor: grab/grabbing`）
 - `←` `→` 翻页、`+` `-` 缩放、`R` 旋转、`0` 复位、`Esc` 关闭
 - 顶栏显示 `当前/总数` 与 `缩放% / 角度`；底部缩略图条可直达
+- **原地点击图片**才切换放大 / 还原；**拖拽之后保持当前缩放与位置**（只做边界吸附），松手不会缩回 1x
 - **点图片以外的空白处关闭**
 
 **打开动画（FLIP）**：
@@ -1396,6 +1402,8 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 **备注**：
 - **portal 到 `document.body`**：查看器必须盖在详情弹窗之上；留在弹窗 DOM 里会被父级 `overflow-y-auto` 裁剪，也会被父级 z-index 上下文限制（`z-[10020]`）。
 - ⚠️ **「点空白关闭」必须在每一层都判**：舞台与居中层都是 `w-full / h-full` 铺满的，点在图片旁边时命中的是**居中层**而不是根层；只在根层判断会出现「点空白没反应」。`ToolButton` 与缩略图按钮要 `stopPropagation`，否则点按钮会连着关窗。
+- ⚠️ **拖拽松手后浏览器补发的 click 必须吞掉**：指针按下与抬起落在同一元素上时，浏览器**总会**补发一个 click，哪怕中间拖了很远；舞台做过 `setPointerCapture`，这个 click 的 target 就是舞台本身，正好满足 `target === currentTarget` —— 于是「拖完照片一松手，放大视图整个被关掉」。用 `suppressClickRef` 拦掉；它**刻意不在 `handleBlankClick` 里消费**（同一发 click 会依次路过居中层/舞台/根层三个处理器，各层必须看到同一结论），复位交给下一次手势的 `pointerdown`（根层 capture 监听）。
+- ⚠️ **`moved` 只判「指针挪过 `CLICK_SLOP`」，与 `canPan` 无关**：1x 时没有可平移余量，但轻轻一划仍属拖拽而非点击；若把置位写在 `if (!canPan) return` 之后，1x 下将永远无法用「原地点击」放大。反之，若用 `canPan && moved` 去吞 click，1x 下拖一下就会误关窗。
 - **不同尺寸的图片**：`max-h-full max-w-full object-contain` + `width/height: auto` —— 小图按自然尺寸居中（不放大、不糊），大图等比缩到视口内（不裁切）；`clampOffset` 里同样按 `min(…, 1)` 不放大，小图的平移边界才正确。
 - 打开时锁 `body` 滚动（查看器全屏，背后不应还能滚）。
 - **拖拽中 `transition: none`**：否则位移滞后手指、感觉发黏。缩放/吸附才用过渡。
