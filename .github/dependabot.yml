@@ -19,11 +19,12 @@ updates:
       time: "05:00"
       timezone: "Asia/Shanghai"
     open-pull-requests-limit: 10
-    # 约定式提交前缀，配合 pr-checks.yml 与 auto-merge 的判定
+    # 约定式提交前缀，配合 pr-checks.yml 与 auto-merge 的判定。
+    # scope 已经写在 prefix 里，**不能再加 `include: "scope"`**：Dependabot 会再拼
+    # 一层 `(<group-name>)`，产出 `chore(deps)(deps): ...` 这种重复 scope。
     commit-message:
       prefix: "chore(deps)"
       prefix-development: "chore(deps-dev)"
-      include: "scope"
     labels:
       - "dependencies"
     groups:
@@ -97,9 +98,9 @@ updates:
       time: "05:00"
       timezone: "Asia/Shanghai"
     open-pull-requests-limit: 10
+    # 同上：scope 在 prefix 里，不重复加 `include: "scope"`。
     commit-message:
       prefix: "chore(deps)"
-      include: "scope"
     labels:
       - "dependencies"
     groups:
