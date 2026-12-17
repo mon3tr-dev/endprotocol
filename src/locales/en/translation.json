@@ -1166,6 +1166,11 @@
   "media_feed_page": {
     "title": "Skland",
     "subtitle": "Home media feed (recommendations) — like, save, follow and comment",
+    "feed_header_desc": "Discover great posts on Skland",
+    "game_filter_label": "Game sections",
+    "checking_accounts": "Loading accounts…",
+    "open_media": "Open post",
+    "likes_count_label": "{{count}} likes",
     "refresh": "Refresh",
     "retry": "Retry",
     "loading": "Loading…",

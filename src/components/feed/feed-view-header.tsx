@@ -25,12 +25,15 @@ import { ChevronLeftIcon } from "@/components/ui/app-icon";
  */
 export function FeedViewHeader({
   title,
+  subtitle,
   onBack,
   actions,
   /** 视频等深色背景上要用浅色文字（默认跟随主题） */
   tone = "default",
 }: {
   title?: ReactNode;
+  /** 可选的第二行说明（标题下方的弱化小字） */
+  subtitle?: ReactNode;
   onBack: () => void;
   actions?: ReactNode;
   tone?: "default" | "onMedia";
@@ -62,14 +65,26 @@ export function FeedViewHeader({
         <ChevronLeftIcon size={18} />
       </GlassButton>
 
-      <h2
-        className={[
-          "min-w-0 flex-1 truncate text-sm font-semibold",
-          onMedia ? "text-white/95" : "text-foreground",
-        ].join(" ")}
-      >
-        {title}
-      </h2>
+      <div className="flex min-w-0 flex-1 flex-col justify-center">
+        <h2
+          className={[
+            "min-w-0 truncate text-sm font-semibold leading-tight",
+            onMedia ? "text-white/95" : "text-foreground",
+          ].join(" ")}
+        >
+          {title}
+        </h2>
+        {subtitle ? (
+          <p
+            className={[
+              "min-w-0 truncate text-[11px] leading-tight",
+              onMedia ? "text-white/65" : "text-muted",
+            ].join(" ")}
+          >
+            {subtitle}
+          </p>
+        ) : null}
+      </div>
 
       {actions ? (
         <div className="flex shrink-0 items-center gap-1.5">{actions}</div>

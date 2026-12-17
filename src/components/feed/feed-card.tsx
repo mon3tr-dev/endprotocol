@@ -134,6 +134,8 @@ export function FeedCard({
   const authorId = entry.user?.id ?? item.userId;
   const liked = entry.itemRel.like;
   const collected = entry.itemRel.collect;
+  const likedCount = compact(entry.itemRts.liked);
+  const collectedCount = compact(entry.itemRts.collected);
   const commentCount = compact(entry.itemRts.commented);
   /** 封面比例（夹紧后的宽高比），决定这一格在瀑布流里占多高 */
   const aspect = coverAspect(item);

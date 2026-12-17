@@ -1166,6 +1166,11 @@
   "media_feed_page": {
     "title": "森空岛",
     "subtitle": "首页媒体推送（推荐流），支持点赞、收藏、关注与评论",
+    "feed_header_desc": "发现森空岛上的精彩内容",
+    "game_filter_label": "游戏分区",
+    "checking_accounts": "正在读取账户…",
+    "open_media": "打开媒体",
+    "likes_count_label": "{{count}} 赞",
     "refresh": "刷新",
     "retry": "重试",
     "loading": "加载中…",
