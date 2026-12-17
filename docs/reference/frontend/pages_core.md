@@ -463,38 +463,41 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 - 数据全部来自 `feedService`（10 个只读命令 + 4 个写命令），端点与字段见 [docs/feed_api.md](../../../docs/feed_api.md)。
 - **`list_id` / `listId` 是「会话」而不是「翻页游标」**：下拉刷新必须换新 UUID（新推荐会话），翻页必须复用同一个。两者混用会让服务端把翻页当成新会话，表现为「翻来翻去都是第一页」。
 - **视频连播的游标是 `startId`（内容 id）**，与推荐流的 `pageToken` 不是一套东西；会话参数是 `listId`（**驼峰**）。
-- **材质全部走 Liquid Glass 设计系统**（`styles/globals.css`）：卡片 **`.lg-material-flat`**（内容层，**无模糊**——见下条）、筛选胶囊/刷新/搜索 `.lg-control`（功能层，hover/按压提亮走 `.lg-glass-interactive` 作用在 `::before` 上，**不能**挂在宿主元素——宿主带 `filter` 会变成 backdrop root，模糊当场失效）、态度标签与创作者标签 `.lg-tag`。封面角标是唯一例外（纯色，理由见 `feed-card.tsx` 的 `MEDIA_BADGE_CLASS`）。
+- **材质全部走 Liquid Glass 设计系统**（`styles/globals.css`）：卡片 **`.lg-material-flat`**（内容层，**无模糊**——见下条）、筛选胶囊/刷新/搜索 `.lg-control`（功能层，hover/按压提亮走 `.lg-glass-interactive` 作用在 `::before` 上，**不能**挂在宿主元素——宿主带 `filter` 会变成 backdrop root，模糊当场失效）、创作者标签 `.lg-tag`。封面角标是唯一例外（纯色，理由见 `feed-card.tsx` 的 `MEDIA_BADGE_CLASS`）。
 - **详情/合集/作者主页的玻璃在「卡片」上，不在「面板」上（2026-12 修）**：信息栏不再是一整块模糊面板，而是**一叠各自独立的玻璃卡**（与数据页的卡片同一套语言，用户明确要求如此）。两档材质的判据是「实例数有上限 **且** 卡内没有 `backdrop-filter` 子件」，缺一就用 `-flat`：
 
   | 位置 | 类 | 理由 |
   |---|---|---|
-  | 详情·正文卡（含态度 chip） | `.lg-material` | 一屏固定一块；卡内只有富文本与 `.lg-tag`（无 blur） |
+  | 详情·正文卡 | `.lg-material` | 一屏固定一块；卡内只有富文本（原先那行 `attitudes` 态度 chip 已删，接口仍回该字段、只是不展示） |
   | 详情·热门评论卡 | `.lg-material` | 一屏恒一条；`border-primary/25` 与普通评论区分 |
-  | 详情·作者行 | `lg-material-flat` | 内含 `GlassButton`（关注）→ 嵌套禁令 |
+  | 详情·作者行 | `.lg-material` | 一屏恒一块；关注按钮用 `ghost`（无 `.lg-control`）→ 卡内无 blur 子件 |
   | 详情·互动条 | `lg-material-flat` | 内含 2 个 `.lg-control` |
-  | 详情·每条评论 | `lg-material-flat` | 条数随翻页无上限 |
+  | 详情·评论（前 2 条） | `.lg-material` | 首屏可见、看得最久；由 `LEAD_GLASS_COMMENTS` 控制 |
+  | 详情·评论（其余） | `lg-material-flat` | 条数随翻页无上限，不能给每条挂真模糊 |
   | 详情·图文右栏外壳 | **不挂材质** | 只做宽度/边框/flex 分栏；材质全在下沉的卡片上 |
   | 详情·视频滑出面板 | `lg-material-flat` | 必须有不透明底（否则正文压在视频上）；内含 `GlassButton` + 两张 `.lg-material` 卡 → 不能真模糊 |
   | 合集头部卡 | `lg-material-flat` | 内含 `lg-control` 收藏按钮 |
-  | 作者主页资料区 | `lg-material-flat` | 内含 `GlassButton`（关注）；三段共用一层（拆开就是 3 张卡，整片更连续） |
+  | 作者主页资料区 | `.lg-material` | 关注按钮改 `ghost` 后卡内无 blur 子件；三段共用一层（拆开就是 3 张卡，整片更连续） |
   | 评论输入区 | 外壳透明 + `lg-field` textarea | `<textarea>` 是替换元素，`::before` 不渲染且 `backdrop-filter: none` |
 
   - **为什么整体从「面板一层玻璃」改成「卡片叠层」**：前者省实例数（评论只用纯色叠加 `-row`/`-comment`），但整块面板成为一片连续模糊底 —— 正文、点赞数、评论糊在同一张玻璃上，没有卡片边界，与数据页那种卡片语言完全不同。给它叠 `.lg-material-comment` 这类纯色层只能救对比度，救不回「一块一块」的结构。
   - **同屏实例数上限**（`.frost-main` 全屏磨砂层按预算恒计 2）：
     | 视图 | 上限 | 组成 |
     |---|---|---|
-    | 图文详情 | **8** | 磨砂 2 + 正文卡 1 + 热评卡 1 + 关注 1 + 点赞 1 + 收藏 1 + 发表 1 |
-    | 视频详情 | **6** | 磨砂 2 + 正文卡 1 + 热评卡 1 + 关注 1 + 发表 1（`showActions={!isVideo}`，没有互动条） |
+    | 图文详情 | **10** | 磨砂 2 + 作者行 1 + 正文卡 1 + 热评卡 1 + 前 2 条评论 2 + 点赞 1 + 收藏 1 + 发表 1（关注已改 `ghost`，记 0） |
+    | 视频详情 | **8** | 磨砂 2 + 作者行 1 + 正文卡 1 + 热评卡 1 + 前 2 条评论 2 + 发布 1（`showActions={!isVideo}`，没有互动条） |
 
-    「加载更多评论」是 `variant="ghost"`（纯透明、**不带** `.lg-control`），返回键是 `tertiary`，评论输入框是替换元素 `lg-field`（`backdrop-filter: none`）—— 三者都记 0，所以这两个数是**封闭的上界**。
-    关键在**不随内容增长**：评论一万条还是 8（评论一律 `-flat`，零 blur），翻页不改变这个数。
+    「加载更多评论」是 `variant="ghost"`（纯透明、**不带** `.lg-control`），返回键是 `tertiary`，评论输入框是替换元素 `lg-field`（`backdrop-filter: none`），关注按钮同为 `ghost` —— 这四者都记 0，所以这两个数是**封闭的上界**（上表未计入标题栏窗口按钮组的 1 个 `.lg-regular`，那属于全局外壳、不随页面变）。
+    关键在**不随内容增长**：评论一万条还是这个数（只有前 `LEAD_GLASS_COMMENTS = 2` 条给真模糊，其余一律 `-flat`，零 blur），翻页不改变这个数。
+    ⚠️ 这里的 10/8 已经**贴着上限**：高于「同屏 ≤ 8」的常驻预算，靠的是评论条的模糊只出现在首屏、滚动离开即出视口（浏览器会跳过屏外合成层）。再往这个视图加真玻璃，必须先把 `LEAD_GLASS_COMMENTS` 减到 0。
     ⚠️ 早先「外壳一层玻璃」的方案同一时刻只多 0~1 个实例，但那 1 层是整片连续模糊；现在换成 2 张固定卡 + 4 个按钮，仍在预算内、且结构对得上数据页的卡片语言。
   - ⚠️ **加材质时必须删掉该元素上的 `bg-*` 底色**：`@layer utilities` 的 `bg-surface` 会覆盖 components 层的填充，卡片当场塌成实色板。
   - ⚠️ 视频帖评论面板的 `transform + opacity` 滑出过渡**仍然安全**，理由是两个稳态都合法：展开态恒 `opacity-100`（不建 backdrop root，里面的 `.lg-material` 卡全程有效），收起态 `opacity-0` 且已 `inert` + `pointer-events-none`（看不见，退化无从观察，与 `.flip-out` 同一豁免）。`opacity < 1` 期间面板内的玻璃卡会采样不到视频、退化成半透明色。**若将来给它加一个常驻可见的半透明态，必须把 opacity 从过渡里拿掉**。
 - **卡片为什么不用模糊材质（2026-12，内存 800MB 的根因）**：瀑布流**不虚拟化**，卡片渲染后永不卸载，几百张卡片同时在场。`.lg-material` 的 `::before` 是真实 `backdrop-filter` 层，每一张都让合成器为它单独保留一路 backdrop 采样 —— 几百个活模糊层直接把渲染进程内存推到几百 MB 到 1GB 量级，滚动一下就能涨到 800MB。设计系统的「内容层可以模糊」没有错，错的是**数量**：一屏个位数实例才在预算内（`globals.css` 末尾的性能预算把模糊限定在导航/标题栏、覆盖层与**实例数有限**的内容面板）。
   - `.lg-material-flat` = 同样的画布/噪点/描边/投影，去掉 `backdrop-filter`，改用**更高的不透明度**（`--lg-fill-material-flat`，比 `--lg-fill-material` 多 +14%）来维持同样的「材质感」。
   - ⚠️ 它**故意不加入** `@layer components` 里那份 `:is(.lg-regular,.lg-clear,…,.lg-material,…)` 宿主列表：那条规则会给宿主写 `background: transparent`，正好会把 flat 自己的填充抹掉。所以它在**另一段** `@layer components` 里单独声明填充。
-  - 同类判断标准（**两条，缺一就用 `-flat`**）：① **数量无上限的列表**用 `.lg-material-flat`，固定几个面板用 `.lg-material`；② 卡片内**已有 `backdrop-filter` 子件**（`lg-control` 按钮、`GlassButton`、玻璃 chip）时宿主也只能用 `-flat` —— 否则就是两层嵌套模糊，违反 globals.css 的 nesting 禁令。判断 ① 已推广到 `endfield-screenshot-gallery.tsx` 的缩略图网格（不分页不虚拟化，且封面图铺满卡片使模糊不可见），见 [components_dialogs.md](components_dialogs.md)；判断 ② 的两个范例是 feed 详情的作者行/互动条（含 `lg-control`）与作者主页资料区（含 `GlassButton`）。
+  - 同类判断标准（**两条，缺一就用 `-flat`**）：① **数量无上限的列表**用 `.lg-material-flat`，固定几个面板用 `.lg-material`；② 卡片内**已有 `backdrop-filter` 子件**（`lg-control` 按钮、非 `ghost`/`tertiary` 的 `GlassButton`、玻璃 chip）时宿主也只能用 `-flat` —— 否则就是两层嵌套模糊，违反 globals.css 的 nesting 禁令。判断 ① 已推广到 `endfield-screenshot-gallery.tsx` 的缩略图网格（不分页不虚拟化，且封面图铺满卡片使模糊不可见），见 [components_dialogs.md](components_dialogs.md)；判断 ② 的范例是 feed 详情的互动条（含 2 个 `lg-control`）与视频滑出面板（含 `GlassButton` 返回键）。
+  - **「卡内要放按钮」不再等于「宿主只能 `-flat`」**：`ghost` / `tertiary` 两个变体不带 `.lg-control`（`ui/button.tsx`），放进玻璃卡不会嵌套。feed 详情的作者行与作者主页资料区就是这么从 `-flat` 升回 `.lg-material` 的 —— 关注按钮改成 `variant="ghost"`、强调改由文字色承担。⚠️ `defaultVariants.variant` 是 `secondary`，省略 `variant` 等于把玻璃底挂回来。
 - **版面是「错落瀑布流」而不是等高网格**（对齐官方）：封面比例由 `utils/feedMedia.ts`
   `coverAspect()` 给出（原图 `width/height`，夹紧到 0.6~1.25），分列由
   `hooks/useMasonryColumns.ts` 按「最矮列优先」算。
@@ -596,7 +599,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   （`layouts/dashboard.tsx`）滚动，本页**不再套第二层 `overflow-y-auto`** —— 两层嵌套时
   外层先按内容高度撑开并裁剪，内层 `flex-1` 拿不到受限高度，底部内容会被切掉且出现两条滚动条。
 - i18n：`sidebar.mediafeed`、`media_feed_page.*`（title/subtitle/refresh/retry/loading_*/badge_*/label_*/
-  attitude_*/time_*/game_*/prev_item/next_item/goto_item/image_failed/close_detail、
+  time_*/game_*/prev_item/next_item/goto_item/image_failed/close_detail、
   **search_***（搜索段）、**profile_***\+**stat_***\+**follow/following/creator_badge/ip_location/open_author/view_profile**）、
   `image_viewer.*`（查看器按钮与提示）。
 

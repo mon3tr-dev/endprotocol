@@ -620,18 +620,16 @@ export function FeedUserProfileView({
              *
              * # 材质
              *
-             * 资料区是一块 `-flat`（不是真模糊 `.lg-material`）—— 原先这里
-             * **完全无材质**，昵称 / 简介 / 等级胶囊 / 统计行直接压在壁纸上，
-             * 浅色主题下几乎读不出层级。
+             * 资料区是一块**真模糊** `.lg-material` —— 原先这里**完全无材质**，
+             * 昵称 / 简介 / 等级胶囊 / 统计行直接压在壁纸上，浅色主题下几乎
+             * 读不出层级。
              *
-             * 用 `-flat` 而不是 `.lg-material` 的原因只有一个：**子件**。头像行
-             * 右侧的关注按钮是 `GlassButton`，它的 `.lg-control::before` 自带一层
-             * backdrop-filter；宿主再挂真玻璃就是嵌套两层模糊（globals.css 的
-             * nesting 禁令），观感是「糊上再糊一遍」+ 两条边缘高光叠在一起。
-             *
-             * `-flat` 是同族材质（同噪点、同边缘柔光、同阴影，实度更高），少的
-             * 只是实时模糊。资料区上面压着不透明背景图、下面是大字号信息，透不透
-             * 出壁纸肉眼看不出差别，所以这个取舍没有观感代价。
+             * 一度是 `-flat`：当时头像行右侧的关注按钮是 `primary` /
+             * `secondary`，两者都带 `.lg-control`，其 `::before` 自带一层
+             * backdrop-filter，宿主再挂真玻璃就是嵌套两层模糊（globals.css 的
+             * nesting 禁令）。现在那个按钮改成 `ghost`（不带任何玻璃底），
+             * 卡内没有第二层模糊，这一块才能升回真玻璃 —— 与详情页的作者行
+             * 用同一个改法，两处「资料 / 作者」区不再一个透一个不透。
              *
              * 材质挂在**整块资料区**（而不是头像行 / 昵称区 / 统计行各一块）：
              * 三段是并列的兄弟，各自挂就是 3 张卡；外层一张整片更连续，统计行的
@@ -647,7 +645,7 @@ export function FeedUserProfileView({
              *   opacity，但它是**子元素**、里面没有材质，所以只影响它自己那段
              *   动画，不会让本层退化成实色（悬浮顶栏的返回键在层外，也不受影响）。
              */}
-            <div className="lg-material-flat relative">
+            <div className="lg-material relative">
               {/* 背景图：缺失时退回主题色渐变（纯黑在浅色主题下像加载失败） */}
               {info.background?.url ? (
                 <RemoteThumb
@@ -693,9 +691,14 @@ export function FeedUserProfileView({
                     变成硬切。正反向都走 `snappy` 弹簧（带一点回弹）。 */}
                 <GlassButton
                   size="sm"
-                  variant={following ? "secondary" : "primary"}
+                  /* 无玻璃底的变体：资料区已是真玻璃 `.lg-material`，
+                     `lg-control` 的 `::before` 会构成第二层模糊（同详情页作者行）。
+                     未关注用主色文字强调，已关注退回弱化色。 */
+                  variant="ghost"
                   isDisabled={followBusy}
-                  className="mb-1 shrink-0"
+                  className={`mb-1 shrink-0 ${
+                    following ? "text-muted" : "text-primary"
+                  }`}
                   startContent={
                     <MorphIcon
                       icon={following ? Check : Plus}

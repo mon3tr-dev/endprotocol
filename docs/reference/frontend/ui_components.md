@@ -20,7 +20,8 @@
 | `likeFeedback` / `collectFeedback` / `followFeedback` | 约 289 | 信息栏三个互动按钮的点击反馈（`useActionFeedback`，见 [entry_and_app.md](entry_and_app.md)）。光环只给视频浮层用，长条按钮上只有图标缩放 |
 | `overlayLikeFeedback` / `overlayCollectFeedback` | 约 783 | 视频浮层两个按钮的反馈，**与信息栏是两套独立状态**：位置互不相干，但 `FeedInfoPanel` 是本组件的子节点，共用一份 phase 会「点浮层、信息栏也跟着弹」 |
 | `FeedNextPreview` | 约 130 | 上滑联播的**下一条预览层**：封面 + 标题 + 作者/点赞/时间，**不挂播放器**（避免「划一下试试」也建一路 HLS）。只有当前是视频帖且有下一条时渲染 |
-| `FeedInfoPanel` | 约 220 | 作者 / 正文 / 态度标签 / 互动合计 / 热评 / 评论列表 + 底部固定输入框。**图文帖与视频帖共用一份实现**，只是摆放容器不同。2026-12 起作者行的按钮是**关注 / 已关注**（不再是「主页」），头像与昵称都可点进作者主页 |
+| `FeedInfoPanel` | 约 220 | 作者 / 正文 / 互动合计 / 热评 / 评论列表 + 底部固定输入框。**图文帖与视频帖共用一份实现**，只是摆放容器不同。2026-12 起作者行的按钮是**关注 / 已关注**（不再是「主页」），头像与昵称都可点进作者主页。正文卡里那行「态度」chip（点赞 / 爱你 / 加油…）已删 |
+| `LEAD_GLASS_COMMENTS` | 约 126 | `2`。评论列表前几条给真模糊（`.lg-material`）、其余 `-flat` 的分界；改它等于改本页的 glass 预算，见下方档位表 |
 | `FeedDetailViewProps` | 约 703 | `entry`（已收窄为 `FeedEntry`，视图栈保证非空）等，见上 |
 | `FeedDetailView` | 约 757 | 取数（详情 + 第一页评论）、可写点赞/收藏/关注/评论状态、查看器与视频/图文形态切换、连播调度、上滑手势 |
 | `nextEntry` | 约 943 | `videoQueue[queueIndex + 1]`：上滑手势的目标。没有它时手势**不启用**（滑到一半去等接口只能弹回来） |
@@ -75,15 +76,17 @@
   - **`FeedInfoPanel` 的卡片档位**：
     | 卡片 | 类 | 为什么 |
     |---|---|---|
-    | 作者行 | `lg-material-flat` | 内含 `GlassButton`（关注），`.lg-control::before` 自带 backdrop-filter → 不能再用真模糊 |
-    | 正文（含态度 chip） | `.lg-material` | 卡内只有富文本与 `.lg-tag`（只设 `background-color`，无 blur）；一屏固定一块 |
+    | 作者行 | `.lg-material` | 关注按钮改为 `ghost`（不带 `.lg-control`）后卡内无 blur 子件；一屏恒一块 |
+    | 正文 | `.lg-material` | 卡内只有富文本；一屏固定一块（原来那行态度 chip 已删） |
     | 互动条（点赞/收藏/评论数） | `lg-material-flat` | 内含 2 个 `.lg-control` |
     | 热门评论 | `.lg-material` | 一屏恒一条，卡内无玻璃子件；`border-primary/25` 与普通评论区分 |
-    | 每条评论 | `lg-material-flat` | **条数无上限**（翻页越多越多、永不卸载），真模糊会冲破同屏 ≤ 8 的预算 |
+    | 评论（前 `LEAD_GLASS_COMMENTS` 条） | `.lg-material` | 首屏不用滚动就能看到、停留最久，值得那一层模糊 |
+    | 评论（其余） | `lg-material-flat` | **条数无上限**（翻页越多越多、永不卸载），每条都给真模糊会冲破同屏预算 |
     | 评论输入区 | 外壳透明 + `lg-field` textarea | `<textarea>` 是替换元素，`::before` 不渲染、`backdrop-filter: none` |
   - **判据**：`-flat` 与 `.lg-material` 是同一族材质（同噪点/边缘柔光/阴影，实度 +14%），唯一差别是那层实时模糊。
     真模糊只给「实例数有上限 **且** 卡内没有 `backdrop-filter` 子件」的位置；两者缺一就用 `-flat`。
     嵌套禁令见 `globals.css` 末尾「性能预算」（backdrop-filter 元素互为祖先不得超过一层）。
+  - **卡内放按钮 ≠ 宿主只能 `-flat`**：`GlassButton` 的 `ghost` / `tertiary` 变体不带 `.lg-control`，放进玻璃卡不会嵌套。作者行与作者主页资料区就是靠这一点升回 `.lg-material` 的（关注按钮改 `ghost`，强调由 `text-primary` / `text-muted` 承担）。⚠️ `defaultVariants.variant` 是 `secondary`，省略 `variant` 等于把玻璃底挂回来。
   - **外壳本身**：两处处理不同，别混。
     - 图文帖右栏（`feed-detail-view.tsx` 里那层 `wide:w-[380px]` 的 div）**完全不挂材质**，只留
       `flex / border-separator`：材质全在 `FeedInfoPanel` 的卡片上，外壳再挂一层就成了「玻璃里套玻璃」，

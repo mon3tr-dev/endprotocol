@@ -34,7 +34,6 @@ import {
   commentBodyRuns,
   documentRuns,
   feedThumbnailUrl,
-  toCount,
   type FeedInlineRun,
   type FeedCommentEntry,
   type FeedCommentPage,
@@ -132,6 +131,36 @@ const CHROME_HIDE_DELAY = 2000;
  * 都不可靠，一旦它不来，视图就永远关不掉。定时器不会漏。
  */
 const CLOSE_ANIM_MS = 260;
+
+/**
+ * 评论列表里前几条给**真模糊**（`.lg-material`），其余一律 `.lg-material-flat`。
+ *
+ * # 为什么要分档，而不是全给真玻璃
+ *
+ * 评论条数**没有上限**：`loadMoreComments` 只追加、永不卸载，翻十页就是几百
+ * 条。每条挂 `.lg-material` 就是几百个活的 `backdrop-filter` 合成层，WebView2
+ * 每帧都要重采样背景 —— 推荐流瀑布流当初就是这样把内存顶到数百 MB 的
+ * （见 `globals.css` 里 `.lg-material-flat` 的注释）。
+ *
+ * # 为什么前几条值得给
+ *
+ * 详情页一进来落在屏幕上半部分的，正好是作者行、正文、热评和最早的一两条
+ * 评论。用户看得最久的就是这几块，玻璃质感有感知；翻到第三页之后那些卡片
+ * 本来就得滚动才看得见，模糊的收益远小于它常驻的合成成本。
+ *
+ * # 为什么是 2
+ *
+ * 同屏预算 ≤ 8（全屏 scrim 计 2，见 `globals.css` 末尾「性能预算」）。本页
+ * 的固定支出已经贴着上界：`frost-main` 2 + 标题栏窗口按钮组 1 + 作者行 1 +
+ * 正文 1 + 热评 1 + 互动条两个 `.lg-control` 2 = 8。也就是说这份预算里
+ * **不存在**给评论的余量，N 取多少都是借的。
+ *
+ * 借 2 而不是借 3、4：评论卡是列表里唯一会被无限追加的真玻璃，借得越少
+ * 越容易在后续改动里守住；而 2 正好覆盖「进详情页不用滚动就能看到」的那
+ * 两条，再往后的卡片必须滚动才可见，收益断崖式下降。若要再往这个视图加
+ * 真玻璃，先减这里的 N。
+ */
+const LEAD_GLASS_COMMENTS = 2;
 
 /** 系统是否要求「减少动效」。取不到（无 matchMedia）就当没有要求。 */
 function prefersReducedMotion(): boolean {
@@ -306,32 +335,26 @@ function FeedInfoPanel({
   const collectFeedback = useActionFeedback(collected);
   const followFeedback = useActionFeedback(following);
 
-  /* 态度细分只统计有实际数量的项：抓包里会给出一整排 0 值的态度，全渲染出来
-   * 就是一行「无所谓 0 / 喜欢 0 / 讨厌 0」的噪声。 */
-  const attitudes = (rts?.attitudes ?? []).filter(
-    (attitude) => toCount(attitude.count) > 0,
-  );
-
   return (
     <div className={`flex min-h-0 min-w-0 flex-col ${className ?? ""}`}>
       {/* 可滚动区 */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto scroll-touch px-4 py-3">
         {/* 作者 —— 整块可点，进作者主页 */}
         {/*
-         * # 作者行是一张卡片，但用 `-flat`（无模糊）而不是 `.lg-material`
+         * # 作者行是真玻璃（`.lg-material`）
          *
          * 两条判据（见 globals.css 末尾的性能预算）：① 同屏实例数有没有上限；
-         * ② 卡内有没有 backdrop-filter 子件。作者行按 ① 恒为一块、本该走真
-         * 模糊，却被 ② 否决：右边的 `GlassButton`（关注按钮）自带
-         * `.lg-control::before` 那层 backdrop-filter，卡片再叠一层就构成两层
-         * 嵌套的模糊（globals.css 的嵌套禁令），而且观感是「模糊的模糊」——
-         * 按钮底下的壁纸被糊了两遍，边缘高光也叠成两条。
+         * ② 卡内有没有 backdrop-filter 子件。作者行 ① 恒为一块、② 现在也
+         * 成立 —— 右边的关注按钮改成了**无玻璃底**的变体（见下面那段注释），
+         * 卡内不再有第二层 backdrop-filter。
          *
-         * `-flat` 与 `.lg-material` 是同一族：同一套噪点、边缘柔光、阴影和
-         * 更高的实度，少的只是那一层实时模糊。在这里它跟正文卡并排放着，
-         * 肉眼只差「透不透出壁纸」，看不出是两种材质。
+         * 这曾经是 `-flat`：当时关注按钮是 `primary` / `secondary`，两者都带
+         * `.lg-control`，它的 `::before` 自带一层模糊，卡片再叠一层就是「模糊
+         * 的模糊」（globals.css 的嵌套禁令），边缘高光也会叠成两条。宁可让
+         * 按钮换变体，也不让作者行退回无模糊 —— 用户最先看到的就是这一行，
+         * 它看起来像半透明纸片，整页的玻璃基调就垮了。
          */}
-        <div className="lg-material-flat flex items-center gap-2 rounded-xl border border-separator px-3 py-2.5">
+        <div className="lg-material flex items-center gap-2 rounded-xl border border-separator px-3 py-2.5">
           {/*
            * 头像也是入口。
            *
@@ -392,13 +415,28 @@ function FeedInfoPanel({
            * 是把这个人关注上，而「进主页」已经由头像和昵称承担了，重复
            * 放一个按钮等于白占位置。
            *
-           * 已关注态用玻璃底（不是实底主色）：关注是个**低频、可逆**的
-           * 状态，染成一大块主色会比点赞按钮更抢眼，反而喧宾夺主。
+           * # 为什么是 `ghost`（无玻璃底）而不是 `primary` / `secondary`
+           *
+           * 作者行现在是真玻璃 `.lg-material`，而 `primary` / `secondary` 都
+           * 带 `.lg-control`——它的 `::before` 自带 backdrop-filter。两个都
+           * 挂上去就是卡片里再套一层模糊（违反 globals.css 的嵌套禁令），
+           * 观感是「糊上再糊一遍」、边缘高光叠成两条。
+           *
+           * `ghost` / `tertiary` 是唯二不带 `.lg-control` 的变体。⚠️ 必须
+           * **显式**写 `variant="ghost"`：`defaultVariants.variant` 就是
+           * `secondary`，省略等于又把玻璃底挂回来。
+           *
+           * 强调靠文字色而不是底色：未关注 `text-primary`（这是本页唯一
+           * 「拉新」动作），已关注退回 `text-muted`（关注是**低频、可逆**的
+           * 状态，成功后不该继续抢眼）。
            */}
           {onToggleFollow ? (
             <GlassButton
               size="sm"
-              variant={following ? "secondary" : "primary"}
+              variant="ghost"
+              className={`shrink-0 disabled:opacity-100 ${
+                following ? "text-muted" : "text-primary"
+              }`}
               /*
                * `disabled:opacity-100` 覆盖基础类的 `disabled:opacity-50`。
                *
@@ -408,7 +446,6 @@ function FeedInfoPanel({
                * 立刻被压成半透明」，等接口回来才恢复。拦连点仍然靠 `isDisabled`
                * 给出的原生 `disabled`，只是不去改它的外观。
                */
-              className="shrink-0 disabled:opacity-100"
               isDisabled={followBusy}
               onPress={onToggleFollow}
               aria-pressed={following}
@@ -449,15 +486,17 @@ function FeedInfoPanel({
         {/*
          * 正文卡 —— 这一张用**真模糊** `.lg-material`。
          *
-         * 卡内只有富文本段落与 `.lg-tag` 胶囊：前者是纯 DOM，后者只设
-         * `background-color`、不带 backdrop-filter，所以不会构成嵌套。
-         * 一屏只有这一块正文，实例数恒定，正是 `.lg-material` 的适用位置
-         * （与数据面板的卡片同一档）。
+         * 卡内只有富文本段落（纯 DOM，不带 backdrop-filter），所以不构成
+         * 嵌套。一屏只有这一块正文，实例数恒定，正是 `.lg-material` 的适用
+         * 位置（与数据面板的卡片同一档）。
          *
-         * 态度细分并进同一张卡：它跟正文是同一份「帖子内容」，分成两张
-         * 卡片反而把一段连续的信息切碎。间距由 `mt-2` 给，不靠卡片间的 gap。
+         * 这里曾经还有一行态度 chip（`.lg-tag` 胶囊，点赞 / 爱你 / 加油……）。
+         * 已删除：那是把互动数据里的 `attitudes` 六项细分摊在正文下面，而
+         * 「这条被赞了多少」下面的互动条已经给了 —— 同一件事在一屏里说两遍，
+         * 还把正文卡撑高了一行。接口仍会回 `attitudes`（见 `types/feed.ts`），
+         * 只是不再展示。
          */}
-        {loading || error || paragraphs.length > 0 || attitudes.length > 0 ? (
+        {loading || error || paragraphs.length > 0 ? (
           <div className="lg-material rounded-xl border border-separator px-3 py-2.5">
             {loading ? (
               <LoadingBlock
@@ -475,27 +514,6 @@ function FeedInfoPanel({
                 className="flex flex-col gap-1.5"
                 paragraphClassName="text-sm leading-relaxed text-foreground"
               />
-            ) : null}
-
-            {/* 态度点赞细分 */}
-            {attitudes.length > 0 ? (
-              <div
-                className={`flex flex-wrap gap-1.5 ${
-                  paragraphs.length > 0 ? "mt-2" : ""
-                }`}
-              >
-                {attitudes.map((attitude) => (
-                  <span
-                    key={attitude.id}
-                    className="lg-tag inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium"
-                  >
-                    {t(`media_feed_page.attitude_${attitude.id}`, attitude.id)}
-                    <span className="font-semibold">
-                      {compact(attitude.count)}
-                    </span>
-                  </span>
-                ))}
-              </div>
             ) : null}
           </div>
         ) : null}
@@ -663,22 +681,33 @@ function FeedInfoPanel({
                 : t("media_feed_page.no_comments")}
             </p>
           ) : (
-            comments.map((comment) => (
+            comments.map((comment, index) => (
               /*
-               * 单条评论 = 一张 `-flat` 卡片。
+               * 单条评论 = 一张卡片，材质按位置分档：
+               *   前 `LEAD_GLASS_COMMENTS` 条 → `.lg-material`（真模糊）
+               *   其余                        → `.lg-material-flat`（同族观感，无 blur）
                *
-               * 这里是整个预算里最关键的取舍：评论条数**没有上限**（翻页越翻
-               * 越多、永不卸载），给每条挂真模糊就是几百个活的合成层 ——
-               * 推荐流瀑布流当初这么把内存顶到数百 MB。`-flat` 同族观感、
+               * 分档的理由见 `LEAD_GLASS_COMMENTS` 的注释：评论条数**没有
+               * 上限**（翻页越翻越多、永不卸载），全给真模糊就是几百个活的
+               * 合成层 —— 推荐流瀑布流当初这么把内存顶到数百 MB。`-flat`
                * 零 backdrop-filter，条数再多也只是普通块级元素。
                *
-               * `-flat`（而不是原来的 `.lg-material-comment` 纯色条）是因为
+               * 用 `-flat` 而不是原来的 `.lg-material-comment` 纯色条，是因为
                * 外壳的玻璃已经撤掉了：纯色叠加离开玻璃底就只剩一层几乎看不
                * 见的薄色，评论文本直接压在壁纸上，长评论区会整片糊在一起。
+               *
+               * ⚠️ 这里只有纯色/模糊两档，卡内**不要**再放 `.lg-control` 按钮
+               * 或 `GlassButton`（非 ghost）：前两条本身已是玻璃宿主，卡内再
+               * 挂 blur 就是嵌套。以后给评论加「点赞/回复」按钮时，用实色
+               * 或 ghost。
                */
               <div
                 key={comment.comment.id}
-                className="lg-material-flat flex gap-2 rounded-xl border border-separator px-3 py-2.5"
+                className={`${
+                  index < LEAD_GLASS_COMMENTS
+                    ? "lg-material"
+                    : "lg-material-flat"
+                } flex gap-2 rounded-xl border border-separator px-3 py-2.5`}
               >
                 <RemoteThumb
                   src={comment.user.avatar}
@@ -1709,8 +1738,9 @@ export function FeedDetailView({
               # 材质在卡片上，不在这层外壳上
 
               这一层**故意没有材质**，只是一块透明的版面目：它负责宽度、边框和
-              flex 分栏，玻璃下沉到 `FeedInfoPanel` 里的每一张卡片（正文 / 热评
-              各一张 `.lg-material`，作者行 / 互动条 / 每条评论各一张 `-flat`）。
+              flex 分栏，玻璃下沉到 `FeedInfoPanel` 里的每一张卡片（作者行 / 正文 /
+              热评各一张 `.lg-material`，前 `LEAD_GLASS_COMMENTS` 条评论也是，其余
+              评论与互动条是 `-flat`）。
 
               早先的做法是反过来——外壳挂一层 `.lg-material`，内层全做纯色叠加
               （`-row` / `-comment`）。那样确实省实例数，但代价是整块面板变成
@@ -1719,9 +1749,11 @@ export function FeedDetailView({
 
               # 实例数怎么控住
 
-              外壳撤掉模糊之后，唯一会随内容增长的是**评论条**，而评论条一律用
-              `-flat`（零 backdrop-filter）。真模糊只剩三处固定位置：正文卡、
-              热评卡、视频面板的返回按钮等零散控件——与「同屏 ≤ 8」的预算相符。
+              外壳撤掉模糊之后，唯一会随内容增长的是**评论条**：只有前
+              `LEAD_GLASS_COMMENTS` 条给真模糊（它们落在首屏，看得最久），其余
+              一律 `-flat`（零 backdrop-filter），所以模糊实例数**不随翻页增长**。
+              固定支出是作者行 / 正文 / 热评三张卡 + 视频面板的返回按钮等零散
+              控件，与「同屏 ≤ 8」的预算相符。
 
               ⚠️ 这里不能写 `overflow-*` 滚动：滚动容器是信息栏**内部**那一层
               （`FeedInfoPanel` 的 `overflow-y-auto`）。`-flat` 的描边 `::before`
