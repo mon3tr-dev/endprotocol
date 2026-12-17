@@ -28,28 +28,28 @@
     "echarts": "^6.1.0",
     "hls.js": "^1.7.4",
     "i18next": "^27.0.1",
-    "lucide": "1.70.0",
+    "lucide": "1.91.0",
     "morphicons": "^2.0.2",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-i18next": "^18.0.0",
     "react-router-dom": "^7.18.5",
-    "tailwind-merge": "^3.7.0",
+    "tailwind-merge": "^3.7.3",
     "tailwind-variants": "^4.0.1",
     "uuid": "^14.0.3"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.5",
     "@tauri-apps/cli": "~2.12.1",
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.12",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "6.2.1",
+    "@vitejs/plugin-react": "6.3.1",
     "tailwindcss": "4.3.5",
     "typescript": "7.0.2",
-    "vite": "8.3.6",
+    "vite": "8.4.3",
     "vite-tsconfig-paths": "^6.1.1"
   }
 }
