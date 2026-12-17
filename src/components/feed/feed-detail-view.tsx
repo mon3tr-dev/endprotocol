@@ -242,6 +242,7 @@ function FeedInfoPanel({
   commentBusy,
   commentError,
   onSubmitComment,
+  onOpenLink,
   showActions,
   className,
 }: {
@@ -278,6 +279,13 @@ function FeedInfoPanel({
   commentBusy: boolean;
   commentError: boolean;
   onSubmitComment: () => void;
+  /**
+   * 正文 / 评论里行内链接的落点。
+   *
+   * 不传 = 内置浏览器。传了则由页面层决定 —— 正文里贴的站内帖子地址
+   * （`https://www.skland.com/article?id=<itemId>`）要换成应用内详情。
+   */
+  onOpenLink?: (href: string) => void;
   /** 视频浮层模式：互动按钮已在画面上，这里不再重复一行 */
   showActions: boolean;
   className?: string;
@@ -429,6 +437,7 @@ function FeedInfoPanel({
         ) : paragraphs.length > 0 ? (
           <FeedRichParagraphs
             paragraphs={paragraphs}
+            onOpenLink={onOpenLink}
             className="flex flex-col gap-1.5"
             paragraphClassName="text-sm leading-relaxed text-foreground"
           />
@@ -562,6 +571,7 @@ function FeedInfoPanel({
             </p>
             <FeedRichParagraphs
               paragraphs={commentBodyRuns(hotComment.comment)}
+              onOpenLink={onOpenLink}
               className="mt-0.5 flex flex-col gap-1"
               paragraphClassName="text-sm text-foreground/90"
             />
@@ -629,6 +639,7 @@ function FeedInfoPanel({
                   </div>
                   <FeedRichParagraphs
                     paragraphs={commentBodyRuns(comment.comment)}
+                    onOpenLink={onOpenLink}
                     className="mt-0.5 flex flex-col gap-1"
                     paragraphClassName="text-sm text-foreground/90"
                   />
@@ -697,6 +708,14 @@ export interface FeedDetailViewProps {
   /** 互动状态变化后通知外层同步列表里的那一项 */
   onEntryChanged: (itemId: string, patch: EntryPatch) => void;
   /**
+   * 正文 / 评论里行内链接的落点。
+   *
+   * 不传 = 内置浏览器（`FeedRichParagraphs` 内部默认）。传了则由页面层决定 ——
+   * 正文里贴的站内帖子地址（`https://www.skland.com/article?id=<itemId>`）要
+   * 换成**应用内详情**，与消息中心、简介里的同一类链接保持同一个落点。
+   */
+  onOpenLink?: (href: string) => void;
+  /**
    * 点作者 → 打开作者主页。不传则不显示「查看主页」入口（主页自己的作品
    * 详情就用不上 —— 免得「我自己」的主页又被自己的作品点进去）。
    */
@@ -740,6 +759,7 @@ export function FeedDetailView({
   userId,
   onBack,
   onEntryChanged,
+  onOpenLink,
   onOpenAuthor,
   videoQueue,
   onVideoQueueAdvance,
@@ -1295,6 +1315,7 @@ export function FeedDetailView({
       commentPage={commentPage}
       loadingMore={loadingMore}
       onLoadMore={() => void loadMoreComments()}
+      onOpenLink={onOpenLink}
       commentText={commentText}
       onCommentTextChange={(value) => {
         setCommentText(value);

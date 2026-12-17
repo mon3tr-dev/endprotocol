@@ -1309,6 +1309,8 @@ export default function MediaFeedPage() {
             onBack={popView}
             onEntryChanged={handleEntryChanged}
             onOpenAuthor={handleOpenAuthorFromDetail}
+            /* 正文 / 评论里的站内帖子链接 → 应用内详情，其余走内置浏览器 */
+            onOpenLink={openNotificationLink}
             /* 共享元素打开动画的起点（点击那一刻量好的卡片封面矩形） */
             origin={currentView.origin ?? null}
             /* 连播切过来的那一条不再播打开动画（见 FeedView.animateIn） */

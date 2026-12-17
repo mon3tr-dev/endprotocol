@@ -978,10 +978,16 @@ seq 309 / 311 / 313 证明 `pageSize` 上限是 **20**（后端
 > 链接」和「消息里的帖子深链」走的是同一条路径。
 
 > **正文里的链接（§3.2 的 `link` 行内元素）是另一套判定**：只有 `http(s)`
-> 才渲染成可点按钮（走内置浏览器）；`skland://tag?id=`（话题）与 `bilibili`
-> 渲染成**不可点的**主色文字 —— 应用内既没有话题页也没有 B 站页，
-> 做成可点却什么都不发生比不可点更糟。见 `components/feed/feed-rich-text.tsx`
-> 的 `LinkRun`。
+> 才渲染成可点按钮；`skland://tag?id=`（话题）与 `bilibili` 渲染成**不可点的**
+> 主色文字 —— 应用内既没有话题页也没有 B 站页，做成可点却什么都不发生比
+> 不可点更糟。见 `components/feed/feed-rich-text.tsx` 的 `LinkRun`。
+>
+> 可点的 `http(s)` **落点同样归一到 `openNotificationLink()`**（2026-12 加）：
+> `feed-rich-text.tsx` 只把 href 透传给 `onOpenLink`，由页面层用
+> `sklandArticleId()` 判定是不是站内帖子 —— 是就压入详情视图，不是才交给
+> 内置浏览器。于是「正文里贴的 `skland.com/article?id=`」「简介里贴的同款
+> 地址」「消息里的 `skland://detail?id=`」三类来源落到同一个页面，
+> 区别只在入口。取详情失败时与通知那条路径一致，退回网页版而不是弹空壳。
 
 ### 12.5 我的收藏 `GET /api/v2/action/list?action=21`
 

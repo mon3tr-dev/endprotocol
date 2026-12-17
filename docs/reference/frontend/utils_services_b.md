@@ -852,6 +852,13 @@
 - 半角 `)` / `]` / `,` / `.` / `!` 则故意先吃进 URL 再剥 —— 正则里直接排除会把 `https://en.wikipedia.org/wiki/Foo_(bar)` 这类合法地址截断。
 - `sklandArticleId` 只认 `/article` 路径：`/tag`、`/toolbox` 这些页面没有帖子详情可跳，仍然交给内置浏览器；`id` 非数字时宁可走网页版，也不在应用内弹一个取不到数据的空详情。查询串里的 `utm_*` 等分享参数不影响解析（只取 `id`）。
 - 调用方：`src/components/ui/collapsible-text.tsx`（`splitTextLinks` 渲染可点片段）、`src/components/feed/feed-notifications-view.tsx` 的 `parseNotificationLink`（`sklandArticleId` 把帖子网页版映射成 `{ itemId }`）。
+- `sklandArticleId` 是**「文本里的站内帖子」唯一的识别器**，三个入口共用：
+  简介 / 合集简介（`collapsible-text.tsx`）、消息中心的 `link` 字段、**正文行内
+  `link` 元素**（经 `feed-rich-text.tsx` 的 `onOpenLink` 透传）。前两者由各视图把
+  `openNotificationLink` 传给 `onOpenLink`；详情视图同理（`FeedDetailView.onOpenLink`）。
+  三者最终都收敛到 `pages/media-feed.tsx` 的 `openNotificationLink`，落点一致。
+  ⚠️ `collapsible-text.tsx` 的**默认**（不传 `onOpenLink`）仍是 `openInAppBrowser` ——
+  `pages/account.tsx` 的账户简介就走默认值，那里没有 feed 的 `viewStack`，只能开浏览器。
 - 没有引第三方 linkify 依赖：需求只覆盖 `http(s)` 一种形态，引库反而要处理协议白名单、尾部标点这些同样的边界。已知取舍：邮箱与裸域名（不带协议头的 `skland.com/article?id=…`）**不识别**为链接 —— 抓包里简介全是纯文字，先把误报压到 0，需要时再放开协议前缀这一条件。
 
 ## `src/utils/videoProxy.ts`

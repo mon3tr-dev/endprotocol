@@ -5,7 +5,7 @@
 
 ## `src/components/feed/feed-detail-view.tsx`
 **职责**：内容详情**整窗视图**（不是弹窗）。占满 `<main>` 内容区，左上角统一返回键（`FeedViewHeader`）；图文帖走「左媒体 / 右信息」两栏，视频帖走「沉浸式」（媒体铺满 + 浮层按钮 + 右侧滑出评论面板，返回键浮在画面上）。
-**导出**：`FeedDetailView`（props: `entry` / `userId` / `onBack` / `onEntryChanged` / `onOpenAuthor?` / `videoQueue?` / `onVideoQueueAdvance?` / `onVideoQueueExhausted?` / `origin?` / `animateIn?`）、`EntryPatch`。`origin` 是共享元素打开动画的起点矩形；`animateIn` 缺省 `true`，连播/上滑切过来的那一条传 `false`。
+**导出**：`FeedDetailView`（props: `entry` / `userId` / `onBack` / `onEntryChanged` / `onOpenLink?` / `onOpenAuthor?` / `videoQueue?` / `onVideoQueueAdvance?` / `onVideoQueueExhausted?` / `origin?` / `animateIn?`）、`EntryPatch`。`origin` 是共享元素打开动画的起点矩形；`animateIn` 缺省 `true`，连播/上滑切过来的那一条传 `false`。`onOpenLink` 是正文/热评/评论里**行内链接**的落点，不传 = 内置浏览器。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
@@ -20,14 +20,14 @@
 | `likeFeedback` / `collectFeedback` / `followFeedback` | 约 289 | 信息栏三个互动按钮的点击反馈（`useActionFeedback`，见 [entry_and_app.md](entry_and_app.md)）。光环只给视频浮层用，长条按钮上只有图标缩放 |
 | `overlayLikeFeedback` / `overlayCollectFeedback` | 约 783 | 视频浮层两个按钮的反馈，**与信息栏是两套独立状态**：位置互不相干，但 `FeedInfoPanel` 是本组件的子节点，共用一份 phase 会「点浮层、信息栏也跟着弹」 |
 | `FeedNextPreview` | 约 130 | 上滑联播的**下一条预览层**：封面 + 标题 + 作者/点赞/时间，**不挂播放器**（避免「划一下试试」也建一路 HLS）。只有当前是视频帖且有下一条时渲染 |
-| `FeedInfoPanel` | 约 213 | 作者 / 正文 / 态度标签 / 互动合计 / 热评 / 评论列表 + 底部固定输入框。**图文帖与视频帖共用一份实现**，只是摆放容器不同。2026-12 起作者行的按钮是**关注 / 已关注**（不再是「主页」），头像与昵称都可点进作者主页 |
-| `FeedDetailViewProps` | 约 570 | `entry`（已收窄为 `FeedEntry`，视图栈保证非空）等，见上 |
-| `FeedDetailView` | 约 616 | 取数（详情 + 第一页评论）、可写点赞/收藏/关注/评论状态、查看器与视频/图文形态切换、连播调度、上滑手势 |
+| `FeedInfoPanel` | 约 220 | 作者 / 正文 / 态度标签 / 互动合计 / 热评 / 评论列表 + 底部固定输入框。**图文帖与视频帖共用一份实现**，只是摆放容器不同。2026-12 起作者行的按钮是**关注 / 已关注**（不再是「主页」），头像与昵称都可点进作者主页 |
+| `FeedDetailViewProps` | 约 703 | `entry`（已收窄为 `FeedEntry`，视图栈保证非空）等，见上 |
+| `FeedDetailView` | 约 757 | 取数（详情 + 第一页评论）、可写点赞/收藏/关注/评论状态、查看器与视频/图文形态切换、连播调度、上滑手势 |
 | `nextEntry` | 约 943 | `videoQueue[queueIndex + 1]`：上滑手势的目标。没有它时手势**不启用**（滑到一半去等接口只能弹回来） |
 | `swipe` | 约 956 | `useFeedSwipeAdvance({enabled, onAdvance})`。`enabled = canAutoAdvance && nextEntry && !commentsOpen`；`onAdvance` 复用 `advanceRef`，与「播完自动切」走同一条路径 |
 | `EntryPatch` | 约 42 | `{like?, collect?, commentDelta?}`：详情视图 → 列表的回写通道 |
 | `stageBackdrop` | 约 1174 | 舞台 mica 底色的 `--stage-*` 变量，由 `useStageBackdrop` 按**第一项媒体**（图或视频封面）算出。铺在**包住顶栏与舞台的那层 div**（约 1329）上，而不是只铺舞台 —— 视频帖的悬浮顶栏与浮层互动数字是舞台的**兄弟节点**，变量铺在舞台上它们读不到，会回落到 `:root` 的浅色兜底，表现就是「视频播放时顶部一条白色渐变条」。舞台那一层（约 1449）仍写一份，值相同。视频帖传 `forceDark` |
-| `FeedInfoPanel.paragraphs` | 约 213 | 正文/热评/评论列表统一走 `FeedRichParagraphs`（`feed-rich-text.tsx`），每段是 `FeedInlineRun[][]`，由 `documentRuns` / `commentBodyRuns` 产出 |
+| `FeedInfoPanel.paragraphs` / `.onOpenLink` | 约 252 / 288 | 正文/热评/评论列表统一走 `FeedRichParagraphs`（`feed-rich-text.tsx`），每段是 `FeedInlineRun[][]`，由 `documentRuns` / `commentBodyRuns` 产出；三处渲染都带上 `onOpenLink`（正文约 440、热评约 574、评论约 642） |
 
 **备注**：
 
@@ -133,19 +133,19 @@
 
 ## `src/components/feed/feed-rich-text.tsx`
 **职责**：把 `document` / `comment` 富文本的行内元素（`text` / `emoji` / `sticker` / `link` / `at`）渲染成一段可读文字。原先只认 `kind === "text"`，纯表情/贴纸评论会**整条渲染成空**（抓包 263 篇正文里 40 篇如此）。表情与贴纸**显示真实图片**（2026-12 接入，见 `utils_services_b.md` 的 `stickerAssets.ts`）。
-**导出**：`FeedInlineRuns`（props: `runs: FeedInlineRun[]`）、`FeedRichParagraphs`（props: `paragraphs: FeedInlineRun[][]` / `className?` / `paragraphClassName?`）。
+**导出**：`FeedInlineRuns`（props: `runs: FeedInlineRun[]` / `onOpenLink?`）、`FeedRichParagraphs`（props: `paragraphs: FeedInlineRun[][]` / `onOpenLink?` / `className?` / `paragraphClassName?`）。`onOpenLink` 不传时链接走内置浏览器。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `LINK_CLASS` / `ASSET_CLASS` / `STICKER_IMG_CLASS` | feed-rich-text.tsx:39 / 43 / 54 | 链接样式；表情的**文字胶囊**兜底样式；表情/贴纸**真图**样式（`h-[1.35em]` 按字号缩放 + `align-[-0.32em]` 压到基线中段，避免把行撑开） |
-| `LinkRun` | :62 | `http(s)` 链接渲染成 `<button>`，点击走 `openInAppBrowser`；`skland://` 深链（话题 `skland://tag?id=…`）渲染成**不可点的**主色 span —— 应用内没有对应页面，能点却什么都不发生更糟 |
-| `StickerRun` | :105 | `emoji` / `sticker`：`useStickerImage(run.assetId)` 拿 **blob URL** 画 `<img>`（`alt`/`title` 用文案，图裂时浏览器显示文案、读屏器读得懂）；拿不到图（离线 / 清单无此 id / 下载失败）退回 `ASSET_CLASS` 文字胶囊 |
-| `RuleRun` | :123 | `horizontalLine` 块 → `<hr className="my-3 h-px border-0 bg-separator/70">`。`kind` 编号 2/4 只是样式档位，统一画成一条细线 |
-| `Run` | :128 | 单个 `FeedInlineRun` 的分发。`rule` → `RuleRun`；`at` 用主色；`bold` / `italic` / `strikeThrough` / `underline` 逐项转 CSS |
-| `isNeutral(color)` | :161 | 丢掉「近黑」的 `color`。服务端给正文默认色下发的是硬编码 `#222222`（130/151 次），深色主题下照搬会让整段文字变黑 |
-| `isDarkSurface()` | :182 | 读 `<html class>` 判断当前是否深色主题（`isNeutral` 只在深色下丢弃近黑） |
-| `FeedInlineRuns` | :188 | 一行内联元素，`<span>` 序列 |
-| `FeedRichParagraphs` | :218 | 段落列表，每段一个 `<p>`；空段落跳过；**分隔线段不套 `<p>`**（`<hr>` 不是 `<p>` 的合法子元素，浏览器会提前闭合它） |
+| `LINK_CLASS` / `ASSET_CLASS` / `STICKER_IMG_CLASS` | feed-rich-text.tsx:46 / 50 / 61 | 链接样式；表情的**文字胶囊**兜底样式；表情/贴纸**真图**样式（`h-[1.35em]` 按字号缩放 + `align-[-0.32em]` 压到基线中段，避免把行撑开） |
+| `LinkRun` | :71 | `http(s)` 链接渲染成 `<button>`，点击走 `onOpenLink`（外层注入，见备注），**没给就退化成** `openInAppBrowser`；`skland://` 深链（话题 `skland://tag?id=…`）渲染成**不可点的**主色 span —— 应用内没有对应页面，能点却什么都不发生更糟 |
+| `StickerRun` | :121 | `emoji` / `sticker`：`useStickerImage(run.assetId)` 拿 **blob URL** 画 `<img>`（`alt`/`title` 用文案，图裂时浏览器显示文案、读屏器读得懂）；拿不到图（离线 / 清单无此 id / 下载失败）退回 `ASSET_CLASS` 文字胶囊 |
+| `RuleRun` | :139 | `horizontalLine` 块 → `<hr className="my-3 h-px border-0 bg-separator/70">`。`kind` 编号 2/4 只是样式档位，统一画成一条细线 |
+| `Run` | :144 | 单个 `FeedInlineRun` 的分发。`rule` → `RuleRun`；`at` 用主色；`bold` / `italic` / `strikeThrough` / `underline` 逐项转 CSS |
+| `isNeutral(color)` | :183 | 丢掉「近黑」的 `color`。服务端给正文默认色下发的是硬编码 `#222222`（130/151 次），深色主题下照搬会让整段文字变黑 |
+| `isDarkSurface()` | :204 | 读 `<html class>` 判断当前是否深色主题（`isNeutral` 只在深色下丢弃近黑） |
+| `FeedInlineRuns` | :210 | 一行内联元素，`<span>` 序列；把 `onOpenLink` 透传给 `Run` |
+| `FeedRichParagraphs` | :256 | 段落列表，每段一个 `<p>`；空段落跳过；**分隔线段不套 `<p>`**（`<hr>` 不是 `<p>` 的合法子元素，浏览器会提前闭合它） |
 
 **备注**：
 - 行内元素 → `FeedInlineRun` 的归一化在 `types/feed.ts`（`documentRuns` / `commentBodyRuns`），
@@ -157,6 +157,12 @@
   服务端给的 `text`（「干杯」「加油」）只作为不可用时的兜底与无障碍文案。
 - `StickerRun` 必须**单独成组件**：`Run` 对 `text` 片段是提前 return 的，
   hook 不能写在条件分支里。
+- **行内链接的落点由外层注入**（`onOpenLink`，2026-12 加）：正文里常出现指向
+  站内帖子的 `https://www.skland.com/article?id=<itemId>`（分享文案粘进正文、
+  官方活动引导）。交给内置浏览器要先加载整站再跳转，而**帖子 id → 详情视图**
+  的换算只有页面层会做（`pages/media-feed.tsx` 的 `openNotificationLink`，
+  与消息中心、简介里的同一类链接共用一条路径）。本文件只渲染、不认识帖子 id，
+  所以只把 href 透传出去；不传 `onOpenLink` 时仍是内置浏览器（独立使用不退化）。
 
 ## `src/components/feed/feed-view-header.tsx`
 **职责**：详情 / 搜索 / 作者主页三个整窗视图共用的顶栏 —— **左上角返回键** + 标题 + 右侧动作区。

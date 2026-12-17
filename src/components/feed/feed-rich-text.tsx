@@ -29,8 +29,15 @@ import { useStickerImage } from "@/utils/stickerAssets";
  *
  * # 链接
  *
- * - `http(s)://` → 内置浏览器（`openInAppBrowser`）。评论里的活动链接是用户
- *   最想点开的东西，交给系统浏览器会把用户踢出应用。
+ * - `http(s)://` → 由外层给的 `onOpenLink` 决定落点；没给就退化成内置浏览器
+ *   （`openInAppBrowser`）。评论里的活动链接是用户最想点开的东西，交给系统
+ *   浏览器会把用户踢出应用。
+ *
+ *   **为什么落点要由外层决定**：正文里常有指向站内帖子的
+ *   `https://www.skland.com/article?id=<itemId>`（分享文案粘进正文、官方活动
+ *   引导），交给内置浏览器会先加载整站再跳转；外层知道怎么把它换成应用内
+ *   详情视图（`pages/media-feed.tsx` 的 `openNotificationLink`）。本文件只做
+ *   渲染、不认识帖子 id，所以只透传 href。
  * - `skland://` → **不可点**，只做高亮。这是森空岛自己的深链（`skland://tag?id=`
  *   这类标签页在本应用里没有落点），点了没反应比点了出事好。
  */
@@ -58,8 +65,16 @@ const STICKER_IMG_CLASS = "mx-0.5 inline-block h-[1.35em] w-auto max-w-none alig
  * `skland://` 这种不可跳转的深链渲染成 `<span>` 而不是禁用按钮 —— 禁用按钮
  * 会带 `disabled` 语义（读屏器念「不可用」），而它其实只是**没有对应页面**，
  * 高亮展示即可。
+ *
+ * `onOpenLink` 由外层注入（见文件头 §链接）；不传就走内置浏览器。
  */
-function LinkRun({ run }: { run: FeedInlineRun }) {
+function LinkRun({
+  run,
+  onOpenLink,
+}: {
+  run: FeedInlineRun;
+  onOpenLink?: (href: string) => void;
+}) {
   const href = run.href ?? "";
   const external = href.startsWith("http://") || href.startsWith("https://");
 
@@ -67,7 +82,8 @@ function LinkRun({ run }: { run: FeedInlineRun }) {
     event.stopPropagation();
     if (!external) return;
     try {
-      openInAppBrowser(href);
+      if (onOpenLink) onOpenLink(href);
+      else openInAppBrowser(href);
     } catch (error) {
       logError("Failed to open feed inline link", error, "FeedRichText");
     }
@@ -125,8 +141,14 @@ function RuleRun() {
 }
 
 /** 一段文字里的单个行内片段。 */
-function Run({ run }: { run: FeedInlineRun }) {
-  if (run.kind === "link") return <LinkRun run={run} />;
+function Run({
+  run,
+  onOpenLink,
+}: {
+  run: FeedInlineRun;
+  onOpenLink?: (href: string) => void;
+}) {
+  if (run.kind === "link") return <LinkRun run={run} onOpenLink={onOpenLink} />;
   if (run.kind === "emoji" || run.kind === "sticker") return <StickerRun run={run} />;
   if (run.kind === "rule") return <RuleRun />;
   if (run.kind === "at") {
@@ -185,11 +207,18 @@ function isDarkSurface(): boolean {
 }
 
 /** 一个段落：把片段串起来。 */
-export function FeedInlineRuns({ runs }: { runs: FeedInlineRun[] }) {
+export function FeedInlineRuns({
+  runs,
+  onOpenLink,
+}: {
+  runs: FeedInlineRun[];
+  /** 行内链接的落点（不传 = 内置浏览器），见文件头 §链接 */
+  onOpenLink?: (href: string) => void;
+}) {
   return (
     <>
       {runs.map((run, index) => (
-        <Run key={index} run={run} />
+        <Run key={index} run={run} onOpenLink={onOpenLink} />
       ))}
     </>
   );
@@ -198,6 +227,15 @@ export function FeedInlineRuns({ runs }: { runs: FeedInlineRun[] }) {
 interface FeedRichParagraphsProps {
   /** 段落数组（`documentRuns` / `commentBodyRuns` 的输出） */
   paragraphs: FeedInlineRun[][];
+  /**
+   * 行内链接的落点。
+   *
+   * 不传 = 走内置浏览器。传了则由外层决定 —— 正文里的
+   * `https://www.skland.com/article?id=<itemId>` 要换成**应用内帖子详情**，
+   * 而只有页面层知道怎么把 id 换成详情视图（见 `pages/media-feed.tsx` 的
+   * `openNotificationLink`）。本组件只渲染，不认识帖子 id。
+   */
+  onOpenLink?: (href: string) => void;
   /** 段落容器（外层 `div`）的样式 */
   className?: string;
   /** 单个段落（`p`）的样式 */
@@ -219,6 +257,7 @@ export function FeedRichParagraphs({
   paragraphs,
   className,
   paragraphClassName,
+  onOpenLink,
 }: FeedRichParagraphsProps) {
   if (paragraphs.length === 0) return null;
   return (
@@ -234,7 +273,7 @@ export function FeedRichParagraphs({
               .filter(Boolean)
               .join(" ")}
           >
-            <FeedInlineRuns runs={runs} />
+            <FeedInlineRuns runs={runs} onOpenLink={onOpenLink} />
           </p>
         );
       })}

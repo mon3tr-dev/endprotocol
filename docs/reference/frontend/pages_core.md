@@ -419,6 +419,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 | `unreadSeqRef` / `unreadOwnerRef` | media-feed.tsx:481 / 488 | 角标的会话栅栏 / 角标当前属于哪个账户。**与 `sessionSeqRef` 分开**：那个管推荐流列表，共用会让「进一次详情」就把列表会话顶掉 |
 | `refreshUnread` | media-feed.tsx:644 | 拉未读角标。⚠️ 用 `unreadTotalCount(count)`（`types/feed.ts`）而**不是** `count.total` —— 后者只统计互动，系统消息/活动通知一条不算，导致「有未读但角标不亮」。失败静默（保持「无角标」而不是留一个过期数字）。**带会话栅栏**：回来时序号变了就整个丢弃（含失败分支），否则切账户时旧响应会把新账号的角标清空 |
 | `pushView` / `popView` / `openEntry` / `openAuthor` | media-feed.tsx:487 / 515 / 565 / 572 | 压栈（**压栈前**读 `scrollTop` 存进 `feedScrollRef`）/ 弹栈（重置连播会话；滚动还原交给 `useLayoutEffect`）/ 打开详情 / 打开主页 |
+| `openNotificationLink` | media-feed.tsx:694 | **所有「文本里的链接」的统一落点**（通知、简介、合集简介、正文行内链接）。经 `parseNotificationLink` 归一：站内帖子（`skland://detail?id=` 或 `skland.com/article?id=`）先 `fetchSklandFeedItem` 换完整条目再 `pushView({kind:"detail", origin:null})`，失败退回网页版；其余交给 `openInAppBrowser`。⚠️ 从消息里点进来没有卡片可量，`origin` 传 `null`（退化成淡入） |
 | `replaceTopEntry` | media-feed.tsx:1109 | 连播切下一条（**播完自动切**与**上滑手动切**共用）：**替换栈顶**而不是压栈（否则连播一串会堆几十层，返回要按几十次），并置 `animateIn: false` —— 切条那一帧画面已被上一条的滑动/甩出动画带到位，再播一次打开动画就是「刚滑到位又闪一下」 |
 | `accountOptions` | media-feed.tsx:1040 | 账户下拉选项：`{value, label, icon: <SelectAvatar …/>, hint?}`。**头像走 `icon` 而不是拼进 `label`**；`hint` 只在昵称重复时填 `userId`（多服小号同名时分不清） |
 | `masonryItems` / `columns` / `layoutColumns` / `gridClass` | media-feed.tsx:1074 / 1083 / 1073 / 1085 | 带 `{key, aspect, entry}` 的条目 → `useMasonryColumns` 分列结果；列数由 `useMediaQuery` 真实断点（1024/640）给 4/3/2。**必须同时驱动 JS 分列与 CSS 栅格**，只改一边会少掉整列内容（Tailwind 不能拼类名，所以映射成静态字面量） |
@@ -478,6 +479,17 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   **所有 feed 打开后弹窗一样大**，不再随内容比例跳动。
   视频帖走沉浸式形态（媒体铺满 + 浮层点赞/收藏/评论按钮 + 右侧滑出评论面板），
   图文帖走左右两栏（左媒体 / 右作者·正文·互动·热评·评论），窄屏统一上下堆叠。
+- **正文 / 评论里的行内链接也走 `openNotificationLink`（2026-12 加）**：正文的
+  `link` 行内元素（`docs/feed_api.md` §3.2）会被用户粘成
+  `https://www.skland.com/article?id=<itemId>`，分享文案与官方活动引导里尤其常见。
+  页面把 `openNotificationLink` 作为 `onOpenLink` 传给 `FeedDetailView`，后者透传到
+  `FeedRichParagraphs`（正文 / 热评 / 评论列表三处），于是站内帖子地址先经
+  `sklandArticleId()` 认出 id、`fetchSklandFeedItem` 换完整条目再压栈，其余 `http(s)`
+  才交给内置浏览器。⚠️ `feed-rich-text.tsx` 只透传 href、不认识帖子 id ——
+  「id → 详情视图」的换算只有页面层会做（`viewStack` 在这里）。
+- **正文里指向自己的链接会再压一层**：`skland.com/article?id=<当前条目>` 不特判，
+  点它会压入一条同样的详情（返回键回来即可）。特判要在页面层比对
+  `currentView.entry.item.id`，而正文渲染层拿不到这个上下文，故暂不处理。
 - **视频帖「一律只显示视频」**：`buildDetailMediaItems` 把视频帖里的配图摘掉，
   `MediaPager.hideChrome` 关掉页码徽标/左右箭头/底部圆点/`▶ 视频 720P` 角标；
   标题栏改成**悬浮**的（`absolute` 叠在画面上，鼠标移动出现、静止 2s 淡出）。
