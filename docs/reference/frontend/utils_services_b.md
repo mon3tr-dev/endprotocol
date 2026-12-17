@@ -801,7 +801,7 @@
 ## `src/utils/stickerAssets.ts`
 **职责**：把富文本里 `emoji` / `sticker` 行内元素的 **id 解析成真实图片地址**（2026-12 接入）。表情/贴纸以前直接画服务端给的 `text`（「干杯」「加油」）当胶囊，现在显示成套 webp 美术资源。
 **导出**：类型（无）；函数 `loadStickerCatalog()`、`cachedStickerUrl(id)`、`clearStickerCatalog()`、hook `useStickerImage(id)`。
-**主要依赖**：浏览器 `fetch`（清单接口）、`@/hooks/useCachedImage`（真正取图）、`@/utils/logger`（`logDebug` / `logError`）。**无 Tauri 命令直调、无 Rust 侧改动**。
+**主要依赖**：浏览器 `fetch`（清单接口）、`@/hooks/useCachedImage`（真正取图）、`@/utils/logger`（`logDebug` / `logError`）。**无 Tauri 命令直调** —— 但本文件能拿到 id 的前提是**后端 `models/feed.rs` 的 `FeedInlineText` 保留了 `id` 字段**，见下方备注第一条。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
@@ -814,6 +814,15 @@
 | `useStickerImage` | :169 | `(id?: string) => string`。id → CDN 地址 → `useCachedImage` → **blob URL**；拿不到返回**空串** |
 
 **备注**：
+- 🔴 **本链路上游还依赖后端一个字段，排查时别只看这里**（2026-12 踩过）：
+  `emoji` / `sticker` 的 `id` 由 Rust 侧 `models/feed.rs` 的 `FeedInlineText`
+  透传，而那个结构体一度只有 `text`，serde 把 `id` 静默丢弃 → `inlineRun()` 拿到的
+  `el.emoji.id` 是 `undefined` → `assetId` 为空 → `useStickerImage("")` → **所有**
+  表情退化成文字胶囊。**症状与「清单拉不到」完全一样**（都走同一个空串兜底），
+  但清单接口当时是好的：33 分类 + `emoji`，557 张图、`skland_emoji__Wow_anger`
+  等 id 全部命中。排查顺序建议：先确认清单接口 → 再看 `download_image` →
+  **最后一定要看 IPC 回来的 JSON 里 `emoji.id` 到底有没有值**，别停在「清单能拉、
+  id 能命中」就断定是本文件的问题。
 - **接口不需要登录**：裸 `curl`（不带任何请求头）实测 200 / 约 86KB。响应带
   `access-control-allow-origin: *`，且 `tauri.conf.json` 的 `app.security.csp = null`，
   所以 WebView 里可以直接 `fetch`。**不需要**走 Rust 的 `fetch_url` 转发。

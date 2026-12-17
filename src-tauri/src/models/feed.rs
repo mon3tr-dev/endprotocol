@@ -533,10 +533,25 @@ pub struct FeedInlineLink {
     pub text: String,
 }
 
-/// 行内元素的文本载荷
+/// 行内元素的载荷：可显示文案 + 可选的资源 id。
+///
+/// ⚠️ `id` **不能**省掉。`emoji` / `sticker` / `at` 的载荷形状是
+/// `{"id":"skland_emoji__Wow_anger","text":"红温"}`，早期这里只声明了 `text`，
+/// serde 把 `id` 静默丢掉，前端 `FeedInlineElement.emoji.id` 于是永远是
+/// `undefined` —— `assetId` 缺失使 `useStickerImage` 一路返回空串，正文和评论里
+/// 的表情**全部**退化成文字胶囊（「点赞」「爱你」），而贴纸清单接口本身是好的。
+/// 排查时容易被「清单能拉到、id 能命中」误导，实际是**根本没传到前端**。
+///
+/// `link` 用的是另一个结构（`FeedInlineLink`，`text` 是裸字符串而不是对象）。
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct FeedInlineText {
+    /// 贴纸清单里的资源 id（`emoji` / `sticker`）；`at` 的载荷里是用户 id。
+    ///
+    /// 用 `String` 而不是 `Option<String>`：前端 `FeedInlineAsset.id` 声明的是
+    /// 非空 `string`，`Option` 缺省时会序列化成 `null`，正好破坏那个契约。
+    /// 缺失时给空串，前端 `useStickerImage("")` 会直接退化回文字胶囊。
+    pub id: String,
     pub text: String,
 }
 
@@ -1281,6 +1296,34 @@ mod tests {
                 "#蘑菇清点大作战加油冥龙之影".to_string()
             ]
         );
+    }
+
+    /// 表情 / 贴纸的 **`id` 必须活到序列化输出**。
+    ///
+    /// 回归测试：载荷结构体曾经只有 `text`，serde 把 `id` 静默丢弃，前端拿不到
+    /// `assetId`，正文/评论里所有表情都退化成文字胶囊。断言要看**序列化之后的
+    /// JSON**，而不是只看 `plain_text()` —— 后者本来就不依赖 `id`，写成那样
+    /// 即使字段丢了也照样通过（这正是当初没被测试拦住的原因）。
+    #[test]
+    fn inline_asset_ids_survive_serialization() {
+        let raw = r##"{
+            "blockIds": ["b1"],
+            "blockMap": {
+                "b1": {"id":"b1","kind":"text","text":{"kind":"body","inlineElements":[
+                    {"kind":"emoji","emoji":{"id":"skland_emoji__Wow_anger","text":"红温"}},
+                    {"kind":"sticker","sticker":{"id":"cls&skd-1__cls&skd-1_13","text":"干杯"}},
+                    {"kind":"at","at":{"id":"5450726","text":"冥龙之影"}}]}}
+            }
+        }"##;
+        let doc: FeedDocument = serde_json::from_str(raw).expect("parse doc");
+        let json = serde_json::to_value(&doc).expect("serialize doc");
+        let elements = &json["blockMap"]["b1"]["text"]["inlineElements"];
+
+        assert_eq!(elements[0]["emoji"]["id"], "skland_emoji__Wow_anger");
+        assert_eq!(elements[1]["sticker"]["id"], "cls&skd-1__cls&skd-1_13");
+        assert_eq!(elements[2]["at"]["id"], "5450726");
+        // 文案不能因为加了 `id` 就丢
+        assert_eq!(elements[0]["emoji"]["text"], "红温");
     }
 
     /// `viewKind=1` 的视频内容：`duration` 是**毫秒字符串**，优先挑 720P。
