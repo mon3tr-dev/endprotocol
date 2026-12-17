@@ -386,7 +386,18 @@ export function FeedVolumeView({
           <>
             {/* ---------- 头部 ---------- */}
             <div className="px-3 pt-3 sm:px-4 wide:px-6">
-              <div className="lg-material-flat overflow-hidden rounded-2xl border border-separator/50">
+              {/*
+               * 合集头部用真玻璃 `.lg-material`（而不是 `.lg-material-flat`）：
+               * 整页只有这一块，实例数恒定，不随翻页增长 —— 正是 `-flat` 与
+               * `-material` 的分界线（后者要的就是「实例数有上限」）。它的
+               * `::before` 相对宿主定位、不随内容滚，所以滚动留在外层 :367，
+               * 这里只做裁切用的 `overflow-hidden`（纯裁切不建 backdrop root）。
+               *
+               * ⚠️ 不要给它挂 `bg-*` 底色：utilities 层排在 components 层之后，
+               * 会把 `.lg-material` 的 `background: transparent` 覆盖掉，玻璃
+               * 立刻变成一块实色。
+               */}
+              <div className="lg-material overflow-hidden rounded-2xl border border-separator/50">
                 <div className="flex flex-col gap-3 p-3 sm:flex-row sm:gap-4">
                   {/*
                    * 封面：`avgHue` 铺底。`RemoteThumb` 加载前是空框，而没有封面

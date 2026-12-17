@@ -464,6 +464,10 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 - **`list_id` / `listId` 是「会话」而不是「翻页游标」**：下拉刷新必须换新 UUID（新推荐会话），翻页必须复用同一个。两者混用会让服务端把翻页当成新会话，表现为「翻来翻去都是第一页」。
 - **视频连播的游标是 `startId`（内容 id）**，与推荐流的 `pageToken` 不是一套东西；会话参数是 `listId`（**驼峰**）。
 - **材质全部走 Liquid Glass 设计系统**（`styles/globals.css`）：卡片 **`.lg-material-flat`**（内容层，**无模糊**——见下条）、筛选胶囊/刷新/搜索 `.lg-control`（功能层，hover/按压提亮走 `.lg-glass-interactive` 作用在 `::before` 上，**不能**挂在宿主元素——宿主带 `filter` 会变成 backdrop root，模糊当场失效）、详情里的次级块与评论行 `.lg-material-row`、态度标签与创作者标签 `.lg-tag`。封面角标是唯一例外（纯色，理由见 `feed-card.tsx` 的 `MEDIA_BADGE_CLASS`）。
+- **「实例数有上限」的内容面板一律真玻璃 `.lg-material`（2026-12 补）**：四条此前**完全没有材质**、直接压在壁纸上的区域已经补齐 —— 图文帖的信息栏外壳（`feed-detail-view.tsx`，右栏 380px）、视频帖右侧滑出的评论面板（同一文件，原本是实色 `bg-surface`）、合集视图的头部卡（`feed-volume-view.tsx`）、作者主页的整个资料区（`feed-user-profile-view.tsx`，背景图 / 头像行 / 昵称简介 / 统计行共用一层）。它们都满足「一屏只有 1 个、不随内容增长」这条分界线，所以是 `.lg-material` 而不是 `-flat`。
+  - **每处只挂一层**：正文、互动条、热评、评论行仍然只做纯色叠加（`-row` / `-comment`），靠外层玻璃透出壁纸。给每条评论单独挂玻璃会让实例数随翻页线性增长，直接冲破「同屏 backdrop-filter ≤ 8」的预算 —— 一条帖几百楼就是几百个活合成层（与瀑布流卡片把内存顶到 800MB 同一个成因）。
+  - ⚠️ **加 `.lg-material` 时必须删掉该元素上的 `bg-*` 底色**：`@layer utilities` 的 `bg-surface` 会覆盖宿主规则里的 `background: transparent`，玻璃当场变成一块实色。视频帖评论面板原来是 `bg-surface shadow-xl`，两个工具类都要去掉（`--lg-shadow-material` 已自带投影）。
+  - ⚠️ 视频帖评论面板的 `transform + opacity` 滑出过渡**仍然安全**，理由是两个稳态都合法：展开态恒 `opacity-100`（不建 backdrop root，玻璃全程有效），收起态 `opacity-0` 且已 `inert` + `pointer-events-none`（看不见，退化无从观察，与 `.flip-out` 同一豁免）。**若将来给它加一个常驻可见的半透明态，必须把 opacity 从过渡里拿掉**。
 - **卡片为什么不用模糊材质（2026-12，内存 800MB 的根因）**：瀑布流**不虚拟化**，卡片渲染后永不卸载，几百张卡片同时在场。`.lg-material` 的 `::before` 是真实 `backdrop-filter` 层，每一张都让合成器为它单独保留一路 backdrop 采样 —— 几百个活模糊层直接把渲染进程内存推到几百 MB 到 1GB 量级，滚动一下就能涨到 800MB。设计系统的「内容层可以模糊」没有错，错的是**数量**：一屏个位数实例才在预算内（`globals.css` 末尾的性能预算把模糊限定在导航/标题栏、覆盖层与**实例数有限**的内容面板）。
   - `.lg-material-flat` = 同样的画布/噪点/描边/投影，去掉 `backdrop-filter`，改用**更高的不透明度**（`--lg-fill-material-flat`，比 `--lg-fill-material` 多 +14%）来维持同样的「材质感」。
   - ⚠️ 它**故意不加入** `@layer components` 里那份 `:is(.lg-regular,.lg-clear,…,.lg-material,…)` 宿主列表：那条规则会给宿主写 `background: transparent`，正好会把 flat 自己的填充抹掉。所以它在**另一段** `@layer components` 里单独声明填充。

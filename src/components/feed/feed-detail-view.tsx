@@ -1641,11 +1641,25 @@ export function FeedDetailView({
 
           {/* 图文帖：右侧（窄屏在下方）常驻信息栏。
               视频帖不渲染它 —— 那份信息放进下面滑出的评论面板。
-              纯文字帖（`hasMedia` 为假）时媒体那块根本不渲染，这里自然吃满宽度。 */}
+              纯文字帖（`hasMedia` 为假）时媒体那块根本不渲染，这里自然吃满宽度。
+
+              # 为什么整栏只挂**一层** `.lg-material`
+
+              正文、互动条、热门评论、评论行全都叠在这一个玻璃宿主里，各自只做
+              纯色叠加（`-row` / `-comment`）。反过来给每条评论单独挂玻璃会让
+              实例数随翻页线性增长，直接冲破「同屏 backdrop-filter ≤ 8」的预算
+              —— 一条帖几百楼，翻到底就是几百个活的合成层（瀑布流卡片当初正是
+              这么把内存顶到 800MB 的）。外壳一层玻璃之后，评论「看起来是玻璃」
+              这件事已经成立，内层不需要再模糊。
+
+              ⚠️ 这里只负责材质 / 边框：滚动容器是信息栏**内部**那一层
+              （`FeedInfoPanel` 的 `overflow-y-auto`）。材质 `::before` 是宿主的
+              `inset:0` 子元素，跟着宿主走而不跟内容滚；若把 `overflow-y-auto`
+              写在这一层，滚动时材质会被内容一起滚走、露出透明底。 */}
           {!isVideo ? (
             <div
               className={[
-                "flex min-h-0 flex-1 flex-col border-separator/50",
+                "lg-material flex min-h-0 flex-1 flex-col border-separator/50",
                 hasMedia
                   ? "border-t wide:w-[380px] wide:flex-none wide:border-l wide:border-t-0"
                   : "",
@@ -1665,13 +1679,27 @@ export function FeedDetailView({
              * 同时过渡 `transform` + `opacity`，时长用 `--lg-dur-slow`
              * （420ms）+ `emphasized` 曲线，是抽屉这一层级的统一节奏。
              *
-             * 只做 transform + opacity 是安全的：面板自己是实色 `bg-surface`，
-             * 既不是玻璃宿主也不是玻璃祖先，不会破坏 backdrop-filter。
+             * # `opacity` 与玻璃（面板从实色 `bg-surface` 改成 `.lg-material` 时补）
+             *
+             * `opacity < 1` 的元素会按 CSS Filter Effects 成为 backdrop root：
+             * 它自身与后代的玻璃在那段时间里采样不到背后的画面，退化成一块半透明
+             * 色（见 `globals.css` 里 `screenshot-preview-zoom-in` 上方的说明）。
+             * 这条过渡仍然留着的理由是**两个稳态都安全**：
+             *   - 展开态恒为 `opacity-100`（= 1，不建 backdrop root）→ 玻璃全程有效；
+             *   - 收起态恒为 `opacity-0` → 此时面板 `inert` + `pointer-events-none`，
+             *     屏幕上根本看不见它，退化无从观察（与 `.flip-out` 的豁免同理）。
+             * 只有滑出的那 200ms 里玻璃是「退化」的，而那一瞬面板正在从无到有地
+             * 出现，还没有可参照的落位形态，观感上察觉不到。
+             *
+             * ⚠️ 反过来说：若哪天给面板加一个「常驻可见的半透明态」，这条过渡
+             * 立刻变成缺陷源 —— 那时必须把 opacity 从过渡里拿掉、只留 transform。
              */}
             <div
               className={[
                 // 面板贴满整个高度（视频帖的顶栏是悬浮的、会淡出，不需要让位）。
-                "absolute inset-y-0 right-0 z-[3] flex w-[min(400px,100%)] flex-col border-l border-separator/60 bg-surface shadow-xl",
+                // `z-[3]` 工具类会覆盖 `.lg-material` 在 @layer components 里的
+                // `z-index: 0`；`absolute` 同理覆盖它的 `position: relative`。
+                "lg-material absolute inset-y-0 right-0 z-[3] flex w-[min(400px,100%)] flex-col border-l border-separator/60",
                 "[transition:transform_var(--lg-dur-slow)_var(--lg-ease-emphasized),opacity_var(--lg-dur-base)_var(--lg-ease-standard)]",
                 commentsOpen
                   ? "translate-x-0 opacity-100"
