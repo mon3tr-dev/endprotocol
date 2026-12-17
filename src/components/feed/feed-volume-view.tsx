@@ -387,17 +387,24 @@ export function FeedVolumeView({
             {/* ---------- 头部 ---------- */}
             <div className="px-3 pt-3 sm:px-4 wide:px-6">
               {/*
-               * 合集头部用真玻璃 `.lg-material`（而不是 `.lg-material-flat`）：
-               * 整页只有这一块，实例数恒定，不随翻页增长 —— 正是 `-flat` 与
-               * `-material` 的分界线（后者要的就是「实例数有上限」）。它的
-               * `::before` 相对宿主定位、不随内容滚，所以滚动留在外层 :367，
+               * 合集头部卡：`-flat`，不是真玻璃。
+               *
+               * 实例数上它完全够格（整页就这一块，不随翻页增长），否决它的是
+               * **子件**：底行的收藏按钮是 `.lg-control`，它的 `::before` 自带
+               * 一层 backdrop-filter；宿主再挂 `.lg-material` 就是嵌套两层模糊，
+               * 违反 globals.css 的 nesting 禁令，观感也是「糊上再糊一遍」。
+               *
+               * `-flat` 是同一族材质（同噪点、同边缘柔光、同阴影，实度更高），
+               * 少的只是那层实时模糊 —— 这一块本来就盖着封面图与大字号标题，
+               * 透不透出壁纸看不出差别。
+               *
+               * `::before` 相对宿主定位、不随内容滚，所以滚动留在外层 :368，
                * 这里只做裁切用的 `overflow-hidden`（纯裁切不建 backdrop root）。
                *
                * ⚠️ 不要给它挂 `bg-*` 底色：utilities 层排在 components 层之后，
-               * 会把 `.lg-material` 的 `background: transparent` 覆盖掉，玻璃
-               * 立刻变成一块实色。
+               * 会把材质层的填充覆盖掉，卡片立刻变成一块实色。
                */}
-              <div className="lg-material overflow-hidden rounded-2xl border border-separator/50">
+              <div className="lg-material-flat overflow-hidden rounded-2xl border border-separator/50">
                 <div className="flex flex-col gap-3 p-3 sm:flex-row sm:gap-4">
                   {/*
                    * 封面：`avgHue` 铺底。`RemoteThumb` 加载前是空框，而没有封面

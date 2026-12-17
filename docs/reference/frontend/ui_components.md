@@ -68,12 +68,31 @@
 - ⚠️ **两套排布必须是同一份 DOM**（用 `wide:` 类切换），不要写 `wide:hidden` / `wide:flex` 两份兄弟节点 ——
   那会把信息面板和评论列表渲染两次（DOM 翻倍、头像各下载一次）。
 - 信息面板内部分两层：**可滚动区**（作者→评论列表）+ **固定的评论输入框**，否则评论一多输入框会被推出视口。
-- **两处信息栏外壳都是真玻璃 `.lg-material`**（2026-12 补，此前一处无材质、一处是实色 `bg-surface`）：
-  - 图文帖的信息栏外壳（右栏 380px / 窄屏下栏）原先是**完全无材质**，正文与评论直接压在壁纸上；
-  - 视频帖右侧滑出的评论面板原先是 `bg-surface shadow-xl`，改成 `lg-material` 后**两个工具类都必须删掉** —— `bg-*` 在 utilities 层会覆盖宿主规则的 `background: transparent`（玻璃当场变实色），`shadow-xl` 则是多余的（`--lg-shadow-material` 自带投影）。
-  - **每处只挂一层**：互动条 `lg-material-row`、热评与评论行 `lg-material-comment` 仍然是纯色叠加，靠外层玻璃透出壁纸。给每条评论单独挂玻璃会让实例数随翻页线性增长，直接冲破「同屏 backdrop-filter ≤ 8」的预算。
-  - `FeedInfoPanel` 的 `overflow-y-auto` 在**孙层**（可滚动区那一层），外壳当玻璃宿主因此合规 —— 不要把滚动挪到外壳上，否则材质会被内容一起滚走。
-  - ⚠️ 视频帖面板的 `transform + opacity` 过渡仍然保留，理由写在该处注释里：**两个稳态都安全**（展开态恒 `opacity-100` 不建 backdrop root；收起态 `opacity-0` 且已 `inert` + `pointer-events-none`，看不见就不算退化）。**若将来加一个常驻可见的半透明态，必须把 opacity 从过渡里拿掉。**
+- **玻璃下沉到卡片级，外壳只做版面**（2026-12 修）：信息栏里的每一块内容各自是一张玻璃卡，
+  与数据页那种「一叠玻璃卡」同一套语言；**外壳不再是一整片真玻璃**（图文右栏干脆不挂材质，视频面板只挂无模糊的 `-flat` 当底）。
+ 早先的做法是外壳挂一层 `.lg-material`、内层做纯色叠加（`-row` / `-comment`），省实例数，
+ 但整块面板变成一片连续的模糊底 —— 正文、点赞数、评论糊在同一张玻璃上，没有卡片边界，用户明确要求改成卡片叠层。
+  - **`FeedInfoPanel` 的卡片档位**：
+    | 卡片 | 类 | 为什么 |
+    |---|---|---|
+    | 作者行 | `lg-material-flat` | 内含 `GlassButton`（关注），`.lg-control::before` 自带 backdrop-filter → 不能再用真模糊 |
+    | 正文（含态度 chip） | `.lg-material` | 卡内只有富文本与 `.lg-tag`（只设 `background-color`，无 blur）；一屏固定一块 |
+    | 互动条（点赞/收藏/评论数） | `lg-material-flat` | 内含 2 个 `.lg-control` |
+    | 热门评论 | `.lg-material` | 一屏恒一条，卡内无玻璃子件；`border-primary/25` 与普通评论区分 |
+    | 每条评论 | `lg-material-flat` | **条数无上限**（翻页越多越多、永不卸载），真模糊会冲破同屏 ≤ 8 的预算 |
+    | 评论输入区 | 外壳透明 + `lg-field` textarea | `<textarea>` 是替换元素，`::before` 不渲染、`backdrop-filter: none` |
+  - **判据**：`-flat` 与 `.lg-material` 是同一族材质（同噪点/边缘柔光/阴影，实度 +14%），唯一差别是那层实时模糊。
+    真模糊只给「实例数有上限 **且** 卡内没有 `backdrop-filter` 子件」的位置；两者缺一就用 `-flat`。
+    嵌套禁令见 `globals.css` 末尾「性能预算」（backdrop-filter 元素互为祖先不得超过一层）。
+  - **外壳本身**：两处处理不同，别混。
+    - 图文帖右栏（`feed-detail-view.tsx` 里那层 `wide:w-[380px]` 的 div）**完全不挂材质**，只留
+      `flex / border-separator`：材质全在 `FeedInfoPanel` 的卡片上，外壳再挂一层就成了「玻璃里套玻璃」，
+      而且那层模糊会把壁纸糊掉、卡片反而看不出边界。
+    - 视频滑出面板**必须**挂 `lg-material-flat`：右手边就是视频画面，没有底的话正文直接压在视频上读不出。
+      不能挂真玻璃——面板内有 `GlassButton` 返回键 + 两张 `.lg-material` 卡，任何组合都是嵌套。
+    ⚠️ 加材质时**必须删同元素的 `bg-*`**：utilities 层会覆盖 components 层的填充，卡片当场塌成实色板。
+  - `FeedInfoPanel` 的 `overflow-y-auto` 在**可滚动区那一层**，材质宿主都是它的子元素 —— 不要把滚动挪到卡片上，否则 `::before` 描边会被内容一起滚走。
+  - ⚠️ 视频帖面板的 `transform + opacity` 过渡仍然保留，理由写在该处注释里：**两个稳态都安全**（展开态恒 `opacity-100` 不建 backdrop root；收起态 `opacity-0` 且已 `inert` + `pointer-events-none`，看不见就不算退化）。`opacity < 1` 期间面板**内部的**两张 `.lg-material` 卡会采样不到视频、退化成半透明色。**若将来加一个常驻可见的半透明态，必须把 opacity 从过渡里拿掉。**
 - **互动条的激活态配色（2026-12 修）**：已点赞 / 已收藏从 `bg-primary/15 text-primary`
   改成 **`bg-primary text-primary-foreground`**（`ACTIVE_ACTION_CLASS`）。原来那套是
   浅紫字压在 15% 浅紫底上，在亮色封面透出的背景里对比度不到 2:1，用户明确反馈
@@ -224,9 +243,10 @@
 **备注**：
 
 - 顶栏悬浮在背景图上，外层渐变压暗层是 `pointer-events-none`（不挡底下的滚动），**顶栏那一行必须单独恢复 `pointer-events-auto`** —— 该属性会继承，整条设成 `none` 时返回键点了完全没反应。
-- **整块资料区是一层 `.lg-material`**（2026-12 补）：原先这层**完全没有材质**，昵称 / 简介 / 等级胶囊 / 统计行直接压在壁纸上。玻璃挂在「背景图 + 头像行 + 昵称简介 + 统计行」的**共同外壳**上，而不是头像行那一层 —— 三段是并列兄弟，各挂一次就是 3 个实例；外壳的 `::before` 是 `inset:0` 的一整片，三段共用一块玻璃、材质连续，统计行的 `border-b` 也正好落在里面。背景图盖在 `::before`（`z-index:-1`）之上，观感等同「只有下半部分有玻璃」，上半部分本来就被不透明的图挡住。
-  - ⚠️ 外壳是**玻璃宿主**，所以滚动必须留在外面那层 `overflow-y-auto`（:596），外壳只挂 `relative`。
-  - ⚠️ 头像包裹 div 上的 `flip-in-fallback` 会动 `opacity`，但它是**子元素**且里面没有玻璃，只影响自己那段动画，不会让外壳玻璃退化。
+- **整块资料区是一层 `lg-material-flat`**（2026-12 修，原先无材质 → 真玻璃 → `-flat`）：昵称 / 简介 / 等级胶囊 / 统计行直接压在壁纸上的话，浅色主题下几乎读不出层级，所以需要材质。材质挂在「背景图 + 头像行 + 昵称简介 + 统计行」的**共同外壳**上，而不是头像行那一层 —— 三段是并列兄弟，各挂一次就是 3 张卡；外壳一张整片更连续，统计行的 `border-b` 也正好落在里面。背景图盖在 `::before`（`z-index:-1`）之上，观感等同「只有下半部分有材质」，上半部分本来就被不透明的图挡住。
+  - **为什么是 `-flat` 不是 `.lg-material`**：头像行里有 `GlassButton`（关注），它的 `.lg-control::before` 自带一层 backdrop-filter —— 宿主再挂真模糊就是两层嵌套（违反 globals.css 的 nesting 禁令），观感是「糊上再糊一遍」。资料区上面压着不透明背景图、下面是大字号信息，透不透出壁纸肉眼看不出差别，所以这个取舍没有观感代价。判据与完整清单见 [pages_core.md](pages_core.md) 的「材质在卡片上」一节。
+  - ⚠️ 外壳是**材质宿主**，所以滚动必须留在外面那层 `overflow-y-auto`（:596），外壳只挂 `relative`。
+  - ⚠️ 头像包裹 div 上的 `flip-in-fallback` 会动 `opacity`，但它是**子元素**且里面没有材质，只影响自己那段动画，不会让外壳退化成实色。
 - 统计行**不含「作品数」**：`userRts.pub` 对官方号与普通号都是 0，真实数量接口只给 `hasMore` 翻页。
 - 点赞/收藏在这个视图里维护**自己那份**列表状态：主页的作品与页面级列表不是同一份数据，只转发点击会出现「点了没反应」。
 - `authorId` 是社区用户 ID，**不是** `share.link` 里的 `imUid`。
@@ -342,7 +362,7 @@
 - 作者按钮把头像元素当共享元素起点传给 `onOpenAuthor`（点击那一刻取，弹栈回来时它还在原位）。
 - 合集简介是 `CollapsibleText`（`lines={3}`）：原来写死 `line-clamp-3` 且**没有展开
   入口**，超过三行的简介等于永久丢失；现在溢出才给「展开 / 收起」，链接同样可点。
-- **头部卡是真玻璃 `.lg-material`**（2026-12 改，原 `lg-material-flat`）：整页只有这一块，实例数恒定、不随翻页增长 —— 正是「数量无上限的列表用 `-flat`、固定几个面板用 `-material`」那条分界线的另一侧。滚动仍在外面那层 `overflow-y-auto`，头部卡自己只挂 `overflow-hidden`（纯裁切不建 backdrop root）。
+- **头部卡是 `lg-material-flat`**（2026-12 定稿）：实例数上它够格走真玻璃（整页只有这一块，不随翻页增长），但底行的**收藏按钮是 `lg-control`**，其 `::before` 已带一层 backdrop-filter —— 宿主再挂 `.lg-material` 就是两层嵌套模糊，违反 nesting 禁令。`-flat` 是同族材质（少一层实时模糊、实度高 14%），卡片本来就盖着封面图与大字号标题，透不透出壁纸看不出差别。滚动仍在外面那层 `overflow-y-auto`，头部卡自己只挂 `overflow-hidden`（纯裁切不建 backdrop root）。
 
 ## `src/components/ui/account-avatar.tsx`
 **职责**：账户头像组件，图片加载失败时回退为首字母占位符。

@@ -7,9 +7,17 @@ export interface GlassCardProps extends React.HTMLAttributes<HTMLDivElement> {
 }
 
 /**
- * GlassCard — 内容层标准材质（Apple HIG：Liquid Glass 不用于内容层）。
- * 卡片/列表/分区容器是「内容」而非「悬浮控件」，因此不使用实时模糊，
- * 改用高不透明度的 .lg-material 纯色材质，靠边框与阴影建立层次。
+ * GlassCard — 内容层标准材质（玻璃卡片）。
+ *
+ * 用 `.lg-material`：真模糊（`backdrop-filter`）+ 噪点 + 边缘柔光。
+ * 早先这里的注释写「内容层不使用实时模糊」，那是把 HIG 的「内容层不用
+ * Liquid Glass 功能材质」误读成了「内容层不能有模糊」—— 结果是卡片在壁纸上
+ * 只剩压暗/透明，完全没有玻璃质感。详见 `globals.css` 里 `.lg-material`
+ * 上方的「修正记录」。
+ *
+ * ⚠️ 因此本组件只适合**实例数有上限**的位置（一屏几个面板/卡片）。瀑布流、
+ * 列表这类会随滚动无限增长的容器请用 `.lg-material-flat`（同族观感、
+ * 无模糊），范例见 `feed/feed-card.tsx`。
  */
 function GlassCard({
   isPressable = false,
