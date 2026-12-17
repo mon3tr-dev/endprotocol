@@ -31,7 +31,9 @@ async fn main() -> Result<(), String> {
 
     let client = endprotocol_lib::utils::http_client::create_client();
     let counter = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let cancelled = AtomicBool::new(false);
+    // `download_sliced` 要求 `&'static AtomicBool`（生产代码里由进程级静态量提供）。
+    // 探针程序只跑一次，直接泄漏一个即可，进程退出时由 OS 回收。
+    let cancelled: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
 
     println!("url      = {}", &url.split('?').next().unwrap_or(url));
     println!("expected = {expected_md5} ({size} bytes), slices={slices}");
@@ -43,20 +45,24 @@ async fn main() -> Result<(), String> {
         &dest,
         size,
         counter.clone(),
-        &cancelled,
+        cancelled,
         SliceOptions {
             slices_per_file: slices,
             resume: false,
+            ..SliceOptions::default()
         },
     )
     .await;
     let elapsed = started.elapsed();
 
     match result {
-        Ok(Some(bytes)) => {
+        Ok(Some(outcome)) => {
             let actual = md5_file(&dest)?;
-            let throughput = bytes as f64 / elapsed.as_secs_f64() / (1024.0 * 1024.0);
-            println!("SLICED OK: {bytes} bytes in {elapsed:?} ({throughput:.1} MiB/s)");
+            let throughput = outcome.written as f64 / elapsed.as_secs_f64() / (1024.0 * 1024.0);
+            println!(
+                "SLICED OK: {} bytes (total {}) in {elapsed:?} ({throughput:.1} MiB/s)",
+                outcome.written, outcome.total
+            );
             println!("md5      = {actual}");
             println!(
                 "MATCH    = {}",

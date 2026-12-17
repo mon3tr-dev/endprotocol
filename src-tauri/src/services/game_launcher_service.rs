@@ -5877,7 +5877,6 @@ impl GameLauncherService {
             }
             (pending, ok)
         };
-        let verified_ok = verified_ok;
         if pending.is_empty() {
             return Ok(0);
         }
