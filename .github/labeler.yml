@@ -1,0 +1,105 @@
+# actions/labeler 配置：按改动路径自动给 PR 打标签。
+#
+# 语法（actions/labeler@v7）：顶层是标签名，值是匹配规则列表。
+#   changed-files.any-glob-to-any-file —— 任意文件命中任意 glob 即命中
+#   changed-files.all-globs-to-all-files —— 所有 glob 都必须命中
+#   head-branch / base-branch —— 对分支名做正则匹配（值是 list）
+#
+# `.github/` 下的路径需要 workflow 里开 `dot: true` 才会被匹配到
+# （见 .github/workflows/pr-checks.yml）。
+#
+# 标签分两类：
+#   1. 仓库**已存在**的：documentation、bug、enhancement
+#   2. 本文件**新引入**的：dependencies、github-actions、frontend、backend、
+#      i18n、android、area:*
+#      第 2 类需要先手动创建一次，命令见 docs/development.md §7.3；
+#      未创建时 labeler 会尝试自动建（workflow 里给了 issues: write）。
+
+# ==========================================================
+# 依赖与工具链
+# ==========================================================
+"dependencies":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "pnpm-lock.yaml"
+          - "package.json"
+          - "Cargo.lock"
+          - "Cargo.toml"
+          - "src-tauri/Cargo.toml"
+          - "src-tauri/plugins/*/Cargo.toml"
+
+"github-actions":
+  - changed-files:
+      - any-glob-to-any-file:
+          - ".github/workflows/**"
+          - ".github/dependabot.yml"
+          - ".github/labeler.yml"
+
+"documentation":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "*.md"
+          - "docs/**"
+          - "GLOSSARY.md"
+
+# ==========================================================
+# 前端
+# ==========================================================
+"frontend":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/**"
+          - "index.html"
+          - "vite.config.ts"
+          - "tsconfig*.json"
+
+"i18n":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/locales/**"
+
+# ==========================================================
+# 后端 / Rust
+# ==========================================================
+"backend":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src-tauri/src/**"
+          - "src-tauri/tests/**"
+          - "src-tauri/examples/**"
+          - "src-tauri/build.rs"
+          - "src-tauri/Cargo.toml"
+          - "src-tauri/plugins/**"
+
+"android":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src-tauri/gen/android/**"
+          - "scripts/android-build-install.mjs"
+
+# ==========================================================
+# 子系统
+# ==========================================================
+"area:updater":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src-tauri/src/commands/updater.rs"
+          - "src-tauri/src/services/updater*"
+
+"area:launcher":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src-tauri/src/services/game_launcher_service.rs"
+          - "src-tauri/src/utils/official_launcher.rs"
+
+"area:ocr":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src-tauri/src/ocr/**"
+
+"area:cards":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/cards/**"
+          - "src/components/cards/**"
+          - "src-tauri/src/models/card*"

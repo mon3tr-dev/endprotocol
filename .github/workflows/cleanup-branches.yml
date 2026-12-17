@@ -1,0 +1,175 @@
+name: Cleanup branches
+
+# 清理已经合并进默认分支、且最后提交超过 N 天的远端分支。
+# 只删「可证明已合并」的分支：先 `compare` 判定 ahead_by == 0，再检查最后提交时间。
+
+on:
+  schedule:
+    # 每周一 04:11 UTC
+    - cron: "11 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "只打印将要删除的分支，不实际删除"
+        type: boolean
+        default: true
+      min_age_days:
+        description: "分支最后提交距今至少多少天才删除"
+        type: string
+        default: "30"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Delete merged stale branches
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Delete merged branches
+        uses: actions/github-script@v9.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const defaultBranch = context.payload.repository.default_branch;
+
+            const dryRun = context.eventName === 'workflow_dispatch'
+              ? String(context.payload.inputs?.dry_run ?? 'true') === 'true'
+              : false;
+            const minAgeDays = Number(
+              context.eventName === 'workflow_dispatch'
+                ? (context.payload.inputs?.min_age_days || '30')
+                : '30',
+            );
+
+            const now = Date.now();
+            const maxAgeMs = minAgeDays * 24 * 60 * 60 * 1000;
+
+            core.info(`默认分支=${defaultBranch} dry-run=${dryRun} min-age=${minAgeDays} 天`);
+
+            // 永不触碰的分支：默认分支、发布 tag 分支形态（`v1`、`v0.1.7-pre9`）、
+            // 以及 GitHub 保留的 `gh-pages` / `dependabot/*`（由 Dependabot 自己管）。
+            const PROTECTED = new RegExp(
+              `^(${defaultBranch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}|gh-pages|dependabot/.+|v\\d.*)$`,
+            );
+
+            const branches = await github.paginate(github.rest.repos.listBranches, {
+              owner, repo, per_page: 100,
+            });
+
+            const deleted = [];
+            const skipped = [];
+
+            for (const branch of branches) {
+              const name = branch.name;
+
+              if (PROTECTED.test(name)) {
+                skipped.push({ name, reason: '受保护命名' });
+                continue;
+              }
+              if (branch.protected) {
+                skipped.push({ name, reason: '分支保护已开启' });
+                continue;
+              }
+
+              // 1) 是否已完全合并进默认分支
+              let aheadBy;
+              try {
+                const { data: cmp } = await github.rest.repos.compareCommitsWithBasehead({
+                  owner, repo,
+                  basehead: `${defaultBranch}...${name}`,
+                });
+                aheadBy = cmp.ahead_by;
+              } catch (error) {
+                skipped.push({ name, reason: `compare 失败：${error.message}` });
+                continue;
+              }
+              if (aheadBy !== 0) {
+                skipped.push({ name, reason: `有 ${aheadBy} 个未合并提交` });
+                continue;
+              }
+
+              // 2) 最后提交有多旧
+              let committedAt;
+              try {
+                const { data: info } = await github.rest.repos.getBranch({
+                  owner, repo, branch: name,
+                });
+                committedAt = new Date(info.commit.commit.committer.date).getTime();
+              } catch (error) {
+                skipped.push({ name, reason: `读取分支信息失败：${error.message}` });
+                continue;
+              }
+              const ageDays = Math.floor((now - committedAt) / (24 * 60 * 60 * 1000));
+              if (now - committedAt < maxAgeMs) {
+                skipped.push({ name, reason: `最后提交仅 ${ageDays} 天前` });
+                continue;
+              }
+
+              if (dryRun) {
+                deleted.push({ name, ageDays, actual: false });
+                continue;
+              }
+
+              try {
+                await github.rest.git.deleteRef({
+                  owner, repo, ref: `heads/${name}`,
+                });
+                deleted.push({ name, ageDays, actual: true });
+                core.info(`已删除 ${name}（最后提交 ${ageDays} 天前）`);
+              } catch (error) {
+                skipped.push({ name, reason: `删除失败：${error.message}` });
+              }
+            }
+
+            const lines = [];
+            lines.push('### 分支清理结果');
+            lines.push('');
+            lines.push(`- 运行模式：**${dryRun ? 'dry-run（未删除）' : '实际删除'}**`);
+            lines.push(`- 年龄阈值：**${minAgeDays}** 天`);
+            lines.push(`- 扫描分支：**${branches.length}** 个`);
+            lines.push(`- 命中删除：**${deleted.length}** 个`);
+            lines.push(`- 跳过：**${skipped.length}** 个`);
+            lines.push('');
+
+            if (deleted.length > 0) {
+              lines.push(`#### ${dryRun ? '将要删除' : '已删除'}`);
+              lines.push('');
+              lines.push('| 分支 | 最后提交 |');
+              lines.push('| --- | --- |');
+              for (const d of deleted) {
+                lines.push(`| \`${d.name}\` | ${d.ageDays} 天前 |`);
+              }
+              lines.push('');
+            }
+
+            if (skipped.length > 0) {
+              lines.push('#### 跳过');
+              lines.push('');
+              lines.push('| 分支 | 原因 |');
+              lines.push('| --- | --- |');
+              // 跳过的可能很多，摘要里截断展示
+              for (const s of skipped.slice(0, 40)) {
+                lines.push(`| \`${s.name}\` | ${s.reason} |`);
+              }
+              if (skipped.length > 40) {
+                lines.push(`| … | 另有 ${skipped.length - 40} 个 |`);
+              }
+              lines.push('');
+            }
+
+            await core.summary.addRaw(lines.join('\n')).write();
+
+            core.notice(
+              `分支清理完成：删除 ${deleted.length}，跳过 ${skipped.length}，模式 ${dryRun ? 'dry-run' : '实际删除'}`,
+            );

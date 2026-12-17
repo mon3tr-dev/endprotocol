@@ -1,0 +1,163 @@
+name: PR checks
+
+# PR 上的三项辅助检查：
+#   1. 标题符合 Conventional Commits（与 AGENTS.md §9 一致）
+#   2. 按改动路径自动打标签（配置在 .github/labeler.yml）
+#   3. 超大 PR 提示（不失败，只提醒拆分）
+#
+# 用 `pull_request_target` 而不是 `pull_request`：只有它能在来自 fork 的 PR 上
+# 拿到可写 token（打标签、评论都需要）。**安全前提是本文件全程不 checkout、
+# 不执行 PR 分支里的任何代码**——标题、文件列表、规模统计都来自 API 返回的
+# 元数据。任何时候都不要在这个 workflow 里加 `actions/checkout` 指向 PR head。
+
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  title:
+    name: Conventional Commits title
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # 机器人开的 PR（Dependabot 等）标题由工具生成，不按人写的规则卡。
+    if: github.event.pull_request.user.type != 'Bot'
+
+    steps:
+      - name: Validate PR title
+        shell: bash
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -euo pipefail
+
+          # 允许的 type 与 AGENTS.md §9 完全一致
+          TYPES='feat|fix|docs|style|refactor|perf|test|build|ci|chore'
+
+          echo "PR 标题：${TITLE}"
+
+          # 前缀：`type: ` 或 `type(scope): `，可带 `!` 表示破坏性变更
+          if [[ ! "${TITLE}" =~ ^(${TYPES})(\([a-z0-9._/-]+\))?(!)?:\ .+ ]]; then
+            REASON="缺少合法的 type 前缀"
+          elif [[ "${TITLE}" =~ \.\.$ ]] || [[ "${TITLE}" =~ [^.]\.$ ]]; then
+            REASON="摘要不能以句号结尾"
+          else
+            SUMMARY="${TITLE#*: }"
+            # 「小写祈使句」的判定只针对 ASCII 大写字母：本仓库的提交与 PR 摘要
+            # 大量使用中文（见 AGENTS.md 的中文文档约定），中文没有大小写，
+            # 不能因为首字符不是 [a-z0-9] 就被拒。
+            if [[ "${SUMMARY}" =~ ^[A-Z] ]]; then
+              REASON="摘要不能以大写字母开头"
+            else
+              echo "::notice title=PR title::符合 Conventional Commits"
+              exit 0
+            fi
+          fi
+
+          {
+            echo "### PR 标题不符合 Conventional Commits"
+            echo ""
+            echo "**原因**：${REASON}"
+            echo ""
+            echo '当前标题：'
+            echo ""
+            echo '```'
+            echo "${TITLE}"
+            echo '```'
+            echo ""
+            echo "要求：\`<type>(<scope>): <小写祈使句摘要，不以句号结尾>\`"
+            echo ""
+            echo "- 允许的 type：\`feat\` \`fix\` \`docs\` \`style\` \`refactor\` \`perf\` \`test\` \`build\` \`ci\` \`chore\`"
+            echo "- scope 可选，例如 \`feat(launcher): ...\`"
+            echo "- 例如 \`fix(updater): 修正 latest.json 的 minisign 签名\`"
+            echo ""
+            echo "详见 \`AGENTS.md\` §9 与 \`docs/development.md\` §8。"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+          echo "::error title=Invalid PR title::${REASON}。标题必须形如 <type>(<scope>): <summary>"
+          exit 1
+
+  label:
+    name: Auto-label by paths
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+      # labeler 遇到 .github/labeler.yml 里尚未创建的标签时会自动创建，
+      # 那一步需要 issues: write。标签建好之后这个权限不再被用到。
+      issues: write
+
+    steps:
+      - name: Apply labels from .github/labeler.yml
+        uses: actions/labeler@v7.0.0
+        with:
+          # 换了新标签就移除不再匹配的旧标签
+          sync-labels: true
+          # 默认会跳过以点开头的路径（`.github/`），这里需要显式打开
+          dot: true
+
+  size:
+    name: PR size hint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - name: Comment when the diff is very large
+        uses: actions/github-script@v9.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const number = context.payload.pull_request.number;
+
+            // 超过 50 个文件或 1000 行改动时提示拆分；不失败，只留一条注释。
+            const { data: pr } = await github.rest.pulls.get({
+              owner, repo, pull_number: number,
+            });
+            const changed = pr.changed_files ?? 0;
+            const lines = (pr.additions ?? 0) + (pr.deletions ?? 0);
+
+            if (changed <= 50 && lines <= 1000) {
+              core.info(`PR 规模可接受：${changed} 个文件 / ${lines} 行改动`);
+              return;
+            }
+
+            const MARKER = '<!-- pr-size-hint -->';
+            const body = [
+              MARKER,
+              '### 这个 PR 有点大',
+              '',
+              `- 变更文件：**${changed}** 个`,
+              `- 增删行数：**+${pr.additions} / -${pr.deletions}**（共 ${lines} 行）`,
+              '',
+              '建议按「一个连贯改动一个 PR」拆分（见 `AGENTS.md` §9）。',
+              '大 PR 的具体影响：审查容易漏掉边界情况，`git bisect` 定位问题时',
+              '也会落在跨多个不相关改动的提交上。',
+              '',
+              '如果确实无法拆分，请在描述里说明原因。',
+            ].join('\n');
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number: number, per_page: 100,
+            });
+            const existing = comments.find((c) => c.body?.includes(MARKER));
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner, repo, comment_id: existing.id, body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner, repo, issue_number: number, body,
+              });
+            }
+            core.notice(`PR 规模偏大：${changed} 个文件 / ${lines} 行改动，已留评论提示`);

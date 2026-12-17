@@ -1,0 +1,61 @@
+name: Dependency Review
+
+# 在 PR 上比对 base..head 的依赖变化，拦住已知漏洞与不允许的许可证。
+# 只在 `pull_request` 上跑：它是 diff 场景的检查，没有 base 就没有意义。
+
+on:
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dependency-review:
+    name: Review dependency changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    permissions:
+      contents: read
+      # 读取 PR 变更文件与漏洞数据库
+      pull-requests: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Dependency review
+        uses: actions/dependency-review-action@v5.0.1
+        with:
+          fail-on-severity: high
+          # 运行时依赖与开发依赖一视同仁：本仓库的 dev 依赖（vite/rolldown 等）
+          # 会进入构建产物，不能只盯 runtime。
+          fail-on-scopes: runtime, development
+          # 许可证白名单。AGPL-3.0 项目本身接受 GPL 家族，但不接受
+          # 商业/专利受限的许可证误入依赖树。
+          allow-licenses: >-
+            0BSD,
+            Apache-2.0,
+            Apache-2.0 WITH LLVM-exception,
+            BSD-2-Clause,
+            BSD-3-Clause,
+            BSL-1.0,
+            CC0-1.0,
+            ISC,
+            LGPL-2.1-or-later,
+            LGPL-3.0-or-later,
+            MIT,
+            MPL-2.0,
+            Unlicense,
+            Zlib,
+            AGPL-3.0,
+            AGPL-3.0-only,
+            AGPL-3.0-or-later,
+            GPL-2.0-or-later,
+            GPL-3.0-or-later
+          comment-summary-in-pr: on-failure

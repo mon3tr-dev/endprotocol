@@ -377,7 +377,19 @@ endprotocol/
 │   └── Cargo.toml
 ├── docs/                                 # 开发文档
 ├── public/assets/icons/                  # 游戏数据图标
-├── .github/workflows/release.yml         # 自动构建与发布
+├── .github/
+│   ├── workflows/                        # CI/CD（清单见 §7.3）
+│   │   ├── ci.yml                        # 类型检查、构建、clippy、测试、覆盖率
+│   │   ├── release.yml                   # 自动构建与发布（§7）
+│   │   ├── codeql.yml                    # 静态安全分析
+│   │   ├── dependency-review.yml         # PR 依赖变更审查
+│   │   ├── dependabot-auto-merge.yml     # 依赖 PR 自动合并
+│   │   ├── pr-checks.yml                 # PR 标题、自动标签、体积提示
+│   │   ├── stale.yml                     # 过期 issue/PR 处理
+│   │   ├── lock-threads.yml              # 锁定已归档讨论
+│   │   └── cleanup-branches.yml          # 清理已合并分支
+│   ├── dependabot.yml                    # 依赖更新配置
+│   └── labeler.yml                       # PR 自动标签规则
 ├── index.html                            # 主窗口入口
 ├── tray-panel.html                       # 托盘面板入口
 └── vite.config.ts
@@ -400,15 +412,21 @@ endprotocol/
 
 ## 6. 验证
 
-仓库未配置 lint 或测试脚本。使用以下命令检查：
+仓库未配置 lint 或测试脚本。使用以下命令检查（CI 里跑的就是这些，见 §7.3.1）：
 
 ```bash
 npx tsc --noEmit   # TypeScript 7 全量类型检查（零错误为通过）
 npm run build      # vite build（Rolldown 打包，出现 Circular chunk: 视为失败）
 npm run dev        # vite dev server
 cargo check        # 在 src-tauri/ 目录下运行（已有警告属预期）
-cargo test         # 在 src-tauri/ 目录下运行（72 个测试）
+cargo test --workspace --lib --bins --tests   # 在仓库根目录运行；lib 275 passed / 5 ignored
+cargo clippy --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious   # 硬门禁口径
 ```
+
+`cargo test` 建议在**仓库根目录**跑并带 `--workspace`：workspace 里有三个成员
+（`endprotocol`、`tauri-plugin-apk-installer`、`tauri-plugin-safe-area`），在 `src-tauri/`
+下直接 `cargo test` 会漏掉两个插件 crate。集成测试 `secret_storage` 在 Linux 上需要
+Secret Service，本机（Windows）能跑、CI 的 Linux runner 上被排除。
 
 ### ⚠️ `tauri dev` 窗口长时间空白？检查 `server.watch.ignored`
 
@@ -425,10 +443,12 @@ splash、DevTools 控制台没有任何输出，看起来像"窗口没有内容"
 
 ## 7. CI/CD
 
-`.github/workflows/release.yml` 在推送 `v*` 标签时触发：
+一共 9 个 workflow。本节先讲发布链路（`.github/workflows/release.yml`），其余 8 个在 §7.3 集中说明。
 
-1. **同步版本号**：去掉标签的 `v` 前缀，写入 `package.json` 与 `src-tauri/tauri.conf.json`
-2. **判定通道**：版本号带后缀 → `preview`，否则 `stable`；并查找同通道的上一个标签
+**发布流水线**在推送 `v*` 标签时触发：
+
+1. **校验 tag 形状**：必须是 `v<major>.<minor>.<patch>` 或带 `-<prerelease>` 后缀，否则中止（channel 判定完全依赖这个后缀）
+2. **同步版本号**：去掉标签的 `v` 前缀，写入 `package.json` 与 `src-tauri/tauri.conf.json`
 3. **生成更新日志**：按 Conventional Commits 分类，写入 `CHANGELOG.md`
 4. **构建**：Linux x64（ubuntu-24.04）与 Android 签名 release APK（按 ABI 拆分）并行构建；Android 完成后 Windows x64 构建 NSIS 并发布草稿
 5. **生成更新清单**：将桌面 updater 包与 minisign 签名汇总到 Release 的 `latest.json`；Android APK 同理不进 `platforms`（APK 无 minisign 签名，混入会破坏桌面端 manifest 解析），改为顶层 `android` 字段携带各 ABI 条目，见下方 §7.1
@@ -504,6 +524,124 @@ Android 的更新检查**同时支持两种更新源**：GitHub 源走 GitHub AP
 
 稳定 tag 与预览 tag 使用同一构建流程，Release 的 prerelease 状态仍按版本号后缀判定。
 
+发布 job 的第一步会校验 tag 形状（`v<major>.<minor>.<patch>` 或带 `-<prerelease>`），
+格式不对直接中止：channel 判定完全依赖 `-` 后缀，打错 tag 会把 stable 包发成 preview。
+注意这里**不**拿 `package.json` 的版本去比对 tag——仓库里 `package.json` 长期停在 `0.1.0`，
+版本号由 tag 在构建期覆写（见 §6 的 "Local version stays 0.1.0"）。
+
+### 7.3 非发布类工作流
+
+除了 `release.yml`，仓库还有 8 个 workflow 与 2 个 `.github/` 配置。全部只在 GitHub
+的托管 runner 上跑，不需要本机做任何事。
+
+| 文件 | 触发 | 作用 | 是否阻断合并 |
+| --- | --- | --- | --- |
+| `ci.yml` | push→`master`、任意 PR、手动 | 类型检查、前端构建、clippy、Rust 测试、覆盖率 | **是** |
+| `codeql.yml` | push→`master`、PR→`master`、每周一、手动 | CodeQL 静态安全分析（`actions` + `javascript-typescript`） | 否（只上报告警） |
+| `dependency-review.yml` | PR→`master` | 比对依赖变更，拦高危漏洞与不允许的许可证 | **是** |
+| `dependabot-auto-merge.yml` | Dependabot PR | patch/minor 自动合并，major 打 `ready-for-human` 等人工 | 否 |
+| `pr-checks.yml` | PR | 标题符合 Conventional Commits、按路径打标签、超大 PR 提示 | 标题**是**，其余否 |
+| `stale.yml` | 每天 02:41 UTC | 过期 issue/PR 打 `needs-info`，再过期自动关闭 | 否 |
+| `lock-threads.yml` | 每周一 03:47 UTC | 锁定已关闭超过 180 天的讨论 | 否 |
+| `cleanup-branches.yml` | 每周一 04:11 UTC、手动 | 删除已合并且最后提交 >30 天的远端分支 | 否 |
+
+#### 7.3.0 Rust MSRV 是 1.95，但 CI 只用 stable
+
+仓库的两处 `Cargo.toml` 都没有声明 `rust-version`，但依赖树里有更高要求：直接依赖
+`sysinfo = "0.40"` 解析到 0.40.1，其 `rust-version` 是 **1.95**；`ort-sys 2.0.0-rc.15`
+要 1.92、`tray-icon 0.25.1` 要 1.90、`uuid 1.29.1` 要 1.89。
+
+所以 CI 的 Rust 矩阵里**不能**放 `1.90` 之类的旧版本——那会在解析依赖时直接失败。当前
+`ci.yml` 用 `dtolnay/rust-toolchain@stable` 单一版本，等 `Cargo.toml` 补上
+`rust-version = "1.95"` 之后可以再加一条 `1.95` 的 MSRV 校验 job。
+
+#### 7.3.1 `ci.yml` 的门禁口径
+
+五个 job，全部 `ubuntu-24.04`（原因见 §7.0），Rust 测试另加 `windows-latest`：
+
+| job | 内容 | 失败是否阻断 |
+| --- | --- | --- |
+| `frontend` | `pnpm exec tsc --noEmit` + `pnpm build` | **是** |
+| `rust-fmt` | `cargo fmt --all -- --check` | **否**（`continue-on-error: true`） |
+| `rust-lint` | `cargo clippy --workspace --all-targets` 且 `-D clippy::correctness -D clippy::suspicious` | **是** |
+| `rust-test` | `cargo test --workspace --lib --bins --tests` | **是** |
+| `coverage` | `cargo llvm-cov --workspace --lib --bins --lcov` | 否（只归档产物） |
+
+两点容易踩：
+
+- **`rust-fmt` 为什么是软门禁**：仓库当前 `cargo fmt --all -- --check` 是失败的（约 80 处
+  未格式化）。在一次性 `cargo fmt --all` 之前设成硬门禁会让所有 PR 直接变红。要让
+  `rustfmt` 变成硬门禁，先单独提一个纯格式化的 commit，再把 `continue-on-error: true`
+  删掉。
+- **clippy 为什么只卡两组**：`-D warnings` 会把既有的 90+ 条 style/complexity 告警全部
+  算成错误。`correctness` 与 `suspicious` 是 clippy 判定的「几乎必然是真 bug」，仓库在这
+  两组下是干净的，因此可以安全地设成硬门禁。新增的这类问题会直接让 PR 失败；其余分组的
+  当前数量会写进 job summary，用来看趋势。
+- **`secret_storage` 集成测试被排除**：`src-tauri/tests/secret_storage.rs` 走真实 OS 凭据库，
+  Linux runner 没有 Secret Service，构造 `SecretStore` 会 panic。所以 Linux 上显式列
+  `--test arknights_diag --test arknights_live --test feed_live`，Windows 上才是 `--tests`。
+  `arknights_live` / `feed_live` 缺少凭据时会自行打印后返回，CI 里等于跳过。
+
+覆盖率只归档不设阈值：`codecov/codecov-action` 带 `fail_ci_if_error: false`，并且只有仓库
+配置了 `CODECOV_TOKEN` 才会执行那一步，否则整步跳过。
+
+#### 7.3.2 `codeql.yml` 的语言选择
+
+只分析 `actions` 与 `javascript-typescript`。**Rust 没有开**：CodeQL 对 Rust 仍是公共预览
+特性，必须显式在 `languages:` 里点名（不会被自动探测），误报与解析失败率偏高，不适合当
+门禁。Rust 侧的可疑代码交给 `ci.yml` 的 `clippy::correctness` / `clippy::suspicious` 覆盖。
+若要试开，在 `matrix.language` 里加 `rust` 即可，失败就回退。
+
+#### 7.3.3 首次启用需要手工做的事
+
+工作流本身推上去就会跑，但下面几项需要在 GitHub 侧配一次：
+
+1. **分支保护**（`master`）：当前未配置。至少要设为 required checks 的是
+   `Frontend (tsc + vite build)`、`Rust clippy (all targets)`、`Rust test (ubuntu-24.04)`、
+   `Rust test (windows-latest)`、`Review dependency changes`、`Conventional Commits title`。
+   `dependabot-auto-merge.yml` 的 `gh pr merge --auto` **依赖分支保护生效**，否则会报
+   "auto-merge is not enabled for this repository"。
+2. **标签**：`labeler.yml` 引入了 `dependencies`、`github-actions`、`frontend`、`backend`、
+   `i18n`、`android`、`area:updater`、`area:launcher`、`area:ocr`、`area:cards`。labeler
+   在 job 有 `issues: write` 时会自动创建缺失的标签，但手工建一次更可控：
+   ```bash
+   gh label create dependencies --color 0366d6 --description "依赖与锁文件变更"
+   gh label create github-actions --color 000000 --description "GitHub Actions 变更"
+   gh label create frontend --color 1d76db --description "前端 src/ 变更"
+   gh label create backend --color b60205 --description "Rust 后端变更"
+   gh label create i18n --color fef2c0 --description "国际化文案变更"
+   gh label create android --color a4c639 --description "Android 平台变更"
+   ```
+   `area:*` 系列的 4 个同理。
+3. **`CODECOV_TOKEN`**（可选）：不配则覆盖率只作为 artifact 存 14 天。
+4. **`dependabot.yml` 生效**：文件合入默认分支后才会被 Dependabot 读取；改配置不会立刻
+   重跑，要等下一个 schedule 周期或手动触发一次 "Check for updates"。
+
+#### 7.3.4 `pr-checks.yml` 用 `pull_request_target` 的安全前提
+
+只有 `pull_request_target` 才能在来自 fork 的 PR 上拿到可写 token（打标签与评论都要）。
+代价是这个事件在**默认分支**的上下文里运行。因此 `pr-checks.yml` **全程不 checkout、不执行
+PR 分支里的任何代码**——标题、文件列表、规模统计都来自 API 返回的元数据。任何时候都不要
+往这个文件里加指向 PR head 的 `actions/checkout`。
+
+#### 7.3.5 依赖更新与自动合并
+
+`dependabot.yml` 跟三个生态：`npm`（`pnpm-lock.yaml`）、`cargo`（workspace，锁文件在仓库
+根）、`github-actions`。每周一 05:00（Asia/Shanghai）检查一次，minor+patch 分组收进同一个
+PR，major 单独开。
+
+`dependabot-auto-merge.yml` 的分级：
+
+| 情况 | 处理 |
+| --- | --- |
+| `version-update:semver-patch` / `semver-minor` / `security-update` | 打上 `gh pr merge --auto --squash --delete-branch` |
+| `direct:development` 的依赖 | 即使是 major 也自动合并（不进入运行时产物，且 CI 会先跑） |
+| 其余 major | 加 `ready-for-human` 标签，等人工确认 changelog |
+
+`dependabot.yml` 里显式 `ignore` 掉的：`typescript` / `vite` / `@vitejs/plugin-react` 的
+major（与 Node 引擎要求绑死）、`ort` / `ort-sys` / `image`（`Cargo.toml` 里是 `=` 精确锁定
+的部署契约，升级必须跟着 ONNX Runtime 一起验证）。
+
 ---
 
 ## 8. 提交规范
@@ -525,3 +663,13 @@ Android 的更新检查**同时支持两种更新源**：GitHub 源走 GitHub AP
 保持一条连贯的更改 per commit；不相关的工作应分开提交。
 
 提交前运行 §6 验证，并确保 `docs/` 索引已同步更新。禁止不带前缀提交，禁止将不相关功能混入现有提交。
+
+PR 标题由 `pr-checks.yml` 按同一套规范校验（不合格会让 `Conventional Commits title` 这个
+check 变红，见 §7.3.1）。三条例外要知道：
+
+- **摘要可以用中文**。校验只拦以 **ASCII 大写字母**开头的摘要；中文没有大小写，
+  `feat(launcher): 支持鸿蒙渠道分发` 是合法的。
+- 摘要**不能以句号结尾**（中文的 `。` 也不允许被当成英文句号——正则只匹配 `.`，
+  所以 `feat: 新增功能。` 会通过；但请按规范不写句尾标点）。
+- 机器人（`user.type == 'Bot'`）开的 PR 跳过标题检查，Dependabot 生成的
+  `chore(deps): bump ...` 之类不受影响。

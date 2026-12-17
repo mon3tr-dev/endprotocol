@@ -1,0 +1,119 @@
+name: Dependabot auto-merge
+
+# 对 Dependabot 开的 PR 做分级处理：patch/minor 自动合并，major 只打标签等人工看。
+#
+# 用 `pull_request` 而非 `pull_request_target`：前者在 PR 分支的代码上运行，
+# token 只读（下面的 job 级 permissions 显式提权），不会把仓库 secrets 暴露给
+# 来自 fork 的代码。Dependabot 的 PR 来自仓库自己的分支，因此提权是安全的。
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  auto-merge:
+    name: Auto-merge Dependabot PR
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    if: github.actor == 'dependabot[bot]'
+
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Fetch Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@v3.1.0
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # 只有版本更新（非安全公告触发）才细分；安全更新一律自动合并。
+      - name: Decide merge policy
+        id: policy
+        shell: bash
+        env:
+          UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
+          DEPENDENCY_TYPE: ${{ steps.metadata.outputs.dependency-type }}
+        run: |
+          set -euo pipefail
+
+          # update-type 取值：version-update:semver-patch / -minor / -major，
+          # 以及 security-update（Dependabot 安全更新不区分 semver 级别）。
+          case "${UPDATE_TYPE}" in
+            version-update:semver-patch|version-update:semver-minor|security-update)
+              AUTO=true
+              ;;
+            *)
+              AUTO=false
+              ;;
+          esac
+
+          echo "auto=${AUTO}" >> "${GITHUB_OUTPUT}"
+          echo "update_type=${UPDATE_TYPE}" >> "${GITHUB_OUTPUT}"
+          echo "dependency_type=${DEPENDENCY_TYPE}" >> "${GITHUB_OUTPUT}"
+          echo "Dependabot: update-type=${UPDATE_TYPE} dependency-type=${DEPENDENCY_TYPE} -> auto=${AUTO}"
+
+      # devDependencies 的 major 版本也放行：它们不进入运行时产物，
+      # 且 CI 会在合并前完整跑一遍类型检查与构建。
+      - name: Allow major bumps for dev dependencies
+        id: final
+        shell: bash
+        env:
+          DEPENDENCY_TYPE: ${{ steps.metadata.outputs.dependency-type }}
+          AUTO: ${{ steps.policy.outputs.auto }}
+        run: |
+          set -euo pipefail
+          if [ "${DEPENDENCY_TYPE}" = "direct:development" ]; then
+            echo "auto=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "auto=${AUTO}" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Label merge decision
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          AUTO: ${{ steps.final.outputs.auto }}
+          UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
+        run: |
+          set -euo pipefail
+          if [ "${AUTO}" = "true" ]; then
+            echo "::notice title=Auto-merge::${UPDATE_TYPE} 更新，已启用自动合并"
+          else
+            # `ready-for-human` 是本仓库已有的标签（见 docs/agents/triage-labels.md）
+            gh pr edit "${PR_URL}" --add-label "ready-for-human" || true
+            echo "::notice title=Manual review::${UPDATE_TYPE} 是主版本跳跃，需人工确认"
+          fi
+
+      # `--auto` 只在所有必需检查通过且分支保护允许时才会真正合并；
+      # 若仓库未配置分支保护，这一步会失败，属于预期（见 docs/development.md §7.3）。
+      - name: Enable auto-merge (squash)
+        if: steps.final.outputs.auto == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --auto --squash --delete-branch "${PR_URL}"
+
+      - name: Explain skipped auto-merge
+        if: steps.final.outputs.auto != 'true'
+        shell: bash
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          {
+            echo "### 需要人工审查"
+            echo ""
+            echo "- PR: ${PR_URL}"
+            echo "- 原因：语义化版本主版本跳跃，且不是 devDependency。"
+            echo "- 处理：确认 changelog 与破坏性变更后手动合并。"
+          } >> "${GITHUB_STEP_SUMMARY}"

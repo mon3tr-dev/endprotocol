@@ -1,0 +1,101 @@
+name: Stale
+
+# 自动标记/关闭长期无响应的 issue 与 PR。
+# 标签全部沿用仓库已有的：`needs-info`（标记过期）、`wontfix`（关闭）（见 docs/agents/triage-labels.md）。
+
+on:
+  schedule:
+    # 每天 02:41 UTC 跑一次（避开整点）
+    - cron: "41 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  stale:
+    name: Mark and close stale items
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    permissions:
+      issues: write
+      pull-requests: write
+      contents: read
+
+    steps:
+      - name: Run actions/stale
+        uses: actions/stale@v11.0.0
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+          # ---------- issue ----------
+          days-before-issue-stale: 60
+          days-before-issue-close: 14
+          stale-issue-label: needs-info
+          close-issue-label: wontfix
+          stale-issue-message: |
+            这个 issue 已经 60 天没有新的活动了。
+
+            如果问题仍然存在，请补充以下任意一项，我们会在收到后立即重新打开跟踪：
+            - 复现步骤与期望/实际行为
+            - 应用版本（设置 → 关于）与操作系统
+            - 相关日志（`设置 → 日志` 里的对应片段）
+
+            如果 14 天内没有新回复，它会被自动关闭。关闭后仍然可以随时留言要求重开。
+          close-issue-message: |
+            因为没有在 14 天内收到补充信息，这个 issue 已被自动关闭。
+
+            问题如果复现，请带上新的日志新建一个 issue，并在描述里引用这个编号。
+          # 明确排除的标签：已排期、已确认要修、或在等外部条件
+          exempt-issue-labels: >-
+            bug,
+            enhancement,
+            good first issue,
+            help wanted,
+            ready-for-agent,
+            ready-for-human,
+            wayfinder:map,
+            wayfinder:research,
+            wayfinder:prototype,
+            wayfinder:grilling,
+            wayfinder:task
+
+          # ---------- PR ----------
+          days-before-pr-stale: 45
+          days-before-pr-close: 21
+          stale-pr-label: needs-info
+          close-pr-label: wontfix
+          stale-pr-message: |
+            这个 PR 已经 45 天没有新的活动了。
+
+            如果还在推进，请推一个提交或留言说明当前状态；如果已经不需要了，
+            可以直接关闭。21 天后没有新活动会被自动关闭（分支不会删除）。
+          close-pr-message: |
+            因为 21 天内没有新的活动，这个 PR 已被自动关闭。
+
+            需要继续时可以直接重开这个 PR，或从同一个分支新建一个。
+          # Dependabot 的 PR 由它自己管理生命周期，不要掺和
+          exempt-pr-labels: >-
+            dependencies,
+            ready-for-agent,
+            ready-for-human,
+            wayfinder:task
+
+          # 关闭时用的理由与标签：用 `wontfix` 而不是新建标签，仓库里已经存在。
+          # `close-issue-reason` 取 `not_planned`，语义上只表示「不再跟进」。
+          close-issue-reason: not_planned
+
+          # 被指派人或草稿状态的 PR 不算过期
+          exempt-all-assignees: false
+          exempt-draft-pr: true
+
+          # 有活动就把 stale 标签撤掉
+          remove-stale-when-updated: true
+
+          # 单次最多处理 50 个条目，避免一次跑太久
+          operations-per-run: 50

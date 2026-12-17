@@ -1,0 +1,181 @@
+# Dependabot 更新配置
+#
+# 三个生态都跟：npm（前端，用 pnpm-lock.yaml）、cargo（Rust workspace）、
+# github-actions（.github/workflows/ 里引用的 action 版本）。
+#
+# 分组策略：把成片的 minor/patch 收进一个 PR，减少审查噪音；major 单独开 PR，
+# 由 dependabot-auto-merge.yml 打上 ready-for-human 等人工确认。
+
+version: 2
+updates:
+  # ==========================================================
+  # 前端依赖（pnpm）
+  # ==========================================================
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "05:00"
+      timezone: "Asia/Shanghai"
+    open-pull-requests-limit: 10
+    # 约定式提交前缀，配合 pr-checks.yml 与 auto-merge 的判定
+    commit-message:
+      prefix: "chore(deps)"
+      prefix-development: "chore(deps-dev)"
+      include: "scope"
+    labels:
+      - "dependencies"
+    groups:
+      # React 生态一起升：react / react-dom / @types/react* 必须同版本
+      react:
+        patterns:
+          - "react"
+          - "react-dom"
+          - "react-i18next"
+          - "react-router-dom"
+          - "@types/react"
+          - "@types/react-dom"
+        update-types:
+          - "minor"
+          - "patch"
+      # Tauri 的 NPM 包必须与 Rust crate 的主次版本一致
+      # （见 docs/development.md 的“Tauri 版本一致性”）
+      tauri:
+        patterns:
+          - "@tauri-apps/*"
+        update-types:
+          - "minor"
+          - "patch"
+      # Tailwind 4 的 @tailwindcss/vite 与 tailwindcss 必须同版本
+      tailwind:
+        patterns:
+          - "tailwindcss"
+          - "@tailwindcss/vite"
+        update-types:
+          - "minor"
+          - "patch"
+      # 其余杂项统一收口
+      npm-minor-patch:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "react"
+          - "react-dom"
+          - "react-i18next"
+          - "react-router-dom"
+          - "@types/react"
+          - "@types/react-dom"
+          - "@tauri-apps/*"
+          - "tailwindcss"
+          - "@tailwindcss/vite"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # TypeScript 7 是原生化的大版本，等生态稳定后手动升
+      - dependency-name: "typescript"
+        update-types:
+          - "version-update:semver-major"
+      # vite / @vitejs/plugin-react 的主版本与 Node 引擎要求绑在一起，
+      # 自动合并容易把 CI 的 Node 矩阵搞红
+      - dependency-name: "vite"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "@vitejs/plugin-react"
+        update-types:
+          - "version-update:semver-major"
+
+  # ==========================================================
+  # Rust 依赖（cargo workspace，锁文件在仓库根）
+  # ==========================================================
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "05:00"
+      timezone: "Asia/Shanghai"
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "chore(deps)"
+      include: "scope"
+    labels:
+      - "dependencies"
+    groups:
+      # Tauri crate 必须与 @tauri-apps/* 的 NPM 包同主次版本
+      tauri-crates:
+        patterns:
+          - "tauri"
+          - "tauri-*"
+        update-types:
+          - "minor"
+          - "patch"
+      # RustCrypto 栈内部互相锁版本（见 docs/backend_development.md 的加密栈说明），
+      # 拆开升会导致 digest 0.10/0.11 两套生态打架
+      rustcrypto:
+        patterns:
+          - "aes"
+          - "aes-gcm"
+          - "cbc"
+          - "ecb"
+          - "des"
+          - "digest"
+          - "hmac"
+          - "md-5"
+          - "sha2"
+          - "rsa"
+        update-types:
+          - "minor"
+          - "patch"
+      cargo-minor-patch:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "tauri"
+          - "tauri-*"
+          - "aes"
+          - "aes-gcm"
+          - "cbc"
+          - "ecb"
+          - "des"
+          - "digest"
+          - "hmac"
+          - "md-5"
+          - "sha2"
+          - "rsa"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # ort / image 在 Cargo.toml 里是 `=` 精确锁定的（模型的预处理与部署契约），
+      # 升级必须跟着 ONNX Runtime 一起验证，不能自动合
+      - dependency-name: "ort"
+      - dependency-name: "ort-sys"
+      - dependency-name: "image"
+
+  # ==========================================================
+  # GitHub Actions
+  # ==========================================================
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "05:00"
+      timezone: "Asia/Shanghai"
+    open-pull-requests-limit: 5
+    commit-message:
+      # github-actions 生态没有 `include: scope`（它的 scope 由 action 名推导，
+      # 支持情况随版本变化），这里只给前缀，避免配置校验告警。
+      prefix: "ci(deps)"
+    labels:
+      - "dependencies"
+      - "github-actions"
+    groups:
+      actions-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"

@@ -1,0 +1,308 @@
+name: CI
+
+# 每次推送到 master 与每个 PR 都要跑的门禁。目标：
+#   1. 前端能被 TypeScript 编译、能被 Vite 打包
+#   2. Rust 全目标能编译、clippy 的 correctness/suspicious 两组零告警
+#   3. 单元测试与集成测试全绿（Linux + Windows 双平台）
+#   4. Rust 覆盖率产物归档，便于事后比较
+#
+# 有意**不做**硬门禁的两项见 jobs 内注释：`rust-fmt`（仓库既有代码未格式化）
+# 与 clippy 的 style/pedantic 类告警（既有 90+ 条）。
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+# 默认只读；需要写权限的 job 单独提权（本文件里没有）。
+permissions:
+  contents: read
+
+# 同一 PR 的新推送取消旧运行；master 上的运行不取消（保留可比较的覆盖率基线）。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  # 编译产物里不要混入本机路径，缓存命中更稳定
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  # ==========================================================
+  # 前端：类型检查 + 生产构建
+  # ==========================================================
+  frontend:
+    name: Frontend (tsc + vite build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6.1.1
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # `tsconfig.json` 开了 noUnusedLocals / noUnusedParameters，
+      # 所以这一步同时承担「未使用变量」这种通常交给 lint 的检查。
+      - name: Type check
+        run: pnpm exec tsc --noEmit
+
+      # `tauri.conf.json` 的 beforeBuildCommand 就是 `pnpm build`，
+      # 这里先单独跑一遍，构建失败时不必等 Rust 平台跑完才发现。
+      - name: Build frontend
+        run: pnpm build
+
+  # ==========================================================
+  # Rust 格式：**软门禁**
+  # ==========================================================
+  rust-fmt:
+    name: Rust format (non-blocking)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # 既有代码有大量未格式化位置（`cargo fmt --all -- --check` 当前列为失败）。
+    # 在把整个仓库一次性 `cargo fmt` 之前，这里只提示、不阻断合并。
+    continue-on-error: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: cargo fmt --check
+        run: cargo fmt --all -- --check
+
+  # ==========================================================
+  # Rust 静态检查：clippy 全目标
+  # ==========================================================
+  rust-lint:
+    name: Rust clippy (all targets)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            curl \
+            file \
+            libayatana-appindicator3-dev \
+            libssl-dev \
+            librsvg2-dev \
+            libwebkit2gtk-4.1-dev \
+            libxdo-dev \
+            pkg-config \
+            wget
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: |
+            src-tauri -> target
+          key: clippy
+
+      # 前端产物不是 clippy 的输入（tauri-build 不要求 dist 存在），跳过 pnpm 以省时间。
+      #
+      # 只把 correctness + suspicious 两组升级为错误：这两组是 clippy 判定的
+      # 「几乎必然是真 bug」，当前仓库在这两组下是干净的。其余（style/complexity/
+      # perf 等）在既有代码里还有 90+ 条，直接 `-D warnings` 会让门禁永远红。
+      - name: cargo clippy (correctness + suspicious as errors)
+        run: |
+          set -o pipefail
+          cargo clippy --workspace --all-targets --message-format=short -- \
+            -D clippy::correctness \
+            -D clippy::suspicious 2>&1 | tee clippy.log
+
+      - name: Summarize clippy warnings
+        if: always()
+        run: |
+          COUNT=$(grep -cE '^[^ ].*: (warning|error)' clippy.log || true)
+          {
+            echo "### Clippy"
+            echo ""
+            echo "- 硬门禁：\`clippy::correctness\`、\`clippy::suspicious\`（这两组非零即失败）"
+            echo "- 其余分组：仅记录，不阻断"
+            echo "- 本次输出的诊断行数：\`${COUNT}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload clippy log
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: clippy-log
+          path: clippy.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # ==========================================================
+  # Rust 测试：Linux + Windows
+  # ==========================================================
+  rust-test:
+    name: Rust test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 用 ubuntu-24.04 而非 22.04：`ort` → `ort-sys` 静态链接的 ONNX Runtime
+          # 需要 glibc ≥ 2.38 才能链接成功（详见 docs/development.md §7.0）。
+          - os: ubuntu-24.04
+          - os: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            curl \
+            file \
+            libayatana-appindicator3-dev \
+            libssl-dev \
+            librsvg2-dev \
+            libwebkit2gtk-4.1-dev \
+            libxdo-dev \
+            pkg-config \
+            wget
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: |
+            src-tauri -> target
+          key: test-${{ matrix.os }}
+
+      # Linux runner 没有 Secret Service，`tests/secret_storage.rs` 会在构造
+      # `SecretStore` 时 panic，所以这里显式列出要跑的集成测试目标把它排除。
+      # 其余三个 live 测试在缺少凭据时会自行打印后返回，CI 里必然是跳过。
+      - name: cargo test (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cargo test --workspace --lib --bins \
+            --test arknights_diag \
+            --test arknights_live \
+            --test feed_live
+
+      - name: cargo test (Windows)
+        if: runner.os == 'Windows'
+        run: cargo test --workspace --lib --bins --tests
+
+  # ==========================================================
+  # Rust 覆盖率：只归档，不做阈值门禁
+  # ==========================================================
+  coverage:
+    name: Rust coverage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # 覆盖率跑得慢且与 rust-test 重复编译；只在 master 与本仓库内的 PR 上跑，
+    # fork 出来的 PR 直接跳过（省 runner 配额）。
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # `secrets` 不能直接出现在 if 表达式里，先落到 job 级 env 再判断。
+    env:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            curl \
+            file \
+            libayatana-appindicator3-dev \
+            libssl-dev \
+            librsvg2-dev \
+            libwebkit2gtk-4.1-dev \
+            libxdo-dev \
+            pkg-config \
+            wget
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: |
+            src-tauri -> target
+          key: coverage
+
+      # `--lib --bins` 只覆盖单元测试：集成测试里的 live 测试依赖真实凭据，
+      # `secret_storage` 依赖 Linux Secret Service，二者在 CI 上都无法运行。
+      - name: Generate coverage (lcov)
+        run: |
+          cargo llvm-cov --workspace --lib --bins --lcov --output-path lcov.info
+
+      - name: Summarize coverage
+        run: |
+          {
+            echo "### Rust coverage"
+            echo ""
+            echo '```'
+            cargo llvm-cov report --summary-only || true
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload coverage artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rust-coverage-lcov
+          path: lcov.info
+          if-no-files-found: warn
+          retention-days: 14
+
+      # 没有配置 CODECOV_TOKEN 时直接跳过，不让外部服务把门禁弄红。
+      # `secrets` 上下文在 `if:` 里不可用，因此读 job 级 env 里的拷贝。
+      - name: Upload to Codecov
+        if: env.CODECOV_TOKEN != ''
+        uses: codecov/codecov-action@v7.1.1
+        with:
+          token: ${{ env.CODECOV_TOKEN }}
+          files: lcov.info
+          fail_ci_if_error: false

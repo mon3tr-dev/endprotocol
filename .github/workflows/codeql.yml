@@ -1,0 +1,64 @@
+name: CodeQL
+
+# 静态安全分析。语言选择说明：
+#   - `actions`：本仓库的 workflow 本身（注入、权限、表达式误用）
+#   - `javascript-typescript`：前端 `src/`（TS/TSX）
+#
+# Rust **不在**这里：CodeQL 对 Rust 的支持仍是实验性/公共预览（需要显式在
+# `languages` 里点名，且不能自动探测），误报与解析失败率都偏高，不适合做门禁。
+# Rust 侧的可疑代码由 `ci.yml` 的 `clippy::correctness` / `clippy::suspicious`
+# 硬门禁覆盖。
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  schedule:
+    # 每周一 03:17 UTC（避开整点，减少与全站定时任务撞车）
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    permissions:
+      # CodeQL 需要写 security-events 才能上传 SARIF
+      security-events: write
+      # PR 上需要读 actions 才能取到分析产物；`actions: read` 是私有仓库的必需项
+      actions: read
+      contents: read
+      packages: read
+
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          # `security-extended` 比默认 queries 多一组安全规则，误报率仍可接受。
+          queries: security-extended
+
+      # 前端是纯 TypeScript/React，不需要编译；`javascript-typescript` 走
+      # 无构建的抽取模式。`actions` 语言同理，无需 build。
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@v4.39.7
+        with:
+          category: "/language:${{ matrix.language }}"

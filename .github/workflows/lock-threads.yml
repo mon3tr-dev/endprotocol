@@ -1,0 +1,51 @@
+name: Lock threads
+
+# 锁定长期无活动、已经解决的 issue 与 PR，避免在归档讨论里被继续回复。
+
+on:
+  schedule:
+    # 每周一 03:47 UTC
+    - cron: "47 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  lock:
+    name: Lock inactive threads
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    permissions:
+      issues: write
+      pull-requests: write
+      # lock-threads 需要读取 issue/PR 的评论时间来判定活动时间
+      contents: read
+
+    steps:
+      - name: Lock inactive issues and PRs
+        uses: dessant/lock-threads@v6.0.2
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+          # 关闭后 180 天再无活动才锁，留足反悔时间
+          issue-inactive-days: 180
+          pr-inactive-days: 180
+
+          # lock-threads 只处理**已关闭**的条目（这是它的设计前提），
+          # 未关闭的讨论永远不会被锁。这里显式限定目标类型，排除 discussions。
+          process-only: issues, prs
+
+          issue-comment: |
+            这个 issue 已关闭超过 180 天，现在被锁定。
+
+            如果问题重新出现，请新建一个 issue 并引用这个编号。
+          pr-comment: |
+            这个 PR 已关闭超过 180 天，现在被锁定。
+
+            如果需要继续这项工作，请从同一个分支新建一个 PR。
