@@ -19,7 +19,7 @@
     "@radix-ui/react-slider": "^1.6.1",
     "@radix-ui/react-switch": "^1.4.1",
     "@radix-ui/react-toggle-group": "^1.2.1",
-    "@tauri-apps/api": "~2.12.1",
+    "@tauri-apps/api": "~2.13.0",
     "@tauri-apps/plugin-opener": "~2.7.0",
     "@tauri-apps/plugin-process": "~2.4.0",
     "@tauri-apps/plugin-updater": "~2.14.0",
