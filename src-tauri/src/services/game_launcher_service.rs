@@ -8904,26 +8904,30 @@ mod official_layout_tests {
     }
 
     /// Path construction must follow the official layout exactly.
+    ///
+    /// 断言的是**相对结构**（`<base>/launcher_tmp/<uuid>/preload`），不是 Windows
+    /// 字面量：`PathBuf::from(r"E:\Endfield Game\launcher_tmp")` 在 Linux 上是一个
+    /// 完整文件名，`assert_eq!` 必然不等。用 `Path::join` 拼期望值，分隔符交给平台。
     #[test]
     fn official_paths_layout() {
-        let base = r"E:\Endfield Game";
+        let base = "Endfield Game";
         let uuid = "24dab91fe61d1e55938b25b74963cbc5";
-        assert_eq!(
-            launcher_tmp_root(base),
-            PathBuf::from(r"E:\Endfield Game\launcher_tmp")
-        );
+        let tmp = Path::new(base).join("launcher_tmp");
+        let work = tmp.join(uuid);
+
+        assert_eq!(launcher_tmp_root(base), tmp);
         assert_eq!(
             official_preload_dir(base, uuid),
-            PathBuf::from(
-                r"E:\Endfield Game\launcher_tmp\24dab91fe61d1e55938b25b74963cbc5\preload"
-            )
+            work.join("preload")
         );
         assert_eq!(
             official_decompress_dir(base, uuid),
-            PathBuf::from(
-                r"E:\Endfield Game\launcher_tmp\24dab91fe61d1e55938b25b74963cbc5\decompress"
-            )
+            work.join("decompress")
         );
+        // 三者必须共用同一个 `<base>/launcher_tmp/<uuid>` 前缀，否则官方启动器
+        // 找不到我们落的产物。
+        assert!(official_preload_dir(base, uuid).starts_with(&work));
+        assert!(official_decompress_dir(base, uuid).starts_with(&work));
     }
 
     /// The in-progress suffix must produce `<name>.tmp`, matching the official launcher,

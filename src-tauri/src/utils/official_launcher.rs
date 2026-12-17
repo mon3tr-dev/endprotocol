@@ -2145,45 +2145,72 @@ mod tests {
         assert!(!is_official_publisher(""));
     }
 
+    /// 构造一个「被测函数真的能解析出父目录」的路径。
+    ///
+    /// `version_key` 取的是父目录名。Windows 的 `C:\L\1.6.0\Games.exe` 在 Linux 上
+    /// 是一个普通文件名：反斜杠不是分隔符，`parent()` 只看到一层，于是整个用例变成
+    /// 在测「空的父目录」，Linux CI 必红。这里按平台取真实分隔符。
+    fn versioned(version_dir: &str) -> PathBuf {
+        Path::new("root").join(version_dir).join("Games.exe")
+    }
+
+    /// 无法解析出版本号的输入：保持原样，但同样要跨平台可读。
+    fn unversioned(dir: &str) -> PathBuf {
+        versioned(dir)
+    }
+
     #[test]
     fn parses_version_directories() {
-        assert_eq!(
-            version_key(Path::new(r"C:\L\1.6.0\Games.exe")),
-            vec![1, 6, 0]
-        );
-        assert_eq!(version_key(Path::new(r"C:\L\1.2.\Games.exe")), vec![1, 2]);
+        assert_eq!(version_key(&versioned("1.6.0")), vec![1, 6, 0]);
+        // 上游容忍结尾的点（"1.2." → [1, 2]）。
+        assert_eq!(version_key(&versioned("1.2.")), vec![1, 2]);
         // 非版本目录名（含字母）与畸形名字一律最低。
-        assert!(version_key(Path::new(r"C:\Hypergryph Launcher\Games.exe")).is_empty());
-        assert!(version_key(Path::new(r"C:\L\1..2\Games.exe")).is_empty());
-        assert!(version_key(Path::new(r"C:\L\Games.exe")).is_empty());
+        assert!(version_key(&unversioned("Hypergryph Launcher")).is_empty());
+        assert!(version_key(&unversioned("1..2")).is_empty());
+        assert!(version_key(&Path::new("root").join("Games.exe")).is_empty());
     }
 
     #[test]
     fn compares_versions_numerically() {
         // 1.10 必须新于 1.6（字典序比较会错，逐段数值比较才对）。
-        let newer = version_key(Path::new(r"C:\L\1.10.0\Games.exe"));
-        let older = version_key(Path::new(r"C:\L\1.6.0\Games.exe"));
+        let newer = version_key(&versioned("1.10.0"));
+        let older = version_key(&versioned("1.6.0"));
         assert!(newer > older);
+    }
+
+    /// 用**真实平台分隔符**拼一个路径。
+    ///
+    /// 被测函数都走 `Path::file_name()` / `Path::parent()`，而反斜杠在非 Windows 上
+    /// 不是分隔符：`r"C:\G\Endfield.exe"` 在 Linux 里整串就是一个文件名，`file_name()`
+    /// 返回它自己而不是 `Endfield.exe`。直接写字面量会让这些用例只在 Windows 上成立。
+    fn native(dir: &str, file: &str) -> String {
+        Path::new(dir).join(file).to_string_lossy().into_owned()
     }
 
     #[test]
     fn parses_helper_options() {
+        let game = native("G", "Endfield.exe");
+        let parent = native("P", "Games.exe");
+        let status = native("S", "status");
         let options = parse_helper_options(&[
             "--game".into(),
-            r"C:\G\Endfield.exe".into(),
+            game.clone(),
             "--parent".into(),
-            r"C:\P\Games.exe".into(),
+            parent.clone(),
             "--status".into(),
-            r"C:\S\status".into(),
+            status.clone(),
             "--".into(),
             "-logFile".into(),
             r"D:\my log.txt".into(),
         ])
         .expect("parse");
+
+        // 三个路径都经过 `absolute()`，只断言「被绝对化」与「文件名保留」，
+        // 不假设前缀形态（Windows 是盘符，POSIX 是 cwd 前缀）。
         assert!(options.game.is_absolute());
-        assert!(options.game.to_string_lossy().ends_with(r"G\Endfield.exe"));
-        assert_eq!(options.parent, Some(PathBuf::from(r"C:\P\Games.exe")));
-        assert_eq!(options.status_file, Some(PathBuf::from(r"C:\S\status")));
+        assert_eq!(options.game.file_name().unwrap(), "Endfield.exe");
+        assert!(options.parent.as_ref().is_some_and(|p| p.is_absolute()));
+        assert!(options.status_file.as_ref().is_some_and(|p| p.is_absolute()));
         // `--` 之后的参数原样保留（含空格、以 - 开头的参数）。
         assert_eq!(options.arguments, vec!["-logFile", r"D:\my log.txt"]);
     }
@@ -2191,20 +2218,15 @@ mod tests {
     #[test]
     fn rejects_repeated_value_options() {
         // 取值选项只能出现一次（与上游 ParseOptions 一致）。
-        assert!(parse_helper_options(&[
-            "--game".into(),
-            r"C:\G\Endfield.exe".into(),
-            "--game".into(),
-            r"C:\G\Endfield.exe".into(),
-        ])
-        .is_err());
+        let game = native("G", "Endfield.exe");
+        assert!(parse_helper_options(&["--game".into(), game.clone(), "--game".into(), game]).is_err());
     }
 
     #[test]
     fn treats_everything_after_dashdash_as_game_arguments() {
         let options = parse_helper_options(&[
             "--game".into(),
-            r"C:\G\Endfield.exe".into(),
+            native("G", "Endfield.exe"),
             "--".into(),
             "--hide-console".into(),
         ])
@@ -2216,7 +2238,9 @@ mod tests {
     fn rejects_invalid_helper_options() {
         assert!(parse_helper_options(&["--nope".into()]).is_err());
         assert!(parse_helper_options(&["--game".into()]).is_err()); // 缺少取值
-        assert!(parse_helper_options(&["--game".into(), r"C:\G\NotEndfield.exe".into()]).is_err());
+        // 用真实分隔符拼，否则 Linux 上会因为「整串不是 Endfield.exe」而通过，
+        // 测的就不是「文件名不对」这条规则了。
+        assert!(parse_helper_options(&["--game".into(), native("G", "NotEndfield.exe")]).is_err());
         assert!(parse_helper_options(&[]).is_err());
     }
 
@@ -2237,7 +2261,9 @@ mod tests {
     fn rejects_non_executable_kill_targets() {
         // 提权入口只接受 `<name>.exe`，不能变成任意进程终止器。
         assert!(parse_kill_options(&["--name".into(), "explorer".into()]).is_err());
-        assert!(parse_kill_options(&["--name".into(), r"C:\G\Endfield.exe".into()]).is_err());
+        // 带路径分隔符的一律拒绝。用 `/` 而不是 `\`：POSIX 上 `\` 只是普通字符，
+        // 而 `parse_kill_options` 对两者都做了检查，用 `/` 才能表达「拒绝路径」。
+        assert!(parse_kill_options(&["--name".into(), native("G", "Endfield.exe")]).is_err());
         assert!(parse_kill_options(&["--name".into()]).is_err());
         assert!(parse_kill_options(&["--nope".into()]).is_err());
         assert!(parse_kill_options(&[]).is_err());
