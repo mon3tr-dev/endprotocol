@@ -146,12 +146,15 @@
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
 | `CacheMode` | imageCacheManager.ts:4 | 类型：`"smart" \| "manual"`（smart 不限条数、靠引用计数 + pin 驱动驱逐，另有 `SMART_MAX_SIZE_MB=256` **内存**上限兜底；manual 按 `maxEntries`/`maxSizeMB` 受限） |
-| `cacheManager` | imageCacheManager.ts:673 | 单例。内部方法与 IPC：`getCacheDir`:285 → `invoke("get_image_cache_dir")`（Promise 缓存）；`load`:360 → 本地路径 `invoke("read_image_file", {path})` 转 Blob/`URL.createObjectURL`，`blob:`/`data:` 直接透传，`http(s)://` 转 `loadRemote`；`loadRemote`:396 → `invoke("download_image", {url, cacheDir, subDir:""})` + `invoke("read_image_file")`。另有 `configure`/`getConfig`/`getStats`/`getEntries`/`request`/`release`/`pin`/`unpin`/`loadMultiple`/`evictInactive` 及私有 `store`:335（统一登记 + 按位图记账）/`evictOne`/`evictFor`/`scheduleEviction`（20s 延迟回收） |
+| `cacheManager` | imageCacheManager.ts:740 | 单例。内部方法与 IPC：`getCacheDir`:285 → `invoke("get_image_cache_dir")`（Promise 缓存）；`load`:360 → 本地路径 `invoke("read_image_file", {path})` 转 Blob/`URL.createObjectURL`，`blob:`/`data:` 直接透传，`http(s)://` 转 `loadRemote`；`loadRemote`:396 → `invoke("download_image", {url, cacheDir, subDir:""})` + `invoke("read_image_file")`。另有 `configure`/`getConfig`/`getStats`/`getEntries`/`request`/`release`/`pin`/`unpin`/`holdReferenced`/`isHeld`/`loadMultiple`/`evictInactive` 及私有 `store`:335（统一登记 + 按位图记账）/`evictOne`/`evictFor`/`scheduleEviction`（20s 延迟回收） |
 | `prefetch(urls)` | imageCacheManager.ts:496 | **预热**：把尚未在内存/在途/冷却期内的地址排进下载队列。**不持有引用**（不 `request`），失败静默忽略 —— 只让磁盘/内存缓存先有货，滚出视野后照常 LRU 驱逐。⚠️ 它**会**把图读成 Blob 并记账（按位图尺寸），只是不解码显示 |
 | `isCached(path)` | :520 | 同步判断是否已在内存（blob 就绪）。`RemoteThumb`/`useCachedImage` 用它跳过「加载中」态，已缓存时不闪转圈 |
-| `getPendingCount()` | :525 | 在途加载数量（调试/开发者面板用） |
-| `useImageRequest` | :675 | hook：按 `deps` 差量对新增路径 `cacheManager.request`、消失路径 `release`，卸载时释放全部 |
-| `usePinImages` | :696 | hook：`paths.join(",")` 变化时 `pin`，清理时 `unpin` |
+| `peek(path)` | :538 | 同步取出内存里的 blob URL（无则 `undefined`），顺带 `cancelEviction` + `touch`。**给首帧用**：`RemoteThumb` 拿它做 `useState` 惰性初值，网格重挂载时第一帧就画真图，不必等 effect |
+| `isHeld(path)` | :637 | `pinned` 或引用计数 > 0 —— 即「马上就要被看到」。与私有 `isProtected` 判据相同，对外只服务于「首帧能不能直接画」，避免把几十张视口外缓存图一起上屏 |
+| `holdReferenced()` | :602 | 把当前**所有仍被引用**的条目临时 `pin` 住，返回**本次由它按住**的那些（已被人 pin 的会跳过 —— `pinned` 是 `Set`，误收会让调用方 `unpin` 掉别人的保护）。用于离开瀑布流时兜住眼前一屏封面，防 20s 回收 |
+| `getPendingCount()` | :547 | 在途加载数量（调试/开发者面板用） |
+| `useImageRequest` | :742 | hook：按 `deps` 差量对新增路径 `cacheManager.request`、消失路径 `release`，卸载时释放全部 |
+| `usePinImages` | :763 | hook：`paths.join(",")` 变化时 `pin`，清理时 `unpin` |
 
 ### 并发与失败策略（2026-12 新增）
 
@@ -177,10 +180,10 @@
 | 243–304 | 类字段（含 `localPaths`/`failures`/`downloadQueue`）、缓存目录获取 `getCacheDir`:285、`configure`/`getConfig` |
 | 306–358 | `getStats`:306 / `getEntries`:315 / `getEffectiveMaxSizeBytes`:354（smart 模式为 256MB 内存上限）；`store`:335 统一登记与记账（含重复登记防御） |
 | 360–494 | `load`:360 与 `loadRemote`:396（in-flight 去重、失败冷却、`enqueueDownload` 并发队列、`rememberLocalPath`），两者落盘后都交给 `store()` |
-| 496–527 | `prefetch`:496、`isCached`:520、`getPendingCount`:525 |
-| 529–580 | 引用计数 `request`:529 / `release`:539、`pin`:554 / `unpin`:562 |
-| 582–671 | 延迟淘汰定时器 `scheduleEviction`:582、`evictOne`:616（返回是否驱逐成功；smart 模式跳过受保护项）、`evictFor`:639（无可驱逐项即收手，避免死循环）、`evictInactive`:656 |
-| 673–704 | 单例 `cacheManager`:673 与 hooks `useImageRequest`:675 / `usePinImages`:696 |
+| 496–544 | `prefetch`:496、`isCached`:520、`peek`:538 |
+| 547–644 | `getPendingCount`:547；引用计数 `request`:551 / `release`:561；`pin`:576、`holdReferenced`:602、`unpin`:613、`isHeld`:637 |
+| 641–738 | 延迟淘汰定时器 `cancelEviction`:641 / `scheduleEviction`:649、`isProtected`:666、`touch`:670、`evictOne`:683（返回是否驱逐成功；smart 模式跳过受保护项）、`evictFor`:706（无可驱逐项即收手，避免死循环）、`loadMultiple`:719、`evictInactive`:723 |
+| 740–771 | 单例 `cacheManager`:740 与 hooks `useImageRequest`:742 / `usePinImages`:763 |
 
 **备注**：invoke 命令仅三个：`get_image_cache_dir`、`read_image_file`（参数 `path`，返回**原始字节** `ArrayBuffer` —— `store()` 正是直接拿它解析尺寸，零额外 IPC）、`download_image`（参数 `url`/`cacheDir`/`subDir`，返回本地路径）。磁盘缓存目录由后端命令决定，前端不感知具体路径。无 HTTP 直连（远程图一律经后端下载）；错误仅 `console.error`（`getCacheDir` 内，:288），不写日志文件。
 

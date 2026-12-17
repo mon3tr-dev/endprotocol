@@ -521,6 +521,28 @@ class ImageCacheManager {
     return this.cache.has(path);
   }
 
+  /**
+   * 同步取出已在内存里的 blob URL（没有就 `undefined`）。
+   *
+   * 与 [`isCached`] 的区别：那个只回答「在不在」，这个把 URL 一并给出来，
+   * 让 UI 能在**首次渲染之前**就把图放上去。
+   *
+   * ⚠️ 这正是「从详情返回瀑布流后先白一帧」的解法：网格是按 `currentView`
+   * 整棵挂载的，回来的每个缩略图都是新实例，状态全为零 —— 若只会在
+   * `useEffect` 里问缓存，effect 在首次绘制**之后**才跑，占位块已经上屏了。
+   * 用这个做 `useState` 的惰性初值，命中时第一帧画的就是真图。
+   *
+   * 顺带 `cancelEviction` + `touch`：马上要显示的条目不该正等着被回收，
+   * 也该算作最近使用。两者都是幂等的，重复调用无害。
+   */
+  peek(path: string): string | undefined {
+    const hit = this.cache.get(path);
+    if (!hit) return undefined;
+    this.cancelEviction(path);
+    this.touch(path);
+    return hit;
+  }
+
   /** 当前在途的下载/读取数量（开发者面板与调试用）。 */
   getPendingCount(): number {
     return this.loading.size;
@@ -559,6 +581,35 @@ class ImageCacheManager {
     }
   }
 
+  /**
+   * 把**当前所有还被引用的条目**一并临时受保护，返回这一次**由本方法按住**
+   * 的路径（调用方必须把它们原样交给 `unpin`）。
+   *
+   * 只给一个场景用：离开瀑布流、整屏切到详情时（`media-feed.tsx` 的
+   * `pushView`）。那一刻瀑布流整棵 DOM 卸载，所有缩略图 `release`，引用
+   * 归零的条目会在 20 秒后被 `scheduleEviction` 回收 —— 用户读一篇长帖
+   * 通常远超 20 秒，退出时眼前这些封面早已被回收，于是回来的第一屏是
+   * 一片空块、再一张张重新下载，「像卡了一下」正是这么来的。
+   *
+   * 「还被引用」等于「就在视口附近」（见 `RemoteThumb` 的可见性绑引用），
+   * 因此按住的就是用户马上要回来看的那十几张，代价约 20 来 MB，远小于
+   * `SMART_MAX_SIZE_MB`。
+   *
+   * ⚠️ 跳过**本来就被别人 pin 着**的条目：`pinned` 是 `Set` 不是计数器，
+   * 若连别人按住的也收进来，后面的 `unpin` 就会把头像、卡面这些本该常驻的
+   * 图片错误放开。只动自己按下的，才与 `Set` 语义相容。
+   */
+  holdReferenced(): string[] {
+    const held: string[] = [];
+    for (const p of this.refCounts.keys()) {
+      if (this.pinned.has(p)) continue;
+      this.pinned.add(p);
+      this.cancelEviction(p);
+      held.push(p);
+    }
+    return held;
+  }
+
   unpin(paths: string[]) {
     for (const p of paths) {
       if (!p) continue;
@@ -569,6 +620,22 @@ class ImageCacheManager {
         this.scheduleEviction(p);
       }
     }
+  }
+
+  /**
+   * 这张图是不是「马上就要被看到」：被 pin 着，或正被某个缩略图引用。
+   *
+   * 给 `RemoteThumb` 的首次渲染用，决定**能不能在第一帧就画出来**。不能只看
+   * [`isCached`] —— 缓存里可能躺着几十张早已滚出视口的图，让它们一起上屏会把
+   * 解码后的位图全留在内存里，正是 `RemoteThumb` 费劲在 400px 外卸载 `<img>`
+   * 要避免的事。而 pin / 引用只覆盖到视口缓冲带内那十几张，碰巧就是用户从详情
+   * 返回时眼前的那一屏。
+   *
+   * 与 [`isProtected`] 判据相同，区别只在这一个对外：那个服务于驱逐决策，
+   * 这个是给 UI 问「能不能直接画」。
+   */
+  isHeld(path: string): boolean {
+    return this.pinned.has(path) || (this.refCounts.get(path) ?? 0) > 0;
   }
 
   private cancelEviction(path: string) {

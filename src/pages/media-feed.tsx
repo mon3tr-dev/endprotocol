@@ -45,6 +45,7 @@ import {
   type FeedEntry,
 } from "@/types/feed";
 import { coverAspect } from "@/utils/feedMedia";
+import { cacheManager } from "@/utils/imageCacheManager";
 
 /** 首页推荐流「全部游戏」 */
 const GAME_ALL = 0;
@@ -528,6 +529,15 @@ export default function MediaFeedPage() {
    * `viewStack.length`。
    */
   const prevViewRef = useRef<FeedView | undefined>(undefined);
+  /**
+   * 离开瀑布流期间被临时按住、不许回收的封面。
+   *
+   * 数组**存在 ref 里**而不是 state 里：它不参与渲染，改它不该触发重渲染；
+   * 用 ref 而不是 effect 局部变量，是因为卸载时（组件被销毁）也要能 unpin。
+   * 只装「本次由 `holdReferenced` 新按下的」路径（已被人 pin 的会被跳过），
+   * 这样 `unpin` 时不会误放开头像、卡面之类本该常驻的图。
+   */
+  const heldImagesRef = useRef<string[]>([]);
   /** 压入一层内容视图（瀑布流 → 详情 / 搜索 / 主页，或主页 → 详情）。 */
   const pushView = useCallback((view: FeedView) => {
     /*
@@ -544,6 +554,19 @@ export default function MediaFeedPage() {
     if (prevViewRef.current === undefined && sentinel?.isConnected) {
       const scroller = readScrollAncestor(sentinel);
       feedScrollRef.current = scroller ? scroller.scrollTop : null;
+      /*
+       * 同一时刻按住眼前这些封面（见 `holdReferenced`）：读长帖往往超过
+       * 缓存的 20 秒延迟回收窗口，否则退出时第一屏全是被回收过的空块。
+       *
+       * 只在这一下取 —— 深层压栈（主页 → 详情）时瀑布流的图早已释放，
+       * 被按住的这份必须原封不动地留到回到瀑布流为止。
+       *
+       * 取之前先把上一份放开：正常流程里回来时那份已经清空，这里纯粹是
+       * 「万一没走到」时的兜底，免得旧的 pin 没人认领、永远不被回收。
+       */
+      const stale = heldImagesRef.current;
+      if (stale.length) cacheManager.unpin(stale);
+      heldImagesRef.current = cacheManager.holdReferenced();
     }
     setViewStack((prev) => [...prev, view]);
   }, []);
@@ -560,6 +583,37 @@ export default function MediaFeedPage() {
   const popView = useCallback(() => {
     setViewStack((prev) => prev.slice(0, -1));
     videoListIdRef.current = "";
+  }, []);
+
+  /*
+   * 离开瀑布流期间被按住的封面，回来后（或组件卸载时）统一放开。
+   *
+   * `unpin` 只是把条目从 `pinned` 里摘掉；对「已经没有引用」的条目它会顺手
+   * 排一个 20 秒后的回收（见 `imageCacheManager.unpin`），这是正确的 ——
+   * 该由正常的 LRU 接管了。这个 20 秒不会被浪费在多等上：
+   * - 回来这一帧的渲染里，`RemoteThumb` 的惰性初值就 `peek` 过一遍，
+   *   `peek` 内部 `cancelEviction`（渲染早于 layout effect，所以是**先**
+   *   取消、这里**后**排）；
+   * - 紧接着的子组件 effect 建立 `IntersectionObserver`，视口内那些图马上
+   *   `request` 把引用加回来，`request` 里 `prev === 0` 分支又会
+   *   `cancelEviction`。
+   * 两条路任一生效就够，且都在下一帧内完成，远早于 20 秒。
+   */
+  useLayoutEffect(() => {
+    if (currentView) return;
+    const held = heldImagesRef.current;
+    if (held.length === 0) return;
+    heldImagesRef.current = [];
+    cacheManager.unpin(held);
+  }, [currentView]);
+
+  /* 组件被销毁时（切页、热更新）也要放开，否则这些条目会一直被保护 */
+  useEffect(() => {
+    return () => {
+      const held = heldImagesRef.current;
+      heldImagesRef.current = [];
+      if (held.length) cacheManager.unpin(held);
+    };
   }, []);
 
   /*

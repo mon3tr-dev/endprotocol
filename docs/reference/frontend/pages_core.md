@@ -408,7 +408,8 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 | `pageTokenRef` / `listIdRef` | media-feed.tsx:446 / 447 | 推荐流翻页游标 / 会话 ID（`newSessionId()` 来自 `feedService`）：**刷新换新、翻页复用** |
 | `sentinelRef` | media-feed.tsx:448 | 网格末尾的哨兵。**不再喂给 `IntersectionObserver`** —— 只用来定位内容容器（`ResizeObserver` 观察它的父节点）与滚动祖先 |
 | `sessionSeqRef` | media-feed.tsx:455 | 会话栅栏：刷新/切账户/切分区时 +1。异步回来的旧会话数据据此丢弃，避免新旧列表混在一起、`pageToken` 被写坏 |
-| `feedScrollRef` / `prevViewRef` | media-feed.tsx:471 / 485 | 瀑布流的**滚动位置存档**与「上一帧视图」。内容视图是整窗页面，一挂上瀑布流那棵长 DOM 就被卸载，外层 `<main>` 的 `scrollTop` 被浏览器**夹到 0** —— 不存就表现为「从详情退出跳回最上方」。只记**最底层**那一次离开（`prevViewRef === undefined` 且哨兵 `isConnected`：多级压栈期间瀑布流始终不在场，中途记会记成 0 或 `null`）；`loadFirstPage` 会清空（新会话的列表与旧位置无关）。`prevViewRef` 由下方的 `useLayoutEffect` 维护，用来判定「这一帧才刚回到瀑布流」—— 比在 updater 里写标记可靠（updater 可能被重放/丢弃） |
+| `feedScrollRef` / `prevViewRef` | media-feed.tsx:517 / 531 | 瀑布流的**滚动位置存档**与「上一帧视图」。内容视图是整窗页面，一挂上瀑布流那棵长 DOM 就被卸载，外层 `<main>` 的 `scrollTop` 被浏览器**夹到 0** —— 不存就表现为「从详情退出跳回最上方」。只记**最底层**那一次离开（`prevViewRef === undefined` 且哨兵 `isConnected`：多级压栈期间瀑布流始终不在场，中途记会记成 0 或 `null`）；`loadFirstPage` 会清空（新会话的列表与旧位置无关）。`prevViewRef` 由下方的 `useLayoutEffect` 维护，用来判定「这一帧才刚回到瀑布流」—— 比在 updater 里写标记可靠（updater 可能被重放/丢弃） |
+| `heldImagesRef` | media-feed.tsx:539 | 离开瀑布流期间被 `cacheManager.holdReferenced()` 按住（`pin`）的封面路径。**`pushView` 里与滚动位置一起记**：那一刻缩略图全部卸载、引用归零，20s 后就会被 `scheduleEviction` 回收，而读长帖通常远超 20s —— 不按住的话退出时第一屏全是空块。回到瀑布流（或组件卸载）时由下方 `useLayoutEffect` / 清理 effect `unpin` 放回正常 LRU 管辖。⚠️ 只存**本次由 `holdReferenced` 新按下的**那些（已被人 pin 的跳过），否则 `unpin` 会把头像、卡面等本该常驻的图错误放开 |
 | `handleEntryChanged` | media-feed.tsx:591 | 互动状态补丁 `{like?, collect?, commentDelta?}`：详情视图 → 列表的回写通道；同时同步**栈顶的那条 detail** 与 `videoQueue`（否则播到那条时显示的还是旧状态） |
 | `handleToggleLike` / `handleToggleCollect` | media-feed.tsx:672 / 689 | 列表内点赞 / 收藏。**显式定向**（传目标状态 `next`，不是 toggle），乐观更新 + 失败严格回滚 |
 | `loadFirstPage` | media-feed.tsx:715 | 首屏 / 刷新：新会话（换 listId）+ 清空旧数据；同时从同一批数据里筛出视频帖填 `videoQueue`，并清掉 `feedScrollRef` |
@@ -418,7 +419,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 | `FeedView` / `viewStack` | media-feed.tsx:358 / 431 | 内容视图栈：`{kind:"detail"\|"search"\|"profile"\|"notifications"\|"collection"\|"volume"}`。空栈 = 瀑布流，栈顶 = 当前视图 |
 | `unreadSeqRef` / `unreadOwnerRef` | media-feed.tsx:481 / 488 | 角标的会话栅栏 / 角标当前属于哪个账户。**与 `sessionSeqRef` 分开**：那个管推荐流列表，共用会让「进一次详情」就把列表会话顶掉 |
 | `refreshUnread` | media-feed.tsx:644 | 拉未读角标。⚠️ 用 `unreadTotalCount(count)`（`types/feed.ts`）而**不是** `count.total` —— 后者只统计互动，系统消息/活动通知一条不算，导致「有未读但角标不亮」。失败静默（保持「无角标」而不是留一个过期数字）。**带会话栅栏**：回来时序号变了就整个丢弃（含失败分支），否则切账户时旧响应会把新账号的角标清空 |
-| `pushView` / `popView` / `openEntry` / `openAuthor` | media-feed.tsx:487 / 515 / 565 / 572 | 压栈（**压栈前**读 `scrollTop` 存进 `feedScrollRef`）/ 弹栈（重置连播会话；滚动还原交给 `useLayoutEffect`）/ 打开详情 / 打开主页 |
+| `pushView` / `popView` / `openEntry` / `openAuthor` | media-feed.tsx:541 / 582 / 565 / 572 | 压栈（**压栈前**读 `scrollTop` 存进 `feedScrollRef`，并 `holdReferenced` 按住眼前一屏封面）/ 弹栈（重置连播会话；滚动还原与 `unpin` 都交给 `useLayoutEffect`）/ 打开详情 / 打开主页 |
 | `openNotificationLink` | media-feed.tsx:694 | **所有「文本里的链接」的统一落点**（通知、简介、合集简介、正文行内链接）。经 `parseNotificationLink` 归一：站内帖子（`skland://detail?id=` 或 `skland.com/article?id=`）先 `fetchSklandFeedItem` 换完整条目再 `pushView({kind:"detail", origin:null})`，失败退回网页版；其余交给 `openInAppBrowser`。⚠️ 从消息里点进来没有卡片可量，`origin` 传 `null`（退化成淡入） |
 | `replaceTopEntry` | media-feed.tsx:1109 | 连播切下一条（**播完自动切**与**上滑手动切**共用）：**替换栈顶**而不是压栈（否则连播一串会堆几十层，返回要按几十次），并置 `animateIn: false` —— 切条那一帧画面已被上一条的滑动/甩出动画带到位，再播一次打开动画就是「刚滑到位又闪一下」 |
 | `accountOptions` | media-feed.tsx:1040 | 账户下拉选项：`{value, label, icon: <SelectAvatar …/>, hint?}`。**头像走 `icon` 而不是拼进 `label`**；`hint` 只在昵称重复时填 `userId`（多服小号同名时分不清） |
@@ -578,6 +579,13 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     updater 在并发渲染下可能被重放或丢弃，标记写歪就会在无关时刻把页面拽走。
   - 写入走 `settleScrollTop`：卡片高度由封面**比例**（`aspectRatio`）决定、不依赖图片解码，
     所以提交那一刻 `scrollHeight` 已是最终值；列宽/字体晚一帧的情况由 2 帧重试兜住。
+  - **同一处还要把封面按住（2026-12）**：位置还原对了、图却全被回收同样是「卡了一下」的观感。
+    瀑布流一卸载，缩略图的引用就归零，缓存 20s 后回收 —— 读长帖远超 20s，退出时那一屏
+    全是空块、再一张张重新下载。`pushView` 在记 `scrollTop` 的同一分支里调
+    `cacheManager.holdReferenced()`，回到瀑布流（`currentView` 变回 `undefined`）时
+    `unpin`；再配合 `RemoteThumb` 的首帧 `peek`（见 `ui_components.md`），回来的第一帧
+    就是真图。两件事必须成对做：只 unpin 不 peek，图在缓存里但首帧仍画不出；只 peek 不 hold，
+    用户稍读久一点缓存里根本没图。
   - ⚠️ 同一处的 `useScrollWatermark` 开关要带上 `!currentView`：进内容视图后哨兵不在文档里，
     但 `entries` 还在，只用 `entries.length > 0` 的话监听会继续按**已卸载**的哨兵算水位，
     在详情里滚动就能凭空补页。退出时清理、回来时重建，重建那一帧正好接上还原好的位置。

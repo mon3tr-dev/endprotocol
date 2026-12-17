@@ -12,6 +12,37 @@ import { cacheManager } from "@/utils/imageCacheManager";
  */
 const LOAD_ROOT_MARGIN = "400px";
 
+/**
+ * 首次渲染就能画出来的状态：内存里的 blob URL，且这张图「马上就要被看到」。
+ *
+ * 用 **`useState` 惰性初值**（而不是在 `useEffect` 里查）是这里的关键 —— effect
+ * 在首次绘制**之后**才跑，那时占位块已经画上屏了。网格从详情返回时整棵重新挂载，
+ * 每个缩略图都是新实例、状态归零，只有同步取值才能让回来的第一帧直接是真图；
+ * 否则整屏先是一片空块，再一张张补上来，看上去像卡了一下（这正是要修的问题）。
+ *
+ * # 为什么必须 `isHeld` 而不是 `isCached`
+ *
+ * 缓存里通常躺着几十张早就滚出视口的图。放它们全上屏，解码后的位图会一直留在
+ * 内存里，与「滑出 400px 就卸掉 `<img>`」的设计直接冲突。`isHeld`（被 pin 或
+ * 仍被引用）只覆盖视口缓冲带内那十几张 —— 正好是用户从详情返回时眼前这一屏。
+ * 从瀑布流离开的那一刻它们被 `holdReferenced` 按住，回来时仍是 held。
+ *
+ * `decoded` 在命中时直接给 `true`：那个 blob URL 的位图上一轮已经解过码，还在
+ * 浏览器的解码缓存里，再让游离 `Image` 探一遍只是白等一个微任务。
+ *
+ * 调用方直接传进来的 `blob:`/`data:` 地址不在 `cacheManager` 里（它只管远程
+ * 地址的下载缓存），`isHeld` 恒为 false，自然走原来的「进视口再加载」路径 ——
+ * 这类地址不会被驱逐，也就不存在本文要解决的问题。
+ *
+ * `peek` 会顺手 `cancelEviction` + `touch`，两者都幂等，StrictMode 下渲染两次没问题。
+ */
+function initialSnapshot(src: string | undefined): { url: string; decoded: boolean } {
+  if (!src) return { url: "", decoded: false };
+  if (!cacheManager.isHeld(src)) return { url: "", decoded: false };
+  const hit = cacheManager.peek(src);
+  return hit ? { url: hit, decoded: true } : { url: "", decoded: false };
+}
+
 interface RemoteThumbProps {
   /** 远程图片地址（http/https，经后端 download_image 下载到本地缓存后显示） */
   src?: string;
@@ -78,10 +109,24 @@ export function RemoteThumb({
   showLoadingText = false,
 }: RemoteThumbProps) {
   const { t } = useTranslation();
-  const [resolvedSrc, setResolvedSrc] = useState("");
+  /*
+   * 挂载这一刻的状态：同步取自缓存（见 [`initialSnapshot`]）—— 命中时这一帧
+   * 就是真图，不会先画一块空占位再等 effect 补上来。
+   *
+   * 惰性初值只算一次；之后 `src` 变化由下面的 effect 重新取基线。
+   */
+  const [initial] = useState(() => initialSnapshot(src));
+  const [resolvedSrc, setResolvedSrc] = useState(initial.url);
   const [failed, setFailed] = useState(false);
-  /** 已经通过 decode 校验、可以安全显示（避免半张图先出现） */
-  const [decoded, setDecoded] = useState(false);
+  /**
+   * 已经通过 decode 校验、可以安全显示（避免半张图先出现）。
+   *
+   * 缓存命中时初值就是 `true`：那个 blob URL 的位图上一轮已经解过码，还在
+   * 浏览器的解码缓存里，再让游离 `Image` 探一遍只是白等一个微任务 —— 而
+   * 那一等正是返回瀑布流时「先空一帧」的另一半原因（见下面的 decode effect）。
+   * 万一真的没解出像素，`<img>` 自己会补上，不会留裂图。
+   */
+  const [decoded, setDecoded] = useState(initial.decoded);
   /**
    * 是否已经「进入预热范围、开始加载」。
    *
@@ -125,9 +170,18 @@ export function RemoteThumb({
     let loaded = false;
     /** 是否在预热范围内 —— 滚出去之后在途的 `load` 结果要丢弃 */
     let visible = false;
-    setResolvedSrc("");
+    /*
+     * 重置回「这个 src 的基线」，而不是无条件清空。
+     *
+     * `src` 换掉时确实要清掉上一张图；但若新 `src` 本身就在内存里（或根本没
+     * 换），清空会把刚画上去的真图打回空块、等微任务再补回来 —— 白闪一下。
+     * 用同一个 `initialSnapshot` 取基线，两种情况都自然成立：命中则值不变
+     * （React 对相同值 bail out，不产生额外渲染），未命中则回到空。
+     */
+    const baseline = initialSnapshot(src);
+    setResolvedSrc(baseline.url);
     setFailed(false);
-    setDecoded(false);
+    setDecoded(baseline.decoded);
     setArmed(false);
 
     const acquire = () => {

@@ -1055,7 +1055,7 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 **备注**：`GlassRadioGroup.Item` 必须在 `GlassRadioGroup` 内部使用（否则抛错「必须放在 GlassRadioGroup 内部」）；默认横向、整组宽度 `w-fit`，容器胶囊边框与 `ToggleGroup` 保持一致但内边距/字号更大（`h-8`、`text-sm`）以便承载协议名。
 
 ## `src/components/ui/remote-thumb.tsx`
-**职责**：远程缩略图组件：先把 http(s) 地址经 `cacheManager`（后端 `download_image` → 本地文件 → blob URL）下载缓存再显示；**加载失败或地址为空回退为首字母占位块**，加载中显示转圈（可选文案）。**按可见性懒加载**：只有进入视口 `LOAD_ROOT_MARGIN`（400px）内才 `request` + `load`，滑出后交出引用并卸掉 `<img>`。使用方：媒体推送网格卡片与详情（`components/feed/*`）、搜索结果与作者主页、`/building`、`/game-data`、下拉头像等。
+**职责**：远程缩略图组件：先把 http(s) 地址经 `cacheManager`（后端 `download_image` → 本地文件 → blob URL）下载缓存再显示；**加载失败或地址为空回退为首字母占位块**，加载中显示转圈（可选文案）。**按可见性懒加载**：只有进入视口 `LOAD_ROOT_MARGIN`（400px）内才 `request` + `load`，滑出后交出引用并卸掉 `<img>`。**首帧命中缓存就直接画真图**（见 `initialSnapshot`）—— 从详情返回瀑布流时网格整棵重挂载，不会先白一帧。使用方：媒体推送网格卡片与详情（`components/feed/*`）、搜索结果与作者主页、`/building`、`/game-data`、下拉头像等。
 
 **导出**：`RemoteThumb`。
 **主要依赖**：`react`（useState/useEffect/useRef/useCallback）、`clsx`、`react-i18next`、`@/utils/imageCacheManager`（`cacheManager`）。
@@ -1063,10 +1063,11 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
 | `LOAD_ROOT_MARGIN` | remote-thumb.tsx 约 13 | `"400px"`：进入视口外扩 400px 才开始下载，与 `utils/imageLoader.tsx` 的 `Img` 取同一量级 |
-| `RemoteThumb` | remote-thumb.tsx 约 78 | props：`src?`（远程地址，空则直接渲染占位）、`alt`（占位字母与 aria-label）、`className?`（尺寸/圆角，占位与图片共用）、`fallbackClassName?`（占位块追加样式）、`showLoadingText?`（加载中是否显示「正在加载…」文案） |
-| `attachRoot` | remote-thumb.tsx 约 97 | 回调 ref：占位块与 `<img>` 两个形态共用，节点互换时把新节点重新挂到同一个 `IntersectionObserver` 上 |
-| `armed` | remote-thumb.tsx 约 90 | 是否已进入缓冲带开始加载。⚠️ 加载态必须用它而不是 `!showImage && src`，否则视口外几百个占位块全都跑 `animate-spin` |
-| `showLetter` | remote-thumb.tsx 约 259 | `!src \|\| failed`：首字母只给「真的没图」，未加载与加载中都不画 |
+| `initialSnapshot(src)` | remote-thumb.tsx:39 | 首次渲染的同步快照 `{ url, decoded }`：要求 `cacheManager.isHeld`（被 pin 或仍被引用，即视口缓冲带内）且 `peek` 命中，才返回 URL 并置 `decoded=true`；否则返回空、走原有的「进缓冲带再加载」。`blob:`/`data:` 地址不在 `cacheManager` 里（它只管远程地址），`isHeld` 恒 false，行为不变 |
+| `RemoteThumb` | remote-thumb.tsx:104 | props：`src?`（远程地址，空则直接渲染占位）、`alt`（占位字母与 aria-label）、`className?`（尺寸/圆角，占位与图片共用）、`fallbackClassName?`（占位块追加样式）、`showLoadingText?`（加载中是否显示「正在加载…」文案） |
+| `attachRoot` | remote-thumb.tsx:148 | 回调 ref：占位块与 `<img>` 两个形态共用，节点互换时把新节点重新挂到同一个 `IntersectionObserver` 上 |
+| `armed` | remote-thumb.tsx:138 | 是否已进入缓冲带开始加载。⚠️ 加载态必须用它而不是 `!showImage && src`，否则视口外几百个占位块全都跑 `animate-spin` |
+| `showLetter` | remote-thumb.tsx:313 | `!src \|\| failed`：首字母只给「真的没图」，未加载与加载中都不画 |
 
 **备注**：
 - **四种视觉状态**：未进入缓冲带（纯色空块，**不画首字母也不转圈**）/ 加载中（转圈，可选文案）/
@@ -1079,7 +1080,17 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
   拿它的 ref 永远是 null —— decode 永远跑不到，结果是「一直转圈、图永远不出来」。游离 Image 解码完
   再把 blob URL 交给 React 渲染，浏览器复用已解码位图，上屏无二次开销。
 - 渲染成功后的 `<img>` 带 `decoding="async"`：不阻塞主线程，瀑布流滚动不发涩。
-- 内存里已有该图时（`cacheManager.isCached`）直接跳过加载态，不闪转圈。
+- **首帧命中缓存直接上屏（2026-12）**：`resolvedSrc`/`decoded` 的 `useState` 初值取自
+  `initialSnapshot`，而不是等 `useEffect` 里问缓存 —— effect 在首次绘制**之后**才跑，
+  那时占位块已经上屏。这是「从详情返回瀑布流先白一帧、再一张张冒出来」的修法：瀑布流按
+  `currentView` 整棵挂载，回来的每个实例状态都为零，只有同步取值才能让第一帧就是真图。
+  `src` 变化时 effect 里的重置同样走 `initialSnapshot` 取基线（不再无条件清空），
+  否则命中缓存的新 `src` 会被打回空块再补回来，白闪一下。
+  ⚠️ 判据是 `isHeld`（被 pin 或仍被引用）而**不是** `isCached`：缓存里通常躺着几十张早已
+  滚出视口的图，让它们一起上屏会把解码位图全留在内存里，与「滑出 400px 即卸 `<img>`」冲突。
+  `isHeld` 只覆盖缓冲带内那十几张 —— 正好是返回时眼前一屏，它们由
+  `media-feed.tsx` 的 `pushView` → `cacheManager.holdReferenced()` 在离开那一刻按住。
+- 内存里已有该图时（`cacheManager.isCached`）在 `load()` 里直接置 `decoded=true`，不闪转圈。
 - **引用计数与可见性绑定（2026-12）**：只在一张图处于视口 400px 内时 `request`，
   滑出缓冲带立刻 `release` 并把 `<img>` 换回占位块。瀑布流不虚拟化、卡片永不卸载，
   若按「挂载到卸载」持引用，缓存里所有进过视口的图都会变成受保护条目，
