@@ -108,7 +108,7 @@ version = "~2.14"
 # 握手会在 tokio worker 里 panic（实测 "Expect rustls-platform-verifier to be initialized"）。
 # 这里显式构造使用内置 Mozilla 根证书（webpki-roots）的 rustls 配置，绕开平台校验器。
 rustls = "0.23"
-webpki-roots = "0.26"
+webpki-roots = "1.0"
 
 [target.'cfg(windows)'.dependencies]
 # 免启动器启动（utils/official_launcher.rs）额外需要的特性：
