@@ -641,18 +641,18 @@ PR；fork 的 PR 只跑只读的标题校验。同仓库的 Dependabot PR 两个
 
 #### 7.3.5 依赖更新与自动合并
 
-`dependabot.yml` 跟两个生态：`npm`（`pnpm-lock.yaml`）、`github-actions`。每周一 05:00
-（Asia/Shanghai）检查一次，minor+patch 分组收进同一个 PR，major 单独开。
+`dependabot.yml` 跟三个生态：`npm`（`pnpm-lock.yaml`）、`cargo`（workspace，锁文件在仓库
+根）、`github-actions`。每周一 05:00（Asia/Shanghai）检查一次，minor+patch 分组收进同一个
+PR，major 单独开 PR。
 
-**Rust/cargo 已从 Dependabot 配置里移除**：Dependabot 的 cargo 更新器把 workspace 还原到
-临时目录时不带成员的 `build.rs`，而 `src-tauri/plugins/apk-installer` 与 `safe-area` 两个
-Tauri 插件的 `Cargo.toml` 都声明了 `links = "..."`，cargo 因此报
-"package specifies that it links to ... but does not have a custom build script"，
-每一次 cargo 更新任务都失败。这是更新器的限制，不是配置问题。Rust 依赖请手动更新：在仓库
-根执行 `cargo update -p <crate>`（`ort` / `ort-sys` / `image` 在 `Cargo.toml` 里是 `=`
-精确锁定的部署契约，不要顺手升级），然后本地跑 `cargo test --workspace --lib --bins --tests`
-与 clippy 再提交。将来 Dependabot 支持这类 workspace 或插件不再依赖自动探测的 build script
-时可以再把它加回来。
+**曾让 cargo 更新全部失败的原因（已修复）**：Dependabot 的 cargo 更新器只把清单文件还原到
+临时目录 `dependabot_tmp_dir/`，不带成员的 `build.rs`。原先 `src-tauri/plugins/apk-installer`
+与 `src-tauri/plugins/safe-area` 两个 Tauri 插件的 `Cargo.toml` 都声明了 `links = "..."`，
+cargo 在校验 workspace 清单时因此报
+"package specifies that it links to ... but does not have a custom build script"。检查后确认
+这两个 `links` 只是插件模板带出来的：没有代码读取 `DEP_*` 元数据，也没有原生库需要唯一性
+约束，于是在两份清单里都删掉了 `links` 行，并把 cargo 生态恢复了回来。**以后给插件加回
+`links` 前，先确认它对应的原生库确实存在**，否则 Dependabot 的 cargo 任务会再次整体失败。
 
 `dependabot-auto-merge.yml` 的分级：
 

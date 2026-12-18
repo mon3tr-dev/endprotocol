@@ -1,16 +1,14 @@
 # Dependabot 更新配置
 #
-# 跟两个生态：npm（前端，用 pnpm-lock.yaml）与 github-actions
-# （.github/workflows/ 里引用的 action 版本）。
+# 跟三个生态：npm（前端，用 pnpm-lock.yaml）、cargo（Rust workspace，锁文件在仓库根）、
+# github-actions（.github/workflows/ 里引用的 action 版本）。
 #
-# ⚠️ 曾经也配置过 cargo，但 Dependabot 的 cargo 更新器在本仓库必然失败：
-# 它把 workspace 还原到临时目录时不带成员的 build.rs，而两个 Tauri 插件
-# （src-tauri/plugins/apk-installer、safe-area）的 Cargo.toml 都声明了
-# `links = "..."`，cargo 会因此报
-#   package specifies that it links to `tauri-plugin-apk-installer`
-#   but does not have a custom build script
-# 这是 Dependabot 更新器的限制，不是配置写错了；保留只会每周产生一次失败的
-# "Dependabot Updates" 运行。Rust 依赖请按 docs/development.md §7.3 手动更新。
+# 关于 cargo：Dependabot 的 cargo 更新器只把清单文件还原到临时目录、不带成员的
+# build.rs。若 workspace 成员在 Cargo.toml 里声明 `links = "..."`，cargo 在临时目录
+# 里会报 "does not have a custom build script" 而让整个更新任务失败。
+# 两个本地插件（src-tauri/plugins/apk-installer、safe-area）原先的 `links` 没有任何
+# 代码读取、也无原生库需要唯一性约束，已删除，因此 cargo 生态现在可以正常工作。
+# 以后若给插件加回 `links`，记得先确认它对应的原生库确实存在，否则 Dependabot 会再次失败。
 #
 # 分组策略：把成片的 minor/patch 收进一个 PR，减少审查噪音；major 单独开 PR，
 # 由 dependabot-auto-merge.yml 打上 ready-for-human 等人工确认。
@@ -95,6 +93,74 @@ updates:
       - dependency-name: "@vitejs/plugin-react"
         update-types:
           - "version-update:semver-major"
+
+  # ==========================================================
+  # Rust 依赖（cargo workspace，锁文件在仓库根）
+  # ==========================================================
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "05:00"
+      timezone: "Asia/Shanghai"
+    open-pull-requests-limit: 10
+    # 同上：scope 在 prefix 里，不重复加 `include: "scope"`。
+    commit-message:
+      prefix: "chore(deps)"
+    labels:
+      - "dependencies"
+    groups:
+      # Tauri crate 必须与 @tauri-apps/* 的 NPM 包同主次版本
+      tauri-crates:
+        patterns:
+          - "tauri"
+          - "tauri-*"
+        update-types:
+          - "minor"
+          - "patch"
+      # RustCrypto 栈内部互相锁版本（见 docs/backend_development.md 的加密栈说明），
+      # 拆开升会导致 digest 0.10/0.11 两套生态打架
+      rustcrypto:
+        patterns:
+          - "aes"
+          - "aes-gcm"
+          - "cbc"
+          - "ecb"
+          - "des"
+          - "digest"
+          - "hmac"
+          - "md-5"
+          - "sha2"
+          - "rsa"
+        update-types:
+          - "minor"
+          - "patch"
+      cargo-minor-patch:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "tauri"
+          - "tauri-*"
+          - "aes"
+          - "aes-gcm"
+          - "cbc"
+          - "ecb"
+          - "des"
+          - "digest"
+          - "hmac"
+          - "md-5"
+          - "sha2"
+          - "rsa"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # ort / image 在 Cargo.toml 里是 `=` 精确锁定的（模型的预处理与部署契约），
+      # 升级必须跟着 ONNX Runtime 一起验证，不能自动合
+      - dependency-name: "ort"
+      - dependency-name: "ort-sys"
+      - dependency-name: "image"
 
   # ==========================================================
   # GitHub Actions

@@ -2,7 +2,6 @@
 name = "tauri-plugin-safe-area"
 version = "0.1.0"
 edition = "2021"
-links = "tauri-plugin-safe-area"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
