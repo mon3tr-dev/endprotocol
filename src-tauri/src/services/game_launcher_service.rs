@@ -9481,7 +9481,33 @@ mod real_machine_preload_probe {
 #[cfg(test)]
 mod cancel_responsiveness_tests {
     use super::*;
+    use std::sync::{Mutex, MutexGuard};
     use std::time::Instant;
+
+    /// `DOWNLOAD_CANCELLED` 是进程级全局标志，而 Rust 测试默认并行跑。
+    /// 本模块的两个测试都会「置真 → 断言 → 复位」；若不互斥，另一个测试的
+    /// `reset_download_cancel()` 可能恰好落在 `cancel_download()` 与断言之间，
+    /// 造成 CI 偶发 `cancelled state must short-circuit the task`（PR #19 即如此）。
+    /// 用一把静态锁让它们串行；守卫在 drop 时复位标志，避免断言失败污染其他测试。
+    static CANCEL_FLAG_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    struct CancelFlagGuard {
+        _lock: MutexGuard<'static, ()>,
+    }
+
+    impl Drop for CancelFlagGuard {
+        fn drop(&mut self) {
+            reset_download_cancel();
+        }
+    }
+
+    fn lock_cancel_flag() -> CancelFlagGuard {
+        let lock = CANCEL_FLAG_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        reset_download_cancel();
+        CancelFlagGuard { _lock: lock }
+    }
 
     /// 取消必须是**只置标志**的即时操作，不能夹带任何清理/IO。
     ///
@@ -9489,7 +9515,7 @@ mod cancel_responsiveness_tests {
     /// 就该立刻退出，而不是等自己被逐个放行再看一眼。
     #[test]
     fn cancel_flag_is_set_immediately() {
-        reset_download_cancel();
+        let _guard = lock_cancel_flag();
         assert!(!download_cancelled());
 
         let started = Instant::now();
@@ -9502,6 +9528,7 @@ mod cancel_responsiveness_tests {
             elapsed.as_millis() < 50,
             "cancel_download must not block, took {elapsed:?}"
         );
+        // 复位后必须立刻可观察为「未取消」；守卫 drop 时也会再复位一次。
         reset_download_cancel();
         assert!(!download_cancelled());
     }
@@ -9512,7 +9539,7 @@ mod cancel_responsiveness_tests {
     /// 于是 `Semaphore` 的可用额度不会被这些任务消耗。
     #[test]
     fn queued_tasks_exit_before_acquiring_permit_when_cancelled() {
-        reset_download_cancel();
+        let _guard = lock_cancel_flag();
         let sem = Arc::new(Semaphore::new(1));
         // 占掉唯一的 permit，模拟「并发已满、上千个任务在排队」
         let _held = sem.clone().try_acquire_owned().unwrap();
@@ -9528,8 +9555,6 @@ mod cancel_responsiveness_tests {
             sem.clone().try_acquire_owned().is_err(),
             "permit should still be held; a cancelled task must not queue on it"
         );
-
-        reset_download_cancel();
     }
 
     /// MD5 校验必须能被中途打断（每个 4 MiB 块检查一次）。

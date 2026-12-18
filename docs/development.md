@@ -558,22 +558,21 @@ Android 的更新检查**同时支持两种更新源**：GitHub 源走 GitHub AP
 
 #### 7.3.1 `ci.yml` 的门禁口径
 
-五个 job，全部 `ubuntu-24.04`（原因见 §7.0），Rust 测试另加 `windows-latest`：
+四个 job，全部 `ubuntu-24.04`（原因见 §7.0），Rust 测试另加 `windows-latest`：
 
 | job | 内容 | 失败是否阻断 |
 | --- | --- | --- |
 | `frontend` | `pnpm exec tsc --noEmit` + `pnpm build` | **是** |
-| `rust-fmt` | `cargo fmt --all -- --check` | **否**（`continue-on-error: true`） |
 | `rust-lint` | `cargo clippy --workspace --all-targets` 且 `-D clippy::correctness -D clippy::suspicious` | **是** |
 | `rust-test` | `cargo test --workspace --lib --bins --tests` | **是** |
 | `coverage` | `cargo llvm-cov --workspace --lib --bins --lcov` | 否（只归档产物） |
 
 两点容易踩：
 
-- **`rust-fmt` 为什么是软门禁**：仓库当前 `cargo fmt --all -- --check` 是失败的（约 80 处
-  未格式化）。在一次性 `cargo fmt --all` 之前设成硬门禁会让所有 PR 直接变红。要让
-  `rustfmt` 变成硬门禁，先单独提一个纯格式化的 commit，再把 `continue-on-error: true`
-  删掉。
+- **`rust-fmt` 已移除**：原先有一个 `continue-on-error: true` 的提示性 `rust-fmt` job，
+  但仓库既有代码约 80 处未格式化，`cargo fmt --all -- --check` 每次都红、不提供任何信号，
+  已于 2026-12-18 直接删除该 job。如果将来要恢复格式检查，应先单独提一个纯格式化的
+  commit，再把它作为硬门禁加回来，不要恢复成永远红的软门禁。
 - **clippy 为什么只卡两组**：`-D warnings` 会把既有的 90+ 条 style/complexity 告警全部
   算成错误。`correctness` 与 `suspicious` 是 clippy 判定的「几乎必然是真 bug」，仓库在这
   两组下是干净的，因此可以安全地设成硬门禁。新增的这类问题会直接让 PR 失败；其余分组的
@@ -604,7 +603,7 @@ Android 的更新检查**同时支持两种更新源**：GitHub 源走 GitHub AP
 1. **分支保护**（`master`）：required checks 为
    `Frontend (tsc + vite build)`、`Rust clippy (all targets)`、`Rust test (ubuntu-24.04)`、
    `Rust test (windows-latest)`、`Review dependency changes`、`Conventional Commits title`。
-   `Rust coverage` 只归档、`Rust format (non-blocking)` 是软门禁，**都不要**设为必需。
+   `Rust coverage` 只归档，**不要**设为必需。
    仓库设置里还要打开 **Allow auto-merge**，否则 `dependabot-auto-merge.yml` 的
    `gh pr merge --auto` 会直接报错。
    ⚠️ **没有必需检查时 `--auto` 不是报错，而是等于「立刻合并」**：PR #6 在

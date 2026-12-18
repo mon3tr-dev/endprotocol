@@ -6,8 +6,8 @@ name: CI
 #   3. 单元测试与集成测试全绿（Linux + Windows 双平台）
 #   4. Rust 覆盖率产物归档，便于事后比较
 #
-# 有意**不做**硬门禁的两项见 jobs 内注释：`rust-fmt`（仓库既有代码未格式化）
-# 与 clippy 的 style/pedantic 类告警（既有 90+ 条）。
+# clippy 的 style/pedantic 类告警只记录不阻断（既有 90+ 条），见 rust-lint job 注释。
+# （原先的 `rust-fmt` 提示性 job 已移除：既有代码大量未格式化，它长期是红的、不提供信号。）
 
 on:
   push:
@@ -66,29 +66,6 @@ jobs:
       # 这里先单独跑一遍，构建失败时不必等 Rust 平台跑完才发现。
       - name: Build frontend
         run: pnpm build
-
-  # ==========================================================
-  # Rust 格式：**软门禁**
-  # ==========================================================
-  rust-fmt:
-    name: Rust format (non-blocking)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    # 既有代码有大量未格式化位置（`cargo fmt --all -- --check` 当前列为失败）。
-    # 在把整个仓库一次性 `cargo fmt` 之前，这里只提示、不阻断合并。
-    continue-on-error: true
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7.0.1
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
-
-      - name: cargo fmt --check
-        run: cargo fmt --all -- --check
 
   # ==========================================================
   # Rust 静态检查：clippy 全目标
