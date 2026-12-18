@@ -411,9 +411,9 @@ mod tests {
             .write_all(b"x")
             .unwrap();
 
-        // PowerShell 打开独占句柄并持有 20 秒
+        // PowerShell 打开独占句柄并持有 60 秒（比下面的轮询上限长，避免锁提前释放）
         let script = format!(
-            "$f=[System.IO.File]::Open('{}','Open','Read','None'); Start-Sleep -Seconds 20; $f.Close()",
+            "$f=[System.IO.File]::Open('{}','Open','Read','None'); Start-Sleep -Seconds 60; $f.Close()",
             target.display()
         );
         let mut child = std::process::Command::new("powershell")
@@ -422,11 +422,25 @@ mod tests {
             .spawn()
             .expect("spawn locker");
 
-        // 等它真正拿到句柄
-        std::thread::sleep(std::time::Duration::from_millis(2500));
+        // 等它真正拿到句柄。不要用固定 sleep：PowerShell 冷启动在负载高的
+        // CI runner 上可能超过固定的 2.5s，固定等待会让这个测试偶发变红，而
+        // 分支保护已把 windows 测试列为必需检查。改为轮询，最多等 20s。
+        let mut occupancy = None;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while std::time::Instant::now() < deadline && occupancy.is_none() {
+            let found = check_files(&[target.as_path()]);
+            if found.locked {
+                occupancy = Some(found);
+            } else {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+        }
 
-        let occupancy = check_files(&[target.as_path()]);
-        assert!(occupancy.locked, "the file should be reported as locked");
+        let _ = child.kill();
+        let _ = child.wait();
+
+        let occupancy =
+            occupancy.expect("the file should be reported as locked within 20s");
         // RM 报的是进程友好名（如 "Windows PowerShell 5.1"），不是 exe 文件名；
         // 路径字段才是可执行的完整路径，用它做幂断言。
         assert!(
@@ -438,8 +452,7 @@ mod tests {
             occupancy.processes
         );
 
-        let _ = child.kill();
-        let _ = child.wait();
+        // 进程刚退出时句柄可能还没完全释放，等一下再删目录。
         std::thread::sleep(std::time::Duration::from_millis(500));
         let _ = std::fs::remove_dir_all(&dir);
     }
