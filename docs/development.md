@@ -581,6 +581,10 @@ Android 的更新检查**同时支持两种更新源**：GitHub 源走 GitHub AP
    Linux runner 没有 Secret Service，构造 `SecretStore` 会 panic。所以 Linux 上显式列
    `--test arknights_diag --test arknights_live --test feed_live`，Windows 上才是 `--tests`。
    `arknights_live` / `feed_live` 缺少凭据时会自行打印后返回，CI 里等于跳过。
+   注意 Linux 上的**单元测试**仍会走降级加密文件后端：多个测试并行构造 `ConfigService`
+   时曾偶发读到别的线程写了一半的 `secrets.key`（`secret key has wrong length`）。
+   `file_backend::load_or_init` 现在先把新密钥写进带 pid 与序号的临时文件，再用
+   `hard_link` 原子发布到最终路径，落败的线程读取已经完整的胜者文件。
 
 覆盖率只归档不设阈值：`codecov/codecov-action` 带 `fail_ci_if_error: false`，并且只有仓库
 配置了 `CODECOV_TOKEN` 才会执行那一步，否则整步跳过。

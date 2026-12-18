@@ -348,24 +348,35 @@ pub mod file_backend {
 
         let kp = key_path(file_path);
         let key = if kp.exists() {
-            let raw = fs::read(&kp).map_err(|e| format!("read key failed: {e}"))?;
-            let raw_text = String::from_utf8(raw).map_err(|e| format!("key is not utf-8: {e}"))?;
-            let decoded = BASE64
-                .decode(raw_text.trim().as_bytes())
-                .map_err(|e| format!("decode key failed: {e}"))?;
-            if decoded.len() != 32 {
-                return Err("secret key has wrong length".to_string());
-            }
-            let mut k = [0u8; 32];
-            k.copy_from_slice(&decoded);
-            k
+            read_key(&kp)?
         } else {
             let mut k = [0u8; 32];
             getrandom(&mut k);
             let encoded = BASE64.encode(k);
-            fs::write(&kp, encoded.as_bytes()).map_err(|e| format!("write key failed: {e}"))?;
-            restrict_permissions(&kp);
-            k
+
+            // 并发初始化（同一进程里多个 ConfigService / SecretStore 同时构造，测试中
+            // 尤其常见）：直接 `fs::write(&kp, ...)` 会先截断再写，别的线程可能读到
+            // 半截文件，解码后长度不足 32 字节，于是报 "secret key has wrong length"。
+            //
+            // 先写自己的临时文件，再用 `hard_link` 原子地发布到最终路径：目标已存在时
+            // hard_link 必然失败，因此只有一个线程的密钥能落地，落败者读取胜者那份
+            // 已经完整写好的文件。临时文件名带 pid 与序号，避免彼此覆盖。
+            static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let tmp = kp.with_extension(format!("key.tmp-{}-{seq}", std::process::id()));
+            fs::write(&tmp, encoded.as_bytes())
+                .map_err(|e| format!("write key temp failed: {e}"))?;
+            restrict_permissions(&tmp);
+
+            let published = match fs::hard_link(&tmp, &kp) {
+                Ok(()) => Ok(k),
+                // 另一个线程/进程抢先发布了密钥，读它那份。
+                Err(_) if kp.exists() => read_key(&kp),
+                Err(e) => Err(format!("publish key failed: {e}")),
+            };
+            // 成功时 tmp 与 kp 指向同一 inode，删掉这个临时目录项不影响 kp。
+            let _ = fs::remove_file(&tmp);
+            published?
         };
 
         let cache = if file_path.exists() {
@@ -376,6 +387,24 @@ pub mod file_backend {
         };
 
         Ok((key, cache))
+    }
+
+    /// 读取并校验已有的密钥文件。
+    ///
+    /// 调用点只会在密钥已由 `hard_link` 原子发布之后进来（或读取旧版本留下的文件），
+    /// 因此不会看到半截内容；长度不对仍然按损坏处理，不做静默修复。
+    fn read_key(kp: &PathBuf) -> Result<[u8; 32], String> {
+        let raw = fs::read(kp).map_err(|e| format!("read key failed: {e}"))?;
+        let raw_text = String::from_utf8(raw).map_err(|e| format!("key is not utf-8: {e}"))?;
+        let decoded = BASE64
+            .decode(raw_text.trim().as_bytes())
+            .map_err(|e| format!("decode key failed: {e}"))?;
+        if decoded.len() != 32 {
+            return Err("secret key has wrong length".to_string());
+        }
+        let mut k = [0u8; 32];
+        k.copy_from_slice(&decoded);
+        Ok(k)
     }
 
     /// 把密文条目写回磁盘（原子写）。
@@ -510,5 +539,53 @@ mod tests {
         assert!(result.is_err(), "tampered file must fail to load");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Linux 没有 OS 凭据库时走加密文件后端；多个测试并行构造 `ConfigService`
+    /// 会同时 `load_or_init` 同一个路径。修复前这里会偶发读到半截 `secrets.key`，
+    /// 表现为 "secret key has wrong length"。并发初始化必须全部成功且拿到同一把密钥。
+    #[test]
+    fn concurrent_load_or_init_converges_on_one_key() {
+        use std::sync::{Arc, Barrier};
+
+        for round in 0..20 {
+            let dir = std::env::temp_dir().join(format!(
+                "ep_secret_concurrent_{}_round{round}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("secrets.enc");
+
+            let threads = 8;
+            let barrier = Arc::new(Barrier::new(threads));
+            let keys: Vec<[u8; 32]> = std::thread::scope(|scope| {
+                let handles: Vec<_> = (0..threads)
+                    .map(|_| {
+                        let barrier = Arc::clone(&barrier);
+                        let path = path.clone();
+                        scope.spawn(move || {
+                            barrier.wait();
+                            file_backend::load_or_init(&path)
+                                .map(|(key, _)| key)
+                                .expect("concurrent load_or_init must not fail")
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|handle| handle.join().expect("worker panicked"))
+                    .collect()
+            });
+
+            assert!(
+                keys.iter().all(|key| key == &keys[0]),
+                "round {round}: concurrent racers must converge on the same key"
+            );
+            let (reloaded, _) = file_backend::load_or_init(&path).expect("reload");
+            assert_eq!(reloaded, keys[0], "round {round}: persisted key changed");
+
+            let _ = fs::remove_dir_all(&dir);
+        }
     }
 }
