@@ -110,9 +110,11 @@ jobs:
         run: |
           set -euo pipefail
 
-          # 返回必需状态检查的个数；分支未保护（404）或字段为空时得到 0。
-          required=$(gh api "repos/${GITHUB_REPOSITORY}/branches/${BASE_REF}/protection" \
-            --jq '[.required_status_checks.contexts[]?] | length' 2>/dev/null || echo 0)
+          # 返回必需状态检查的个数；分支未保护或字段为空时得到 0。
+          # 用 /branches/{ref} 的元数据而不是 /branches/{ref}/protection：
+          # 后者要 admin 权限，而 GITHUB_TOKEN 只有 contents: read / write。
+          required=$(gh api "repos/${GITHUB_REPOSITORY}/branches/${BASE_REF}" \
+            --jq '[.protection.required_status_checks.contexts[]?] | length' 2>/dev/null || echo 0)
           case "${required}" in
             ''|*[!0-9]*|0)
               echo "::error title=Branch protection missing::${BASE_REF} 没有配置必需状态检查；拒绝开启自动合并（否则会无视失败的 CI 立即合并）。见 docs/development.md §7.3。"
