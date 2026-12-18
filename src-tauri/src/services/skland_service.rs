@@ -5,7 +5,7 @@ use digest::Digest;
 use hmac::{Hmac, Mac};
 use md5::Md5;
 use rsa::pkcs8::DecodePublicKey;
-use rsa::{Pkcs1v15Encrypt, RsaPublicKey};
+use rsa::PublicKey;
 use serde_json::json;
 use sha2::Sha256;
 use uuid::Uuid;
@@ -121,16 +121,15 @@ impl SklandService {
                 message: format!("Failed to decode public key: {}", e),
             })?;
         let rsa_pub_key =
-            RsaPublicKey::from_public_key_der(&pub_key_bytes).map_err(|e| AppError::AuthError {
+            PublicKey::from_public_key_der(&pub_key_bytes).map_err(|e| AppError::AuthError {
                 message: format!("Failed to parse public key: {}", e),
             })?;
         let ep = {
-            // rsa 0.9 仍绑 rand_core 0.6；rand 0.10 的 ThreadRng 实现的是 rand_core
-            // 0.10 的 trait，两者类型不互通。这里用 rsa 自带 `rand_core::OsRng`
-            //（系统熵源，语义与原 thread_rng 一致）。
-            let mut rng = rsa::rand_core::OsRng;
+            // rsa 0.10 的 `pkcs1v15_encrypt` 在 `getrandom` feature（默认开启）下
+            // 直接使用操作系统熵源（内部是 `SysRng`），无需再传 `OsRng`；
+            // 旧版的 `rsa::rand_core::OsRng` 已被移除。
             let ep_bytes = rsa_pub_key
-                .encrypt(&mut rng, Pkcs1v15Encrypt, uid.as_bytes())
+                .pkcs1v15_encrypt(uid.as_bytes())
                 .map_err(|e| AppError::AuthError {
                     message: format!("RSA encryption failed: {}", e),
                 })?;

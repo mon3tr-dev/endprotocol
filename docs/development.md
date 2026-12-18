@@ -16,7 +16,7 @@
 
 > **锁文件规则**：仓库根 `Cargo.toml` 是 cargo workspace 根（`members = ["src-tauri"]`），因此**根目录的 `Cargo.lock` 才是有效锁文件**；`src-tauri/Cargo.lock` 已被移除，不要在子目录重新生成（会与 workspace 锁文件打架、并让构建解析到不同版本的 `tauri` crate）。
 
-> **Tauri 版本一致性**：Tauri CLI 要求 `@tauri-apps/*` 的 NPM 包与对应 Rust crate **同主次版本**。`package.json` 与 `src-tauri/Cargo.toml` 都用 `~` 锁定到当前解析版本（`tauri 2.12.x` / `@tauri-apps/api 2.12.x` 等）；升级时两边一起改，或直接改动 `Cargo.toml` 后让 CI 的 `Sync Tauri NPM packages with Rust crates` 步骤对齐。报错 `Found version mismatched Tauri packages` 即说明两者不同次版本。
+> **Tauri 版本一致性**：Tauri CLI 要求 `@tauri-apps/*` 的 NPM 包与对应 Rust crate **同主次版本**。`package.json` 与 `src-tauri/Cargo.toml` 都用 `~` 锁定到当前解析版本（`tauri 2.13.x` / `@tauri-apps/api 2.13.x` 等）；升级时两边一起改，或直接改动 `Cargo.toml` 后让 CI 的 `Sync Tauri NPM packages with Rust crates` 步骤对齐。报错 `Found version mismatched Tauri packages` 即说明两者不同次版本。
 
 ---
 
@@ -173,7 +173,7 @@ the `tauri android dev` or `tauri android build` command must be running
 ```
 
 该文件由 CLI 2.12+ 的 `android dev` 在构建期间写出，`cargo tauri` 2.11 不写它。
-所以**始终用 `pnpm tauri android dev`**（与 `package.json` 的 `~2.12.1` 对齐）。
+所以**始终用 `pnpm tauri android dev`**（与 `package.json` 的 `~2.13.1` 对齐）。
 
 Gradle 侧执行的 `node tauri` 以 `src-tauri/` 为工作目录，Node 会把第一个非选项参数当作
 **脚本路径**（按 `.js/.cjs/.mjs` 探测），而不是从 `NODE_PATH` 找包。仓库里的
@@ -306,7 +306,7 @@ webpki-roots = "0.26"
 
 | 技术 | 版本 | 用途 |
 | --- | --- | --- |
-| Tauri | 2.12.x | 应用框架（桌面启用 `tray-icon` + `unstable`，移动端无 feature） |
+| Tauri | 2.13.x | 应用框架（桌面启用 `tray-icon` + `unstable`，移动端无 feature） |
 | Rust | edition 2021 | 后端语言 |
 | reqwest | 0.13 | HTTP 客户端（`query`/`stream`/`socks`；桌面加 `native-tls`，移动端走默认 rustls） |
 | tokio | 1.x | 异步运行时 |
@@ -317,7 +317,7 @@ webpki-roots = "0.26"
 | walkdir | 2.x | 安装目录文件扫描 |
 | zip | 9.x | 游戏补丁包解压（`aes-crypto` + `deflate-flate2`） |
 | sysinfo | 0.40 | 系统资源采集 |
-| rand | 0.10 | 随机数（rsa 0.9 专用路径仍用 rand_core 0.6） |
+| rand | 0.10 | 随机数（与 rsa 0.10 共用 rand_core 0.10） |
 
 ### 加密与校验
 
@@ -329,8 +329,10 @@ webpki-roots = "0.26"
 | 文件完整性 | MD5、SHA-256 |
 | 其他 | Gzip (flate2)、Base64、Hex |
 
-> 注：RustCrypto 栈已统一到 digest 0.11 / cipher 0.5（aes 0.9、cbc/ecb 0.2、des 0.9、hmac 0.13、sha2/md-5 0.11）；
-> 唯一例外是 rsa 0.9（仍绑 digest 0.10 / rand_core 0.6，经 `rsa::rand_core::OsRng` 使用），待 rsa 0.10 稳定后收口。
+> 注：RustCrypto 栈已统一到 digest 0.11 / cipher 0.5 / rand_core 0.10（aes 0.9、cbc/ecb 0.2、des 0.9、hmac 0.13、sha2/md-5 0.11、rsa 0.10）。
+> rsa 0.10 的 PKCS#1 v1.5 加密改为 `rsa::PublicKey::pkcs1v15_encrypt(plaintext)`：
+> `pkcs1v15` 不是默认 feature，`src-tauri/Cargo.toml` 必须写 `rsa = { version = "0.10", features = ["pkcs1v15"] }`；
+> 旧版的 `Pkcs1v15Encrypt` / `RsaPublicKey` / `rsa::rand_core::OsRng` 均已移除，默认 `getrandom` feature 下方法内部直接使用系统熵源，无需自备 RNG。
 
 ### Tauri 插件
 
@@ -585,6 +587,16 @@ Android 的更新检查**同时支持两种更新源**：GitHub 源走 GitHub AP
    时曾偶发读到别的线程写了一半的 `secrets.key`（`secret key has wrong length`）。
    `file_backend::load_or_init` 现在先把新密钥写进带 pid 与序号的临时文件，再用
    `hard_link` 原子发布到最终路径，落败的线程读取已经完整的胜者文件。
+- **联网测试不进入默认套件**：`services::game_launcher_service::notice_fallback_tests`
+  里原来的两个 `#[tokio::test]` 直接打线上 `web/batch_proxy` 并比较两次请求的公告条数，
+  线上公告一更新就会 19 != 18 随机失败（PR #21/#22/#23 的 `Rust coverage` 都被染红过）。
+  现在它们改名为 `live_*` 并标 `#[ignore]`（手动 `cargo test -p endprotocol --lib notice_fallback_tests -- --ignored`），
+  回落逻辑由同文件的 `notice_fallback_offline_tests` 用本地 `TcpListener` mock 做确定性验证
+  （经 `GameLauncherService::notice_api_base` 仅测试可写字段重定向）。
+- **共享全局标志的测试要自己串行**：`cancel_responsiveness_tests` 的两个用例读写同一个
+  `DOWNLOAD_CANCELLED`，而 `cargo test` 默认多线程并行；曾因互相复位标志偶发
+  `cancelled state must short-circuit the task`（PR #19 的 `Rust coverage`）。现在用模块内
+  静态 `Mutex` + drop 守卫串行并复位，新增同类测试请沿用同一模式，不要依赖执行顺序。
 
 覆盖率只归档不设阈值：`codecov/codecov-action` 带 `fail_ci_if_error: false`，并且只有仓库
 配置了 `CODECOV_TOKEN` 才会执行那一步，否则整步跳过。

@@ -38,6 +38,9 @@ jobs:
           fail-on-scopes: runtime, development
           # 许可证白名单。AGPL-3.0 项目本身接受 GPL 家族，但不接受
           # 商业/专利受限的许可证误入依赖树。
+          # CDLA-Permissive-2.0：Linux Foundation 的社区数据许可（宽松，仅要求保留声明），
+          # Mozilla 根证书包 webpki-roots（Android TLS 用）采用它；0.26 已以 semver
+          # trick 引入同许可的 v1，所以升级到 1.0 时需显式放行。
           allow-licenses: >-
             0BSD,
             Apache-2.0,
@@ -46,6 +49,7 @@ jobs:
             BSD-3-Clause,
             BSL-1.0,
             CC0-1.0,
+            CDLA-Permissive-2.0,
             ISC,
             LGPL-2.1-or-later,
             LGPL-3.0-or-later,

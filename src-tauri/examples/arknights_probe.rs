@@ -78,11 +78,10 @@ async fn fetch_did() -> Result<String, Box<dyn std::error::Error>> {
 
     // RSA 加密 uuid
     use rsa::pkcs8::DecodePublicKey;
-    use rsa::{Pkcs1v15Encrypt, RsaPublicKey};
-    let pk = RsaPublicKey::from_public_key_der(&BASE64.decode(PUB_KEY_DER)?)?;
-    // rsa 0.9 绑 rand_core 0.6，与 rand 0.10 的 ThreadRng 不互通；用它自带的 OsRng
-    let mut rng = rsa::rand_core::OsRng;
-    let ep = BASE64.encode(pk.encrypt(&mut rng, Pkcs1v15Encrypt, uid.as_bytes())?);
+    use rsa::PublicKey;
+    let pk = PublicKey::from_public_key_der(&BASE64.decode(PUB_KEY_DER)?)?;
+    // rsa 0.10 的 `pkcs1v15_encrypt` 在默认的 `getrandom` feature 下直接用系统熵源
+    let ep = BASE64.encode(pk.pkcs1v15_encrypt(uid.as_bytes())?);
 
     let now_ms = chrono::Utc::now().timestamp_millis();
     let des_rules: Vec<(&str, &str, &str)> = vec![

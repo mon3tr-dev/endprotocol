@@ -1065,6 +1065,13 @@ pub struct GameLauncherService {
     /// 期间公告、背景图、状态查询全部排队等锁——前端刷新后启动流程的任务里就有
     /// 公告和背景图，于是卡死在「正在加载初始数据…」。
     write_gate: Arc<Semaphore>,
+    /// 仅单元测试可写：把公告类 `web/batch_proxy` 请求改写到本地 mock 服务。
+    ///
+    /// 生产构建没有这个字段。线上公告随时会更新，两次请求的条数不一定相等
+    /// （CI 实测出现过官服 19 vs 18），所以 `notice_fallback_tests` 用本地
+    /// mock 验证回落逻辑本身，而不是直接打真实接口。
+    #[cfg(test)]
+    notice_api_base: Option<String>,
 }
 
 impl GameLauncherService {
@@ -1093,6 +1100,8 @@ impl GameLauncherService {
             download_client,
             active_operation: Arc::new(Mutex::new(None)),
             write_gate: Arc::new(Semaphore::new(1)),
+            #[cfg(test)]
+            notice_api_base: None,
         }
     }
 
@@ -7516,9 +7525,19 @@ impl GameLauncherService {
             "proxy_reqs": proxy_reqs
         });
 
+        // 只有单元测试会设置 `notice_api_base`（把公告请求指向本地 mock）；
+        // 生产路径始终用渠道的真实地址。
+        #[cfg(test)]
+        let url = match self.notice_api_base.as_deref() {
+            Some(base) => format!("{}/api/proxy/web/batch_proxy", base.trim_end_matches('/')),
+            None => channel.web_api_url().to_string(),
+        };
+        #[cfg(not(test))]
+        let url = channel.web_api_url().to_string();
+
         let resp = capture::send(
             &self.http_client,
-            self.http_client.post(channel.web_api_url()).json(&req_body),
+            self.http_client.post(url).json(&req_body),
         )
         .await
         .map_err(|e| format!("Web API request failed: {}", e))?;
@@ -8762,11 +8781,16 @@ mod notice_fallback_tests {
         assert_eq!(GameChannel::Arknights.notice_fallback_channel(), None);
     }
 
-    /// 真实接口联调：B 服公告三项全空，回落后应拿到官服内容。
+    /// 真实接口联调（**手动运行**，默认忽略）：B 服三项全空，回落后应拿到官服内容。
     ///
-    /// 这条测试打的是线上 `web/batch_proxy`，验证「B 服 → 官服」的回落真的生效。
+    /// 这条测试打的是线上 `web/batch_proxy`。它比较的是「相隔两次请求」的条数，
+    /// 线上公告一更新（或两次请求落在不同边缘节点）就会 19 != 18 随机失败，
+    /// 曾把 PR #21/#22/#23 的 `Rust coverage` 全部染红，所以移出默认 CI；
+    /// 回落逻辑本身由下方基于本地 mock 的确定性测试覆盖。
+    /// 手动：`cargo test -p endprotocol --lib notice_fallback_tests -- --ignored --nocapture`
     #[tokio::test]
-    async fn bilibili_channel_falls_back_to_official() {
+    #[ignore = "live network smoke test (launcher.hypergryph.com may change between requests); run with --ignored"]
+    async fn live_bilibili_channel_falls_back_to_official() {
         let svc = GameLauncherService::new();
 
         let bili = svc
@@ -8804,9 +8828,12 @@ mod notice_fallback_tests {
         );
     }
 
-    /// 真实接口联调：`get_banners` / `get_announcements` 单独走时也要能回落。
+    /// 真实接口联调（**手动运行**，默认忽略）：`get_banners` / `get_announcements` 单独走时也要能回落。
+    ///
+    /// 与上一条同样是联网快照比较，默认不跑；离线替身在下方 `mock_fallback_tests`。
     #[tokio::test]
-    async fn single_kind_endpoints_fall_back() {
+    #[ignore = "live network smoke test (launcher.hypergryph.com may change between requests); run with --ignored"]
+    async fn live_single_kind_endpoints_fall_back() {
         let svc = GameLauncherService::new();
 
         let bili_banners = svc
@@ -8835,6 +8862,356 @@ mod notice_fallback_tests {
             "终末地 B 服公告应回落到官服"
         );
         assert_eq!(bili_ann.len(), official_ann.len());
+    }
+}
+
+/// 公告回落的离线确定性测试。
+///
+/// 用本地 `TcpListener` 起一个只会说 HTTP/1.1 + JSON 的极简 mock，把
+/// `GameLauncherService::notice_api_base` 指向它，走真实的
+/// `get_notice_content` / `get_banners` / `get_announcements` → `fetch_notice_parts`
+/// → `batch_proxy_web_raw` → `parse_notice_parts` 全链路。
+/// 不触网、不读系统代理（客户端 `.no_proxy()`）、不依赖公告时刻表。
+#[cfg(test)]
+mod notice_fallback_offline_tests {
+    use super::*;
+    use crate::models::game::GameChannel;
+    use serde_json::{json, Value};
+    use std::collections::HashMap;
+
+    /// 每个渠道的 fixture：`banners` / `announcements` / `sidebars` 三个数组。
+    type Fixtures = HashMap<String, Value>;
+
+    /// mock 用来区分「是哪个渠道的请求」的键：appcode + channel + sub_channel。
+    /// 与 `fetch_notice_parts` 实际发出的请求字段一一对应。
+    fn channel_key(req: &Value) -> String {
+        let field = |name: &str| req.get(name).and_then(|v| v.as_str()).unwrap_or("");
+        format!("{}|{}|{}", field("appcode"), field("channel"), field("sub_channel"))
+    }
+
+    /// 起一个本地 mock HTTP 服务器，`handler` 收到请求 JSON（`{seq, proxy_reqs}`）并返回响应 JSON。
+    async fn spawn_notice_mock(
+        handler: impl Fn(&Value) -> Value + Send + Sync + 'static,
+    ) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock notice server");
+        let port = listener.local_addr().expect("mock local addr").port();
+        let handler = Arc::new(handler);
+
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let handler = handler.clone();
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut tmp = [0u8; 2048];
+                    // 读到 header 结束
+                    let header_end = loop {
+                        let Ok(n) = socket.read(&mut tmp).await else {
+                            return;
+                        };
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&tmp[..n]);
+                        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break pos;
+                        }
+                    };
+                    let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+                    let content_length = head
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    let body_start = header_end + 4;
+                    while buf.len() < body_start + content_length {
+                        let Ok(n) = socket.read(&mut tmp).await else {
+                            return;
+                        };
+                        if n == 0 {
+                            break;
+                        }
+                        buf.extend_from_slice(&tmp[..n]);
+                    }
+                    let body_end = (body_start + content_length).min(buf.len());
+                    let request: Value =
+                        serde_json::from_slice(&buf[body_start..body_end]).unwrap_or(Value::Null);
+                    let response = handler(&request).to_string();
+                    let http = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                        response.len(),
+                        response
+                    );
+                    let _ = socket.write_all(http.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+        format!("http://127.0.0.1:{}", port)
+    }
+
+    /// 把 `GameLauncherService` 指向本地 mock，并改用不带系统代理的客户端。
+    fn mock_service(base: &str) -> GameLauncherService {
+        let mut svc = GameLauncherService::new();
+        svc.notice_api_base = Some(base.to_string());
+        svc.http_client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(10))
+            .build()
+            .expect("mock http client");
+        svc
+    }
+
+    /// 按仓库真实响应结构造一个 `batch_proxy` 响应：按请求的 kinds 逐个回对应渠道 fixture。
+    fn make_handler(fixtures: Fixtures) -> impl Fn(&Value) -> Value + Send + Sync + 'static {
+        move |req: &Value| {
+            let mut rsps = Vec::new();
+            if let Some(entries) = req.get("proxy_reqs").and_then(|v| v.as_array()) {
+                for entry in entries {
+                    let kind = entry.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+                    let req_obj = entry.get(format!("{kind}_req")).cloned().unwrap_or(Value::Null);
+                    let key = channel_key(&req_obj);
+                    let fixture = fixtures.get(&key).cloned().unwrap_or_else(|| json!({}));
+                    let arr = |field: &str| fixture.get(field).and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                    let (rsp_key, rsp) = match kind {
+                        "get_banner" => (
+                            "get_banner_rsp",
+                            json!({ "banners": arr("banners") }),
+                        ),
+                        "get_announcement" => (
+                            "get_announcement_rsp",
+                            json!({ "tabs": [{ "tabName": "公告", "announcements": arr("announcements") }] }),
+                        ),
+                        "get_sidebar" => (
+                            "get_sidebar_rsp",
+                            json!({ "sidebars": arr("sidebars") }),
+                        ),
+                        _ => ("unknown_rsp", json!({})),
+                    };
+                    let mut obj = serde_json::Map::new();
+                    obj.insert("kind".to_string(), json!(kind));
+                    obj.insert(rsp_key.to_string(), rsp);
+                    rsps.push(Value::Object(obj));
+                }
+            }
+            json!({ "code": 0, "proxy_rsps": rsps })
+        }
+    }
+
+    fn banner(id: &str) -> Value {
+        json!({ "url": format!("https://img.example/{id}.png"), "jump_url": format!("https://example.com/{id}") })
+    }
+
+    fn announcement(id: &str) -> Value {
+        json!({ "title": format!("{id} 公告"), "content": "正文", "start_ts": "1765600000", "jump_url": format!("https://example.com/{id}") })
+    }
+
+    fn sidebar(id: &str) -> Value {
+        json!({
+            "media": "Skland",
+            "display_type": "DisplayType_LIST",
+            "pic": { "url": format!("https://img.example/{id}-qr.png"), "description": format!("{id} 森空岛") },
+            "sidebar_labels": [],
+            "jump_url": format!("https://example.com/{id}"),
+            "need_token": false
+        })
+    }
+
+    /// 线上实测：明日方舟 B 服三项全空，官服有内容 → 整体回落到官服。
+    #[tokio::test]
+    async fn empty_bilibili_falls_back_to_official_for_every_kind() {
+        let mut fx = Fixtures::new();
+        fx.insert(
+            channel_key(&json!({ "appcode": "GzD1CpaWgmSq1wew", "channel": "1", "sub_channel": "1" })),
+            json!({
+                "banners": [banner("ak-b1"), banner("ak-b2")],
+                "announcements": [announcement("ak-a1"), announcement("ak-a2"), announcement("ak-a3")],
+                "sidebars": [sidebar("ak-s1")]
+            }),
+        );
+        fx.insert(
+            channel_key(&json!({ "appcode": "GzD1CpaWgmSq1wew", "channel": "2", "sub_channel": "2" })),
+            json!({ "banners": [], "announcements": [], "sidebars": [] }),
+        );
+        let base = spawn_notice_mock(make_handler(fx)).await;
+        let svc = mock_service(&base);
+
+        let bili = svc
+            .get_notice_content(&GameChannel::ArknightsBilibili)
+            .await
+            .expect("bilibili notice content");
+
+        assert_eq!(bili.banners.len(), 2, "B 服 Banner 应由官服补齐");
+        assert_eq!(bili.banners[0].image_url, "https://img.example/ak-b1.png");
+        assert_eq!(bili.announcements.len(), 3, "B 服公告应由官服补齐");
+        assert_eq!(bili.announcements[0].title, "ak-a1 公告");
+        assert_eq!(bili.announcements[0].category, "公告");
+        assert_eq!(bili.sidebars.len(), 1, "B 服右侧栏应由官服补齐");
+        assert_eq!(bili.sidebars[0].title, "ak-s1 森空岛");
+    }
+
+    /// `get_banners` / `get_announcements` 单独调用时，各自只回退自己那一项。
+    #[tokio::test]
+    async fn single_kind_endpoints_each_fall_back_to_primary_channel() {
+        let mut fx = Fixtures::new();
+        fx.insert(
+            channel_key(&json!({ "appcode": "GzD1CpaWgmSq1wew", "channel": "1", "sub_channel": "1" })),
+            json!({
+                "banners": [banner("ak-b1")],
+                "announcements": [announcement("ak-a1"), announcement("ak-a2")],
+                "sidebars": []
+            }),
+        );
+        fx.insert(
+            channel_key(&json!({ "appcode": "6LL0KJuqHBVz33WK", "channel": "1", "sub_channel": "1" })),
+            json!({
+                "banners": [banner("ef-b1"), banner("ef-b2"), banner("ef-b3")],
+                "announcements": [announcement("ef-a1"), announcement("ef-a2")],
+                "sidebars": [sidebar("ef-s1")]
+            }),
+        );
+        // B 服两个游戏的三项均为空
+        for app in ["GzD1CpaWgmSq1wew", "6LL0KJuqHBVz33WK"] {
+            fx.insert(
+                channel_key(&json!({ "appcode": app, "channel": "2", "sub_channel": "2" })),
+                json!({ "banners": [], "announcements": [], "sidebars": [] }),
+            );
+        }
+        let base = spawn_notice_mock(make_handler(fx)).await;
+        let svc = mock_service(&base);
+
+        // 明日方舟 B 服：单独取 Banner → 回落到明日方舟官服
+        let ak_banners = svc
+            .get_banners(&GameChannel::ArknightsBilibili)
+            .await
+            .expect("arknights bilibili banners");
+        assert_eq!(ak_banners.len(), 1);
+        assert_eq!(ak_banners[0].image_url, "https://img.example/ak-b1.png");
+
+        // 终末地 B 服：单独取公告 → 回落到终末地官服
+        let ef_ann = svc
+            .get_announcements(&GameChannel::Bilibili)
+            .await
+            .expect("endfield bilibili announcements");
+        assert_eq!(ef_ann.len(), 2);
+        assert_eq!(ef_ann[0].title, "ef-a1 公告");
+
+        // 终末地 B 服：单独取 Banner → 回落到终末地官服
+        let ef_banners = svc
+            .get_banners(&GameChannel::Bilibili)
+            .await
+            .expect("endfield bilibili banners");
+        assert_eq!(ef_banners.len(), 3);
+
+        // 明日方舟 B 服：单独取公告 → 回落到明日方舟官服
+        let ak_ann = svc
+            .get_announcements(&GameChannel::ArknightsBilibili)
+            .await
+            .expect("arknights bilibili announcements");
+        assert_eq!(ak_ann.len(), 2);
+        assert_eq!(ak_ann[0].title, "ak-a1 公告");
+    }
+
+    /// 三项各自独立判断：主渠道自己有 Banner，只有公告/侧边栏为空 → 只补缺的两项，
+    /// 不能把主渠道自己的 Banner 整份换掉。
+    #[tokio::test]
+    async fn partial_fallback_only_fills_missing_kinds() {
+        let mut fx = Fixtures::new();
+        fx.insert(
+            channel_key(&json!({ "appcode": "6LL0KJuqHBVz33WK", "channel": "2", "sub_channel": "2" })),
+            json!({ "banners": [banner("bili-own")], "announcements": [], "sidebars": [] }),
+        );
+        fx.insert(
+            channel_key(&json!({ "appcode": "6LL0KJuqHBVz33WK", "channel": "1", "sub_channel": "1" })),
+            json!({
+                "banners": [banner("official-b1")],
+                "announcements": [announcement("official-a1")],
+                "sidebars": [sidebar("official-s1")]
+            }),
+        );
+        let base = spawn_notice_mock(make_handler(fx)).await;
+        let svc = mock_service(&base);
+
+        let content = svc
+            .get_notice_content(&GameChannel::Bilibili)
+            .await
+            .expect("bilibili notice content");
+
+        assert_eq!(content.banners.len(), 1);
+        assert_eq!(
+            content.banners[0].image_url, "https://img.example/bili-own.png",
+            "主渠道自己的 Banner 必须保留"
+        );
+        assert_eq!(content.announcements.len(), 1);
+        assert_eq!(content.announcements[0].title, "official-a1 公告");
+        assert_eq!(content.sidebars.len(), 1);
+        assert_eq!(content.sidebars[0].title, "official-s1 森空岛");
+    }
+
+    /// 主渠道内容齐全时不应再发回落请求：mock 对官服永远返回不同内容，
+    /// 若结果仍是主渠道的，说明没有走回落。
+    #[tokio::test]
+    async fn complete_primary_content_is_not_replaced() {
+        let mut fx = Fixtures::new();
+        fx.insert(
+            channel_key(&json!({ "appcode": "6LL0KJuqHBVz33WK", "channel": "1", "sub_channel": "1" })),
+            json!({
+                "banners": [banner("official-b1")],
+                "announcements": [announcement("official-a1")],
+                "sidebars": [sidebar("official-s1")]
+            }),
+        );
+        fx.insert(
+            channel_key(&json!({ "appcode": "YDUTE5gscDZ229CW", "channel": "6", "sub_channel": "6" })),
+            json!({
+                "banners": [banner("global-b1")],
+                "announcements": [announcement("global-a1")],
+                "sidebars": [sidebar("global-s1")]
+            }),
+        );
+        // GooglePlay 自身三项全空 → 回落 Global
+        fx.insert(
+            channel_key(&json!({ "appcode": "YDUTE5gscDZ229CW", "channel": "6", "sub_channel": "802" })),
+            json!({ "banners": [], "announcements": [], "sidebars": [] }),
+        );
+        let base = spawn_notice_mock(make_handler(fx)).await;
+        let svc = mock_service(&base);
+
+        // 官服主渠道，没有回落渠道：结果就是自己的
+        let official = svc
+            .get_notice_content(&GameChannel::Official)
+            .await
+            .expect("official notice content");
+        assert_eq!(official.banners[0].image_url, "https://img.example/official-b1.png");
+        assert_eq!(official.announcements[0].title, "official-a1 公告");
+        assert_eq!(official.sidebars[0].title, "official-s1 森空岛");
+
+        // Global 主渠道
+        let global = svc
+            .get_notice_content(&GameChannel::Global)
+            .await
+            .expect("global notice content");
+        assert_eq!(global.banners[0].image_url, "https://img.example/global-b1.png");
+        assert_eq!(global.announcements[0].title, "global-a1 公告");
+
+        // GooglePlay → Global 回落
+        let gplay = svc
+            .get_notice_content(&GameChannel::GooglePlay)
+            .await
+            .expect("google play notice content");
+        assert_eq!(gplay.banners[0].image_url, "https://img.example/global-b1.png");
+        assert_eq!(gplay.announcements[0].title, "global-a1 公告");
+        assert_eq!(gplay.sidebars[0].title, "global-s1 森空岛");
     }
 }
 

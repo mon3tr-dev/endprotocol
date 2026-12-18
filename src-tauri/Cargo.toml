@@ -49,13 +49,15 @@ aes = "0.9"
 cbc = "0.2"
 ecb = "0.2"
 hmac = "0.13"
-# 0.11 digest 生态（cipher 0.5）。rsa 0.9 仍绑 digest 0.10，两个生态并存，
-# 等 rsa 0.10 稳定后统一（见 docs/backend_development.md 的加密栈说明）。
+# 0.11 digest 生态（cipher 0.5）。rsa 0.10 已切到 digest 0.11 / rand_core 0.10，
+# 与其余 RustCrypto 栈统一（见 docs/backend_development.md 的加密栈说明）。
+# `pkcs1v15` 不在默认 feature 里，但登录的设备指纹（SklandService::fetch_new_did_inner）
+# 仍需要 PKCS#1 v1.5 加密，必须显式开启。
 sha2 = "0.11"
 md-5 = "0.11"
 digest = "0.11"
 des = "0.9"
-rsa = "0.9"
+rsa = { version = "0.10", features = ["pkcs1v15"] }
 flate2 = { version = "1.1", features = ["zlib"] }
 base64 = "0.23"
 bytes = "1"
@@ -127,4 +129,3 @@ webpki-roots = "0.26"
 #   Win32_System_LibraryLoader          —— FindResourceW / LoadLibraryExW（game_icon 图标提取）
 #   Win32_Storage_FileSystem            —— 文件/句柄相关常量
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_Storage_Xps", "Win32_System_Com", "Win32_UI_Shell", "Win32_System_Threading", "Win32_System_Power", "Win32_System_Performance", "Win32_Security", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_System_Registry", "Win32_System_Environment", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_Storage_FileSystem", "Win32_System_RestartManager"] }
-
