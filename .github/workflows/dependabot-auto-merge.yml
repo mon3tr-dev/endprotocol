@@ -94,15 +94,34 @@ jobs:
             echo "::notice title=Manual review::${UPDATE_TYPE} 是主版本跳跃，需人工确认"
           fi
 
-      # `--auto` 只在所有必需检查通过且分支保护允许时才会真正合并；
-      # 若仓库未配置分支保护，这一步会失败，属于预期（见 docs/development.md §7.3）。
+      # ⚠️ `--auto` 只有在 base 分支配置了「必需状态检查」时才会等待绿 CI。
+      # 没有任何必需检查时，GitHub 会把它当成「立刻合并」——实测 PR #6 在
+      # Rust 测试仍是 FAILURE 的情况下 3 秒后就被合进了 master。
+      #
+      # 因此这里先确认分支保护真的要求了状态检查，否则直接失败、不开启自动合并。
+      # 这样即使以后有人把保护关了，最坏结果是 PR 停在红灯等人工，而不是红着合入。
       - name: Enable auto-merge (squash)
         if: steps.final.outputs.auto == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_URL: ${{ github.event.pull_request.html_url }}
-        run: gh pr merge --auto --squash --delete-branch "${PR_URL}"
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -euo pipefail
+
+          # 返回必需状态检查的个数；分支未保护（404）或字段为空时得到 0。
+          required=$(gh api "repos/${GITHUB_REPOSITORY}/branches/${BASE_REF}/protection" \
+            --jq '[.required_status_checks.contexts[]?] | length' 2>/dev/null || echo 0)
+          case "${required}" in
+            ''|*[!0-9]*|0)
+              echo "::error title=Branch protection missing::${BASE_REF} 没有配置必需状态检查；拒绝开启自动合并（否则会无视失败的 CI 立即合并）。见 docs/development.md §7.3。"
+              exit 1
+              ;;
+          esac
+          echo "已确认 ${BASE_REF} 有 ${required} 个必需状态检查，启用自动合并后需等它们全部通过。"
+
+          gh pr merge --auto --squash --delete-branch "${PR_URL}"
 
       - name: Explain skipped auto-merge
         if: steps.final.outputs.auto != 'true'

@@ -578,9 +578,9 @@ Android 的更新检查**同时支持两种更新源**：GitHub 源走 GitHub AP
   两组下是干净的，因此可以安全地设成硬门禁。新增的这类问题会直接让 PR 失败；其余分组的
   当前数量会写进 job summary，用来看趋势。
 - **`secret_storage` 集成测试被排除**：`src-tauri/tests/secret_storage.rs` 走真实 OS 凭据库，
-  Linux runner 没有 Secret Service，构造 `SecretStore` 会 panic。所以 Linux 上显式列
-  `--test arknights_diag --test arknights_live --test feed_live`，Windows 上才是 `--tests`。
-  `arknights_live` / `feed_live` 缺少凭据时会自行打印后返回，CI 里等于跳过。
+   Linux runner 没有 Secret Service，构造 `SecretStore` 会 panic。所以 Linux 上显式列
+   `--test arknights_diag --test arknights_live --test feed_live`，Windows 上才是 `--tests`。
+   `arknights_live` / `feed_live` 缺少凭据时会自行打印后返回，CI 里等于跳过。
 
 覆盖率只归档不设阈值：`codecov/codecov-action` 带 `fail_ci_if_error: false`，并且只有仓库
 配置了 `CODECOV_TOKEN` 才会执行那一步，否则整步跳过。
@@ -596,11 +596,16 @@ Android 的更新检查**同时支持两种更新源**：GitHub 源走 GitHub AP
 
 工作流本身推上去就会跑，但下面几项需要在 GitHub 侧配一次：
 
-1. **分支保护**（`master`）：当前未配置。至少要设为 required checks 的是
+1. **分支保护**（`master`）：required checks 为
    `Frontend (tsc + vite build)`、`Rust clippy (all targets)`、`Rust test (ubuntu-24.04)`、
    `Rust test (windows-latest)`、`Review dependency changes`、`Conventional Commits title`。
-   `dependabot-auto-merge.yml` 的 `gh pr merge --auto` **依赖分支保护生效**，否则会报
-   "auto-merge is not enabled for this repository"。
+   `Rust coverage` 只归档、`Rust format (non-blocking)` 是软门禁，**都不要**设为必需。
+   仓库设置里还要打开 **Allow auto-merge**，否则 `dependabot-auto-merge.yml` 的
+   `gh pr merge --auto` 会直接报错。
+   ⚠️ **没有必需检查时 `--auto` 不是报错，而是等于「立刻合并」**：PR #6 在
+   `Rust test (ubuntu-24.04)` 仍是 FAILURE 时 3 秒后就被合进了 master。因此
+   `dependabot-auto-merge.yml` 现在会先查询 base 分支保护，确认至少要求了一个状态检查，
+   才开启自动合并；保护被撤掉时该步直接失败，PR 停在红灯等人工。
 2. **标签**：`labeler.yml` 引入了 `dependencies`、`github-actions`、`frontend`、`backend`、
    `i18n`、`android`、`area:updater`、`area:launcher`、`area:ocr`、`area:cards`。labeler
    在 job 有 `issues: write` 时会自动创建缺失的标签，但手工建一次更可控：
@@ -617,30 +622,44 @@ Android 的更新检查**同时支持两种更新源**：GitHub 源走 GitHub AP
 4. **`dependabot.yml` 生效**：文件合入默认分支后才会被 Dependabot 读取；改配置不会立刻
    重跑，要等下一个 schedule 周期或手动触发一次 "Check for updates"。
 
-#### 7.3.4 `pr-checks.yml` 用 `pull_request_target` 的安全前提
+#### 7.3.4 `pr-checks.yml` 为什么用 `pull_request`
 
-只有 `pull_request_target` 才能在来自 fork 的 PR 上拿到可写 token（打标签与评论都要）。
-代价是这个事件在**默认分支**的上下文里运行。因此 `pr-checks.yml` **全程不 checkout、不执行
-PR 分支里的任何代码**——标题、文件列表、规模统计都来自 API 返回的元数据。任何时候都不要
-往这个文件里加指向 PR head 的 `actions/checkout`。
+原设计用 `pull_request_target`，因为只有它能在 fork 的 PR 上拿到可写 token。但实测本仓库
+**该事件根本不可用**：任何 `pull_request_target` workflow 都直接 `startup_failure`（即使
+只有一个 `echo` 的最小 workflow、即使 `types` 只留 `opened`/`reopened`）。因此改用
+`pull_request`。
+
+`pr-checks.yml` 仍然**全程不 checkout、不执行 PR 分支里的任何代码**——标题、文件列表、
+规模统计都来自 API 返回的元数据。`pull_request` 的 token 对 fork PR 是只读的，所以
+`Auto-label by paths` 与 `PR size hint` 两个写 job 用
+`github.event.pull_request.head.repo.full_name == github.repository` 限定为同仓库分支的
+PR；fork 的 PR 只跑只读的标题校验。同仓库的 Dependabot PR 两个 job 照常运行。
 
 #### 7.3.5 依赖更新与自动合并
 
-`dependabot.yml` 跟三个生态：`npm`（`pnpm-lock.yaml`）、`cargo`（workspace，锁文件在仓库
-根）、`github-actions`。每周一 05:00（Asia/Shanghai）检查一次，minor+patch 分组收进同一个
-PR，major 单独开。
+`dependabot.yml` 跟两个生态：`npm`（`pnpm-lock.yaml`）、`github-actions`。每周一 05:00
+（Asia/Shanghai）检查一次，minor+patch 分组收进同一个 PR，major 单独开。
+
+**Rust/cargo 已从 Dependabot 配置里移除**：Dependabot 的 cargo 更新器把 workspace 还原到
+临时目录时不带成员的 `build.rs`，而 `src-tauri/plugins/apk-installer` 与 `safe-area` 两个
+Tauri 插件的 `Cargo.toml` 都声明了 `links = "..."`，cargo 因此报
+"package specifies that it links to ... but does not have a custom build script"，
+每一次 cargo 更新任务都失败。这是更新器的限制，不是配置问题。Rust 依赖请手动更新：在仓库
+根执行 `cargo update -p <crate>`（`ort` / `ort-sys` / `image` 在 `Cargo.toml` 里是 `=`
+精确锁定的部署契约，不要顺手升级），然后本地跑 `cargo test --workspace --lib --bins --tests`
+与 clippy 再提交。将来 Dependabot 支持这类 workspace 或插件不再依赖自动探测的 build script
+时可以再把它加回来。
 
 `dependabot-auto-merge.yml` 的分级：
 
 | 情况 | 处理 |
 | --- | --- |
-| `version-update:semver-patch` / `semver-minor` / `security-update` | 打上 `gh pr merge --auto --squash --delete-branch` |
+| `version-update:semver-patch` / `semver-minor` / `security-update` | 先确认 base 分支有必需状态检查，再 `gh pr merge --auto --squash --delete-branch`，等必需检查全绿才合并 |
 | `direct:development` 的依赖 | 即使是 major 也自动合并（不进入运行时产物，且 CI 会先跑） |
 | 其余 major | 加 `ready-for-human` 标签，等人工确认 changelog |
 
-`dependabot.yml` 里显式 `ignore` 掉的：`typescript` / `vite` / `@vitejs/plugin-react` 的
-major（与 Node 引擎要求绑死）、`ort` / `ort-sys` / `image`（`Cargo.toml` 里是 `=` 精确锁定
-的部署契约，升级必须跟着 ONNX Runtime 一起验证）。
+`dependabot.yml` 里显式 `ignore` 掉的（npm）：`typescript` / `vite` / `@vitejs/plugin-react`
+的 major（与 Node 引擎要求绑死）。
 
 ---
 

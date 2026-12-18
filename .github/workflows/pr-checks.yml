@@ -5,13 +5,17 @@ name: PR checks
 #   2. 按改动路径自动打标签（配置在 .github/labeler.yml）
 #   3. 超大 PR 提示（不失败，只提醒拆分）
 #
-# 用 `pull_request_target` 而不是 `pull_request`：只有它能在来自 fork 的 PR 上
-# 拿到可写 token（打标签、评论都需要）。**安全前提是本文件全程不 checkout、
-# 不执行 PR 分支里的任何代码**——标题、文件列表、规模统计都来自 API 返回的
-# 元数据。任何时候都不要在这个 workflow 里加 `actions/checkout` 指向 PR head。
+# ⚠️ 不要改回 `pull_request_target`：本仓库实测该事件下任何 workflow 都直接
+# `startup_failure`（连只有一个 `echo` 的最小 workflow 也一样），所以这里用
+# `pull_request`。本文件全程不 checkout、不执行 PR 分支里的任何代码——标题、
+# 文件列表、规模统计都来自 API 返回的元数据。
+#
+# `pull_request` 的 GITHUB_TOKEN 对 fork 来的 PR 只有只读权限，打标签/评论这类
+# 写操作必然 403，因此下面两个写 job 显式限定为「head 与 base 同仓库」的 PR；
+# fork 的 PR 只跑只读的标题校验。
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened]
 
 permissions:
@@ -87,6 +91,8 @@ jobs:
     name: Auto-label by paths
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # fork PR 的 token 只读，写标签会 403；只对同仓库分支的 PR 打标签。
+    if: github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       contents: read
       pull-requests: write
@@ -107,6 +113,8 @@ jobs:
     name: PR size hint
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # 发评论需要写 token，fork PR 上拿不到；跳过而不是让 job 变红。
+    if: github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       contents: read
       pull-requests: write
