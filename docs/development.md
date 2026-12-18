@@ -266,7 +266,7 @@ reqwest 0.13 的 rustls 后端（`rustls` feature）**无条件**依赖 `rustls-
 ```toml
 [target.'cfg(target_os = "android")'.dependencies]
 rustls = "0.23"
-webpki-roots = "0.26"
+webpki-roots = "1.0"
 ```
 
 #### 实测记录（模拟器）
@@ -311,10 +311,10 @@ webpki-roots = "0.26"
 | reqwest | 0.13 | HTTP 客户端（`query`/`stream`/`socks`；桌面加 `native-tls`，移动端走默认 rustls） |
 | tokio | 1.x | 异步运行时 |
 | serde / serde_json | 1.x | 序列化 |
-| windows-sys | 0.61 | Win32 API（GDI 截屏、窗口、Shell，仅 Windows 目标） |
+| windows-sys | 0.101 | Win32 API（GDI 截屏、窗口、Shell，仅 Windows 目标） |
 | rfd | 0.18 | 原生文件 / 目录选择框（仅桌面目标） |
 | keyring | 4.2 | OS 凭据库（Windows Credential Manager / macOS Keychain / Secret Service / Android Keystore） |
-| walkdir | 2.x | 安装目录文件扫描 |
+| walkdir | 3.x | 安装目录文件扫描（部分传递依赖仍解析到 2.5.x，属正常） |
 | zip | 9.x | 游戏补丁包解压（`aes-crypto` + `deflate-flate2`） |
 | sysinfo | 0.40 | 系统资源采集 |
 | rand | 0.10 | 随机数（与 rsa 0.10 共用 rand_core 0.10） |
