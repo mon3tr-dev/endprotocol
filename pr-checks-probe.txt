@@ -1,1 +1,1 @@
-temporary probe for pull_request_target diagnostic - safe to delete
+second probe commit - triggering synchronize to verify PR checks now run
