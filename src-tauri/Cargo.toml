@@ -22,9 +22,9 @@ tauri-build = { version = "2", features = [] }
 # 等按 label 取窗口/Webview 的 API，以及 `tauri::Webview` 的 eval/navigate/reload，
 # 都在 `#[cfg(feature = "unstable")]` 之下（commands/browser.rs、commands/window.rs、
 # tray.rs 全都依赖）。`tray-icon` 才是桌面专属（见下方 target 段的补充声明）。
-tauri = { version = "~2.12", features = ["unstable"] }
+tauri = { version = "~2.13.0", features = ["unstable"] }
 tauri-plugin-opener = "~2.7"
-tauri-plugin-fs = "~2.7"
+tauri-plugin-fs = "~2.8.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # 0.13 起默认 TLS 后端换 rustls；native-tls 维持 SChannel 行为。
@@ -90,7 +90,7 @@ windows-native-keyring-store = "1.1"
 # - single-instance：不支持移动端（crate 级 cfg(not(android, ios))，init 不存在）
 # - updater：自更新（移动端分发渠道更新不走此插件）
 # - rfd：原生文件对话框（Android 无实现，无法编译）
-tauri = { version = "~2.12", features = ["tray-icon"] }
+tauri = { version = "~2.13.0", features = ["tray-icon"] }
 reqwest = { version = "0.13", features = ["native-tls"] }
 tauri-plugin-single-instance = "~2.5"
 rfd = "0.18"
