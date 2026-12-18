@@ -13,7 +13,9 @@
 # 缺失时构建脚本直接退出（"package.links field in the Cargo manifest is not set"）。
 # 删掉 links 虽然能让 Dependabot 跑起来，但所有平台的正常编译都会挂，所以已回滚。
 # 保留 cargo 生态只会每周产生一次失败的 "Dependabot Updates" 运行。
-# Rust 依赖请按 docs/development.md §7.3.5 手动更新。
+# Rust 依赖由仓库根目录的 renovate.json 交给 Renovate 自动更新（它克隆完整仓库，
+# build.rs 在位）。不要把 cargo 加回本文件，否则会和 Renovate 重复开 PR。
+# 详见 docs/development.md §7.3.5。
 #
 # 分组策略：把成片的 minor/patch 收进一个 PR，减少审查噪音；major 单独开 PR，
 # 由 dependabot-auto-merge.yml 打上 ready-for-human 等人工确认。

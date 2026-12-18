@@ -59,6 +59,7 @@ jobs:
             help wanted,
             ready-for-agent,
             ready-for-human,
+            dependencies,
             wayfinder:map,
             wayfinder:research,
             wayfinder:prototype,

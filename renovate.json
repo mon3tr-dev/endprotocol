@@ -1,0 +1,102 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+
+  // 只让 Renovate 管 Rust/cargo：npm 与 github-actions 仍由 Dependabot 管
+  // （见 .github/dependabot.yml），两边不重叠，避免同一升级开两个 PR。
+  //
+  // 为什么需要 Renovate：Dependabot 的 cargo 更新器只把清单拷进临时目录、
+  // 不带成员的 build.rs，而两个本地 Tauri 插件的 Cargo.toml 声明了 links，
+  // 每次 cargo 更新都会失败。Renovate 在自己的容器里克隆整个仓库后再跑
+  // cargo，build.rs 在位，links 不需要也不能删（tauri-plugin 的 Builder
+  // 强制要求 CARGO_MANIFEST_LINKS）。
+  //
+  // 启用方式：在 GitHub 上给本仓库安装 Mend 的 Renovate App
+  // （https://github.com/apps/renovate）；它读取本文件，不需要 secret。
+  "extends": ["config:recommended"],
+  "enabledManagers": ["cargo"],
+
+  // 与 Dependabot 的 npm/github-actions 节奏对齐：每周一早上（Asia/Shanghai）。
+  // Renovate 要求 schedule 留够时间窗，这里给 00:00–06:59 共 7 小时。
+  "timezone": "Asia/Shanghai",
+  "schedule": ["* 0-6 * * 1"],
+
+  // 分组后每周的 PR 数量不多，取消默认的每小时 2 个限速，避免首次运行只开
+  // 两个 PR；同时最多 10 个未合并 PR（与 Dependabot 的 open-pull-requests-limit 一致）。
+  "prHourlyLimit": 0,
+  "prConcurrentLimit": 10,
+
+  // 所有 Renovate PR 带 dependencies 标签：stale.yml 豁免它，labeler 也会加。
+  "labels": ["dependencies"],
+
+  // 自动合并走 GitHub 原生 auto-merge：只有 6 个必需检查全绿且分支基于最新
+  // master 时 GitHub 才会合并。它依赖 master 的分支保护与仓库的 Allow auto-merge
+  // 设置保持开启——保护被撤掉时 GitHub 会直接合并，这一点与 Dependabot 相同。
+  "automergeStrategy": "squash",
+  "platformAutomerge": true,
+  "rebaseWhen": "behind-base-branch",
+
+  // Dependency Dashboard issue：列出待处理 / 被限流的更新，也方便手动勾选强制触发。
+  // 它带 dependencies 标签，stale.yml 的 exempt-issue-labels 里已豁免。
+  "dependencyDashboard": {
+    "enabled": true,
+    "labels": ["dependencies"]
+  },
+
+  "packageRules": [
+    {
+      "description": "沿用仓库里的依赖提交风格：chore(deps): ...（覆盖 config:recommended 的 fix(deps)）",
+      "matchManagers": ["cargo"],
+      "semanticCommitType": "chore",
+      "semanticCommitScope": "deps"
+    },
+    {
+      "description": "ort / ort-sys / image 在 Cargo.toml 里是 = 精确锁定的部署契约（模型的预处理与 ONNX Runtime），禁止自动升级，必须人工跟着 ONNX Runtime 一起验证",
+      "matchPackageNames": ["ort", "ort-sys", "image"],
+      "enabled": false
+    },
+    {
+      "description": "非破坏性的 patch/minor 统一收进一个 PR 并自动合并；isBreaking=false 保证 0.x crate 的次版本跳变（在 cargo 语义下是破坏性的）不会被卷进来",
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchIsBreaking": false,
+      "groupName": "cargo minor+patch",
+      "groupSlug": "cargo-minor-patch",
+      "automerge": true
+    },
+    {
+      "description": "Tauri crate 必须一起升，且与 package.json 的 @tauri-apps/* 同主次版本；只收非破坏性更新，破坏性升级走下面的人工规则",
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchIsBreaking": false,
+      "matchPackageNames": ["tauri", "tauri-*"],
+      "groupName": "tauri crates",
+      "groupSlug": "tauri-crates"
+    },
+    {
+      "description": "RustCrypto 栈内部互相锁版本，拆开升会导致 digest/cipher 两套生态打架（见 docs/backend_development.md 的加密栈说明），所以成组升级",
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchIsBreaking": false,
+      "matchPackageNames": [
+        "aes",
+        "aes-gcm",
+        "cbc",
+        "ecb",
+        "des",
+        "digest",
+        "hmac",
+        "md-5",
+        "sha2",
+        "rsa"
+      ],
+      "groupName": "rustcrypto crates",
+      "groupSlug": "rustcrypto"
+    },
+    {
+      "description": "破坏性更新（semver major，以及 0.x crate 改变 0.y 的次版本升级）逐个开 PR、不自动合并，打 ready-for-human 等人工看 changelog",
+      "matchManagers": ["cargo"],
+      "matchIsBreaking": true,
+      "addLabels": ["ready-for-human"]
+    }
+  ]
+}

@@ -27,6 +27,7 @@
           - "Cargo.toml"
           - "src-tauri/Cargo.toml"
           - "src-tauri/plugins/*/Cargo.toml"
+          - "renovate.json"
 
 "github-actions":
   - changed-files:

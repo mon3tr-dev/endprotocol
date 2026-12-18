@@ -390,6 +390,7 @@ endprotocol/
 │   │   └── cleanup-branches.yml          # 清理已合并分支
 │   ├── dependabot.yml                    # 依赖更新配置
 │   └── labeler.yml                       # PR 自动标签规则
+├── renovate.json                         # Rust/cargo 依赖自动更新（Renovate）
 ├── index.html                            # 主窗口入口
 ├── tray-panel.html                       # 托盘面板入口
 └── vite.config.ts
@@ -625,6 +626,9 @@ Android 的更新检查**同时支持两种更新源**：GitHub 源走 GitHub AP
 3. **`CODECOV_TOKEN`**（可选）：不配则覆盖率只作为 artifact 存 14 天。
 4. **`dependabot.yml` 生效**：文件合入默认分支后才会被 Dependabot 读取；改配置不会立刻
    重跑，要等下一个 schedule 周期或手动触发一次 "Check for updates"。
+5. **Renovate App**（cargo 依赖）：需要给仓库安装 [Mend 的 Renovate App](https://github.com/apps/renovate)。
+   安装后它读取仓库根的 `renovate.json`，无需任何 secret。未安装时 cargo 依赖不会被自动更新，
+   其余 workflow 不受影响。
 
 #### 7.3.4 `pr-checks.yml` 为什么用 `pull_request`
 
@@ -641,12 +645,18 @@ PR；fork 的 PR 只跑只读的标题校验。同仓库的 Dependabot PR 两个
 
 #### 7.3.5 依赖更新与自动合并
 
-`dependabot.yml` 跟两个生态：`npm`（`pnpm-lock.yaml`）、`github-actions`。每周一 05:00
-（Asia/Shanghai）检查一次，minor+patch 分组收进同一个 PR，major 单独开。
+依赖更新分两条线，互不重叠：
 
-**Rust/cargo 未启用 Dependabot**：Dependabot 的 cargo 更新器把 workspace 还原到临时目录
-`dependabot_tmp_dir/` 时不带成员的 `build.rs`，而 `src-tauri/plugins/apk-installer` 与
-`safe-area` 两个 Tauri 插件的 `Cargo.toml` 都声明了 `links = "..."`，cargo 因此报
+| 生态 | 工具 | 配置 | 失败/暂停时的人工做法 |
+| --- | --- | --- | --- |
+| npm、github-actions | Dependabot | `.github/dependabot.yml` | 看 PR 检查，或 `gh pr close` 后等下一轮 |
+| Rust/cargo | Renovate（Mend App） | 仓库根 `renovate.json` | 在 Dependency Dashboard issue 里勾选重试，或手动 `cargo update -p <crate>` |
+
+**Dependabot**：每周一 05:00（Asia/Shanghai）检查一次 npm 与 github-actions，minor+patch
+分组收进同一个 PR，major 单独开。**cargo 生态故意没有配**：Dependabot 的 cargo 更新器把
+workspace 还原到临时目录 `dependabot_tmp_dir/` 时不带成员的 `build.rs`，而
+`src-tauri/plugins/apk-installer` 与 `safe-area` 两个 Tauri 插件的 `Cargo.toml` 都声明了
+`links = "..."`，cargo 因此报
 "package specifies that it links to ... but does not have a custom build script"，
 每一次 cargo 更新任务都失败。
 
@@ -654,12 +664,31 @@ PR；fork 的 PR 只跑只读的标题校验。同仓库的 Dependabot PR 两个
 `CARGO_MANIFEST_LINKS`，缺失时构建脚本直接报
 "tauri-plugin: package.links field in the Cargo manifest is not set, it should be set to
 the same as package.name" 并以状态码 1 退出，Linux CI 的 clippy/test 会全部变红。这是
-插件构建契约的一部分，必须在两份清单里保留。将来 Dependabot 的 cargo 更新器支持复制
-`build.rs` 或 Tauri 放宽该要求后，再考虑启用 cargo 生态。
+插件构建契约的一部分，必须在两份清单里保留。
 
-Rust 依赖请手动更新：在仓库根执行 `cargo update -p <crate>`（`ort` / `ort-sys` / `image`
-在 `Cargo.toml` 里是 `=` 精确锁定的部署契约，不要顺手升级），然后本地跑
-`cargo test --workspace --lib --bins --tests` 与 clippy 再提交。
+**Renovate**：在它自己的容器里先克隆完整仓库（`build.rs` 在位）再跑 cargo，因此能正常
+更新 Rust 依赖。`renovate.json` 的口径：
+
+- `extends: ["config:recommended"]` + `enabledManagers: ["cargo"]`，只管 cargo，不和
+  Dependabot 抢 npm/github-actions。
+- 与 Dependabot 相同的节奏：每周一 00:00–06:59（Asia/Shanghai）。
+- `ort` / `ort-sys` / `image` 在 `Cargo.toml` 里是 `=` 精确锁定的部署契约（模型的预处理
+  与 ONNX Runtime），`enabled: false` 禁止自动升级，必须人工跟着 ONNX Runtime 一起验证。
+- **非破坏性**（`matchIsBreaking: false`，即 semver minor/patch，且不含 0.x crate 改变
+  `0.y` 的次版本跳变）的更新分组为 `cargo minor+patch`、`tauri crates`、`rustcrypto crates`
+  三个 PR，并 `automerge: true`。Tauri crate 与 RustCrypto 栈必须成组升级的原因见上方
+  「加密与校验」注与 Tauri 版本一致性说明。
+- **破坏性**更新（semver major，或 0.x crate 的次版本跳变）逐个开 PR、不自动合并，打
+  `ready-for-human` 等人工看 changelog。
+- 所有 Renovate PR 带 `dependencies` 标签（`stale.yml` 豁免、`labeler.yml` 也会加）；
+  Dependency Dashboard issue 同样带 `dependencies` 并豁免过期处理。
+- 自动合并使用 GitHub 原生 auto-merge（`platformAutomerge: true`、`automergeStrategy:
+  squash`、`rebaseWhen: behind-base-branch`），只有分支保护的 6 个必需检查全绿且分支
+  基于最新 `master` 时 GitHub 才会合并。它和 Dependabot 一样依赖 `master` 分支保护与
+  仓库设置里的 **Allow auto-merge** 保持开启。
+- 提交与 PR 标题沿用 `chore(deps): ...`；Renovate 的 PR 作者是 bot，`pr-checks.yml` 会跳过
+  人工标题规则，同仓库分支的 labeler 与 size hint 照常运行，`Review dependency changes`
+  与 `ci.yml` 的必需检查照常把关。
 
 `dependabot-auto-merge.yml` 的分级：
 
@@ -702,4 +731,4 @@ check 变红，见 §7.3.1）。三条例外要知道：
 - 摘要**不能以句号结尾**（中文的 `。` 也不允许被当成英文句号——正则只匹配 `.`，
   所以 `feat: 新增功能。` 会通过；但请按规范不写句尾标点）。
 - 机器人（`user.type == 'Bot'`）开的 PR 跳过标题检查，Dependabot 生成的
-  `chore(deps): bump ...` 之类不受影响。
+  `chore(deps): bump ...` 与 Renovate 生成的 `chore(deps): update ...` 之类不受影响。

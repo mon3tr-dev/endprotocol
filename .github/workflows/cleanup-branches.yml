@@ -58,9 +58,10 @@ jobs:
             core.info(`默认分支=${defaultBranch} dry-run=${dryRun} min-age=${minAgeDays} 天`);
 
             // 永不触碰的分支：默认分支、发布 tag 分支形态（`v1`、`v0.1.7-pre9`）、
-            // 以及 GitHub 保留的 `gh-pages` / `dependabot/*`（由 Dependabot 自己管）。
+            // 以及 GitHub 保留的 `gh-pages` / `dependabot/*`（由 Dependabot 自己管）/
+            // `renovate/*`（由 Renovate 自己管）。
             const PROTECTED = new RegExp(
-              `^(${defaultBranch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}|gh-pages|dependabot/.+|v\\d.*)$`,
+              `^(${defaultBranch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}|gh-pages|dependabot/.+|renovate/.+|v\\d.*)$`,
             );
 
             const branches = await github.paginate(github.rest.repos.listBranches, {
