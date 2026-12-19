@@ -518,9 +518,27 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   `sklandArticleId()` 认出 id、`fetchSklandFeedItem` 换完整条目再压栈，其余 `http(s)`
   才交给内置浏览器。⚠️ `feed-rich-text.tsx` 只透传 href、不认识帖子 id ——
   「id → 详情视图」的换算只有页面层会做（`viewStack` 在这里）。
+  同一渲染组件 `FeedRichParagraphs` 的**正文卡**传了 `collapsible`：正文超过约 8 行（默认 182px，按实际渲染高度而非段数判断）时默认折叠并在卡片底部给「展开全文 / 收起全文」，短正文不折叠也不出按钮。折叠按钮是透明小字、不带额外玻璃层；热评与评论列表不传 `collapsible`，保持全文显示。细节（渐隐只挂在正文视口、键盘聚焦被裁链接自动展开、点收起后按钮回到视口）见 [ui_components.md](ui_components.md) 的 `feed-rich-text.tsx` 一节。
 - **正文里指向自己的链接会再压一层**：`skland.com/article?id=<当前条目>` 不特判，
   点它会压入一条同样的详情（返回键回来即可）。特判要在页面层比对
   `currentView.entry.item.id`，而正文渲染层拿不到这个上下文，故暂不处理。
+- **详情页的评论链路（2026-12-19 补全）**：
+  - **排序**：评论区标题行右侧有「最热 / 最新」两个切换（`commentSort`）。
+    ⚠️ 服务端只认 `hot` 与 `new`，其它值 400（见 `types/feed.ts` 的
+    `FeedCommentSort`）。切换时**换新的 `listId`** 并清空列表重取 ——
+    同一 `listId` 下服务端按会话记忆游标，复用会拿到上一页的内容。
+  - **翻页**：游标是响应里的 `pageToken`（首屏空串，随后 `"2"`、`"3"`…）。
+    追加时按 `comment.id` **去重**（同一页可能重复出现同一条）。
+    翻页失败在列表下方给一行红色提示（`load_more_failed`），不静默吞掉。
+  - **楼中楼**：父评论只带回复**计数**（`commentRts.commented`），明细要另外
+    取（`get_skland_feed_comment_replies` → 网页版 `comment/list-by-topic`，
+    `parentKind=comment`）。**懒加载**：点「N 条回复」才去取，取过的不重复请求。
+    楼中楼回包是**另一种信封**（`meta` / `subMetas`），由
+    `types/feed.ts` 的 `commentEntries` 归一成 App 结构（递归处理子回复）。
+  - **评论附件**：`comment.images`（有图就渲染，含「只发图没有文字」的评论）
+    见 [ui_components.md](ui_components.md) 的 `feed-comment-images.tsx` 一节。
+  - **正文插图**：正文里的 `image` 块按块顺序渲染（早先被跳过 → 活动帖的
+    「结果公示」整段消失），点开进 `ImageViewer`。
 - **视频帖「一律只显示视频」**：`buildDetailMediaItems` 把视频帖里的配图摘掉，
   `MediaPager.hideChrome` 关掉页码徽标/左右箭头/底部圆点/`▶ 视频 720P` 角标；
   标题栏改成**悬浮**的（`absolute` 叠在画面上，鼠标移动出现、静止 2s 淡出）。

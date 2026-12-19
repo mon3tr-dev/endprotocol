@@ -414,11 +414,11 @@ pub struct FeedDocument {
 }
 
 impl FeedDocument {
-    /// 按 `blockIds` 顺序抽出纯文本段落。
+    /// 按 `blockIds` 顺序抽出纯文本段落（图片/分隔线没有可提取的文本）。
     ///
-    /// 只处理 `kind == "text"` 的块。抓包确认块级 `kind` 一共出现三种：
-    /// `text`、`image`（载荷与 [`FeedImage`] 同形）、`horizontalLine`
-    /// （`{"kind":"4"}`，纯分隔线）。后两种不含正文，跳过即可。
+    /// 正文的**展示**不能只走这里：`image` 是独立的正文块，
+    /// 例如活动帖的「结果公示」三张获奖名单就只在 `image` 块里。
+    /// 前端 `documentRuns` 按块顺序保留 `image` / `rule`，不能按 `item.imageList` 重建顺序。
     pub fn plain_text(&self) -> Vec<String> {
         self.block_ids
             .iter()
@@ -614,6 +614,49 @@ pub struct FeedCommentEntry {
     pub related_item_user_state: FeedRelatedItemUserState,
     /// 楼中楼（抓包里全为空，未验证）
     pub sub_comments: Vec<FeedCommentEntry>,
+}
+
+impl FeedCommentEntry {
+    /// 回复预览已放在 `subComments` 里；否则标了 `commentRts.commented > 0` 的楼
+    /// 只是折叠了回复，客户端要能显式展开。真正的展开请求/游标不在这份响应里。
+    pub fn has_thread(&self) -> bool {
+        !self.sub_comments.is_empty() || self.comment_rts.commented != "0"
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 楼中楼（网页版回包）
+// ---------------------------------------------------------------------------
+
+/// 网页版评论回包的**单条**：`{ meta, subMetas }`。
+///
+/// 与 App 的 `FeedCommentEntry`（平铺 `comment` / `user` / `commentRts`）**不是**
+/// 同一形状：网页版把评论本体、作者、计数收在 `meta` 下，把楼中楼放在
+/// `subMetas`。正文用旧版 `format` + `textSlice` 表达（不是 `document`）。
+///
+/// 这里**原样保留** `meta` 与 `subMetas`（`serde_json::Value`），解析交给前端
+/// （`types/feed.ts` 的 `commentEntries` / `commentDocument`）—— 前端已经有一套
+/// 处理两种信封的代码，后端再复制一份只会带来两套口径。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedReplyEntry {
+    /// 评论本体 + 作者 + 计数（网页版形状）
+    pub meta: serde_json::Value,
+    /// 该回复下的子回复
+    pub sub_metas: Vec<serde_json::Value>,
+}
+
+/// `GET /web/v1/comment/list-by-topic`（`parentKind=comment`）的 `data`
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedReplyPage {
+    pub list: Vec<FeedReplyEntry>,
+    pub page_token: String,
+    pub page_size: i32,
+    pub has_more: bool,
+    /// 置顶评论（`header.commentPinned`），实测该帖为空对象
+    #[serde(default)]
+    pub header: serde_json::Value,
 }
 
 /// 评论主体

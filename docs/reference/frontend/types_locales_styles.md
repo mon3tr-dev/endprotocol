@@ -142,7 +142,7 @@
 - **干员头像不在接口里**（`charInfoMap` 无图片字段、`charAssets` 实测空数组），但官方 CDN 有确定规律：**半身像** `https://web.hycdn.cn/arknights/game/assets/char/portrait/{charId}.png`（180×360，实测 12 个含 token 干员的 id 均 200）→ `arknightsPortraitUrl`；**方形头像** `https://web.hycdn.cn/arknights/game/assets/char_skin/avatar/{charId}%231.png`（180×180，实测 24/24 覆盖）→ `arknightsAvatarUrl`。⚠️ 小尺寸方块一律用后者——半身像塞进正方形缩略图会被 `object-cover` 裁成躯干、看不见脸。封面用接口自带的 `activityInfoMap[].picUrl`（约 57% 覆盖，**空时前端不渲染封面**，章节行降级为紧凑行、引航者试炼图标不渲染）。
 
 ## `src/locales/zh/translation.json`
-**职责**：中文 i18n 资源，共 1065 行、974 个叶子 key、26 个顶层命名空间（2026-11 加入 recruitment/building/gamedata 三页后更新）。
+**职责**：中文 i18n 资源，共 1327 行、1226 个叶子 key、29 个顶层命名空间（2026-11 加入 recruitment/building/gamedata 三页后更新；`media_feed_page` 已含推荐流/搜索/作者主页/消息中心/收藏/合集/正文折叠文案）。
 **顶层命名空间清单**（这是重点，要完整列出）：
 
 | 命名空间/key 前缀 | 用途 | 大致行号 |
@@ -184,11 +184,11 @@
 | `building_page.*` | 基地数据页面（**明日方舟**）：无人机（距补满 `{{time}}`）、宿舍休息、疲劳干员、各设施 `room_*`、`facility_room`/`facility_rooms`/`level_short`（槽位文案）、`facility_not_built`、`hire_refresh_next`/`hire_refresh_ready`、心情/订单/线索、训练室 | :175 |
 | `gamedata_page.*` | 游戏数据页面（**明日方舟**）：主线进度、章节分组 `chapter_type_*`（别传 Side Story / 故事集 Story Collection / 插曲 Intermezzo / 活动 Event）、行内状态 `state_done`/`state_ongoing`、`max_kills`、`medal_progress`、`bp_level`、`relics`（Collectibles）、`bank_invest`（Investments）、`bossrush_name`（Trials for Navigator）、`bossrush_season`（第 N 期 / Season N）、`not_played`（暂无记录） | :214 |
 
-- **与 en/translation.json 的 key 差异**：无。经脚本对比，zh 与 en 叶子 key 均为 974 个，键集合完全一致（既无 zh 缺键也无 en 缺键），且两文件结构逐行对齐（行号一一对应）。
+- **与 en/translation.json 的 key 差异**：无。经脚本对比，zh 与 en 叶子 key 均为 1226 个，键集合完全一致（既无 zh 缺键也无 en 缺键），且两文件结构逐行对齐（行号一一对应）。`media_feed_page.expand_body` / `collapse_body`（zh「展开全文」/「收起全文」，en「Read full post」/「Collapse post」）只给帖子详情正文折叠按钮用。
 - **异常（两边共有）**：`settings.update` 内存在重复键 —— `latest_version` 同时出现于 :177 与 :187、`release_date` 同时出现于 :179 与 :188。JSON 解析时后者覆盖前者（zh 实际生效值为 :187 的“远端最新版本”、:188 的“发布日期”；en 同理）。建议后续合并为 `latest_version_remote` 之类的独立键。
 
 ## `src/locales/en/translation.json`
-**职责**：英文 i18n 资源，与 zh 文件同为 1065 行、974 个叶子 key、26 个顶层命名空间，行号与 zh 完全对应（见上表）。
+**职责**：英文 i18n 资源，与 zh 文件同为 1327 行、1226 个叶子 key、29 个顶层命名空间，行号与 zh 完全对应（见上表）。
 - 主要差异仅在文案语言，个别本地化选择值得注意：`settings.characters.cultivation_talents` zh 为“基建技能”而 en 为 “O.M.V. Dijiang Skills”（帝江号相关译名）；`settings.logs.level_*` en 使用大写日志级别（DEBUG/INFO/WARN/ERROR），`source_frontend/source_backend` 缩写为 FE/BE。
 - 同样存在 `settings.update` 的 `latest_version` / `release_date` 重复键（:177/:187、:179/:188），与 zh 完全一致。
 

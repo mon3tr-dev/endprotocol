@@ -63,7 +63,7 @@ use serde_json::json;
 use crate::models::feed::{
     FeedCommentPage, FeedGameEntry, FeedGameList, FeedHotKeyword, FeedItemDetail,
     FeedNotificationActivityPage, FeedPage, FeedSearchPage, FeedSearchSuggestion, FeedUnreadCount,
-    FeedUserCenter, FeedVolumeDetail, FeedVolumePage,
+    FeedReplyPage, FeedUserCenter, FeedVolumeDetail, FeedVolumePage,
 };
 use crate::services::skland_service::SklandService;
 use crate::utils::AppError;
@@ -157,6 +157,39 @@ impl Default for FeedSort {
         FeedSort::Recommend
     }
 }
+
+/// 评论排序方式。
+///
+/// `hot`（`sortType=hot`）与 `new`（`sortType=new`）是实测可用的两个值：
+/// 其余值（`time` / `latest` …）服务端会回 400 `parsing field "sortType"`。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FeedCommentSort {
+    /// 热门排序（默认）
+    Hot,
+    /// 最新排序
+    New,
+}
+
+impl FeedCommentSort {
+    /// 未知值回退到热门排序（前端传错不该白屏）。
+    pub fn parse(value: Option<&str>) -> Self {
+        match value.map(str::trim).map(str::to_lowercase).as_deref() {
+            Some("new") => FeedCommentSort::New,
+            _ => FeedCommentSort::Hot,
+        }
+    }
+}
+
+impl Default for FeedCommentSort {
+    fn default() -> Self {
+        FeedCommentSort::Hot
+    }
+}
+
+/// 楼中楼端点的 `parentKind`（`comment` = 取某条评论的回复）。
+pub const REPLY_PARENT_KIND: &str = "comment";
+/// 楼中楼端点的 `sortType`（官方枚举 `OLD = 3`，按时间正序）。
+pub const REPLY_SORT_TYPE: i32 = 3;
 
 /// 推荐流请求参数
 #[derive(Clone, Debug)]
@@ -424,7 +457,7 @@ impl FeedService {
         })
     }
 
-    /// 拉取一页评论。
+    /// 拉取一页评论（`sort_type` 传 `hot` / `new`；列表分页只看响应游标）。
     ///
     /// `list_id` 是「这次进入详情页」的会话标识，**同一详情页内翻页要复用**；
     /// 为空时自动生成一个。
@@ -433,6 +466,7 @@ impl FeedService {
         cred: &str,
         token: &str,
         item_id: &str,
+        sort: FeedCommentSort,
         page_token: &str,
         page_size: i32,
         list_id: Option<&str>,
@@ -447,10 +481,13 @@ impl FeedService {
         let list_id = list_id
             .map(str::to_string)
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        // sortType 固定 hot（抓包实测值）。
+        let sort_type = match sort {
+            FeedCommentSort::Hot => "hot",
+            FeedCommentSort::New => "new",
+        };
         let query = format!(
-            "itemId={}&sortType=hot&pageToken={}&pageSize={}&listId={}",
-            item_id, page_token, page_size, list_id
+            "itemId={}&sortType={}&pageToken={}&pageSize={}&listId={}",
+            item_id, sort_type, page_token, page_size, list_id
         );
 
         let json = skland
@@ -469,6 +506,68 @@ impl FeedService {
         serde_json::from_value(data.clone()).map_err(|error| AppError::ApiError {
             code: -1,
             message: format!("Failed to parse comment page: {}", error),
+        })
+    }
+
+    /// 拉取某条评论下的**楼中楼**（回复明细）。
+    ///
+    /// 端点是网页版的 `GET /web/v1/comment/list-by-topic`，参数里
+    /// `parentKind` 从 `item` 换成 `comment`，`parentId` 是父评论 id，
+    /// `sortType=3`（官方 `OLD` 档：按时间正序，实测返回 3 条与父评论
+    /// `commentRts.commented` 标的一致）。
+    ///
+    /// App 接口 `/api/v2/comment/list-by-item` **不返回**楼中楼明细：
+    /// 它只给父评论的 `commentRts.commented` 计数，`subComments` 恒为空数组。
+    /// 所以要看「谁回复了什么」只能走这条网页版端点。
+    ///
+    /// 网页版的行内类型是字符串（`"text"` / `"link"` / `"mention"` …），
+    /// 与 App 的 `document.blockMap` 结构不同；解析交给前端
+    /// （`types/feed.ts` 的 `commentDocument`），这里只负责取回原始数据。
+    pub async fn fetch_comment_replies(
+        skland: &SklandService,
+        cred: &str,
+        token: &str,
+        comment_id: &str,
+        page_token: &str,
+        page_size: i32,
+        list_id: Option<&str>,
+    ) -> Result<FeedReplyPage, AppError> {
+        if comment_id.trim().is_empty() {
+            return Err(AppError::ValidationError {
+                message: "comment_id must not be empty".to_string(),
+            });
+        }
+
+        let page_size = page_size.clamp(1, MAX_PAGE_SIZE);
+        let list_id = list_id
+            .map(str::to_string)
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let query = format!(
+            "parentId={}&parentKind={}&sortType={}&pageToken={}&pageSize={}&listId={}",
+            comment_id,
+            REPLY_PARENT_KIND,
+            REPLY_SORT_TYPE,
+            page_token,
+            page_size,
+            list_id
+        );
+
+        let json = skland
+            .call_skland_api(
+                "GET",
+                "/web/v1/comment/list-by-topic",
+                Some(&query),
+                None,
+                cred,
+                token,
+                vec![],
+            )
+            .await?;
+
+        let data = Self::extract_data(&json, "comment/list-by-topic")?;
+        serde_json::from_value(data.clone()).map_err(|error| AppError::ApiError {
+            code: -1,
+            message: format!("Failed to parse reply page: {}", error),
         })
     }
 
@@ -1667,6 +1766,45 @@ mod tests {
     fn relation_kind_codes_match_capture() {
         assert_eq!(RELATION_FOLLOW, 1);
         assert_eq!(RELATION_UNFOLLOW, 2);
+    }
+
+    /// 楼中楼走**网页版**端点：`parentKind=comment` + `sortType=3`（官方 OLD 档）。
+    ///
+    /// App 的 `/api/v2/comment/list-by-item` 只给父评论的回复**计数**，
+    /// `subComments` 恒为空；回复明细只有这条网页版路径能取到
+    /// （实测该帖返回 3 条，与父评论 `commentRts.commented = 3` 一致）。
+    #[test]
+    fn reply_endpoint_is_the_web_topic_endpoint() {
+        assert_eq!(REPLY_PARENT_KIND, "comment");
+        assert_eq!(REPLY_SORT_TYPE, 3);
+    }
+
+    /// 楼中楼查询串的**参数顺序与名字**必须与抓包一致 —— 签名算在 query
+    /// 原文上，顺序变了签名就对不上（服务端回 `请求异常`）。
+    #[test]
+    fn reply_query_uses_the_captured_parameter_order() {
+        let query = format!(
+            "parentId={}&parentKind={}&sortType={}&pageToken={}&pageSize={}&listId={}",
+            "21440411",
+            REPLY_PARENT_KIND,
+            REPLY_SORT_TYPE,
+            "",
+            10,
+            "L"
+        );
+        assert_eq!(
+            query,
+            "parentId=21440411&parentKind=comment&sortType=3&pageToken=&pageSize=10&listId=L"
+        );
+    }
+
+    /// 评论排序只允许 `hot` / `new` —— 其余值服务端直接 400。
+    #[test]
+    fn comment_sort_accepts_only_hot_and_new() {
+        assert!(matches!(FeedCommentSort::parse(Some("hot")), FeedCommentSort::Hot));
+        assert!(matches!(FeedCommentSort::parse(Some("new")), FeedCommentSort::New));
+        assert!(matches!(FeedCommentSort::parse(None), FeedCommentSort::Hot));
+        assert!(matches!(FeedCommentSort::parse(Some("time")), FeedCommentSort::Hot));
     }
 
     /// 搜索热词的「全部游戏」是 999（不是推荐流的 0）。

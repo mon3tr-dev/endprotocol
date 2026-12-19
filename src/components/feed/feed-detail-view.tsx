@@ -9,6 +9,7 @@ import { RemoteThumb } from "@/components/ui/remote-thumb";
 import { ChevronLeftIcon, CommentIcon } from "@/components/ui/app-icon";
 import { FeedViewHeader } from "@/components/feed/feed-view-header";
 import { FeedRichParagraphs } from "@/components/feed/feed-rich-text";
+import { FeedCommentImages } from "@/components/feed/feed-comment-images";
 import { BookmarkIcon, CheckIcon, HeartIcon, PlusIcon } from "@/components/icons";
 import { useCompactCount, useRelativeTime } from "@/hooks/useFeedFormat";
 import { useStageBackdrop } from "@/hooks/useStageBackdrop";
@@ -22,6 +23,7 @@ import {
 } from "@/hooks/useFeedSwipeAdvance";
 import { useSharedElementFlip } from "@/hooks/useSharedElementFlip";
 import {
+  fetchSklandFeedCommentReplies,
   fetchSklandFeedComments,
   fetchSklandFeedItem,
   newSessionId,
@@ -32,14 +34,17 @@ import {
 } from "@/utils/feedService";
 import {
   commentBodyRuns,
+  commentEntries,
   documentRuns,
   feedThumbnailUrl,
   type FeedInlineRun,
   type FeedCommentEntry,
   type FeedCommentPage,
+  type FeedCommentSort,
   type FeedEntry,
   type FeedItemDetail,
   type FeedItemRts,
+  type FeedImage,
 } from "@/types/feed";
 import { buildDetailMediaItems, preferredImageUrl, viewerImages } from "@/utils/feedMedia";
 import { cacheManager } from "@/utils/imageCacheManager";
@@ -272,6 +277,14 @@ function FeedInfoPanel({
   commentError,
   onSubmitComment,
   onOpenLink,
+  onOpenImage,
+  commentSort,
+  onCommentSortChange,
+  commentLoadFailed,
+  repliesByParent,
+  repliesLoading,
+  expandedThreads,
+  onToggleThread,
   showActions,
   className,
 }: {
@@ -308,6 +321,19 @@ function FeedInfoPanel({
   commentBusy: boolean;
   commentError: boolean;
   onSubmitComment: () => void;
+  onOpenImage?: (image: FeedImage, origin?: DOMRect) => void;
+  commentSort: FeedCommentSort;
+  onCommentSortChange: (sort: FeedCommentSort) => void;
+  /** 翻页失败（网络/凭证问题），列表里给出重试提示 */
+  commentLoadFailed: boolean;
+  /** 楼中楼：父评论 id → 回复列表 */
+  repliesByParent: Record<string, FeedCommentEntry[]>;
+  /** 正在拉取楼中楼的父评论 id */
+  repliesLoading: Set<string>;
+  /** 已展开楼中楼的父评论 id（与 `onToggleThread` 同源，不能各存一份） */
+  expandedThreads: Set<string>;
+  /** 点开/收起某条评论的楼中楼 */
+  onToggleThread: (commentId: string) => void;
   /**
    * 正文 / 评论里行内链接的落点。
    *
@@ -513,6 +539,8 @@ function FeedInfoPanel({
                 onOpenLink={onOpenLink}
                 className="flex flex-col gap-1.5"
                 paragraphClassName="text-sm leading-relaxed text-foreground"
+                collapsible
+                onOpenImage={onOpenImage}
               />
             ) : null}
           </div>
@@ -644,6 +672,7 @@ function FeedInfoPanel({
               className="mt-0.5 flex flex-col gap-1"
               paragraphClassName="text-sm text-foreground/90"
             />
+            <FeedCommentImages comment={hotComment.comment} />
           </div>
         ) : null}
 
@@ -660,7 +689,22 @@ function FeedInfoPanel({
                 </span>
               ) : null}
             </p>
-            {commentPage?.hasMore ? (
+            <div className="ml-auto flex items-center gap-0.5" role="group" aria-label={t("media_feed_page.comment_sort_label")}>
+              {(["hot", "new"] as const).map((sort) => (
+                <button
+                  key={sort}
+                  type="button"
+                  aria-pressed={commentSort === sort}
+                  onClick={() => onCommentSortChange(sort)}
+                  className={`cursor-pointer rounded px-1.5 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${commentSort === sort ? "font-medium text-primary" : "text-muted hover:text-foreground"}`}
+                >
+                  {t(sort === "hot" ? "media_feed_page.comment_sort_hot" : "media_feed_page.comment_sort_new")}
+                </button>
+              ))}
+            </div>
+          </div>
+          {commentPage?.hasMore ? (
+            <div className="flex justify-center">
               <GlassButton
                 size="sm"
                 variant="ghost"
@@ -671,12 +715,21 @@ function FeedInfoPanel({
                   ? t("media_feed_page.loading")
                   : t("media_feed_page.load_more")}
               </GlassButton>
-            ) : null}
-          </div>
+            </div>
+          ) : null}
+          {commentLoadFailed ? (
+            <p className="text-center text-[11px] text-danger">
+              {t("media_feed_page.load_more_failed")}
+            </p>
+          ) : null}
 
           {comments.length === 0 ? (
             <p className="text-xs text-muted">
-              {loading
+              {/*
+               * 切换排序时评论列表会先清空 —— 这段时间要显示「正在加载评论」，
+               * 不能显示「还没有评论」（后者会让用户以为帖子真的没评论）。
+               */}
+              {loading || loadingMore
                 ? t("media_feed_page.loading_comments")
                 : t("media_feed_page.no_comments")}
             </p>
@@ -735,6 +788,47 @@ function FeedInfoPanel({
                     className="mt-0.5 flex flex-col gap-1"
                     paragraphClassName="text-sm text-foreground/90"
                   />
+                  <FeedCommentImages comment={comment.comment} />
+                  {expandedThreads.has(comment.comment.id) && repliesByParent[comment.comment.id]?.length ? (
+                    <div className="mt-2 flex flex-col gap-1.5 border-l border-separator/70 pl-2.5">
+                      {repliesByParent[comment.comment.id].map((reply) => (
+                        <div key={reply.comment.id}>
+                          <p className="text-xs font-medium text-foreground/80">
+                            {reply.user.nickname}
+                            {reply.replyToUser ? (
+                              <span className="ml-1 font-normal text-muted">
+                                @{reply.replyToUser.nickname}
+                              </span>
+                            ) : null}
+                          </p>
+                          <FeedRichParagraphs
+                            paragraphs={commentBodyRuns(reply.comment)}
+                            onOpenLink={onOpenLink}
+                            className="flex flex-col gap-1"
+                            paragraphClassName="text-sm text-foreground/90"
+                          />
+                          <FeedCommentImages comment={reply.comment} />
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                  {comment.commentRts.commented && comment.commentRts.commented !== "0" ? (
+                    <button
+                      type="button"
+                      aria-expanded={expandedThreads.has(comment.comment.id)}
+                      onClick={() => onToggleThread(comment.comment.id)}
+                      className="mt-1 flex cursor-pointer items-center gap-1 rounded text-[11px] text-muted transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                    >
+                      {expandedThreads.has(comment.comment.id)
+                        ? t("media_feed_page.hide_replies")
+                        : t("media_feed_page.reply_count", { count: comment.commentRts.commented })}
+                    </button>
+                  ) : null}
+                  {repliesLoading.has(comment.comment.id) ? (
+                    <p className="mt-1 text-[11px] text-muted/70">
+                      {t("media_feed_page.loading_comments")}
+                    </p>
+                  ) : null}
                   <div className="mt-1 flex items-center gap-3 text-[11px] text-muted">
                     <span className="inline-flex items-center gap-1">
                       <HeartIcon className="h-3 w-3" />
@@ -898,6 +992,59 @@ export function FeedDetailView({
    * 的量值，晚一点量就可能因为背景图加载完成、布局变化而错位。
    */
   const [viewerOrigin, setViewerOrigin] = useState<DOMRect | null>(null);
+  /** 正文或评论自己的图片序列；不要拿它替换帖子主图集或顶层的下标。 */
+  const [contentViewer, setContentViewer] = useState<{
+    images: FeedImage[];
+    index: number;
+    origin?: DOMRect;
+    loose?: boolean;
+  } | null>(null);
+  const [commentSort, setCommentSort] = useState<FeedCommentSort>("hot");
+  /** 翻页失败标记（网络/凭证问题） */
+  const [commentLoadFailed, setCommentLoadFailed] = useState(false);
+  /** 已展开楼中楼的父评论 id */
+  const [expandedThreads, setExpandedThreads] = useState<Set<string>>(() => new Set());
+  /** 楼中楼：父评论 id → 回复列表（懒加载，点开时才去取） */
+  const [repliesByParent, setRepliesByParent] = useState<
+    Record<string, FeedCommentEntry[]>
+  >({});
+  const [repliesLoading, setRepliesLoading] = useState<Set<string>>(() => new Set());
+  /** 点开某条评论的楼中楼 */
+  const toggleThread = useCallback(
+    async (commentId: string) => {
+      const open = expandedThreads.has(commentId);
+      setExpandedThreads((current) => {
+        const next = new Set(current);
+        if (next.has(commentId)) next.delete(commentId);
+        else next.add(commentId);
+        return next;
+      });
+      if (open) return;
+      /*
+       * 回复明细要单独取：评论列表接口只给计数（`commentRts.commented`），
+       * `subComments` 恒为空。已取过就不再重复请求。
+       */
+      if (repliesByParent[commentId]) return;
+      setRepliesLoading((current) => new Set(current).add(commentId));
+      const page = await fetchSklandFeedCommentReplies({
+        userId,
+        commentId,
+      });
+      const entries = page ? commentEntries(page.list) : [];
+      setRepliesByParent((current) => ({
+        ...current,
+        [commentId]: entries,
+      }));
+      setRepliesLoading((current) => {
+        const next = new Set(current);
+        next.delete(commentId);
+        return next;
+      });
+    },
+    [expandedThreads, repliesByParent, userId],
+  );
+  const commentRequestRef = useRef(0);
+  const commentListIdRef = useRef("");
   /**
    * 本地互动状态。
    *
@@ -929,8 +1076,6 @@ export function FeedDetailView({
   const overlayCollectFeedback = useActionFeedback(collected);
   /** 是否正在播关闭动画（此时整层挂 `.flip-out` 并忽略交互） */
   const [closing, setClosing] = useState(false);
-  /** 同一次「进入详情页」内翻页必须复用同一个 listId */
-  const listIdRef = useRef<string>("");
 
   const itemId = entry?.item.id ?? "";
   /** 悬浮标题栏的收起定时器（鼠标移动时重置） */
@@ -1017,10 +1162,12 @@ export function FeedDetailView({
     if (!itemId) return;
     let cancelled = false;
     const initial = initialEntryRef.current;
-    listIdRef.current = newSessionId();
     setDetail(null);
     setComments([]);
     setCommentPage(null);
+    // 换内容时清掉上一条帖子的楼中楼缓存（否则展开态会指向别的帖子的评论）。
+    setRepliesByParent({});
+    setExpandedThreads(new Set());
     setError(false);
     setLoading(true);
     setCommentText("");
@@ -1029,18 +1176,24 @@ export function FeedDetailView({
     setChromeVisible(true);
     setViewerIndex(null);
     setViewerOrigin(null);
+    setContentViewer(null);
     // 先用列表项带过来的状态铺底，详情回来后再以服务端快照为准
     setLiked(Boolean(initial?.itemRel.like));
     setCollected(Boolean(initial?.itemRel.collect));
     setFollowing(Boolean(initial?.userRel?.follow));
 
     void (async () => {
+      setCommentSort("hot");
+      commentRequestRef.current += 1;
+      const requestId = commentRequestRef.current;
+      commentListIdRef.current = newSessionId();
       const [detailResult, commentResult] = await Promise.all([
         fetchSklandFeedItem(userId, itemId),
         fetchSklandFeedComments({
           userId,
           itemId,
-          listId: listIdRef.current,
+          sort: "hot",
+          listId: commentListIdRef.current,
         }),
       ]);
       if (cancelled) return;
@@ -1052,9 +1205,10 @@ export function FeedDetailView({
         setCollected(Boolean(detailResult.itemRel.collect));
         setFollowing(Boolean(detailResult.userRel?.follow));
       }
-      if (commentResult) {
-        setComments(commentResult.list);
-        setCommentPage(commentResult);
+      if (commentResult && requestId === commentRequestRef.current) {
+        const entries = commentEntries(commentResult);
+        setComments(entries);
+        setCommentPage({ ...commentResult, list: [] });
       }
       setLoading(false);
     })();
@@ -1066,21 +1220,52 @@ export function FeedDetailView({
 
   const loadMoreComments = useCallback(async () => {
     if (!commentPage?.hasMore || !commentPage.pageToken || loadingMore) return;
+    const requestId = commentRequestRef.current;
+    setLoadingMore(true);
+    setCommentLoadFailed(false);
+    const next = await fetchSklandFeedComments({
+      userId,
+      itemId,
+      sort: commentSort,
+      pageToken: commentPage.pageToken,
+      listId: commentListIdRef.current,
+    });
+    if (requestId !== commentRequestRef.current) return;
+    if (next) {
+      const incoming = commentEntries(next);
+      setComments((prev) => {
+        const seen = new Set(prev.map((entry) => entry.comment.id));
+        return [...prev, ...incoming.filter((entry) => !seen.has(entry.comment.id))];
+      });
+      setCommentPage({ ...next, list: [] });
+    } else {
+      logError("Failed to load more comments", null, "MediaFeed");
+      setCommentLoadFailed(true);
+    }
+    setLoadingMore(false);
+  }, [commentPage, commentSort, itemId, loadingMore, userId]);
+
+  const changeCommentSort = useCallback(async (sort: FeedCommentSort) => {
+    if (!itemId || sort === commentSort) return;
+    const requestId = ++commentRequestRef.current;
+    commentListIdRef.current = newSessionId();
+    setCommentSort(sort);
+    setComments([]);
+    setCommentPage(null);
+    setCommentLoadFailed(false);
     setLoadingMore(true);
     const next = await fetchSklandFeedComments({
       userId,
       itemId,
-      pageToken: commentPage.pageToken,
-      listId: listIdRef.current,
+      sort,
+      listId: commentListIdRef.current,
     });
-    if (next) {
-      setComments((prev) => [...prev, ...next.list]);
-      setCommentPage(next);
-    } else {
-      logError("Failed to load more comments", null, "MediaFeed");
-    }
+    if (requestId !== commentRequestRef.current) return;
+    setComments(next ? commentEntries(next) : []);
+    setCommentPage(next ? { ...next, list: [] } : null);
+    setCommentLoadFailed(!next);
     setLoadingMore(false);
-  }, [commentPage, itemId, loadingMore, userId]);
+  }, [commentSort, itemId, userId]);
 
   /**
    * 点赞 / 取消点赞。
@@ -1206,6 +1391,7 @@ export function FeedDetailView({
       },
       ...prev,
     ]);
+    setCommentSort("hot");
     setCommentPage((prev) =>
       prev ? { ...prev, total: prev.total + 1 } : prev,
     );
@@ -1216,7 +1402,7 @@ export function FeedDetailView({
 
   const rts = detail?.itemRts ?? entry?.itemRts;
   const paragraphs = useMemo(
-    () => documentRuns(detail?.item.document),
+    () => documentRuns(detail?.item.document, detail?.item.imageList),
     [detail],
   );
   const hotComment = detail?.hotComment;
@@ -1408,6 +1594,22 @@ export function FeedDetailView({
       loadingMore={loadingMore}
       onLoadMore={() => void loadMoreComments()}
       onOpenLink={onOpenLink}
+      onOpenImage={(image) => {
+        const match = galleryImages.find((candidate) => candidate.id === image.id);
+        if (match) {
+          setViewerOrigin(null);
+          setViewerIndex(galleryImages.indexOf(match));
+        } else {
+          setContentViewer({ images: [image], index: 0 });
+        }
+      }}
+      commentSort={commentSort}
+      onCommentSortChange={(sort) => void changeCommentSort(sort)}
+      commentLoadFailed={commentLoadFailed}
+      repliesByParent={repliesByParent}
+      repliesLoading={repliesLoading}
+      expandedThreads={expandedThreads}
+      onToggleThread={(commentId) => void toggleThread(commentId)}
       commentText={commentText}
       onCommentTextChange={(value) => {
         setCommentText(value);
@@ -1877,6 +2079,16 @@ export function FeedDetailView({
           }}
           originRect={viewerOrigin}
           alt={entry.item.title}
+        />
+      ) : null}
+      {contentViewer ? (
+        <ImageViewer
+          images={contentViewer.images.map((image) => ({ url: image.url, width: image.width, height: image.height }))}
+          index={contentViewer.index}
+          onIndexChange={(index) => setContentViewer((current) => current ? { ...current, index, origin: undefined } : null)}
+          onClose={() => setContentViewer(null)}
+          originRect={contentViewer.origin}
+          alt={entry?.item.title}
         />
       ) : null}
     </div>

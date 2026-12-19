@@ -789,15 +789,31 @@
   - `FeedBlock` —— `kind` 可为 `text` / `image` / `horizontalLine`；`align?`、`text?`、
     `image?`、`horizontalLine?` **全部可选**（`horizontalLine` 块的载荷就是 `{"kind":"4"}`，
     没有任何别的字段）。
-  - `FeedInlineRun` `{ kind: "text"|"emoji"|"sticker"|"link"|"at"|"rule", text, assetId?, href?, color?, bold?, italic?, strikeThrough?, underline? }`
+  - `FeedInlineRun` `{ kind: "text"|"emoji"|"sticker"|"link"|"at"|"rule"|"image", text, assetId?, href?, image?, textKind?, align?, color?, bold?, italic?, strikeThrough?, underline? }`
     —— 渲染层的扁平表示，`feed-rich-text.tsx` 只消费它。`assetId` 仅 `emoji` /
     `sticker` 有（贴纸清单里的资源 id，交给 `stickerAssets.ts` 换成图片）；
     `kind: "rule"` 是 `horizontalLine` **块**在段落流里的占位（空 `text`），
-    渲染层见到它画 `<hr>`。
-  - `documentRuns(document)` / `commentBodyRuns(comment)` —— 把块/行内元素归一成
-    `FeedInlineRun[][]`（每段一行）。处理 `text` 与 `horizontalLine` 两种块
-    （4 处分隔线）；`image` 块跳过 —— 98 个 image 块的 `url` 实测**全部**能在
-    同一篇的 `imageList` 里找到，图集已由翻页器单独渲染。
+    渲染层见到它画 `<hr>`；`kind: "image"` 是正文**块级插图**；`textKind`
+    标出 `heading1` / `heading2`（渲染层据此加粗放大）。
+  - `documentRuns(document, images?)` / `commentBodyRuns(comment)` —— 把块/行内元素
+    归一成 `FeedInlineRun[][]`（每段一行）。处理 `text` / `image` / `horizontalLine`
+    三种块。⚠️ **2026-12-19 起不再跳过 `image` 块**：正文里夹图的长文（活动帖）
+    的插图**只**存在于 `image` 块里，跳过 = 「结果公示」整段在正文里消失
+    （实测帖 `6104794`）。`images` 参数是 `item.imageList`，用来补全块内缺失的
+    CDN 尺寸档位（块内 `image.infos` 实测为空数组）。
+  - `commentDocument(comment)` —— 把**网页版旧格式**（`format` + `textSlice` /
+    `linkSlice` / `atSlice` / `imageListSlice`）解析成统一的 `FeedDocument`。
+    ⚠️ 旧格式的行内 `type` 是**字符串**（`"text"` / `"link"` / `"mention"` /
+    `"emoji"` / `"sticker"` / `"image"`），不是数字枚举；按数字解析会让整条
+    楼中楼渲染成空白。表情在旧格式里只是 `textSlice[].c` 里的「`[爱你]`」占位，
+    **无法反推贴纸 id**，只能按文本显示。
+  - `commentEntries(page)` —— 把**网页版信封**（`{ meta, subMetas }`）归一成
+    App 的平铺结构（`comment` / `user` / `commentRts` / `replyToUser` /
+    `subComments`），子回复**递归**归一化。⚠️ 网页版条目**没有** `comment`
+    字段，必须用可选链（`entry.comment?.document`），否则读 `undefined` 会抛。
+  - `FeedCommentSort` `"hot" | "new"` —— 评论排序。⚠️ 只有这两个值可用，
+    其余（`time` / `latest`）服务端 400 `parsing field "sortType"`。
+  - `FeedReplyEntry` / `FeedReplyPage` —— 楼中楼回包类型（`meta` / `subMetas`）。
     `documentParagraphs()` **保留原语义**（纯文本段落，供搜索关键词匹配用，
     见 `feed-collection-view.tsx`），`commentBodyText` 已删除。
 

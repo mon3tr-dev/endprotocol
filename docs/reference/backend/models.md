@@ -467,62 +467,63 @@ derive 均为 `Serialize, Deserialize, Clone, Debug` + 容器 `rename_all = "cam
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `FeedPage` | feed.rs:29 | `GET /api/v2/rec/index` 的 `data`：`list` / `pageToken` / `pageSize` / `hasMore` / `track`。**视频连播流与作者作品列表复用同一个类型** |
-| `FeedTrack` | feed.rs:46 | `requestId` —— **埋点会话 ID**，与 `impression`/`click` 的 `item_request_id` 一致 |
-| `FeedEntry` | feed.rs:53 | 流里的一条：`item` / `user` / `tags` / `itemRel` / `userRel` / `itemRts` / `itemConfig`；可选 `game` / `cate`（仅作者作品列表）/ `hotComment`（仅视频连播流） |
-| `FeedGameRef` / `FeedCateRef` | feed.rs:81 / 89 | 条目内联的游戏 / 分区引用（`{gameId,name}` / `{id,name}`） |
-| `FeedItem` | feed.rs:97 | 内容主体（35 字段）。`gameId`/`cateId`/`viewKind` 是**数字**，`createdAtTs` 等是**字符串** |
-| `FeedImage` | feed.rs:141 | 图片；`width`/`height`/`size` 是**字符串**；含 `infos[]` 缩放档位 |
-| `FeedImage::thumbnail_url` | feed.rs:169 | 取 `thirdScreen` → `halfScreen` → 原图，避免拉 4000×6000 |
-| `FeedVideo` / `FeedVideoInfo` | feed.rs:199 / 223 | HLS（m3u8）+ `auth_key`，`duration` 是**毫秒字符串** |
-| `FeedUser` | feed.rs:239 | 作者（昵称/头像/挂件/版区等级） |
-| `FeedItemRel` | feed.rs:322 | **我**是否 `like` / `collect` |
-| `FeedItemRts` | feed.rs:346 | **点赞/收藏/评论计数**：`liked` / `collected` / `commented` 均为字符串；`attitudes[]` 是 6 种态度细分 |
-| `FeedAttitude` | feed.rs:357 | `default`/`kiss`/`call`/`agree`/`cry`/`shock` + `count` + `weight` |
-| `FeedDocument` / `FeedBlock` / `FeedText` | feed.rs:408 / 441 / 458 | 类 Notion 富文本；`document.plain_text()` 按 `blockIds` 顺序抽纯文本。`FeedBlock` 的 `kind` 有 `text` / `image` / `horizontalLine` 三种，**`align` / `text` / `image` / `horizontal_line` 全是 `Option`**（分隔线块的 JSON 只有 `{"kind":"4"}`）。`FeedText::plain_text` 走 `FeedInlineElement::display_text()`，所以表情/贴纸/链接/@ 的文字都能抽出来（旧实现只取 `kind == "text"`，纯表情评论会抽成空串） |
+| `FeedPage` | feed.rs:60 | `GET /api/v2/rec/index` 的 `data`：`list` / `pageToken` / `pageSize` / `hasMore` / `track`。**视频连播流与作者作品列表复用同一个类型** |
+| `FeedTrack` | feed.rs:77 | `requestId` —— **埋点会话 ID**，与 `impression`/`click` 的 `item_request_id` 一致 |
+| `FeedEntry` | feed.rs:84 | 流里的一条：`item` / `user` / `tags` / `itemRel` / `userRel` / `itemRts` / `itemConfig`；可选 `game` / `cate`（仅作者作品列表）/ `hotComment`（仅视频连播流） |
+| `FeedGameRef` / `FeedCateRef` | feed.rs:112 / 120 | 条目内联的游戏 / 分区引用（`{gameId,name}` / `{id,name}`） |
+| `FeedItem` | feed.rs:128 | 内容主体（35 字段）。`gameId`/`cateId`/`viewKind` 是**数字**，`createdAtTs` 等是**字符串** |
+| `FeedImage` | feed.rs:172 | 图片；`width`/`height`/`size` 是**字符串**；含 `infos[]` 缩放档位 |
+| `FeedVideo` / `FeedVideoInfo` | feed.rs:230 / 254 | HLS（m3u8）+ `auth_key`，`duration` 是**毫秒字符串** |
+| `FeedUser` | feed.rs:270 | 作者（昵称/头像/挂件/版区等级） |
+| `FeedItemRel` | feed.rs:353 | **我**是否 `like` / `collect` |
+| `FeedItemRts` | feed.rs:377 | **点赞/收藏/评论计数**：`liked` / `collected` / `commented` 均为字符串；`attitudes[]` 是 6 种态度细分 |
+| `FeedAttitude` | feed.rs:388 | `default`/`kiss`/`call`/`agree`/`cry`/`shock` + `count` + `weight` |
+| `FeedDocument` / `FeedBlock` / `FeedText` | feed.rs:408 / 441 / 458 | 类 Notion 富文本；`document.plain_text()` 按 `blockIds` 顺序抽纯文本。`FeedBlock` 的 `kind` 有 `text` / `image` / `horizontalLine` 三种，**`align` / `text` / `image` / `horizontal_line` 全是 `Option`**（分隔线块的 JSON 只有 `{"kind":"4"}`）。⚠️ **`image` 块必须渲染**（正文里夹图的长文，插图只在 `image` 块里 —— 跳过它 = 整段「结果公示」消失）。`FeedText::plain_text` 走 `FeedInlineElement::display_text()`，所以表情/贴纸/链接/@ 的文字都能抽出来（旧实现只取 `kind == "text"`，纯表情评论会抽成空串） |
 | `FeedInlineElement` / `FeedInlineText` / `FeedInlineLink` | feed.rs:483 / 548 / 531 | 行内元素：`kind` = `text` / `emoji` / `sticker` / `link` / `at`，**样式键（`bold` / `italic` / `strikeThrough` / `underline` / `color`）全部 `Option`** —— 服务端只在非默认时才下发。`emoji` / `sticker` / `at` 的载荷是 **`FeedInlineText { id, text }`**（三处用的是同一个结构体，`id` 分别是贴纸清单资源 id / 贴纸 id / 被提及者 uid）；`FeedInlineLink { link, text }` 里 ⚠️ **`text` 是裸字符串**（唯一形状不一样的一种，`display_text` 里对 `"link"` 分支提前返回）。`color` 实测只有 `#222222`（正文默认色，前端深色主题下需丢弃）/ `#FA6E5A` / `#46AAFA` / `#90C208` |
 - 🔴 **`FeedInlineText.id` 必须留着，不能因为「只用 `text` 就够了」删掉**（这条 bug 真踩过）：`plain_text()` 只用 `text`，于是结构体一度只声明了 `text`，serde 把 `id` **静默丢弃**，前端 `el.emoji.id` 永远是 `undefined` → `assetId` 为空 → `useStickerImage("")` → 正文与评论里的表情**全部**退化成文字胶囊（「点赞」「爱你」）。而贴纸清单接口本身是好的（33 分类 + `emoji`，557 张图都能取到），排查时极容易被「清单能拉、id 能命中」误导 —— 实际是 id 根本没传到前端。回归测试 `inline_asset_ids_survive_serialization` 断言**序列化后**的 JSON 里有 id（不能只断言 `plain_text`，那个不依赖 id，字段丢了照样通过）。`id` 用 `String` 而非 `Option<String>`：前端类型声明是非空 `string`，`Option` 缺省会序列化成 `null`。 |
-| `FeedItemDetail` | feed.rs:465 | `GET /api/v2/item` 的 `data`，比列表项多 `document` 与 `hotComment` |
-| `FeedCommentPage` / `FeedCommentEntry` / `FeedComment` | feed.rs:495 / 507 / 522 | `GET /api/v2/comment/list-by-item`；`total` 仅此处有 |
-| `FeedCommentRts` | feed.rs:556 | 评论的 `liked` / `commented`（字符串） |
-| `FeedComment::text` | feed.rs:548 | 评论正文纯文本（`document.to_text()`） |
-| `FeedGameList` / `FeedGame` / `FeedHomeTab` | feed.rs:591 / 606 / 617 | `GET /api/v1/game`：6 个游戏 + 首页 Tab（FOLLOW/RECOMMEND/GAME） |
+| `FeedItemDetail` | feed.rs:565 | `GET /api/v2/item` 的 `data`，比列表项多 `document` 与 `hotComment` |
+| `FeedCommentPage` / `FeedCommentEntry` / `FeedComment` | feed.rs:595 / 607 / 665 | `GET /api/v2/comment/list-by-item`；`total` 仅此处有 |
+| `FeedCommentEntry::has_thread` | feed.rs:622 | 这条楼**有回复**（`subComments` 非空，或 `commentRts.commented != "0"`）。⚠️ `subComments` 在 App 接口里**恒为空** —— 回复明细要走网页版端点（见 `FeedReplyEntry`） |
+| `FeedCommentRts` | feed.rs:699 | 评论的 `liked` / `commented`（字符串） |
+| `FeedComment::text` | feed.rs:691 | 评论正文纯文本（`document.to_text()`） |
+| `FeedReplyEntry` / `FeedReplyPage` | feed.rs:642 / 652 | **楼中楼**（网页版 `comment/list-by-topic`，`parentKind=comment`）：回包是**另一种信封**（`meta` / `subMetas`），正文用旧版 `format` + `textSlice` 表达。两个字段都是 `serde_json::Value` —— **原样透传**，解析在 `src/types/feed.ts` 的 `commentEntries` / `commentDocument`（后端再复制一份解析口径只会带来两套规则） |
+| `FeedGameList` / `FeedGame` / `FeedHomeTab` | feed.rs:734 / 749 / 760 | `GET /api/v1/game`：6 个游戏 + 首页 Tab（FOLLOW/RECOMMEND/GAME） |
 
 ### 作者主页 / 搜索（第二批抓包新增）
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `FeedUserCenter` | feed.rs:638 | `GET /api/v1/user/center` 的 `data`。⚠️ 真正的数据嵌在 **`data.userInfo`** 下，所以只有 `user_info` 一个字段 |
-| `FeedUserInfoBlock` | feed.rs:645 | `userInfo` 这一层：`user` / `userRts` / `relation` / `background?` / `share?` |
-| `FeedUserRts` | feed.rs:667 | 作者的社区计数。⚠️ 键名与 `FeedItemRts` **不同**（`collect`/`comment` vs `collected`/`commented`）；发布数字段服务端叫 `pub`，映射为 `pub_count`（`#[serde(rename = "pub")]`） |
-| `FeedBackground` / `FeedShare` | feed.rs:682 / 691 | 主页背景图 / 分享链接（`share.link` 里的 `id=` 是 **`imUid`**，不是 `user.id`） |
-| `FeedHotKeyword` | feed.rs:702 | `GET /api/v1/search/hot` 的一项：`keyword` + `icon`（1 普通 / 2 活动专题） |
-| `FeedSearchSuggestion` | feed.rs:713 | `GET /api/v1/search/suggestion` 的 `data`：**裸字符串数组** |
-| `FeedSearchPage` | feed.rs:720 | `GET /api/v2/search/item` 的 `data`：与 `FeedPage` 同构，多 `head` 聚合区（保留原始 JSON，因为除 `tagList` 外形状未验证） |
+| `FeedUserCenter` | feed.rs:781 | `GET /api/v1/user/center` 的 `data`。⚠️ 真正的数据嵌在 **`data.userInfo`** 下，所以只有 `user_info` 一个字段 |
+| `FeedUserInfoBlock` | feed.rs:788 | `userInfo` 这一层：`user` / `userRts` / `relation` / `background?` / `share?` |
+| `FeedUserRts` | feed.rs:810 | 作者的社区计数。⚠️ 键名与 `FeedItemRts` **不同**（`collect`/`comment` vs `collected`/`commented`）；发布数字段服务端叫 `pub`，映射为 `pub_count`（`#[serde(rename = "pub")]`） |
+| `FeedBackground` / `FeedShare` | feed.rs:825 / 691 | 主页背景图 / 分享链接（`share.link` 里的 `id=` 是 **`imUid`**，不是 `user.id`） |
+| `FeedHotKeyword` | feed.rs:845 | `GET /api/v1/search/hot` 的一项：`keyword` + `icon`（1 普通 / 2 活动专题） |
+| `FeedSearchSuggestion` | feed.rs:856 | `GET /api/v1/search/suggestion` 的 `data`：**裸字符串数组** |
+| `FeedSearchPage` | feed.rs:863 | `GET /api/v2/search/item` 的 `data`：与 `FeedPage` 同构，多 `head` 聚合区（保留原始 JSON，因为除 `tagList` 外形状未验证） |
 
 ### 消息中心 / 收藏 / 合集（第三批抓包新增，`F:\catch2`）
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `FeedUnreadBucket` | feed.rs:773 | `{hasMore}` —— **只表示「有没有」，没有条数**。`systemMessage` / `notification` / `creatorMessage` / `incomeMessage` / `notificationActivity` / `notificationNewsCenter` 六个分组都是这个类型 |
-| `FeedReminderUnreadCount` | feed.rs:783 | `reminderUnreadCount`：`liked` / `collected` / `replied`，**均为字符串数字** |
-| `FeedRelationUnreadCount` | feed.rs:795 | `relationUnreadCount`：`fans`（字符串数字） |
-| `FeedAtUnreadCount` | feed.rs:803 | `atUnreadCount`：`at`（字符串数字） |
-| `FeedUnreadCount` | feed.rs:814 | `GET /api/v1/unread/count` **与** `/unread/latest` 共用的 `data`；方法 `total_count()` 求和出未读总数（首页角标只用它） |
-| `FeedUnreadMessage` | feed.rs:854 | 各分组的 `latestMessage`；方法 `kind_label()` 把数字 `kind` 映射成可读名。⚠️ `activityStartAtTs`/`activityEndAtTs` 是**字符串**，`startAtTs`/`createdAtTs` 是**数字** |
-| `FeedNotificationCover` | feed.rs:908 | 通知封面（`image` 形状与 `FeedImage` 不同，故单独定义） |
-| `FeedNotificationActivity` | feed.rs:942 | 活动中心一项：`notification` + `assistant` |
-| `FeedAssistant` | feed.rs:950 | 发布通知的运营号：`id` / `nickname` / `profile` / `avatarUrl` / `userId`。官方号 `userId = "0"`；`18` = 泰拉信使公署（明日方舟）、`20` = 塔卫二勘测局（终末地） |
-| `FeedNotificationActivityPage` | feed.rs:965 | `GET /api/v1/notification/activity/list` 的 `data`；`pageToken` 是 base64 JSON，原样回传 |
-| `FeedVolumeItemRef` | feed.rs:981 | `volume.items[]`：**只有** `itemId` + `createdAt`，不含内容 |
-| `FeedVolumeSnapshot` | feed.rs:990 | `volume.Snapshots[]` 的一项 |
-| `FeedVolumeCover` | feed.rs:1008 | ⚠️ `width`/`height` 是**数字**（`FeedImage` 的是字符串），且没有 `size`/`format`/`infos` |
-| `FeedVolume` | feed.rs:1024 | 合集主体。⚠️ `Snapshots` 是**大写 S** → `#[serde(rename = "Snapshots", alias = "snapshots", skip_serializing_if = "Vec::is_empty", default)]`；`createdAtTs`/`updatedAtTs` 是**数字**（通知里的是字符串） |
-| `FeedVolumeRts` | feed.rs:1056 | `collected` / `viewed` / `itemNumber`，**全是字符串** |
-| `FeedVolumeRel` | feed.rs:1068 | `collect` —— 我是否收藏了这个**合集** |
-| `FeedVolumeEntry` | feed.rs:1075 | 合集列表一项：`{volume, user, volumeRts, volumeRel, topItems}` |
-| `FeedVolumePage` | feed.rs:1088 | `GET /api/v2/item/volume/list` 的 `data`：`list` / `pageToken` / `pageSize` / `hasMore` |
-| `FeedVolumeDetail` | feed.rs:1101 | `GET /api/v2/item/volume/info` 的 `data`。⚠️ **无 list/pageToken 包装**，顶层直接是 `{volume, user, volumeRts, volumeRel, topItems}` |
+| `FeedUnreadBucket` | feed.rs:885 | `{hasMore}` —— **只表示「有没有」，没有条数**。`systemMessage` / `notification` / `creatorMessage` / `incomeMessage` / `notificationActivity` / `notificationNewsCenter` 六个分组都是这个类型 |
+| `FeedReminderUnreadCount` | feed.rs:895 | `reminderUnreadCount`：`liked` / `collected` / `replied`，**均为字符串数字** |
+| `FeedRelationUnreadCount` | feed.rs:907 | `relationUnreadCount`：`fans`（字符串数字） |
+| `FeedAtUnreadCount` | feed.rs:915 | `atUnreadCount`：`at`（字符串数字） |
+| `FeedUnreadCount` | feed.rs:926 | `GET /api/v1/unread/count` **与** `/unread/latest` 共用的 `data`；方法 `total_count()` 求和出未读总数（首页角标只用它） |
+| `FeedUnreadMessage` | feed.rs:966 | 各分组的 `latestMessage`；方法 `kind_label()` 把数字 `kind` 映射成可读名。⚠️ `activityStartAtTs`/`activityEndAtTs` 是**字符串**，`startAtTs`/`createdAtTs` 是**数字** |
+| `FeedNotificationCover` | feed.rs:1020 | 通知封面（`image` 形状与 `FeedImage` 不同，故单独定义） |
+| `FeedNotificationActivity` | feed.rs:1054 | 活动中心一项：`notification` + `assistant` |
+| `FeedAssistant` | feed.rs:1062 | 发布通知的运营号：`id` / `nickname` / `profile` / `avatarUrl` / `userId`。官方号 `userId = "0"`；`18` = 泰拉信使公署（明日方舟）、`20` = 塔卫二勘测局（终末地） |
+| `FeedNotificationActivityPage` | feed.rs:1077 | `GET /api/v1/notification/activity/list` 的 `data`；`pageToken` 是 base64 JSON，原样回传 |
+| `FeedVolumeItemRef` | feed.rs:1093 | `volume.items[]`：**只有** `itemId` + `createdAt`，不含内容 |
+| `FeedVolumeSnapshot` | feed.rs:1102 | `volume.Snapshots[]` 的一项 |
+| `FeedVolumeCover` | feed.rs:1120 | ⚠️ `width`/`height` 是**数字**（`FeedImage` 的是字符串），且没有 `size`/`format`/`infos` |
+| `FeedVolume` | feed.rs:1136 | 合集主体。⚠️ `Snapshots` 是**大写 S** → `#[serde(rename = "Snapshots", alias = "snapshots", skip_serializing_if = "Vec::is_empty", default)]`；`createdAtTs`/`updatedAtTs` 是**数字**（通知里的是字符串） |
+| `FeedVolumeRts` | feed.rs:1168 | `collected` / `viewed` / `itemNumber`，**全是字符串** |
+| `FeedVolumeRel` | feed.rs:1180 | `collect` —— 我是否收藏了这个**合集** |
+| `FeedVolumeEntry` | feed.rs:1187 | 合集列表一项：`{volume, user, volumeRts, volumeRel, topItems}` |
+| `FeedVolumePage` | feed.rs:1200 | `GET /api/v2/item/volume/list` 的 `data`：`list` / `pageToken` / `pageSize` / `hasMore` |
+| `FeedVolumeDetail` | feed.rs:1213 | `GET /api/v2/item/volume/info` 的 `data`。⚠️ **无 list/pageToken 包装**，顶层直接是 `{volume, user, volumeRts, volumeRel, topItems}` |
 | `de_string_or_number` | feed.rs（私有） | 计数反序列化助手：`"9"` 与 `9` 都能吃。服务端同一字段在不同端点上类型不一致（如 `volumeRts` vs `itemRts`），用它收敛 |
 
 ### 关于「字符串数字」的字段清单

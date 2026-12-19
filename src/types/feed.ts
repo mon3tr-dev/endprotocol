@@ -108,6 +108,8 @@ export interface FeedInlineElement {
   sticker?: FeedInlineAsset;
   /** `kind === "at"` 时的 @提及载荷 */
   at?: FeedInlineAsset;
+  /** `kind === "image"` 时的图片载荷（网页版旧格式里的行内图片） */
+  image?: FeedImage;
   /** 以下样式键全部可选（服务端只在非默认值时才下发） */
   bold?: boolean;
   italic?: boolean;
@@ -393,13 +395,15 @@ export interface FeedComment {
 /** 评论列表里的一条 */
 export interface FeedCommentEntry {
   comment: FeedComment;
+  /** 楼中楼里「回复给谁」（网页版 `meta.replyToUser`） */
+  replyToUser?: FeedUser;
   user: FeedUser;
   commentRts: FeedCommentRts;
   commentRelation: FeedCommentRelation;
   userRelation: FeedUserRel;
   relatedItemState: { first: boolean; pinned: boolean };
   relatedItemUserState: { like: boolean };
-  /** 楼中楼（抓包里全为空） */
+  /** 服务端内联的回复预览（没有预览不代表没有回复，见 `commentRts.commented`） */
   subComments: FeedCommentEntry[];
 }
 
@@ -411,6 +415,194 @@ export interface FeedCommentPage {
   hasMore: boolean;
   /** 评论总数（仅评论列表有） */
   total: number;
+}
+
+export type FeedCommentSort = "hot" | "new";
+
+/**
+ * 网页版评论回包的一条楼中楼：`{ meta, subMetas }`。
+ *
+ * 与 App 的 `FeedCommentEntry`（平铺 `comment` / `user`）不是同一形状：
+ * `meta` 里装着评论本体、作者与计数，`subMetas` 是子回复。整体按 `unknown`
+ * 透传给前端解析（后端不复制一套解析口径）。
+ */
+export interface FeedReplyEntry {
+  meta: FeedCommentEntry & { replyToUser?: FeedUser };
+  subMetas: FeedReplyEntry[];
+}
+
+/** `get_skland_feed_comment_replies` 的返回 */
+export interface FeedReplyPage {
+  list: FeedReplyEntry[];
+  pageToken: string;
+  pageSize: number;
+  hasMore: boolean;
+  header: unknown;
+}
+
+/**
+ * 一条评论在两种信封里的共同正文：App 是 `comment.document` + `comment.images`；
+ * Web 是 `meta.comment` + `meta.commentRts` + 兄弟字段 `subMetas`。统一成 App 形状，
+ * 以免只取 Web 的 `textSlice` 让表情消失、或只认 `format` 丢掉图片评论。
+ * `textSlice` 是纯文案兜底，不能把 `format` 里的富文本行内样式覆盖掉。
+ */
+export function commentDocument(comment: FeedComment): FeedDocument {
+  const raw = comment as FeedComment & {
+    format?: string | { data?: LegacyCommentBlock[] };
+    textSlice?: { id: string; c: string }[];
+    linkSlice?: { id: string; c: string }[];
+    atSlice?: { id: string; c: string; u?: string }[];
+    /** Web 回包的附件切片（按 `contentId` 引用） */
+    imageListSlice?: FeedImage[];
+  };
+  if (comment.document?.blockIds?.length) return comment.document;
+  const id = comment.id || "comment";
+  const blockMap: Record<string, FeedBlock> = {};
+  const blockIds: string[] = [];
+  const push = (text: FeedText) => {
+    const key = `${id}-${blockIds.length}`;
+    blockIds.push(key);
+    blockMap[key] = { id: key, parentId: id, kind: "text", text };
+  };
+  const slices = new Map((raw.textSlice ?? []).map((x) => [x.id, x.c]));
+  const links = new Map((raw.linkSlice ?? []).map((x) => [x.id, x.c]));
+  const ats = new Map((raw.atSlice ?? []).map((x) => [x.id, x]));
+  const images = new Map((raw.imageListSlice ?? []).map((image) => [image.id, image]));
+  let legacy = raw.format;
+  if (typeof legacy === "string" && legacy.trim()) {
+    try { legacy = JSON.parse(legacy) as typeof legacy; } catch { legacy = undefined; }
+  }
+  const blocks: LegacyCommentBlock[] = typeof legacy === "object" && Array.isArray(legacy?.data) ? legacy.data : [];
+  for (const block of blocks) {
+    const runs: FeedInlineElement[] = [];
+    for (const part of block.contents ?? []) {
+      const contentId = String(part.contentId ?? "");
+      const text = slices.get(contentId) ?? "";
+      /*
+       * 旧版 `format` 的行内类型是**字符串**（`"text"` / `"link"` / `"mention"` /
+       * `"emoji"` / `"sticker"` / `"image"`），不是数字枚举 —— 早先按数字解析会把
+       * 整条回复解析成空白。实测楼中楼回包：`{"type":"text","contentId":"0"}`，
+       * 表情以 `[爱你]` 的形式落在 `textSlice[].c` 里（带零宽字符）。
+       */
+      switch (part.type) {
+        case "link": {
+          const link = links.get(String(part.linkId ?? contentId)) ?? "";
+          if (text) runs.push({ kind: "link", link: { link, text } });
+          break;
+        }
+        case "mention": {
+          const at = ats.get(contentId);
+          if (at?.c) runs.push({ kind: "at", at: { id: at.u ?? "", text: at.c } });
+          else if (text) runs.push({ kind: "text", text: { text } });
+          break;
+        }
+        case "emoji": {
+          const name = String(part.name ?? "");
+          if (name) runs.push({ kind: "emoji", emoji: { id: `skland_emoji__${name}`, text: name } });
+          else if (text) runs.push({ kind: "text", text: { text } });
+          break;
+        }
+        case "sticker": {
+          const asset = String(part.id ?? "");
+          if (asset) runs.push({ kind: "sticker", sticker: { id: asset, text: asset } });
+          break;
+        }
+        case "image": {
+          const image = images.get(contentId) ?? images.get(String(part.imageId ?? ""));
+          if (image) {
+            runs.push({
+              kind: "image",
+              text: { text: image.description || "image" },
+              image,
+            });
+          }
+          break;
+        }
+        default: {
+          if (!text) break;
+          /*
+           * 表情在旧格式里就是 `textSlice[].c` 里的「[爱你]」占位（零宽字符 +
+           * 方括号 + 文案）。渲染层已能按 `emoji` 显示真图，但清单 id 无法从这段
+           * 文案反推，所以这里保留为普通文本 —— 至少字还在，不会整条回复空白。
+           */
+          runs.push({ kind: "text", text: { text }, ...(part.bold ? { bold: true } : {}) });
+        }
+      }
+    }
+    if (runs.length) push({ inlineElements: runs, kind: "body" });
+  }
+  if (blockIds.length) return { id, blockIds, blockMap, authorMap: {}, version: "legacy" };
+  /*
+   * Web 回包可能只剩 `textSlice` 的纯文案（没有 `format`）。拿它兜底，
+   * 至少比一条空卡片强。
+   */
+  const fallback = raw.textSlice?.map((x) => x.c).join("") || "";
+  if (fallback) push({ inlineElements: [{ kind: "text", text: { text: fallback } }], kind: "body" });
+  return { id, blockIds, blockMap, authorMap: {}, version: "" };
+}
+interface LegacyCommentBlock {
+  contents?: {
+    type?: string;
+    contentId?: string | number;
+    name?: string;
+    id?: string;
+    linkId?: string | number;
+    imageId?: string;
+    bold?: boolean;
+    foregroundColor?: string;
+  }[];
+}
+
+/** 评论正文（Web 回包里的 `meta.comment` 经此即可交给原生文档解析）。 */
+export function commentBodyRuns(comment?: FeedComment | null): FeedInlineRun[][] {
+  return documentRuns(comment ? commentDocument(comment) : null);
+}
+
+export function commentEntries(
+  page:
+    | FeedCommentEntry[]
+    | FeedReplyEntry[]
+    | { list: FeedCommentEntry[] | FeedReplyEntry[] },
+): FeedCommentEntry[] {
+  const list = (Array.isArray(page) ? page : page.list ?? []) as (
+    | FeedCommentEntry
+    | FeedReplyEntry
+  )[];
+  return list.map((raw) => {
+    const entry = raw as FeedCommentEntry & { meta?: FeedCommentEntry };
+    /*
+     * 网页版的条目**没有** `comment` 字段（正文在 `meta.comment` 里），
+     * 所以这里必须用可选链 —— 否则读 `entry.comment.document` 会直接抛
+     * `Cannot read properties of undefined`，整个楼中楼列表渲染不出来。
+     */
+    if (entry.comment?.document?.blockIds?.length) return entry;
+    const wire = entry as unknown as FeedCommentEntry & {
+      meta?: FeedCommentEntry;
+      subMetas?: FeedReplyEntry[];
+      subComments?: FeedCommentEntry[];
+    };
+    const meta = wire.meta ?? entry;
+    if (!meta.comment) return entry;
+    return {
+      ...meta,
+      replyToUser: (meta as FeedCommentEntry & { replyToUser?: FeedUser })
+        .replyToUser,
+      comment: {
+        ...meta.comment,
+        document: commentDocument(meta.comment),
+        images: meta.comment.images?.length
+          ? meta.comment.images
+          : ((meta.comment as FeedComment & { imageListSlice?: FeedImage[] }).imageListSlice ?? []),
+      },
+      /*
+       * 楼中楼里的子回复还是网页版信封（`meta` / `subMetas`），要**递归**
+       * 归一化 —— 否则子回复的正文仍是未解析的旧格式，渲染成空白。
+       */
+      subComments: wire.subMetas
+        ? commentEntries(wire.subMetas)
+        : (wire.subComments ?? []),
+    };
+  });
 }
 
 /** 内容详情（比列表项多 document 与 hotComment） */
@@ -494,7 +686,7 @@ export interface FeedInlineRun {
    * 用扁平化的 `FeedInlineRun[][]` 表达时只能这么做；渲染层见到它就画
    * `<hr>`，不要去找 `text` 的内容。
    */
-  kind: "text" | "emoji" | "sticker" | "link" | "at" | "rule";
+  kind: "text" | "emoji" | "sticker" | "link" | "at" | "rule" | "image";
   /** 必非空（空片段在生成时就被丢掉）；`rule` 是空串 */
   text: string;
   /**
@@ -512,6 +704,12 @@ export interface FeedInlineRun {
   italic?: boolean;
   strikeThrough?: boolean;
   underline?: boolean;
+  /** `image` 块保留原图尺寸与 CDN 图片；不是 item.imageList 的缩略图。 */
+  image?: FeedImage;
+  /** `text` 块的语义级别（body / heading1 / heading2） */
+  textKind?: string;
+  /** `image` 块的排版对齐 */
+  align?: string;
 }
 
 /**
@@ -519,9 +717,14 @@ export interface FeedInlineRun {
  * 空串，避免在段落里留下无意义的占位。
  */
 function inlineRun(el: FeedInlineElement): FeedInlineRun | null {
-  const kind = el.kind === "emoji" || el.kind === "sticker" || el.kind === "link" || el.kind === "at"
-    ? el.kind
-    : "text";
+  const kind =
+    el.kind === "emoji" ||
+    el.kind === "sticker" ||
+    el.kind === "link" ||
+    el.kind === "at" ||
+    el.kind === "image"
+      ? el.kind
+      : "text";
 
   const text =
     kind === "emoji"
@@ -530,9 +733,11 @@ function inlineRun(el: FeedInlineElement): FeedInlineRun | null {
         ? el.sticker?.text ?? ""
         : kind === "link"
           ? el.link?.text ?? ""
-          : kind === "at"
-            ? el.at?.text ?? ""
-            : el.text?.text ?? "";
+      : kind === "at"
+        ? el.at?.text ?? ""
+        : kind === "image"
+          ? el.text?.text ?? ""
+        : el.text?.text ?? "";
 
   if (!text) return null;
 
@@ -540,6 +745,7 @@ function inlineRun(el: FeedInlineElement): FeedInlineRun | null {
   if (kind === "link" && el.link?.link) run.href = el.link.link;
   if (kind === "emoji" && el.emoji?.id) run.assetId = el.emoji.id;
   if (kind === "sticker" && el.sticker?.id) run.assetId = el.sticker.id;
+  if (kind === "image" && el.image?.url) run.image = el.image;
   if (el.color) run.color = el.color;
   if (el.bold) run.bold = true;
   if (el.italic) run.italic = true;
@@ -551,22 +757,53 @@ function inlineRun(el: FeedInlineElement): FeedInlineRun | null {
 /**
  * 富文本 → 段落数组，每段是一串带样式的行内片段。
  *
- * 只处理 `text` 与 `horizontalLine` 两种块：
- * - `image` 块的图片内容与 `item.imageList` 重复（98 个 image 块的 `url`
- *   实测**全部**能在同一篇的 `imageList` 里找到），图集已经由翻页器单独渲染，
- *   正文里再画一遍就是同一张图出现两次。
+ * 处理三种块：
+ * - `text` 块 → 行内片段；`text.kind` 是 `heading1` / `heading2` 时把级别挂到
+ *   本段第一个片段上（渲染层据此加粗放大）。
+ * - `image` 块 → **保留**，按块顺序插在正文里。
+ *   早先的实现把 image 块跳过了，理由是「它的图与 `item.imageList` 重复，
+ *   图集已经由翻页器渲染」—— 但那只对**纯图集帖**成立。
+ *   正文里夹图的活动帖（如「结果公示」的三张获奖名单图）就只出现在
+ *   `image` 块里：跳过它们 = 整个「结果公示」在正文里**整段消失**，
+ *   这正是用户报的「正文的结果公示没了」。
+ *   图集（`item.imageList`）与正文块是两件事：翻页器渲染的是图集，
+ *   正文块渲染的是行文里的插图，二者可以同时存在。
  * - `horizontalLine` 是正文作者手插的分隔线（抓包里 4 处，`{"kind":"2"}` /
  *   `{"kind":"4"}` 是样式档位，语义相同），用一条 `kind: "rule"` 的空片段表示。
  *
  * 拼接后整段为空白的部分会被丢掉 —— 服务端会下发只有换行符的块，留着会
  * 在正文里变成一片空行。
  */
-export function documentRuns(doc?: FeedDocument | null): FeedInlineRun[][] {
+export function documentRuns(
+  doc?: FeedDocument | null,
+  images?: FeedImage[],
+): FeedInlineRun[][] {
   if (!doc?.blockIds?.length) return [];
   const paragraphs: FeedInlineRun[][] = [];
+  /*
+   * 正文块里的图与 `item.imageList` 是**同一批图**（id 相同），但两处的元数据
+   * 完整度不同：块里的 `image.infos` **实测为空数组**，而 `imageList` 里那份
+   * 带齐 5 档 CDN 尺寸（origin / halfScreen / fullScreen / …）。
+   *
+   * 少了这一步，渲染层只能拿到原图地址（4000×6000 级别的原图，600KB+），
+   * 既慢又大；补上之后就能选 `fullScreen` 档（1404 宽），与图集里已有的
+   * `preferredImageUrl` 口径一致。
+   */
+  const byId = new Map((images ?? []).map((image) => [image.id, image]));
   for (const id of doc.blockIds) {
     const block = doc.blockMap?.[id];
     if (!block) continue;
+    if (block.kind === "image" && block.image?.url) {
+      const richer = byId.get(block.image.id);
+      const image =
+        richer && !block.image.infos?.length
+          ? { ...block.image, infos: richer.infos }
+          : block.image;
+      paragraphs.push([
+        { kind: "image", text: image.description || "image", image, align: block.align },
+      ]);
+      continue;
+    }
     if (block.kind === "horizontalLine") {
       paragraphs.push([{ kind: "rule", text: "" }]);
       continue;
@@ -577,6 +814,16 @@ export function documentRuns(doc?: FeedDocument | null): FeedInlineRun[][] {
       .filter((run): run is FeedInlineRun => run !== null);
     if (runs.length === 0) continue;
     if (runs.every((run) => !run.text.trim())) continue;
+    /*
+     * 标题块（`text.kind` 为 `heading1` / `heading2`）在渲染层要更粗一号。
+     * 这里把级别挂到**本段第一个片段**上，而不是另插一个零宽字符占位 ——
+     * 占位片段会让「本段是不是标题」只能靠比对那个魔法字符来判断，
+     * 而片段自身已经带着 `textKind`，渲染层读第一段就够了。
+     */
+    const headingKind = block.text?.kind;
+    if (headingKind && /^heading[1-6]$/.test(headingKind)) {
+      runs[0] = { ...runs[0], textKind: headingKind };
+    }
     paragraphs.push(runs);
   }
   return paragraphs;
@@ -601,11 +848,6 @@ export function documentParagraphs(doc?: FeedDocument | null): string[] {
         .join(""),
     )
     .filter((line) => line.trim().length > 0);
-}
-
-/** 评论正文段落（带样式片段）。 */
-export function commentBodyRuns(comment?: FeedComment | null): FeedInlineRun[][] {
-  return documentRuns(comment?.document);
 }
 
 /** `gameId` → i18n key 后缀（0=全部, 1=明日方舟, 3=终末地, 100/101=社区）。 */

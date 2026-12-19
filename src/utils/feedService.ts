@@ -3,12 +3,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { logError } from "@/utils/logger";
 import type {
   FeedComment,
+  FeedCommentSort,
   FeedCommentPage,
   FeedGameEntry,
   FeedHotKeyword,
   FeedItemDetail,
   FeedNotificationActivityPage,
   FeedPage,
+  FeedReplyPage,
   FeedSearchPage,
   FeedUnreadCount,
   FeedUserCenter,
@@ -192,6 +194,8 @@ export async function fetchSklandFeedItem(
 export interface FetchCommentsOptions {
   userId: string;
   itemId: string;
+  /** `hot`（默认）或 `new`；翻页必须沿用该排序。 */
+  sort?: FeedCommentSort;
   /** 首屏传 `undefined`；翻页回传上一页的 `pageToken` */
   pageToken?: string;
   pageSize?: number;
@@ -208,11 +212,12 @@ export interface FetchCommentsOptions {
 export async function fetchSklandFeedComments(
   options: FetchCommentsOptions,
 ): Promise<FeedCommentPage | null> {
-  const { userId, itemId, pageToken, pageSize, listId } = options;
+  const { userId, itemId, sort = "hot", pageToken, pageSize, listId } = options;
   try {
     return await invoke<FeedCommentPage>("get_skland_feed_comments", {
       userId,
       itemId,
+      sortType: sort,
       pageToken: pageToken ?? "",
       pageSize,
       listId,
@@ -220,6 +225,43 @@ export async function fetchSklandFeedComments(
   } catch (error) {
     logError(
       `Failed to fetch comments for ${itemId}`,
+      error,
+      "FeedService",
+    );
+    return null;
+  }
+}
+
+export interface FetchRepliesOptions {
+  userId: string;
+  /** 父评论 id（不是帖子 id） */
+  commentId: string;
+  pageToken?: string;
+  pageSize?: number;
+  listId?: string;
+}
+
+/**
+ * 拉取一条评论下的**楼中楼**（回复明细）。
+ *
+ * 评论列表接口只给回复**计数**（`commentRts.commented`），回复正文要走
+ * 网页版的 `comment/list-by-topic`（`parentKind=comment`）。失败返回 `null`。
+ */
+export async function fetchSklandFeedCommentReplies(
+  options: FetchRepliesOptions,
+): Promise<FeedReplyPage | null> {
+  const { userId, commentId, pageToken, pageSize, listId } = options;
+  try {
+    return await invoke<FeedReplyPage>("get_skland_feed_comment_replies", {
+      userId,
+      commentId,
+      pageToken: pageToken ?? "",
+      pageSize,
+      listId,
+    });
+  } catch (error) {
+    logError(
+      `Failed to fetch replies for comment ${commentId}`,
       error,
       "FeedService",
     );

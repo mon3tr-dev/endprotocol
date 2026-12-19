@@ -26,13 +26,13 @@ use tokio::sync::Mutex;
 use crate::log_debug;
 use crate::models::feed::{
     FeedComment, FeedCommentPage, FeedGameEntry, FeedHotKeyword, FeedItemDetail,
-    FeedNotificationActivityPage, FeedPage, FeedSearchPage, FeedUnreadCount, FeedUserCenter,
-    FeedVolumeDetail, FeedVolumePage,
+    FeedNotificationActivityPage, FeedPage, FeedReplyPage, FeedSearchPage, FeedUnreadCount,
+    FeedUserCenter, FeedVolumeDetail, FeedVolumePage,
 };
 use crate::services::account_service::AccountService;
 use crate::services::feed_service::{
-    FeedRequest, FeedService, FeedSort, SearchRequest, VideoFeedRequest, DEFAULT_PAGE_SIZE,
-    SEARCH_ALL_GAMES,
+    FeedCommentSort, FeedRequest, FeedService, FeedSort, SearchRequest, VideoFeedRequest,
+    DEFAULT_PAGE_SIZE, SEARCH_ALL_GAMES,
 };
 
 /// 把「锁内取凭据」这一步抽出来。
@@ -136,6 +136,7 @@ pub async fn get_skland_feed_comments(
     state: State<'_, Arc<Mutex<AccountService>>>,
     user_id: String,
     item_id: String,
+    sort_type: Option<String>,
     page_token: Option<String>,
     page_size: Option<i32>,
     list_id: Option<String>,
@@ -147,6 +148,7 @@ pub async fn get_skland_feed_comments(
         &cred,
         &token,
         &item_id,
+        FeedCommentSort::parse(sort_type.as_deref()),
         page_token.as_deref().unwrap_or(""),
         page_size.unwrap_or(DEFAULT_PAGE_SIZE),
         list_id.as_deref(),
@@ -155,6 +157,33 @@ pub async fn get_skland_feed_comments(
     .map_err(|error| error.to_string())
 }
 
+/// 拉取某条评论下的**楼中楼**（回复明细）。
+///
+/// App 的评论列表只给父评论的回复**计数**（`commentRts.commented`），
+/// 回复明细要走网页版端点（`parentKind=comment`）。
+#[tauri::command]
+pub async fn get_skland_feed_comment_replies(
+    state: State<'_, Arc<Mutex<AccountService>>>,
+    user_id: String,
+    comment_id: String,
+    page_token: Option<String>,
+    page_size: Option<i32>,
+    list_id: Option<String>,
+) -> Result<FeedReplyPage, String> {
+    let (skland, cred, token) = feed_credentials!(state, user_id);
+
+    FeedService::fetch_comment_replies(
+        &skland,
+        &cred,
+        &token,
+        &comment_id,
+        page_token.as_deref().unwrap_or(""),
+        page_size.unwrap_or(DEFAULT_PAGE_SIZE),
+        list_id.as_deref(),
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
 /// 拉取森空岛游戏列表（推荐流筛选用：`gameId=0` 全部 / 1 明日方舟 / 3 终末地 …）。
 #[tauri::command]
 pub async fn get_skland_feed_games(

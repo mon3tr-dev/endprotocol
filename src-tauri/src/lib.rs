@@ -213,6 +213,7 @@ pub fn run() {
             commands::feed::get_skland_video_feed,
             commands::feed::get_skland_feed_item,
             commands::feed::get_skland_feed_comments,
+            commands::feed::get_skland_feed_comment_replies,
             commands::feed::get_skland_feed_games,
             // 作者主页 / 作者作品
             commands::feed::get_skland_user_center,

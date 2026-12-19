@@ -1,8 +1,20 @@
-import type { CSSProperties, MouseEvent } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent,
+} from "react";
+import { useTranslation } from "react-i18next";
 
+import { ChevronDownIcon } from "@/components/ui/app-icon";
+import { cn } from "@/lib/utils";
 import { openInAppBrowser } from "@/stores/inAppBrowser";
-import type { FeedInlineRun } from "@/types/feed";
+import type { FeedImage, FeedInlineRun } from "@/types/feed";
+import { useCachedImage } from "@/hooks/useCachedImage";
 import { logError } from "@/utils/logger";
+import { FeedDocumentImage } from "@/components/feed/feed-document-image";
 import { useStickerImage } from "@/utils/stickerAssets";
 
 /**
@@ -151,6 +163,7 @@ function Run({
   if (run.kind === "link") return <LinkRun run={run} onOpenLink={onOpenLink} />;
   if (run.kind === "emoji" || run.kind === "sticker") return <StickerRun run={run} />;
   if (run.kind === "rule") return <RuleRun />;
+  if (run.kind === "image" && run.image) return <InlineImage run={run} />;
   if (run.kind === "at") {
     return <span className="text-primary">@{run.text}</span>;
   }
@@ -176,6 +189,40 @@ function Run({
     <span className={className || undefined} style={Object.keys(style).length > 0 ? style : undefined}>
       {run.text}
     </span>
+  );
+}
+
+/**
+ * 行内图片（网页版旧格式里的 `type: "image"`）。
+ *
+ * 与正文**块**图片不同：行内图片夹在文字中间，尺寸按原图等比缩到行高附近，
+ * 不占独立一行。
+ */
+function InlineImage({ run }: { run: FeedInlineRun }) {
+  const { t } = useTranslation();
+  const image = run.image;
+  /*
+   * ⚠️ 必须走 `useCachedImage`（后端 `download_image`）：森空岛的 CDN **要
+   * Referer 才放行**，裸 `<img src="https://…">` 在 WebView 里会裂图 ——
+   * 表情/贴纸/正文插图都因此才走缓存（见 `useCachedImage` 的注释）。
+   */
+  const { resolved, failed } = useCachedImage(image?.url);
+  if (!image || !resolved || failed) {
+    return (
+      <span className={ASSET_CLASS}>
+        {image?.description || run.text || t("media_feed_page.image_failed")}
+      </span>
+    );
+  }
+  return (
+    <img
+      src={resolved}
+      alt={image.description || run.text}
+      title={image.description || run.text}
+      draggable={false}
+      decoding="async"
+      className="my-0.5 inline-block max-h-[1.5em] w-auto max-w-full rounded align-[-0.2em]"
+    />
   );
 }
 
@@ -224,6 +271,29 @@ export function FeedInlineRuns({
   );
 }
 
+/**
+ * 帖子正文默认折叠高度（px）。
+ *
+ * 详情正文是 `text-sm`（14px）+ `leading-relaxed`（1.625），每行约 22.75px；
+ * 182px 即「最多露出约 8 行」。段落间的 6px gap 与分隔线也算在高度里，
+ * 所以是连续的高度上限，而不是「只显示前 N 个段落」。
+ */
+const DEFAULT_COLLAPSED_HEIGHT = 182;
+
+/**
+ * 折叠态底部渐隐。
+ *
+ * mask 只挂在正文视口上，**不能挂到 `.lg-material` 宿主**：Android WebView
+ * 上同一元素同时有 `mask-image` 与 `backdrop-filter` 时前者会静默失效
+ * （见 globals.css 的 `.frost-drawer`）。视口本身没有背景，只负责裁切。
+ */
+const COLLAPSED_FADE_MASK =
+  "linear-gradient(to bottom, #000 calc(100% - 2.75rem), transparent)";
+
+/** 「展开全文 / 收起」：低视觉重心的主色小字，整行可点，触屏上也有足够的命中面积。 */
+const BODY_TOGGLE_CLASS =
+  "mt-1.5 inline-flex w-full cursor-pointer items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-medium text-primary-text transition-colors lg-hoverable hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+
 interface FeedRichParagraphsProps {
   /** 段落数组（`documentRuns` / `commentBodyRuns` 的输出） */
   paragraphs: FeedInlineRun[][];
@@ -240,6 +310,16 @@ interface FeedRichParagraphsProps {
   className?: string;
   /** 单个段落（`p`）的样式 */
   paragraphClassName?: string;
+  /**
+   * 超长时折叠正文（默认 `false`）。
+   *
+   * 只给帖子详情页的**正文**开启；热评、评论列表仍是全文显示。折叠按实际
+   * 渲染高度判断，所以富文本里的换行、表情、分隔线都会被完整计入。
+   */
+  collapsible?: boolean;
+  /** 折叠时保留的高度（px），默认 182（约 8 行详情正文）；仅 `collapsible` 时生效。 */
+  collapsedHeight?: number;
+  onOpenImage?: (image: FeedImage, origin?: DOMRect) => void;
 }
 
 /**
@@ -258,18 +338,82 @@ export function FeedRichParagraphs({
   className,
   paragraphClassName,
   onOpenLink,
+  collapsible = false,
+  collapsedHeight = DEFAULT_COLLAPSED_HEIGHT,
+  onOpenImage,
 }: FeedRichParagraphsProps) {
+  const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
+  const [overflowing, setOverflowing] = useState(false);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const toggleRef = useRef<HTMLButtonElement | null>(null);
+  /** 仅当用户点了「收起全文」时为真：收起后把按钮带回视口。正文被替换而自动复位时不滚动。 */
+  const keepToggleInViewRef = useRef(false);
+  const bodyId = useId();
+
+  // 量全文的自然高度：折叠只给外层封顶，内层仍是完整排版、高度不缩，
+  // 所以不能拿外层 `clientHeight` 判断是否溢出（它只有封顶后的高度）。
+  // 用 ResizeObserver 跟住窗口折行、字体/贴纸图片加载后的高度变化。
+  useLayoutEffect(() => {
+    if (!collapsible) return;
+    const content = contentRef.current;
+    if (!content) return;
+
+    const measure = () => {
+      const fullHeight = content.getBoundingClientRect().height;
+      setOverflowing(fullHeight > collapsedHeight + 1);
+    };
+
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [collapsible, collapsedHeight, paragraphs]);
+
+  // 正文换了（刷新详情 / 换了另一条内容）就回到默认的折叠态。
+  // 用 layout effect 是为了在绘制前收起，不把上一份正文的展开态闪到新正文上。
+  useLayoutEffect(() => {
+    if (collapsible) setExpanded(false);
+  }, [collapsible, paragraphs]);
+
+  // 用户点「收起全文」后按钮随正文缩回上方，把它带回视口，否则用户会停在
+  // 下方评论区，像是正文凭空消失。`nearest` 只在按钮已经看不见时滚动；在绘制前完成。
+  useLayoutEffect(() => {
+    if (collapsible && !expanded && keepToggleInViewRef.current) {
+      keepToggleInViewRef.current = false;
+      toggleRef.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [collapsible, expanded]);
+
   if (paragraphs.length === 0) return null;
-  return (
-    <div className={className}>
+
+  const collapsed = collapsible && !expanded;
+  const body = (
+    <div ref={collapsible ? contentRef : undefined} className={className}>
       {paragraphs.map((runs, index) => {
-        if (runs.length === 1 && runs[0].kind === "rule") {
-          return <RuleRun key={index} />;
+        if (runs.length >= 1 && runs[0].kind === "image" && runs[0].image) {
+          const image = runs[0].image;
+          return (
+            <button
+              key={image.id || index}
+              type="button"
+              aria-label={image.description || "image"}
+              aria-haspopup="dialog"
+              disabled={!onOpenImage}
+              onClick={(event) => onOpenImage?.(image, event.currentTarget.getBoundingClientRect())}
+              className="block w-fit max-w-full self-start cursor-pointer rounded-lg bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+            >
+              <FeedDocumentImage image={image} />
+            </button>
+          );
         }
+        if (runs[0].kind === "rule") return <RuleRun key={index} />;
+        const heading = runs[0].textKind;
         return (
           <p
             key={index}
-            className={["whitespace-pre-wrap break-words", paragraphClassName ?? ""]
+            className={["whitespace-pre-wrap break-words", paragraphClassName ?? "", heading === "heading1" ? "mt-1 text-base font-bold" : heading === "heading2" ? "mt-1 text-[15px] font-bold" : ""]
               .filter(Boolean)
               .join(" ")}
           >
@@ -277,6 +421,77 @@ export function FeedRichParagraphs({
           </p>
         );
       })}
+    </div>
+  );
+
+  if (!collapsible) return body;
+
+  const clampStyle: CSSProperties | undefined = collapsed
+    ? {
+        maxHeight: collapsedHeight,
+        ...(overflowing
+          ? {
+              maskImage: COLLAPSED_FADE_MASK,
+              WebkitMaskImage: COLLAPSED_FADE_MASK,
+            }
+          : {}),
+      }
+    : undefined;
+
+  return (
+    <div className="min-w-0">
+      <div
+        id={bodyId}
+        style={clampStyle}
+        className={cn(collapsed && "overflow-hidden")}
+        onFocusCapture={(event) => {
+          // 被 `overflow-hidden` 裁掉的链接仍在 Tab 序列里。键盘（Tab）进到折叠
+          // 正文里的链接时直接展开正文，不让焦点停在一枚看不见的链接上。
+          // 鼠标点折叠态里**看得见**的链接不会滚这个容器（实测 scrollTop 仍为 0），
+          // 所以不会因为点了个链接就整篇撑开。
+          if (!collapsed || !overflowing) return;
+          const viewport = event.currentTarget;
+          const focused = event.target as HTMLElement | null;
+          if (!focused || focused === viewport) return;
+          // Chromium 聚焦被裁掉的链接时会**先把 `overflow: hidden` 容器滚下来**，
+          // 让那一枚露出来（顶部正文反而被滚走）。所以不能只看相对当前视口的位置：
+          // 加上 `scrollTop` 才是这枚链接在完整正文里的真实底边。展开前先把滚动
+          // 位置归零，否则展开后正文会停在半截、看不到开头。
+          const hiddenBelow =
+            focused.getBoundingClientRect().bottom + viewport.scrollTop >
+            viewport.getBoundingClientRect().bottom + 0.5;
+          if (hiddenBelow) {
+            viewport.scrollTop = 0;
+            setExpanded(true);
+          }
+        }}
+      >
+        {body}
+      </div>
+      {overflowing ? (
+        <button
+          ref={toggleRef}
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={bodyId}
+          onClick={() => {
+            if (expanded) keepToggleInViewRef.current = true;
+            setExpanded((value) => !value);
+          }}
+          className={BODY_TOGGLE_CLASS}
+        >
+          {expanded
+            ? t("media_feed_page.collapse_body")
+            : t("media_feed_page.expand_body")}
+          <ChevronDownIcon
+            size={14}
+            className={cn(
+              "[transition:transform_var(--lg-dur-fast)_var(--lg-ease-standard)]",
+              expanded && "rotate-180",
+            )}
+          />
+        </button>
+      ) : null}
     </div>
   );
 }

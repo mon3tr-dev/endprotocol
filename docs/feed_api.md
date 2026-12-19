@@ -267,11 +267,32 @@ GET https://zonai.skland.com/api/v2/rec/index
 | `kind` | 出现次数 | 载荷 | 说明 |
 |--------|---------|------|------|
 | `text` | 384 | `text: { kind, inlineElements[] }` | 段落。`text.kind` 见下文，值通常是 `"body"` |
-| `image` | 98 | `image: { … }` | **与 `FeedImage` 同构**（`url` / `id` / `width` / `height` / `infos[]` / `description`），可直接复用 `preferredImageUrl` |
+| `image` | 98 | `image: { … }` | **与 `FeedImage` 同构**（`url` / `id` / `width` / `height` / `infos[]` / `description`），可直接复用 `preferredImageUrl`。⚠️ 块里的 `image.infos` **实测是空数组**，只有原图地址；尺寸档位要靠 `item.imageList` 里同 id 的那份补（见下） |
 | `horizontalLine` | 4 | `{"kind":"4"}` | 分隔线，**没有任何其它字段** —— 别把它建模成必填结构。`kind` 见过 `"2"` / `"4"` 两档，只是样式编号，语义相同；前端渲染成 `<hr>`（`documentRuns` 产出 `kind: "rule"` 的空片段） |
 
 > 评论里的 document **只有 `text` 块**（96 text / 46 emoji / 4 sticker / 19 link 行内元素，
 > 没有 `at`、没有块级图片）。
+
+##### 3.1.1 ⚠️ 正文块里的 `image` **必须渲染**（2026-12-19 修正）
+
+早先的读法是「`image` 块的图与 `item.imageList` 重复，图集已由翻页器渲染，
+正文里再画一遍就是同一张图出现两次」—— 于是 `documentRuns` 直接**跳过**
+了 `image` 块。
+
+那只对**纯图集帖**成立。**正文里夹图的长文**（活动帖、公告帖）里，
+插图**只**出现在 `image` 块里：实测帖子 `6104794`（「向渊行」干员头像征集）
+的「结果公示」段落 ——「【创作之星奖】/【人气之星奖】/【幸运参与奖】」三个
+奖项名之后的**三张获奖名单图**只存在于 `document` 的 `image` 块中，
+`item.imageList` 里虽有同一批图，但翻页器给的是**图集**视图，
+不会把图插回「结果公示」那一段。
+
+跳过的后果 = **整段「结果公示」在正文里消失**（用户报的就是这个）。
+现在 `documentRuns` 保留 `image` 块并按块顺序插在正文里，
+`documentRuns(doc, images)` 还会用 `item.imageList` 的 `infos` 补全块内
+缺失的 CDN 尺寸档位（块内 `infos` 为空 → 只能拿原图，几 MB 一张）。
+
+实测该帖的块顺序（46 段）：`image`(封面) → 36 body → 5 heading1 → 1 heading2
+（`结果公示`）→ 3×`image`（三张名单图）→ 4 body，**与官方网页版逐段一致**。
 
 #### 3.2 行内元素（`inlineElements[*]`）
 
@@ -329,7 +350,7 @@ GET /api/v2/comment/list-by-item
 | 参数 | 实测 | 说明 |
 |------|------|------|
 | `itemId` | `6540057` | 内容 ID |
-| `sortType` | `hot` | 热度排序（另有 `time`？**未验证**） |
+| `sortType` | `hot` / `new` | 热度 / 最新排序。⚠️ **只有这两个值可用**：传 `time` / `latest` 会 400 `parsing field "sortType": … is not a valid value` |
 | `pageToken` | `""` → `"2"` → `"3"` → `"4"` | 与 `rec/index` 一样，首屏空串 |
 | `listId` | `d39b5fad-…` | 每次进入详情页新生成 UUID，4 页共用 |
 
@@ -361,7 +382,61 @@ GET /api/v2/comment/list-by-item
 ```
 
 - `total` 只在评论列表里出现，用它显示「共 N 条评论」。
-- `subComments` 在抓包中 4 页全为空 → **楼中楼未验证**。
+- `subComments` 在抓包中 4 页全为空 → **楼中楼明细不在这个接口里**（见 §4.1）。
+
+#### 4.1 楼中楼（回复明细）：`GET /web/v1/comment/list-by-topic`
+
+父评论只带**计数**（`commentRts.commented`），回复明细要走**网页版**端点：
+
+```
+GET /web/v1/comment/list-by-topic
+    ?parentId=21440411&parentKind=comment&sortType=3&pageToken=&pageSize=10&listId=<uuid>
+```
+
+| 参数 | 实测 | 说明 |
+|------|------|------|
+| `parentId` | `21440411` | **父评论 id**（不是帖子 id） |
+| `parentKind` | `comment` | 取某条评论的回复；`item` 才是取某条内容的评论 |
+| `sortType` | `3` | 官方枚举 `OLD`（按时间正序）。`sortType=1/2` 也可用但结果为空 |
+
+回包是**另一种信封**（与 App 的平铺结构不同）：
+
+```jsonc
+{ "code": 0, "message": "OK", "data": {
+  "list": [{
+    "meta": {                       // 评论本体 + 作者 + 计数
+      "comment": { "id": "21459115", "level": 2, "parentId": "21440411",
+                   "parentUserId": "2471953058762",
+                   "replyToSubCommentId": "0", "replyToSubCommentUserId": "0",
+                   "format": "{\"data\":[{\"alignment\":1,\"contents\":[…],\"type\":\"paragraph\"}],\"version\":0}",
+                   "textSlice": [{ "id": "0", "c": "好可爱，老师可以求原图吗" },
+                                 { "id": "1", "c": "[爱你]" }],
+                   "linkSlice": [], "atSlice": [], "imageListSlice": [],
+                   "caption": [{ "id": "0", "type": "text" }, …] },
+      "user": { "id": "7285646044635", "nickname": "自信且躺平111", … },
+      "commentRts": { "liked": "0", "commented": "0" },
+      "state": { "like": false, "collect": false },
+      "userRelation": { … },
+      "replyToUser": { … }          // 「回复给谁」（部分条目才有）
+    },
+    "subMetas": []                  // 该回复下的子回复
+  }],
+  "pageToken": "", "pageSize": 10, "hasMore": false, "header": {} } }
+```
+
+⚠️ **正文用旧版 `format` + `textSlice` 表达**，与 App 的 `document.blockMap`
+不是同一套结构：
+
+| 字段 | 说明 |
+|------|------|
+| `format` | JSON 字符串：`{"data":[{"alignment":1,"contents":[{"contentId":"0","type":"text"}],"type":"paragraph"}],"version":0}`。**行内类型是字符串**（`"text"` / `"link"` / `"mention"` / `"emoji"` / `"sticker"` / `"image"`），**不是**数字枚举 —— 早先按数字解析会让整条回复渲染成空白 |
+| `textSlice` | `[{ id, c }]`：按 `contentId` 引用的**纯文案**。表情就是这里的「`[爱你]`」占位（零宽字符 + 方括号 + 文案），**无法反推贴纸 id**，只能按文本显示 |
+| `linkSlice` / `atSlice` | 同上，按 `contentId` / `linkId` 引用 |
+| `imageListSlice` | 该条回复的**附件**（与 App 的 `comment.images` 同义） |
+| `caption` | 纯文本摘要（`{type:"text",id}` / `{type:"newline"}`），搜索/摘要用 |
+
+实测该帖首楼 `21440411` 的 `commentRts.commented = "3"`，该端点返回 **3 条**
+（`21459115` / `21459487` / `21462506`），与计数一致。
 
 ### 发表评论 `POST /api/v2/comment/submit`
 
@@ -524,14 +599,14 @@ EndProtocol 现有的 `SklandService::call_skland_api` 已经能覆盖
 | 3 | `action/trigger` 的 **action 码表** | 目前只验证了 `21 = 收藏` | 转发 / 屏蔽 各做一次 |
 | 4 | ~~关注 / 取关~~ | ✅ **已解决**（`F:\catch1` seq 173/178）：`relation/change` + `kind` | — |
 | 5 | **评论点赞** | `commentRts.liked` 读到了但没法写 | 给别人的评论点赞/取消 |
-| 6 | **回复评论（楼中楼）** | `subComments` 全空；当前只能发**顶层**评论（`replyToObjectKind: "item"`） | 点「回复」发一条，抓 `comment/submit` 的 `replyToObjectKind`/`replyToObjectId` |
+| 6 | **回复评论（楼中楼）** | ✅ **读取已解决**（2026-12-19）：明细走 `comment/list-by-topic`（`parentKind=comment`），见 §4.1。**发送**仍只支持顶层评论（`replyToObjectKind: "item"`） | 点「回复」发一条，抓 `comment/submit` 的 `replyToObjectKind`/`replyToObjectId` |
 | 7 | **删除自己的评论** | — | 删除刚发的评论 |
 | 8 | **关注流 / 版区流** | 首页另外两个 Tab | 切到「关注」「版区」各刷一次 |
 | 9 | **`sortType=2`（热榜）** | 未验证 | 版区内切换排序 |
 | 10 | ~~富文本块/行内类型~~ | ✅ **已解决**（`F:\catch` 263 篇正文 + 114 条评论）：块 `text`/`image`/`horizontalLine`，行内 `text`/`emoji`/`sticker`/`link`/`at` 全部核实，见 §3.1、§3.2 | — |
-| 10b | **正文内 `image` 块的渲染** | 类型与后端模型已支持（`FeedBlock.image`），但详情正文**尚未**把块内图片画出来 —— 配图仍只走 `item.imageList` | 找一条「正文里插图、`imageList` 为空」的帖子对照 |
+| 10b | ~~**正文内 `image` 块的渲染**~~ | ✅ **已解决**（2026-12-19）：`documentRuns` 保留 `image` 块并按块顺序插进正文（此前跳过 → 「结果公示」整段消失），见 §3.1.1 | — |
 | 11 | ~~视频播放（HLS）~~ | ✅ **已接入 hls.js**（`components/ui/hls-video.tsx`） | 可选：确认 `auth_key` 过期后的表现 |
-| 12 | **楼中楼翻页** | — | 展开 `subComments` |
+| 12 | **楼中楼翻页** | 明细已能取（§4.1），但 `sortType=3` 时该帖 3 条一次取完、`hasMore=false`；**翻页游标未验证** | 找一条回复超过 10 条的帖子展开 |
 | 13 | **`list_id` 复用规则** | 是否必须每次新 UUID | 对照多次刷新的抓包 |
 | 14 | **未登录（无 cred）能否读推荐流** | 决定是否必须绑账号 | 退出登录后刷一次首页 |
 | 15 | **`xsm` / `wtoken` 是否必需** | 当前实现没发也能用，但可能有风控降级 | 对照服务端返回 `code != 0` 的场景 |

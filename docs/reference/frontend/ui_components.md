@@ -28,7 +28,7 @@
 | `swipe` | 约 956 | `useFeedSwipeAdvance({enabled, onAdvance})`。`enabled = canAutoAdvance && nextEntry && !commentsOpen`；`onAdvance` 复用 `advanceRef`，与「播完自动切」走同一条路径 |
 | `EntryPatch` | 约 42 | `{like?, collect?, commentDelta?}`：详情视图 → 列表的回写通道 |
 | `stageBackdrop` | 约 1174 | 舞台 mica 底色的 `--stage-*` 变量，由 `useStageBackdrop` 按**第一项媒体**（图或视频封面）算出。铺在**包住顶栏与舞台的那层 div**（约 1329）上，而不是只铺舞台 —— 视频帖的悬浮顶栏与浮层互动数字是舞台的**兄弟节点**，变量铺在舞台上它们读不到，会回落到 `:root` 的浅色兜底，表现就是「视频播放时顶部一条白色渐变条」。舞台那一层（约 1449）仍写一份，值相同。视频帖传 `forceDark` |
-| `FeedInfoPanel.paragraphs` / `.onOpenLink` | 约 252 / 288 | 正文/热评/评论列表统一走 `FeedRichParagraphs`（`feed-rich-text.tsx`），每段是 `FeedInlineRun[][]`，由 `documentRuns` / `commentBodyRuns` 产出；三处渲染都带上 `onOpenLink`（正文约 440、热评约 574、评论约 642） |
+| `FeedInfoPanel.paragraphs` / `.onOpenLink` | 约 282 / 317 | 正文/热评/评论列表统一走 `FeedRichParagraphs`（`feed-rich-text.tsx`），每段是 `FeedInlineRun[][]`，由 `documentRuns` / `commentBodyRuns` 产出；三处渲染都带上 `onOpenLink`（正文约 513、热评约 644、评论约 735）。**只有正文卡带 `collapsible`**（约 516）——超长折叠为约 8 行并给「展开全文 / 收起全文」；热评与评论列表保持全文 |
 
 **备注**：
 
@@ -160,20 +160,24 @@
   - `prefers-reduced-motion` 下**直接出栈**，不留 260ms 的全透明死等；`closingRef` 挡同帧连点。
 
 ## `src/components/feed/feed-rich-text.tsx`
-**职责**：把 `document` / `comment` 富文本的行内元素（`text` / `emoji` / `sticker` / `link` / `at`）渲染成一段可读文字。原先只认 `kind === "text"`，纯表情/贴纸评论会**整条渲染成空**（抓包 263 篇正文里 40 篇如此）。表情与贴纸**显示真实图片**（2026-12 接入，见 `utils_services_b.md` 的 `stickerAssets.ts`）。
-**导出**：`FeedInlineRuns`（props: `runs: FeedInlineRun[]` / `onOpenLink?`）、`FeedRichParagraphs`（props: `paragraphs: FeedInlineRun[][]` / `onOpenLink?` / `className?` / `paragraphClassName?`）。`onOpenLink` 不传时链接走内置浏览器。
+**职责**：把 `document` / `comment` 富文本的行内元素（`text` / `emoji` / `sticker` / `link` / `at`）渲染成一段可读文字。原先只认 `kind === "text"`，纯表情/贴纸评论会**整条渲染成空**（抓包 263 篇正文里 40 篇如此）。表情与贴纸**显示真实图片**（2026-12 接入，见 `utils_services_b.md` 的 `stickerAssets.ts`）。`FeedRichParagraphs` 另提供可选的**超长折叠**：仅帖子详情正文开启，折叠到固定高度并给「展开全文 / 收起全文」；短正文不折叠、不出按钮。
+**导出**：`FeedInlineRuns`（props: `runs: FeedInlineRun[]` / `onOpenLink?`）、`FeedRichParagraphs`（props: `paragraphs: FeedInlineRun[][]` / `onOpenLink?` / `className?` / `paragraphClassName?` / `collapsible?` / `collapsedHeight?` / `onOpenImage?`）。`onOpenLink` 不传时链接走内置浏览器；`collapsible` 默认 `false`，`collapsedHeight` 默认 182；`onOpenImage` 不传时正文里的插图不可点开。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `LINK_CLASS` / `ASSET_CLASS` / `STICKER_IMG_CLASS` | feed-rich-text.tsx:46 / 50 / 61 | 链接样式；表情的**文字胶囊**兜底样式；表情/贴纸**真图**样式（`h-[1.35em]` 按字号缩放 + `align-[-0.32em]` 压到基线中段，避免把行撑开） |
-| `LinkRun` | :71 | `http(s)` 链接渲染成 `<button>`，点击走 `onOpenLink`（外层注入，见备注），**没给就退化成** `openInAppBrowser`；`skland://` 深链（话题 `skland://tag?id=…`）渲染成**不可点的**主色 span —— 应用内没有对应页面，能点却什么都不发生更糟 |
-| `StickerRun` | :121 | `emoji` / `sticker`：`useStickerImage(run.assetId)` 拿 **blob URL** 画 `<img>`（`alt`/`title` 用文案，图裂时浏览器显示文案、读屏器读得懂）；拿不到图（离线 / 清单无此 id / 下载失败）退回 `ASSET_CLASS` 文字胶囊 |
-| `RuleRun` | :139 | `horizontalLine` 块 → `<hr className="my-3 h-px border-0 bg-separator/70">`。`kind` 编号 2/4 只是样式档位，统一画成一条细线 |
-| `Run` | :144 | 单个 `FeedInlineRun` 的分发。`rule` → `RuleRun`；`at` 用主色；`bold` / `italic` / `strikeThrough` / `underline` 逐项转 CSS |
-| `isNeutral(color)` | :183 | 丢掉「近黑」的 `color`。服务端给正文默认色下发的是硬编码 `#222222`（130/151 次），深色主题下照搬会让整段文字变黑 |
-| `isDarkSurface()` | :204 | 读 `<html class>` 判断当前是否深色主题（`isNeutral` 只在深色下丢弃近黑） |
-| `FeedInlineRuns` | :210 | 一行内联元素，`<span>` 序列；把 `onOpenLink` 透传给 `Run` |
-| `FeedRichParagraphs` | :256 | 段落列表，每段一个 `<p>`；空段落跳过；**分隔线段不套 `<p>`**（`<hr>` 不是 `<p>` 的合法子元素，浏览器会提前闭合它） |
+| `LINK_CLASS` / `ASSET_CLASS` / `STICKER_IMG_CLASS` | feed-rich-text.tsx:56 / 60 / 71 | 链接样式；表情的**文字胶囊**兜底样式；表情/贴纸**真图**样式（`h-[1.35em]` 按字号缩放 + `align-[-0.32em]` 压到基线中段，避免把行撑开） |
+| `LinkRun` | :81 | `http(s)` 链接渲染成 `<button>`，点击走 `onOpenLink`（外层注入，见备注），**没给就退化成** `openInAppBrowser`；`skland://` 深链（话题 `skland://tag?id=…`）渲染成**不可点的**主色 span —— 应用内没有对应页面，能点却什么都不发生更糟 |
+| `StickerRun` | :131 | `emoji` / `sticker`：`useStickerImage(run.assetId)` 拿 **blob URL** 画 `<img>`（`alt`/`title` 用文案，图裂时浏览器显示文案、读屏器读得懂）；拿不到图（离线 / 清单无此 id / 下载失败）退回 `ASSET_CLASS` 文字胶囊 |
+| `RuleRun` | :149 | `horizontalLine` 块 → `<hr className="my-3 h-px border-0 bg-separator/70">`。`kind` 编号 2/4 只是样式档位，统一画成一条细线 |
+| `Run` | :154 | 单个 `FeedInlineRun` 的分发。`rule` → `RuleRun`；`at` 用主色；`bold` / `italic` / `strikeThrough` / `underline` 逐项转 CSS |
+| `InlineImage` | :190 | **行内**图片（网页版旧格式的 `type: "image"`）：`max-h-[1.5em]` 贴着行高，不独占一行 |
+| `isNeutral(color)` | :193 | 丢掉「近黑」的 `color`。服务端给正文默认色下发的是硬编码 `#222222`（130/151 次），深色主题下照搬会让整段文字变黑 |
+| `isDarkSurface()` | :214 | 读 `<html class>` 判断当前是否深色主题（`isNeutral` 只在深色下丢弃近黑） |
+| `FeedInlineRuns` | :220 | 一行内联元素，`<span>` 序列；把 `onOpenLink` 透传给 `Run` |
+| `DEFAULT_COLLAPSED_HEIGHT` | :244 | `182`（px）：详情正文 `text-sm` + `leading-relaxed` 下约 8 行；段落间 6px gap 与分隔线都计入这一高度上限 |
+| `COLLAPSED_FADE_MASK` | :253 | 折叠态正文视口底部的渐隐 `mask-image`（只挂在正文视口层，不挂 `.lg-material` 卡片自身） |
+| `BODY_TOGGLE_CLASS` | :257 | 「展开全文 / 收起全文」整行小字按钮（主色 `text-primary-text`，不挂玻璃底/模糊，避免与正文玻璃卡嵌套） |
+| `FeedRichParagraphs` | :298 | 段落列表，每段一个 `<p>`；空段落跳过；**分隔线段不套 `<p>`**（`<hr>` 不是 `<p>` 的合法子元素，浏览器会提前闭合它）。未传 `collapsible` 时与原先完全一致（只返回段落容器） |
 
 **备注**：
 - 行内元素 → `FeedInlineRun` 的归一化在 `types/feed.ts`（`documentRuns` / `commentBodyRuns`），
@@ -191,6 +195,49 @@
   的换算只有页面层会做（`pages/media-feed.tsx` 的 `openNotificationLink`，
   与消息中心、简介里的同一类链接共用一条路径）。本文件只渲染、不认识帖子 id，
   所以只把 href 透传出去；不传 `onOpenLink` 时仍是内置浏览器（独立使用不退化）。
+- **正文超长折叠（`collapsible`）**：
+  - **只有详情正文启用**：`feed-detail-view.tsx` 的正文卡传 `collapsible`；热评与评论列表不传，长评论始终全文显示。卡片外层的 `.lg-material` / `lg-material-flat`、渐进玻璃预算与评论的 `LEAD_GLASS_COMMENTS` 分档均不变（折叠按钮是透明小字，不带 `.lg-control`）。
+  - **按自然高度判断，不按段数**：外层视口负责 `max-height: collapsedHeight` + `overflow-hidden`，内层 `contentRef` 始终按完整正文排版；`useLayoutEffect` + `ResizeObserver` 量内层的实际高度，超过 `collapsedHeight + 1px` 才判定溢出并渲染按钮/底部渐隐。短帖、恰好不溢出的帖子不会被裁、不出按钮、不加 mask；容器变宽变窄时自动重算（宽到能容纳全文会收起按钮）。
+  - **渐隐 mask 只挂在视口层**：卡片宿主本身有 `backdrop-filter`，若把 `mask-image` 加到 `.lg-material` 宿主，Android WebView 上会触发 mask 与 backdrop-filter 同元素失效的坑（见 `globals.css` 的 `.frost-drawer`）。视口本身无背景，只裁切/遮罩正文；折叠态 `mask-image` + `-webkit-mask-image` 由内联样式成对写入。
+  - **展开 / 收起**：按钮两端的 `aria-expanded` / `aria-controls` 指向正文视口；文案取 `media_feed_page.expand_body` / `collapse_body`（zh「展开全文 / 收起全文」，en「Read full post / Collapse post」）。展开后无 max-height、无 mask、无 `overflow-hidden`，全文与所有行内链接正常可点/可读；`ChevronDownIcon` 旋转 180°。
+  - **键盘与链接**：按钮是正文卡内除链接外唯一的折叠控件。折叠态下可见的链接仍可鼠标点击且**不会顺带展开整篇**（鼠标聚焦不滚动 `overflow-hidden` 视口）。Chromium 用 Tab 聚焦被裁掉的链接时**会先把 `overflow:hidden` 容器滚动**让目标露出（顶部被滚走），所以 `onFocusCapture` 用 `目标底边 + 视口 scrollTop` 与视口底边比较，命中真正被裁掉的链接时先归零 `scrollTop` 再展开，正文从顶部完整显示，键盘焦点不会停在看不见的链接上。
+  - **收起后按钮留在视口内**：只有用户点击「收起全文」才置位 `keepToggleInViewRef`，在 `useLayoutEffect` 里对按钮 `scrollIntoView({ block: "nearest" })`，正文缩短后按钮/正文开头回到可见区域，不会把用户留在下方评论区以为正文消失。正文数组换成新的一份（刷新详情）时 `useLayoutEffect` 自动回到折叠态且不滚动；被替换为短帖时按钮消失。
+  - 外层折叠包装为 `min-w-0`，`className`（`flex flex-col gap-1.5`）仍只作用在段落容器上；渐变高度 `2.75rem` 只是视觉淡出，不影响自然高度判断。
+- **正文块级插图（2026-12-19）**：`paragraphs` 里出现 `kind: "image"` 的段时，
+  渲染成**可点开的按钮**（`aria-haspopup="dialog"`），内部交给
+  `components/feed/feed-document-image.tsx` 的 `FeedDocumentImage` 画图。
+  ⚠️ 早先的实现**跳过**了 `image` 块，理由是「图与 `item.imageList` 重复」——
+  那只对纯图集帖成立；活动帖的「结果公示」名单图**只**在 `image` 块里，
+  跳过 = 整段结果公示在正文里消失。
+  标题块（`textKind` 为 `heading1` / `heading2`）额外加粗放大一级。
+
+## `src/components/feed/feed-document-image.tsx`
+**职责**：正文**块级插图**的绘制（`document.blockMap[id].image`）。
+**导出**：`FeedDocumentImage`（props: `image: FeedImage`）。
+
+**要点**：
+- **取 `fullScreen` 档而不是原图**：块里的 `image.infos` 实测是**空数组**，
+  只有原图地址（4000px 级、600KB+）。`documentRuns(doc, images)` 已把
+  `item.imageList` 里同 id 的那份 `infos` 合并进来，这里才能走
+  `preferredImageUrl`（与图集同一口径）。
+- 缩放档取不到时**退回原图地址**；再失败显示占位块（不留裂图）。
+- 占位块按**原图比例**留位（不是固定 16:9）—— 获奖名单图是 443×157，
+  用 16:9 会留出一大片空白、图一加载出来就跳。
+
+## `src/components/feed/feed-comment-images.tsx`
+**职责**：评论**附件**（`comment.images`）的图集渲染。
+**导出**：`FeedCommentImages`（props: `comment: FeedComment`）。
+
+**要点**：
+- ⚠️ **「有图就渲染」**：真实接口里一条评论可以**只发图**（正文 `document`
+  为空）。早先只看正文 → 这类评论变成一张空白卡片（用户报「评论加载不出来」）。
+- 一张图：按**原图比例**显示（最多 256px 高），不裁切。多张：3 列方格，
+  第 3 格叠「还有 N 张」，点开进 `ImageViewer` 看原图。
+- 单图尺寸**算出来**（`Math.min(256, height)` × 原图比例）而不是靠 CSS
+  `aspect-ratio`：`aspect-ratio` + `max-h` 组合下宽度要问高度、高度又没定 →
+  整条声明解析成 0，缩略图塌成 60px 的窄条。
+- 多图的列宽用 `w-[calc((100%_-_0.75rem)/3)]` —— Tailwind 的 `calc()` 里
+  **减号两侧必须有空格**，写成 `100%-0.75rem` 整条声明无效（宽度塌成内容宽）。
 
 ## `src/components/feed/feed-view-header.tsx`
 **职责**：详情 / 搜索 / 作者主页三个整窗视图共用的顶栏 —— **左上角返回键** + 标题 + 右侧动作区。
