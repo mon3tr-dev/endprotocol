@@ -252,6 +252,14 @@ export interface FeedItem {
   /** 秒级时间戳（字符串） */
   createdAtTs: string;
   updatedAtTs: string;
+  /**
+   * 最后一次编辑的时间（秒级时间戳，字符串）。
+   *
+   * ⚠️ 与 `updatedAtTs` **不是一回事**：`updatedAtTs` 是服务端记录的任意更新
+   * （含审核、置顶等），`latestEditAtTs` 才是「作者最后一次改正文」的时间 ——
+   * 官方页面显示的「编辑于 09-08」用的是它。
+   */
+  latestEditAtTs?: string;
   latestReplyAtTs: string;
   firstIpLocation: string;
   latestIpLocation: string;

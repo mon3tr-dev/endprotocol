@@ -814,6 +814,9 @@
   - `FeedCommentSort` `"hot" | "new"` —— 评论排序。⚠️ 只有这两个值可用，
     其余（`time` / `latest`）服务端 400 `parsing field "sortType"`。
   - `FeedReplyEntry` / `FeedReplyPage` —— 楼中楼回包类型（`meta` / `subMetas`）。
+  - `FeedItem.latestEditAtTs?` —— 作者最后一次**改正文**的时间（秒级字符串）。
+    ⚠️ 与 `updatedAtTs` **不是一回事**：后者是服务端的任意更新（审核 / 置顶
+    也算），官方页面「编辑于」用的是前者。
     `documentParagraphs()` **保留原语义**（纯文本段落，供搜索关键词匹配用，
     见 `feed-collection-view.tsx`），`commentBodyText` 已删除。
 

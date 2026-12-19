@@ -1201,6 +1201,8 @@
     "more_images": "还有 {{count}} 张",
     "hot_comment": "热门评论",
     "pinned": "置顶",
+    "edited_at": "编辑于 {{time}}",
+    "first_comment": "首评",
     "badge_video": "视频",
     "badge_images": "{{count}} 图",
     "no_cover": "暂无封面",

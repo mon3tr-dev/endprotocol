@@ -42,6 +42,7 @@ import {
   type FeedCommentPage,
   type FeedCommentSort,
   type FeedEntry,
+  type FeedTag,
   type FeedItemDetail,
   type FeedItemRts,
   type FeedImage,
@@ -271,6 +272,7 @@ function FeedInfoPanel({
   commentPage,
   loadingMore,
   onLoadMore,
+  tags,
   commentText,
   onCommentTextChange,
   commentBusy,
@@ -316,6 +318,8 @@ function FeedInfoPanel({
   commentPage: FeedCommentPage | null;
   loadingMore: boolean;
   onLoadMore: () => void;
+  /** 话题 / 活动标签（官方页面在正文末尾以小胶囊列出） */
+  tags: FeedTag[];
   commentText: string;
   onCommentTextChange: (value: string) => void;
   commentBusy: boolean;
@@ -360,6 +364,18 @@ function FeedInfoPanel({
   const likeFeedback = useActionFeedback(liked);
   const collectFeedback = useActionFeedback(collected);
   const followFeedback = useActionFeedback(following);
+  /**
+   * 「编辑于」的时间（作者最后一次改正文）。
+   *
+   * 用 `latestEditAtTs`（作者最后一次编辑），**不是** `updatedAtTs` —— 后者
+   * 含审核 / 置顶等任何更新。与 `createdAtTs` 相等（从没编辑过）时不显示。
+   */
+  const editedAt = useMemo(() => {
+    const latest = Number(entry.item.latestEditAtTs ?? 0);
+    const created = Number(entry.item.createdAtTs ?? 0);
+    if (!latest || latest <= created) return "";
+    return relative(entry.item.latestEditAtTs as string);
+  }, [entry.item.createdAtTs, entry.item.latestEditAtTs, relative]);
 
   return (
     <div className={`flex min-h-0 min-w-0 flex-col ${className ?? ""}`}>
@@ -429,6 +445,13 @@ function FeedInfoPanel({
             </p>
             <p className="truncate text-xs text-muted">
               {relative(entry.item.createdAtTs)}
+              {/*
+               * 「编辑于」：作者改正文的时间。官方页面显示的是
+               * `latestEditAtTs`（作者最后一次编辑），**不是** `updatedAtTs`
+               * —— 后者含审核/置顶等任何更新，拿它当「编辑于」会显示一个
+               * 作者从没做过的时间。与 `createdAtTs` 相等时不显示。
+               */}
+              {editedAt ? ` · ${t("media_feed_page.edited_at", { time: editedAt })}` : ""}
               {entry.item.latestIpLocation
                 ? ` · ${entry.item.latestIpLocation}`
                 : ""}
@@ -543,6 +566,31 @@ function FeedInfoPanel({
                 onOpenImage={onOpenImage}
               />
             ) : null}
+          </div>
+        ) : null}
+
+        {/*
+         * 话题 / 活动标签。
+         *
+         * 官方页面在正文末尾用小胶囊列出（该帖是「明日方舟终末地创作者激励」
+         * 与「向渊行干员头像征集」两个）。数据在 `item.tags` 里一直有，
+         * 但客户端详情页从来没渲染过 —— 少了活动入口，读者不知道这篇是
+         * 哪个活动的一部分。
+         *
+         * 放在**正文卡之外**（不是卡内）：标签是「这条内容的属性」，
+         * 与作者行同级；塞进正文卡会让玻璃卡里再嵌一层带底色的元素。
+         */}
+        {tags.length ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {tags.map((tag) => (
+              <span
+                key={tag.id}
+                title={tag.description || tag.name}
+                className="rounded-full bg-foreground/[0.07] px-2.5 py-1 text-[11px] text-foreground/75"
+              >
+                {tag.name}
+              </span>
+            ))}
           </div>
         ) : null}
 
@@ -778,6 +826,15 @@ function FeedInfoPanel({
                         {t("media_feed_page.pinned")}
                       </span>
                     ) : null}
+                    {/*
+                     * 「首评」标记：官方页面给最早那条评论打这个标
+                     * （`relatedItemState.first`）。数据一直有，只是没渲染。
+                     */}
+                    {comment.relatedItemState.first ? (
+                      <span className="rounded bg-foreground/[0.08] px-1 text-[10px] text-foreground/70">
+                        {t("media_feed_page.first_comment")}
+                      </span>
+                    ) : null}
                     <span className="ml-auto shrink-0 text-[10px] text-muted/70">
                       {relative(comment.comment.createdAtTs)}
                     </span>
@@ -834,6 +891,13 @@ function FeedInfoPanel({
                       <HeartIcon className="h-3 w-3" />
                       {compact(comment.commentRts.liked)}
                     </span>
+                    {/*
+                     * 评论的 IP 属地。官方页面在时间后面显示（「广西」「中国」…），
+                     * 数据是 `comment.firstIpLocation`。
+                     */}
+                    {comment.comment.firstIpLocation ? (
+                      <span className="truncate">{comment.comment.firstIpLocation}</span>
+                    ) : null}
                   </div>
                 </div>
               </div>
@@ -1591,6 +1655,7 @@ export function FeedDetailView({
       }
       comments={comments}
       commentPage={commentPage}
+      tags={detail?.tags ?? entry?.tags ?? []}
       loadingMore={loadingMore}
       onLoadMore={() => void loadMoreComments()}
       onOpenLink={onOpenLink}

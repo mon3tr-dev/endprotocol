@@ -539,6 +539,17 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     见 [ui_components.md](ui_components.md) 的 `feed-comment-images.tsx` 一节。
   - **正文插图**：正文里的 `image` 块按块顺序渲染（早先被跳过 → 活动帖的
     「结果公示」整段消失），点开进 `ImageViewer`。
+- **详情页的信息补齐（2026-12-19，对齐官方网页版）**：抓官方页面的 DOM 逐项
+  比对，发现三处数据一直有但**从没渲染**：
+  - **话题 / 活动标签**：`item.tags`（该帖两个：「明日方舟终末地创作者激励」
+    「向渊行干员头像征集」）。放在**正文卡之外**（与作者行同级）—— 塞进玻璃
+    卡里会多一层带底色的嵌套。`title` 带标签的 `description`。
+  - **评论 IP 属地**：`comment.firstIpLocation`（「广西」「中国」…），显示在
+    点赞数旁边。官方页面在时间后面显示。
+  - **「首评」标记**：`comment.relatedItemState.first`（最早那条评论）。
+  - **「编辑于」**：`item.latestEditAtTs`。⚠️ **不是** `updatedAtTs` ——
+    后者含审核 / 置顶等任何更新，拿它当「编辑于」会显示作者从没做过的时间。
+    与 `createdAtTs` 相等（从没编辑）时不显示。
 - **视频帖「一律只显示视频」**：`buildDetailMediaItems` 把视频帖里的配图摘掉，
   `MediaPager.hideChrome` 关掉页码徽标/左右箭头/底部圆点/`▶ 视频 720P` 角标；
   标题栏改成**悬浮**的（`absolute` 叠在画面上，鼠标移动出现、静止 2s 淡出）。

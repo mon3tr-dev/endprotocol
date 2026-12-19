@@ -1201,6 +1201,8 @@
     "more_images": "{{count}} more",
     "hot_comment": "Top comment",
     "pinned": "Pinned",
+    "edited_at": "edited {{time}}",
+    "first_comment": "First comment",
     "badge_video": "Video",
     "badge_images": "{{count}} photos",
     "no_cover": "No cover",
