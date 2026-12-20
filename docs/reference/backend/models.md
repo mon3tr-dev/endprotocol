@@ -5,7 +5,7 @@
 
 ## `src-tauri/src/models/mod.rs`
 **职责**：模型模块入口，仅做子模块声明，无任何类型定义。
-**导出**：`pub mod account`（:1）、`pub mod arknights`（:2）、`pub mod char_detail`（:3）、`pub mod gacha`（:4）、`pub mod game`（:5）、`pub mod login`（:6）、`pub mod role`（:7）。
+**导出**：`pub mod account`（:1）、`pub mod arknights`（:2）、`pub mod char_detail`（:3）、`pub mod feed`（:4）、`pub mod feed_web`（:5）、`pub mod gacha`（:6）、`pub mod game`（:7）、`pub mod login`（:8）、`pub mod role`（:9）。
 
 ---
 
@@ -471,7 +471,7 @@ derive 均为 `Serialize, Deserialize, Clone, Debug` + 容器 `rename_all = "cam
 | `FeedTrack` | feed.rs:77 | `requestId` —— **埋点会话 ID**，与 `impression`/`click` 的 `item_request_id` 一致 |
 | `FeedEntry` | feed.rs:84 | 流里的一条：`item` / `user` / `tags` / `itemRel` / `userRel` / `itemRts` / `itemConfig`；可选 `game` / `cate`（仅作者作品列表）/ `hotComment`（仅视频连播流） |
 | `FeedGameRef` / `FeedCateRef` | feed.rs:112 / 120 | 条目内联的游戏 / 分区引用（`{gameId,name}` / `{id,name}`） |
-| `FeedItem` | feed.rs:128 | 内容主体（35 字段）。`gameId`/`cateId`/`viewKind` 是**数字**，`createdAtTs` 等是**字符串** |
+| `FeedItem` | feed.rs:128 | 内容主体（35 字段）。`viewKind`：1=视频、2=图片帖图集、3=文字帖（正文可含图片块）；`imageList` 不单独决定图集，也可含视频封面/正文图片元数据。`gameId`/`cateId`/`viewKind` 是**数字**，`createdAtTs` 等是**字符串** |
 | `FeedImage` | feed.rs:172 | 图片；`width`/`height`/`size` 是**字符串**；含 `infos[]` 缩放档位 |
 | `FeedVideo` / `FeedVideoInfo` | feed.rs:230 / 254 | HLS（m3u8）+ `auth_key`，`duration` 是**毫秒字符串** |
 | `FeedUser` | feed.rs:270 | 作者（昵称/头像/挂件/版区等级） |
@@ -557,6 +557,24 @@ derive 均为 `Serialize, Deserialize, Clone, Debug` + 容器 `rename_all = "cam
 | `itemId` / `createdAt` | `FeedVolumeItemRef` | `String` |
 | `width` / `height` | `FeedVolumeCover` | **数字**（`FeedImage` 的同名字段是字符串） |
 | `createdAtTs` / `updatedAtTs` | `FeedVolume` | **数字**（`FeedItem` 的同名字段是字符串） |
+
+## `src-tauri/src/models/feed_web.rs`
+
+网页版 Feed 扩展模型，字段采用 `camelCase` serde 映射并尽量使用 `default`，
+用于兼容网页端不同响应的可选字段。协议来源与未验证边界见
+[`docs/feed_api.md` §15](../../../docs/feed_api.md)。
+
+| 符号 | 说明 |
+| --- | --- |
+| `FeedGameCate` / `FeedWebGameEntry` / `FeedBoardResponse` | 版区游戏、分区与 `/web/v1/game` 列表响应 |
+| `FeedBulletin` / `FeedLiveNav` / `FeedAttitudeConfig` | 公告、直播入口、帖子表态选项 |
+| `FeedTagDetail` / `FeedTagEntry` / `FeedTagPage` / `FeedTagRts` | 话题详情、话题流及统计 |
+| `FeedWebCommentEntry` / `FeedWebCommentPage` | 网页评论列表；原始 `meta` / `subMetas` 保留为 `Value`，不与 App 评论模型混用 |
+| `FeedCommentDraft` / `FeedCommentEmoji` / `FeedUploadedImage` | 评论写入请求与图片上传结果；正文 `format` / slices 由 service 归一化 |
+| `FeedDraftPayload` | 作品编辑器输入：游戏 / 分区 / 分类、tag id、文本文档、图片和发布选项 |
+| `FeedUploadTicket` | `/web/v1/oss/sts` 返回的上传地址、方法与 multipart 字段 |
+| `FeedCreationCounts` / `FeedSimpleResult` | 创作计数与简单 id / 计数响应 |
+| `de_string_or_number` | 私有反序列化助手；计数字段兼容字符串与数字两种形态 |
 
 ## `src-tauri/src/models/gacha.rs`
 **职责**：抽卡（寻访）数据模型——ef-webview / ak-webview 两套抽卡记录 API 的响应结构、本地持久化记录文件结构、同步结果与进度事件。

@@ -1376,9 +1376,40 @@ Tauri 的 `emit` 每次调用就是一次 webview 的 `evaluate_script`：序列
 
 ---
 
+## src-tauri/src/commands/feed_web.rs
+
+网页版 Feed 扩展命令。所有命令用 `creds!` 仅在取凭据期间持有
+`AccountService` 锁，随后调用 `FeedWebService`；命令错误按现有 Feed 命令约定
+映射为 `String`。协议来源及未端到端验证的写接口见
+[`docs/feed_api.md` §15](../../../docs/feed_api.md)。
+
+| 命令 | 位置 | 参数（除 `state`） | 服务 / 端点 | 返回 |
+|---|---:|---|---|---|
+| `get_skland_web_boards` | :21 | `user_id` | `fetch_web_boards` → `GET /web/v1/game` | `Vec<FeedWebGameEntry>` |
+| `get_skland_live_nav` | :27 | `user_id` | `fetch_live_nav` → `GET /web/v1/live/nav` | `FeedLiveNav` |
+| `get_skland_bulletins` | :33 | `user_id, game_id, cate_id?, subkind?` | `fetch_bulletins` → `/web/v1/bulletins/list` | `Vec<FeedBulletin>` |
+| `get_skland_attitude_config` | :39 | `user_id` | `fetch_attitude_config` → `/web/v1/action/attitude/conf` | `Vec<FeedAttitudeConfig>` |
+| `get_skland_category_feed` | :46 | `user_id, game_id, cate_id, sort_type?, subkind?, page_token?, page_size?, list_id?` | `fetch_category_feed` → `/web/v2/home/index` | `FeedPage` |
+| `get_skland_tag` / `get_skland_tag_feed` | :52 / :58 | `user_id, tag_id`; feed additionally has sort / cursor / size / list id | `fetch_tag` / `fetch_tag_feed` → `/web/v1/tag`, `/web/v2/tag/index` | `FeedTagDetail` / `FeedTagPage` |
+| `follow_skland_tag` / `get_skland_hot_tags` | :64 / :70 | `user_id, tag_id, on`; or `user_id, game_id?` | `set_tag_follow` / `fetch_hot_tags` → `/web/v1/tag/relation`, `/web/v1/tag/hot/list` | `()` / `Value` |
+| `get_skland_web_comments` | :77 | `user_id, parent_id, parent_kind?, sort_type?, only_poster_id?, page_token?, page_size?, list_id?` | `fetch_web_comments` → `/web/v1/comment/list-by-topic` | `FeedWebCommentPage` |
+| `submit_skland_web_comment` | :83 | `user_id, draft` | `submit_web_comment` → `/web/v1/comment/post` | `Value` |
+| `delete_skland_feed_comment` / `pin_skland_feed_comment` | :89 / :95 | `user_id, comment_id`; pin additionally `pinned` | `delete_comment` / `pin_comment` | `()` |
+| `set_skland_comment_like` / `set_skland_feed_attitude` | :101 / :107 | `user_id, comment_id, on`; or `user_id, item_id, attitude_id, on` | `set_comment_like` / `set_item_attitude` | `()` |
+| `block_skland_user` / `delete_skland_feed_item` | :113 / :119 | `user_id, target_user_id, black`; or `user_id, item_id` | `set_user_block` / `delete_item` | `()` |
+| `search_skland_web` | :126 | `user_id, tab, keyword, sort_type?, view_kind?, page_token?, page_size?, list_id?` | `search_web` → item / guide / user / tag endpoints | `Value` |
+| `get_skland_user_collection` | :132 | `user_id, owner_id, page_token?, page_size?, list_id?` | `fetch_user_collection` → `/web/v2/action/collected-items` | `FeedPage` |
+| `get_skland_creation_items` / `get_skland_creation_counts` | :138 / :144 | `user_id, audit_status?, view_kind?, page_number?, page_size?`; counts takes `view_kind?` | `/web/v2/creation/item/web-list` | `FeedPage` / `Value` |
+| `get_skland_creation_detail` | :150 | `user_id, item_id` | `get_creation_detail` → `GET /web/v2/item` | `Value` |
+| `upload_skland_image` | :156 | `user_id, data_url, file_name` | `upload_image` → `/web/v1/oss/sts`, then ticketed multipart upload | `FeedUploadedImage` |
+| `save_skland_creation` | :162 | `user_id, draft, published, item_id?` | `save_creation` → `/web/v2/item/sub` or `/web/v2/item/upd` | `Value` |
+
+评论正文与帖子编辑器使用不同序列化格式：评论是旧版 `format` + slices；作品正文
+是 Redocx block-map document。序列化与校验测试位于 `feed_web_service.rs` 的 tests。
+
 ## 汇总
 
-- 命令总数：**179**（account 24、launcher 28、capture 7、gacha 7、tray 8、updater 11、image 6、config 8、proxy 6、window 6、card_config 3、attendance 2、color_picker 2、logs 2、system_resource 1、browser 5、diagnostics 6、startup 7、arknights 4、ocr 2、**feed 22**；`mod.rs` 0。源码 179 处注解，`capture_screen`/`finish_screen_pick`/`download_android_apk`/`run_installer`/`save_tab_snapshot` 各含一对 `cfg` 门控版本，按名去重计；`install_apk` 由独立 Tauri 插件注册）。
+- 命令总数：**206 个唯一命令**（含 `feed_web.rs` 24 个；221 处 `#[tauri::command]` 定义含平台 `cfg` 重复项，按名称去重）。IPC 对照见 [ipc_index.md](../ipc_index.md)。
 - 事件 emit：`launcher-progress`（launcher.rs）、`download-progress`（updater.rs）。
 - 关键配置键：`account_token_*`（含 `cred`/`token`/`hytoken`/`device_token`/`roles[]`/`user_info`；`roles[]` 内含 `bindingUid` 与 `u8Authorized`）、`selected_account_id`、`card_settings.{card_id}`、`tray_user_info`、`proxy_config`（代理设置，写入后同步刷新全局代理缓存），以及前端侧的 `system_resource_defaults` / `todo_lists` / `todo_defaults`（经 config 命令读写）；相关本地文件：`gacha_avatar_map.json`、`total.json`、`backgrounds/bg.webp`。
 - 主要状态（managed state）：`Arc<std::sync::Mutex<ConfigService>>`（config/tray/proxy 直接用）、`Arc<tokio::sync::Mutex<AccountService>>`（account/attendance/card_config/gacha）、`Arc<GachaService>`、`Arc<GameLauncherService>`（无外层锁，长任务由内部 `write_gate` 串行）、`Arc<std::sync::Mutex<SystemResourceService>>`（见 `lib.rs` 的 `setup`）。

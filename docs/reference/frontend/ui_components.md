@@ -159,6 +159,29 @@
     或被 `prefers-reduced-motion` 压成 80ms 时 `animationend` 不可靠，漏一次就永远关不掉。
   - `prefers-reduced-motion` 下**直接出栈**，不留 260ms 的全透明死等；`closingRef` 挡同帧连点。
 
+## `src/components/feed/feed-web-comments.tsx`
+**职责**：网页版 Feed 评论页，支持排序、只看楼主、楼中楼翻页、评论点赞、作者置顶、作者删除、回复、表情与图片上传。
+**导出**：`FeedWebComments`（props: `userId` / `itemId` / `authorId` / `onBack` / `onOpenLink?` / `onChanged?` / `embedded?`）。
+
+| 符号 | 说明 |
+|---|---|
+| `parseWebComment` / `parseWebRows` | 将网页 `{meta,subMetas}` 与旧版 `format` / slices 归一为富文本 runs |
+| `ThreadState` / `readThread` | 每条根评论保存分页 token 与 `listId`；同一回复线程翻页复用 list id |
+| `like` / `remove` / `pin` / `submit` | 分别处理评论表态、删除、置顶、发送与失败反馈；删除/发布通过 `onChanged` 回写帖子评论数 |
+| `actions` | 置顶只显示给帖子作者，删除只显示给评论作者 |
+| `upload` / `EmojiPicture` | 用户选图后上传；表情清单图片缓存优先，失败时保留文字占位 |
+
+## `src/components/feed/feed-discovery-views.tsx`
+**职责**：网页版 Feed 发现与创作管理视图，导出 `FeedDiscoveryView`（版区 / 话题）、`FeedComposeView`（文字 / 图文编辑、本地草稿、确认发布）与 `FeedCreationsView`（已发布 / 审核中 / 本地草稿、编辑 / 删除）。
+
+| 符号 | 说明 |
+|---|---|
+| `useDiscovery` | 共用版区、话题与热门标签数据状态；分页沿用同一 `listId`，关注 / 点赞 / 收藏为乐观更新并失败回滚 |
+| `CardGrid` / `useCardLayout` | 发现流继续复用 `FeedCard` 与 `useMasonryColumns` |
+| `TagHeader` | 话题简介、统计、公告与显式关注状态 |
+| `FeedComposeView` | 本地自动保存不上传草稿；用户确认后才调用创作发布命令；图像经 WebView 读取后由后端走票据上传 |
+| `FeedCreationsView` | 草稿只保存在本机；远端删除有确认；编辑前取创作详情 |
+
 ## `src/components/feed/feed-rich-text.tsx`
 **职责**：把 `document` / `comment` 富文本的行内元素（`text` / `emoji` / `sticker` / `link` / `at`）渲染成一段可读文字。原先只认 `kind === "text"`，纯表情/贴纸评论会**整条渲染成空**（抓包 263 篇正文里 40 篇如此）。表情与贴纸**显示真实图片**（2026-12 接入，见 `utils_services_b.md` 的 `stickerAssets.ts`）。`FeedRichParagraphs` 另提供可选的**超长折叠**：仅帖子详情正文开启，折叠到固定高度并给「展开全文 / 收起全文」；短正文不折叠、不出按钮。
 **导出**：`FeedInlineRuns`（props: `runs: FeedInlineRun[]` / `onOpenLink?`）、`FeedRichParagraphs`（props: `paragraphs: FeedInlineRun[][]` / `onOpenLink?` / `className?` / `paragraphClassName?` / `collapsible?` / `collapsedHeight?` / `onOpenImage?`）。`onOpenLink` 不传时链接走内置浏览器；`collapsible` 默认 `false`，`collapsedHeight` 默认 182；`onOpenImage` 不传时正文里的插图不可点开。
@@ -315,9 +338,9 @@
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `FeedSegmented` | feed-segmented.tsx:89 | `variant="solid"`（默认）：选中 `lg-control lg-solid bg-primary text-primary-foreground`，未选中 `lg-control lg-glass-interactive border-separator/70 text-muted`；`dot` 用于「有新内容」的小圆点 |
+| `FeedSegmented` | feed-segmented.tsx:91 | `variant="solid"`（默认）：选中 `lg-control lg-solid bg-primary text-primary-foreground`，未选中 `lg-control lg-glass-interactive border-separator/70 text-muted`；`dot` 用于「有新内容」的小圆点 |
 | `FeedSegmentedSize` / `SEGMENTED_SIZE` | feed-segmented.tsx:48 / 50 | 尺寸档：`md` = `px-2.5 py-1 text-[11px] font-medium`（工具条常规档），`lg` = `px-4 py-2 text-[13px] font-semibold`（**页面级主开关**）。首页用它把「推荐 / 关注」与同行的游戏分区筛选区分开 |
-| `FeedSegmentedVariant` | feed-segmented.tsx:74 | 强调档：`solid`（默认，主开关）/ `subtle`（**次级筛选**：选中 `border-primary/50 bg-primary/15 text-primary-text hover:bg-primary/25`，未选中 `border-separator/60 text-muted lg-hoverable`）。`subtle` **不带 `lg-control`** —— 一组七八项各挂一层 `backdrop-filter` 会顶穿 globals.css 末尾「同屏 ≤ 8」的预算 |
+| `FeedSegmentedVariant` | feed-segmented.tsx:76 | 强调档：`solid`（默认，主开关）/ `subtle`（**次级筛选**：选中 `border-primary/50 bg-primary/15 text-primary-text hover:bg-primary/25`，未选中 `border-separator/60 text-muted lg-hoverable`）。`subtle` 按钮不各自加 `lg-control`；需要整组磨砂时可经 `className` 给容器加一个 `lg-control`，共享单层 `backdrop-filter`，避免多个筛选项各自创建合成层 |
 
 **备注**：容器用 `role="group"` + 每个按钮 `aria-pressed`，**刻意不用 `role="tablist"`** —— 这些分段切换的是同页内的数据段，没有配套的 `role="tabpanel"` 与方向键语义，声明成 tablist 会让读屏器期待一套并不存在的键盘交互。
 
@@ -1152,7 +1175,7 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 **备注**：`GlassRadioGroup.Item` 必须在 `GlassRadioGroup` 内部使用（否则抛错「必须放在 GlassRadioGroup 内部」）；默认横向、整组宽度 `w-fit`，容器胶囊边框与 `ToggleGroup` 保持一致但内边距/字号更大（`h-8`、`text-sm`）以便承载协议名。
 
 ## `src/components/ui/remote-thumb.tsx`
-**职责**：远程缩略图组件：先把 http(s) 地址经 `cacheManager`（后端 `download_image` → 本地文件 → blob URL）下载缓存再显示；**加载失败或地址为空回退为首字母占位块**，加载中显示转圈（可选文案）。**按可见性懒加载**：只有进入视口 `LOAD_ROOT_MARGIN`（400px）内才 `request` + `load`，滑出后交出引用并卸掉 `<img>`。**首帧命中缓存就直接画真图**（见 `initialSnapshot`）—— 从详情返回瀑布流时网格整棵重挂载，不会先白一帧。使用方：媒体推送网格卡片与详情（`components/feed/*`）、搜索结果与作者主页、`/building`、`/game-data`、下拉头像等。
+**职责**：远程缩略图组件：先把 http(s) 地址经 `cacheManager`（后端 `download_image` → 本地文件 → blob URL）下载缓存再显示；**加载失败或地址为空回退为首字母占位块**，加载中显示转圈（可选文案）。**按可见性懒加载**：只有进入视口 `LOAD_ROOT_MARGIN`（400px）内才 `request` + `load`，滑出后交出引用并卸掉 `<img>`。**首帧命中缓存就直接画真图**（见 `initialSnapshot`）—— 从详情返回首页时虚拟窗口内的缩略图会重挂载，已按住的图片不会先白一帧。使用方：媒体推送卡片与详情（`components/feed/*`）、搜索结果与作者主页、`/building`、`/game-data`、下拉头像等。
 
 **导出**：`RemoteThumb`。
 **主要依赖**：`react`（useState/useEffect/useRef/useCallback）、`clsx`、`react-i18next`、`@/utils/imageCacheManager`（`cacheManager`）。
@@ -1176,11 +1199,12 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 - ⚠️ **解码用游离的 `new Image()`，不是 `img.decode()`**：加载态下根节点是占位块、`<img>` 还没挂载，
   拿它的 ref 永远是 null —— decode 永远跑不到，结果是「一直转圈、图永远不出来」。游离 Image 解码完
   再把 blob URL 交给 React 渲染，浏览器复用已解码位图，上屏无二次开销。
-- 渲染成功后的 `<img>` 带 `decoding="async"`：不阻塞主线程，瀑布流滚动不发涩。
+- 渲染成功后的 `<img>` 带 `decoding="async"`：不阻塞主线程，帖子流滚动不发涩。
 - **首帧命中缓存直接上屏（2026-12）**：`resolvedSrc`/`decoded` 的 `useState` 初值取自
   `initialSnapshot`，而不是等 `useEffect` 里问缓存 —— effect 在首次绘制**之后**才跑，
-  那时占位块已经上屏。这是「从详情返回瀑布流先白一帧、再一张张冒出来」的修法：瀑布流按
-  `currentView` 整棵挂载，回来的每个实例状态都为零，只有同步取值才能让第一帧就是真图。
+  那时占位块已经上屏。这是「从详情返回帖子流先白一帧、再一张张冒出来」的修法：
+  `currentView` 页面级切换会卸载首页，返回时虚拟窗口内的缩略图组件重新创建；同步取值
+  才能让已按住的图片首帧就是真图。
   `src` 变化时 effect 里的重置同样走 `initialSnapshot` 取基线（不再无条件清空），
   否则命中缓存的新 `src` 会被打回空块再补回来，白闪一下。
   ⚠️ 判据是 `isHeld`（被 pin 或仍被引用）而**不是** `isCached`：缓存里通常躺着几十张早已
@@ -1189,10 +1213,10 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
   `media-feed.tsx` 的 `pushView` → `cacheManager.holdReferenced()` 在离开那一刻按住。
 - 内存里已有该图时（`cacheManager.isCached`）在 `load()` 里直接置 `decoded=true`，不闪转圈。
 - **引用计数与可见性绑定（2026-12）**：只在一张图处于视口 400px 内时 `request`，
-  滑出缓冲带立刻 `release` 并把 `<img>` 换回占位块。瀑布流不虚拟化、卡片永不卸载，
-  若按「挂载到卸载」持引用，缓存里所有进过视口的图都会变成受保护条目，
-  `evictOne` 全部返回 `false`，上限形同虚设（见 `imageCacheManager` 的 `isProtected`）。
-  卸载只发生在视口外，看不见闪烁；滚回来时 blob 若还在缓存里即刻复用，被淘汰了才重新下载。
+  滑出缓冲带立刻 `release` 并把 `<img>` 换回占位块。虚拟列表会卸载离开渲染窗口的卡片，
+  同时可见性观察器会在 400px 缓冲带外释放图片引用；若按「图片曾经挂载就一直持有」，
+  缓存里所有曾经显示过的图都会变成受保护条目，`evictOne` 无法淘汰（见
+  `imageCacheManager` 的 `isProtected`）。滚回来时 blob 若还在缓存里即刻复用，被淘汰了才重新下载。
 - 与 `<Img>` 的区别——`Img` 有 IO 懒加载但失败时永远停留在 animate-pulse 占位（无法区分失败），
   本组件通过自己持有 `cacheManager.load` 的 Promise 区分加载中/失败，且额外做了「滑出即卸」。
 
@@ -1398,14 +1422,14 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 - 地址与 hls 参数来自 `utils/videoProxy.ts`（与详情播放器共用，避免「详情能播、预览黑屏」）。
 
 ## `src/components/feed/feed-card.tsx`
-**职责**：推荐流网格里的一张卡片（错落瀑布流单元）：上封面（**比例随原图变化**）+ 下标题/作者/游戏标签/点赞/收藏/评论数/相对时间。
-**导出**：`FeedCard`（props: `entry` / `onOpen` / `gameLabel` / `onToggleLike` / `onToggleCollect` / `busy` / `onOpenAuthor?`）。
+**职责**：Feed 帖子卡片。默认 `layout="grid"` 用于发现/搜索等紧凑网格；首页使用 `layout="stream"`，按官方网页的纵向顺序展示作者/时间、最多 4 张图集缩略图、标题与互动。
+**导出**：`FeedCard`（props: `entry` / `layout?` / `onOpen` / `gameLabel` / `onToggleLike` / `onToggleCollect` / `busy` / `attitudeOptions?` / `onOpenAuthor?`）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `MEDIA_BADGE_CLASS` | feed-card.tsx 约 35 | 封面角标（视频/多图）。**刻意不用玻璃**：卡片是 `.lg-material-flat`（**无模糊**，见 [pages_core.md](pages_core.md) 的「卡片为什么不用模糊材质」），角标一旦带 `backdrop-filter` 就反而成了这张卡片里**唯一**的模糊层 —— 瀑布流几百张卡片同时在场的场景下，这正是要消掉的那笔开销。故用 `bg-black/55` 纯色。**这条已是通用范式**：所有「一卡一层、卡数无上限」的卡片内浮层（角标、悬浮删除键、hover 工具条）都照此写实色，不要再挂 `lg-control`/玻璃 chip —— 截图图库的删除键就是按这条改的（见 [components_dialogs.md](components_dialogs.md)） |
+| `MEDIA_BADGE_CLASS` | feed-card.tsx 约 35 | 封面角标（视频/多图）。**刻意不用玻璃**：首页虚拟 stream 卡本身已有一层 `.lg-material` 真毛玻璃，角标若带 `backdrop-filter` 会造成嵌套模糊；未虚拟化的 grid 卡用 `.lg-material-flat`，徽标也不额外建层。网格与首页都统一用 `bg-black/55` 纯色角标 |
 | `ActionButton` | feed-card.tsx 约 55 | 列表内的点赞/收藏按钮：`aria-pressed` 表达选中态，`stopPropagation` 防止触发「打开详情」 |
-| `FeedCard` | feed-card.tsx 约 128 | 根元素是 `role="button"` 的 `<div>`，因为内含点赞/收藏两个真按钮（`<button>` 不能嵌 `<button>`）。封面高度取 `coverAspect(item)`，这是「错落」的来源。根带 **`data-feed-card`**、封面带 **`data-feed-cover`** —— 供外层量共享元素动画的起点（`onOpen(entry, card)` 交出的是卡片根元素） |
+| `FeedCard` | feed-card.tsx 约 128 | 根元素是可键盘打开的卡片，因为内含点赞/收藏两个真按钮。只有 `viewKind=2` 才把 `imageList` 当作图片图集；`viewKind=3` 即使列表项带正文图片元数据，也不渲染成卡片封面，正文图片在详情正文中显示。首页 `stream` 必须用独立的 `.lg-material` 真毛玻璃；虚拟化 `overscan=1` 限制层数，卡片行 `pb-4` 留出彼此分隔的背景间隙。**禁止改回 `.lg-material-flat`**：它会退化成普通半透明色块。发现/搜索等未虚拟化 `grid` 继续用 `.lg-material-flat`。图集最多 4 张缩略图同一行；互动行展示评论、最多 2 个非默认表态贴纸、点赞与收藏。卡片根带 **`data-feed-card`**、媒体区域带 **`data-feed-cover`**，供共享元素打开动画使用 |
 
 **备注**：
 - 封面比例来自 `utils/feedMedia.ts` 的 `coverAspect()`（原图 `width/height` 夹紧到 0.6~1.25），
@@ -1441,6 +1465,7 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 | 符号 | 说明 |
 | --- | --- |
 | `MediaItem` | 联合类型：`{kind:"image",image,imageIndex}` \| `{kind:"video",video}` |
+| `isFeedImagePost(item)` | 只有 `viewKind=2` 是图片图集帖；`viewKind=3` 的正文图片不作为媒体图集 |
 | `viewerImages(images, videos)` | **查看器序列**：剔除被当成视频封面的那张图（剔完为空则回退原数组） |
 | `buildMediaItems(images, videos)` | 图片在前、视频在后；图片项的 `imageIndex` 等于它在 `viewerImages` 里的下标 |
 | `preferredImageUrl(image)` | 弹窗内展示档位：`fullScreen` → `fullScreenLandscape` → `halfScreen` → 原图 |
@@ -1449,7 +1474,7 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 | `mediaThumbnail(item)` | 图片取自身 URL，视频取 `cover` |
 | `coverAspect(item)` | **卡片封面宽高比**：`cover` → `imageList[0]` → `videoList[0].cover`，再夹紧到 `0.6 ~ 1.25`。错落瀑布流靠它决定每格占多高 |
 | `DEFAULT_COVER_ASPECT` | 拿不到尺寸时的兜底（`0.8` = 4:5，与旧的等高网格观感一致） |
-| `buildDetailMediaItems(images, videos)` | **详情弹窗专用序列**：有视频时**只保留视频**（摘掉配图），没有视频时退回完整序列。视频帖因此不显示页码/翻页控件 |
+| `buildDetailMediaItems(images, videos)` | **详情媒体序列**：调用方只给 `viewKind=2` 传图集；文字帖的 `document` 图片由正文按块顺序显示，不占媒体舞台。有视频时**只保留视频**（摘掉配图） |
 
 > ⚠️ `imageIndex` **不能用 `imageList` 的原始下标**：视频封面被剔除后两者会错位，表现为「点第二张，放大的是第一张」。查看器与翻页器必须都取 `viewerImages` 的同一份结果。
 >

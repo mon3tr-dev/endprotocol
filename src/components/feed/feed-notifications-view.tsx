@@ -726,7 +726,7 @@ export function FeedNotificationsView({
  */
 export function parseNotificationLink(
   link: string,
-): { itemId: string } | { url: string } | null {
+): { itemId: string } | { tagId: number } | { url: string } | null {
   const raw = link.trim();
   if (!raw) return null;
   try {
@@ -742,6 +742,11 @@ export function parseNotificationLink(
       const params = new URLSearchParams(query);
       const url = params.get("url") ?? "";
       if (url) return { url };
+      return null;
+    }
+    if (raw.startsWith("skland://tag") || raw.startsWith("https://www.skland.com/tag")) {
+      const tagId = Number(new URL(raw.startsWith("skland://") ? raw.replace("skland://tag", "https://www.skland.com/tag") : raw).searchParams.get("id"));
+      if (Number.isSafeInteger(tagId) && tagId > 0) return { tagId };
       return null;
     }
     if (raw.startsWith("skland://rn")) {

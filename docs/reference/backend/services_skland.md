@@ -183,3 +183,26 @@ sign = md5_hex( hmac_hex.as_bytes() )      # 32 位小写 hex
 - **跨服务复用 `call_skland_api`**：`network_service.rs:103/111/119/127`、`char_detail_service.rs:503`、`char_wiki_detail_service.rs:93`、`account_service.rs:877/960`。
 - **发现的异常**：① 旧链路已删除，此项不再适用；② `get_user_info` 文档注释称请求头为 `platform: 3`（~600），实际实现写死 `platform: 1`（447）；③ `des_encrypt_3des` 名称/注释为 3DES，实际使用 `des::Des` 单密钥 DES（1178）；④ `check_cred` 不带 sign/timestamp，与其余 zonai 接口的鉴权方式不一致（756-759）；⑤ AES/DES 的 `if pad_len < N` 判断（263-268、1172-1175）在长度恰为块倍数时不补零，依赖上游 Python 同样行为。
 - **已清除的死代码**：`fetch_new_did_with_retry`（原 76-95，全仓无调用方）已删除；顶部未使用的 `aes::cipher::{BlockEncryptMut, KeyIvInit}` 与 `flate2::{Compression, GzBuilder}`、`std::io::Write` 导入，以及 `fetch_new_did` 内的重复 `use` 已删除。
+
+---
+
+## `src-tauri/src/services/feed_web_service.rs`
+**职责**：网页版 Feed 扩展 API 服务。通过 `SklandService::call_skland_api` 复用签名、设备指纹、会话恢复与熔断逻辑；评论和创作请求使用独立的网页端数据格式。
+**导出**：`FeedWebService`（静态方法集合）、`OptionalId`（区分新建与编辑时未提供 id 的包装类型）；公开常量 `ACTION_LIKE_COMMENT=11`、`ACTION_LIKE_ITEM=12`、`ACTION_COLLECT_ITEM=21`、`ACTION_COLLECT_VOLUME=41`、`WEB_PAGE_SIZE_MAX=20`。
+
+| 方法 | 位置 | 说明 |
+|---|---:|---|
+| `fetch_boards` / `fetch_web_boards` | 51 / 72 | `GET /web/v1/game` → 版区、分类及附属数据 |
+| `fetch_live_nav` / `fetch_bulletins` / `fetch_attitude_config` | 56 / 60 / 66 | 读取直播入口、指定游戏 / 版区公告、表态选项 |
+| `fetch_category_feed` | 75 | `GET /web/v2/home/index`；排序值归一化、页大小限制为 1–20，并在调用方未传时生成 `listId` |
+| `fetch_tag` / `fetch_tag_feed` / `set_tag_follow` / `fetch_hot_tags` | 86 / 95 / 103 / 108 | 话题详情、`/web/v2/tag/index` 分页流、关注关系与热门标签 |
+| `fetch_web_comments` | 114 | `GET /web/v1/comment/list-by-topic`；支持只看楼主，过滤非公开评论，并允许分页复用 `listId` |
+| `normalize_comment_draft` / `submit_web_comment` | 130 / 194 | 校验并序列化网页旧版 `format` / slices，再 `POST /web/v1/comment/post`；非 App 的 document 格式 |
+| `delete_comment` / `pin_comment` / `set_comment_like` | 202 / 206 / 211 | 评论删除、置顶 / 取消置顶、action 11 点赞 |
+| `set_action` / `set_item_attitude` / `set_user_block` / `delete_item` | 215 / 224 / 238 / 244 | 通用点赞 / 收藏；帖子表态；关系 kind 3/4 拉黑 / 解除；删除作品 |
+| `search_web` / `fetch_user_collection` | 249 / 266 | 用户、话题、攻略、作品搜索及用户收藏列表 |
+| `fetch_creation_items` / `creation_counts` / `get_creation_detail` | 276 / 289 / 296 | 已发布 / 审核状态列表、创作计数、编辑前作品详情 |
+| `build_draft_payload` / `build_draft_payload_with` / `save_creation` | 302 / 308 / 375 | 校验创作输入并生成 block-map 文档；新建走 `/web/v2/item/sub`，编辑走 `/web/v2/item/upd` |
+| `upload_image` | 390 | `/web/v1/oss/sts` 获取短时票据，再用 multipart 上传对象存储；Skland 凭据不转发给存储端，上传主机限制为已知域名 |
+
+**协议边界**：网页版评论使用 `format` JSON 与 `textSlice` 等 slices；作品正文使用 Redocx block-map `document`。`feed_api.md` §15 记录了目前掌握的请求形状；转发 action code、举报接口尚未确认，不在本服务中实现。服务写操作仍需真实账号端到端验证。

@@ -15,9 +15,10 @@ export interface GlassCardProps extends React.HTMLAttributes<HTMLDivElement> {
  * 只剩压暗/透明，完全没有玻璃质感。详见 `globals.css` 里 `.lg-material`
  * 上方的「修正记录」。
  *
- * ⚠️ 因此本组件只适合**实例数有上限**的位置（一屏几个面板/卡片）。瀑布流、
- * 列表这类会随滚动无限增长的容器请用 `.lg-material-flat`（同族观感、
- * 无模糊），范例见 `feed/feed-card.tsx`。
+ * ⚠️ 因此本组件适合**同时挂载实例数有上限**的位置。未虚拟化、会随内容无限
+ * 增长的列表请用 `.lg-material-flat`（同族观感、无模糊）；有严格虚拟窗口限制
+ * 的列表可用 `.lg-material`，但必须遵守并发模糊层预算。Feed 首页的专用样式见
+ * `feed/feed-card.tsx`。
  */
 function GlassCard({
   isPressable = false,

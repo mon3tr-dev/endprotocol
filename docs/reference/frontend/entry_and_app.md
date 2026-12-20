@@ -249,7 +249,7 @@
 - 使用点：`components/ui/modal.tsx` 与 `components/custom-modal.tsx`（窄屏底部抽屉）、`pages/account.tsx`（窄屏「我的」页分流）、`components/ui/tooltip.tsx`（触屏不渲染 tooltip）、`components/game-switch-rail.tsx` 与 `components/game-sidebar-rail.tsx`（触屏改点击驱动展开）、`components/game-action-panel.tsx`（长按显示取消入口）。
 
 ## `src/hooks/useMasonryColumns.ts`
-**职责**：把一维列表按「**最矮列优先**」切成 N 列，得到错落瀑布流（媒体推送页用）。
+**职责**：把一维列表按「**最矮列优先**」切成 N 列，得到错落瀑布流（用于媒体搜索、版区、作者主页与合集等发现视图；首页帖子流使用纵向虚拟列表）。
 **导出**：`useMasonryColumns`（useMasonryColumns.ts:44）、`MasonryItem`（接口）。
 
 | 符号 | 位置 | 说明 |

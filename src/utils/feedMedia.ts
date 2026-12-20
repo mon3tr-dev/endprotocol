@@ -33,6 +33,11 @@ export type MediaItem =
     }
   | { kind: "video"; key: string; video: FeedVideo };
 
+/** Only `viewKind=2` uses `imageList` as a card/detail gallery. */
+export function isFeedImagePost(item?: FeedItem | null): boolean {
+  return item?.viewKind === 2;
+}
+
 /**
  * 详情/大图展示用的图片档位优先级。
  *

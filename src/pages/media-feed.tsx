@@ -6,14 +6,16 @@ import {
   useRef,
   useState,
 } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
 
-import { GlassButton, GlassSelect, SelectAvatar } from "@/components/ui/glass";
+import { GlassButton, SelectAvatar } from "@/components/ui/glass";
 import { EmptyState } from "@/components/ui/empty-state";
 import { LoadingBlock } from "@/components/ui/loading-block";
 import { PageHeader } from "@/components/ui/page-header";
-import { RefreshIcon } from "@/components/ui/app-icon";
-import { BellIcon, BookmarkIcon, SearchIcon, UsersIcon } from "@/components/icons";
+import { ChevronDownIcon, RefreshIcon } from "@/components/ui/app-icon";
+import { BellIcon, BookmarkIcon, EditIcon, SearchIcon, UsersIcon } from "@/components/icons";
+import { FeedWebComments } from "@/components/feed/feed-web-comments";
 import { FeedCard } from "@/components/feed/feed-card";
 import { FeedDetailView, type EntryPatch } from "@/components/feed/feed-detail-view";
 import { FeedSearchView } from "@/components/feed/feed-search-view";
@@ -26,8 +28,18 @@ import { FeedCollectionView } from "@/components/feed/feed-collection-view";
 import { FeedVolumeView } from "@/components/feed/feed-volume-view";
 import { FeedRelationView } from "@/components/feed/feed-relation-view";
 import { FeedSegmented } from "@/components/feed/feed-segmented";
-import { useMasonryColumns } from "@/hooks/useMasonryColumns";
-import { useMediaQuery } from "@/hooks/useMediaQuery";
+import { FeedComposeView, FeedCreationsView, FeedDiscoveryView } from "@/components/feed/feed-discovery-views";
+import {
+  fetchSklandWebBoards,
+  fetchSklandLiveNav,
+  fetchSklandBulletins,
+  fetchSklandAttitudeConfig,
+} from "@/utils/feedWebService";
+import type {
+  FeedAttitudeOption,
+  FeedBoard,
+  FeedBulletin,
+} from "@/types/feedWeb";
 import { openInAppBrowser } from "@/stores/inAppBrowser";
 import { getSklandAccounts, type SklandAccount } from "@/utils/accountService";
 import {
@@ -52,8 +64,8 @@ import {
   toCount,
   unreadTotalCount,
   type FeedEntry,
+  type FeedView,
 } from "@/types/feed";
-import { coverAspect } from "@/utils/feedMedia";
 import { cacheManager } from "@/utils/imageCacheManager";
 
 /** 首页推荐流「全部游戏」 */
@@ -63,14 +75,15 @@ const GAME_ALL = 0;
  * 首屏与翻页的每页条数。
  *
  * 服务端上限是 20（后端 `MAX_PAGE_SIZE`，超了会被截断）。官方客户端用 10，
- * 但那是给一次只显示三五条的竖滑流用的；这里是**瀑布流**，一屏（桌面 4 列）
- * 就要吃掉 8~12 条。用 10 翻页会频繁触底、每翻一页多一次往返与一次整列重排。
- * 取满 20 让「一页 ≈ 两屏」，滚动时几乎感觉不到分段。
+ * 竖向图文流保留服务端允许的页大小；虚拟列表只挂载视口附近的卡片，
+ * 不再因为一页很长而把整页节点与图片同时留在 WebView 里。
  */
 const FEED_PAGE_SIZE = 20;
+const PULL_TO_REFRESH_THRESHOLD = 72;
+const PULL_TO_REFRESH_MAX = 96;
 
 /**
- * 始终在用户前面**预加载**多少页（按内容高度折算，不是按次数）。
+ * 距离列表底部还剩多少页时开始预取（按内容高度折算，不是按次数）。
  *
  * # 为什么不再用「触底哨兵 + rootMargin」
  *
@@ -80,10 +93,9 @@ const FEED_PAGE_SIZE = 20;
  * 真的移出去，就**一次事件都不会再来**，于是「拉到底什么都不发生」。
  *
  * 现在改成**缓冲水位**模型：直接用哨兵到滚动视口底部的距离除以「一页的高度」，
- * 算出还剩多少页没看到。低于 `PREFETCH_AHEAD_PAGES` 就静默补一页 —— 也就是
- * 「用户每翻过一页，后台就悄悄补一页」，水位永远维持在 3 页。
+ * 算出还剩多少页没看到。只保留 1 页缓冲，避免首屏或尺寸变化时连续拉取多页。
  */
-const PREFETCH_AHEAD_PAGES = 3;
+const PREFETCH_AHEAD_PAGES = 1;
 
 /**
  * 补页失败后隔多久才允许再自动补（ms）。
@@ -108,21 +120,21 @@ const LOAD_MORE_RETRY_DELAY = 5000;
  *
  * 直接量几何关系，每帧都能算：
  * - `remainingPx` = 哨兵到**滚动容器可视底边**的距离（负数 = 已经到底）
- * - `pageHeight` = 实测「一页内容」的高度（用已渲染内容的高度 ÷ 已加载页数，
- *   比按固定条数估更准：瀑布流的高度取决于图片比例，条目数完全不代表高度）
+ * - `pageHeight` = 实测「一页内容」的高度（用虚拟列表总高 ÷ 已加载页数，
+ *   比按固定条数估更准：图集数量和正文会让纵向卡片高度不同）
  *
  * 两者相除就是「还剩几页」。低于 `PREFETCH_AHEAD_PAGES` 就补一页。
  * 这套判据与「IO 有没有触发」彻底解耦，反复观测也不会失效。
  *
- * # 滚动容器是 `<main>`，不是 window
+ * # 滚动容器是 Feed 列表，不是 window
  *
- * 本页由外层 `layouts/dashboard.tsx` 的 `<main>` 滚动（本页刻意不套第二层
- * `overflow-y-auto`）。`getBoundingClientRect()` 给的又是**视口**坐标，
+ * 首页工具栏固定在外层 `<main>` 中，虚拟 Feed 列表单独滚动。
+ * `getBoundingClientRect()` 给的是**视口**坐标，
  * 所以必须显式找那个滚动祖先，否则「视口底」会算成窗口底边 ——
  * 有标题栏时两者差几十像素，够把余量算错一整行。
  */
 /**
- * 找到真正的滚动祖先（本页是外层 `<main>`，不是 window）。
+ * 找到最近的滚动祖先（首页 Feed 列表，或其他视图的滚动区）。
  *
  * # 只看 CSS `overflow`，不看「当前能不能滚」
  *
@@ -149,8 +161,8 @@ function readScrollAncestor(element: HTMLElement | null): HTMLElement | null {
  *
  * # 为什么要补帧
  *
- * 写入发生在「瀑布流刚重新挂上」的那一帧：分列结果已按封面比例排好，高度
- * 基本就位，但列宽（`ResizeObserver`）与字体结算可能晚一帧。高度若还没撑开，
+ * 写入发生在「首页虚拟列表刚重新挂上」的那一帧：估算高度与首批行已就位，
+ * 但虚拟器测量与字体结算可能晚一帧。高度若还没撑开，
  * `scrollTop = target` 会被浏览器**夹到**当前能滚到的最大值，落在一个偏上的
  * 位置上。
  *
@@ -236,9 +248,9 @@ function measureContentHeight(sentinel: HTMLElement): number {
  *
  * # 为什么用「总高 ÷ 页数」
  *
- * 瀑布流卡片高度由封面原图比例决定，`20 条`根本不对应固定高度（同一页可能是
- * 900px 也可能是 3000px），只能实测。总高里含页头/筛选条这类固定开销，
- * 首屏会把页高算大一些 —— 偏差方向是「水位偏保守、宁可早补」，安全。
+ * 纵向卡片高度由图集数量和标题决定，固定条数不对应固定高度，只能实测。
+ * 总高里含虚拟行的测量误差，首屏可能略偏大 —— 偏差方向是「水位偏保守、
+ * 宁可早补」，安全。
  * 页数越多，固定开销摊得越薄，估计越准。
  */
 function refreshPageHeight(sentinel: HTMLElement, pagesLoaded: number) {
@@ -366,50 +378,19 @@ const VIDEO_QUEUE_MIN = 2;
  * 栈里只存「看什么」，不存「从哪来」——返回键弹栈即回到上一层，
  * 来源天然由栈顺序表达。
  */
-type FeedView =
-  | {
-      kind: "detail";
-      entry: FeedEntry;
-      /**
-       * 打开动画的起点（被点卡片封面的矩形，**点击那一刻**量好）。
-       *
-       * 存进栈里而不是放进某个 ref：视图可能被多级压栈（详情 → 主页 → 详情），
-       * 每一层都要记住自己的起点，否则返回后重新进入会用错矩形。
-       * `null`/缺省 = 没有可参考的起点（连播切下一条、直接进入）。
-       */
-      origin?: DOMRect | null;
-      /**
-       * 是否播「打开动画」。
-       *
-       * 只有**从列表/搜索结果点进来**才是 `true`。视频连播（播完自动切、
-       * 上滑切）都是**替换栈顶**：那一刻画面已经被上一条的切条动画带到位了，
-       * 再叠一次淡入就是「刚滑到位又闪一下」。缺省按 `true` 处理。
-       */
-      animateIn?: boolean;
-    }
-  | { kind: "search" }
-  | { kind: "profile"; authorId: string; origin?: DOMRect | null }
-  | { kind: "notifications" }
-  | { kind: "collection" }
-  | { kind: "volume"; volumeId: string }
-  | { kind: "relations" };
-
 /**
  * 森空岛首页媒体推送（推荐流）。
  *
  * # 版面
  *
- * 官方是**错落的瀑布流**：卡片封面按原图比例（夹紧到 0.6~1.25）占高，
- * 一屏里高度参差。分列由 [`useMasonryColumns`] 做「最矮列优先」分配，
- * 而不是 CSS `columns` —— 后者在翻页追加时会整列重排、卡片在眼皮底下跳位。
- *
- * 分列结果按 **DOM 列结构** 渲染（每列一个 flex 容器），所以翻页时
- * 已排好的卡片位置不变，只有新卡片落到某一列末尾。
+ * 首页采用官方网页的**纵向帖子流**：作者/时间、图集预览、标题和互动纵向排列。
+ * 每帖最多挂载 4 张缩略图，长列表由 TanStack Virtual 只渲染视口附近的行；
+ * 滚出区域的卡片卸载后会释放 `RemoteThumb` 引用与解码位图。
  *
  * # 三个内容视图都是**整窗页面**，不是弹窗
  *
  * 详情（`FeedDetailView`）、搜索（`FeedSearchView`）、作者主页
- * （`FeedUserProfileView`）都不走 `GlassModal`，而是**替换掉整个瀑布流**、
+ * （`FeedUserProfileView`）都不走 `GlassModal`，而是**替换掉首页 Feed 列表**、
  * 占满窗口，左上角统一一个返回键。
  *
  * 这样做的三个理由：
@@ -423,9 +404,9 @@ type FeedView =
  *
  * # 视图栈
  *
- * `view` 是一个**栈**而不是三个互斥布尔：从瀑布流进详情、详情里点作者进主页、
+ * `view` 是一个**栈**而不是三个互斥布尔：从首页 Feed 进详情、详情里点作者进主页、
  * 主页里再点作品进详情 …… 每一层都记得来源，返回键按栈逐层回退，最后回到
- * 瀑布流。用互斥布尔做不到「主页 → 详情 → 返回回到主页」。
+ * 首页 Feed。用互斥布尔做不到「主页 → 详情 → 返回回到主页」。
  */
 export default function MediaFeedPage() {
   const { t } = useTranslation();
@@ -433,22 +414,50 @@ export default function MediaFeedPage() {
   const [accounts, setAccounts] = useState<SklandAccount[]>([]);
   const [userId, setUserId] = useState<string>("");
   const [gameId, setGameId] = useState<number>(GAME_ALL);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [attitudeOptions, setAttitudeOptions] = useState<FeedAttitudeOption[]>([]);
+
+  useEffect(() => {
+    if (!userId) {
+      setAttitudeOptions([]);
+      return;
+    }
+
+    let active = true;
+    setAttitudeOptions([]);
+    void fetchSklandAttitudeConfig(userId).then((options) => {
+      if (active) setAttitudeOptions(options);
+    });
+    return () => {
+      active = false;
+    };
+  }, [userId]);
 
   /**
-   * 首页 Tab：**推荐** / **关注**。
-   *
-   * 官方客户端的首页有三个 Tab（关注 / 推荐 / 版区，见 `GET /api/v1/game`
-   * 的 `homeTabs`）。本应用只实现前两个 —— 「版区」是按游戏分区浏览的
-   * 形态，与已有的「游戏筛选」重合，没有单独实现的必要。
+   * 首页 Tab：**推荐** / **关注**。版区入口打开独立发现页，不在首页复用
+   * 推荐流列表状态。
    *
    * 「关注」走的是**另一个端点**（`/api/v2/feed/index`），参数也完全不同
    * （没有 `gameId` / `cateId` / `sortType` / `list_id`），所以它是一个
    * 独立的视图而不是「推荐流换个参数」—— 见 `FeedFollowView` 的注释。
    */
   const [feedTab, setFeedTab] = useState<"recommend" | "follow">("recommend");
+  const [boards, setBoards] = useState<FeedBoard[]>([]);
+  const [liveNav, setLiveNav] = useState<{ liveId: string; name: string } | null>(null);
+  const [bulletins, setBulletins] = useState<FeedBulletin[]>([]);
+  useEffect(() => {
+    if (!userId) return;
+    let alive = true;
+    void fetchSklandWebBoards(userId).then((list) => { if (alive) setBoards(list); });
+    void fetchSklandLiveNav(userId).then((nav) => { if (alive && nav?.visible) setLiveNav({ liveId: nav.liveId, name: nav.name }); });
+    void fetchSklandBulletins(userId, gameId, 0).then((list) => { if (alive) setBulletins(list); });
+    return () => { alive = false; };
+  }, [userId, gameId]);
 
   const [entries, setEntries] = useState<FeedEntry[]>([]);
   const [loading, setLoading] = useState(false);
+  const [pullDistance, setPullDistance] = useState(0);
+  const [pullRefreshing, setPullRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [failed, setFailed] = useState(false);
   const [hasMore, setHasMore] = useState(false);
@@ -463,7 +472,7 @@ export default function MediaFeedPage() {
   const pagesLoadedRef = useRef(0);
 
   /**
-   * 内容视图栈（空 = 瀑布流）。
+   * 内容视图栈（空 = 首页帖子流）。
    *
    * 只存「栈」，当前视图 = 栈顶。`pushView` / `popView` 是唯一的两个操作，
    * 避免各处自己拼 `setActiveEntry(null); setProfileAuthorId(x)` 这种互相
@@ -516,6 +525,9 @@ export default function MediaFeedPage() {
   const pageTokenRef = useRef<string>("");
   const listIdRef = useRef<string>(newSessionId());
   const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const feedScrollerRef = useRef<HTMLDivElement | null>(null);
+  const accountMenuRef = useRef<HTMLDivElement | null>(null);
+  const accountMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   /**
    * 会话序号（每次刷新/切账户/切分区 +1）。
    *
@@ -525,26 +537,26 @@ export default function MediaFeedPage() {
   const sessionSeqRef = useRef(0);
 
   /**
-   * 瀑布流的滚动位置（离开瀑布流进内容视图时记下，退回来时还原）。
+   * 首页帖子流的滚动位置（进入内容视图时记下，退回来时还原）。
    *
    * # 为什么必须自己记
    *
-   * 内容视图是**整窗页面**（见文件头 §三个内容视图），它一挂上，瀑布流那棵
-   * 极长的 DOM 就被卸载了。滚动容器是外层 `layouts/dashboard.tsx` 的 `<main>`，
-   * 它不卸载 —— 但内容一矮，浏览器会把 `scrollTop` **夹到**新的最大值（≈0）。
-   * 等退回瀑布流时 DOM 重新长高，`scrollTop` 已经变成 0，于是「从详情退出
+   * 内容视图是**整窗页面**（见文件头 §三个内容视图），它一挂上，虚拟列表就被卸载。
+   * 滚动容器是首页自己的列表滚动区，它不卸载 —— 但内容一矮，浏览器会把
+   * `scrollTop` **夹到**新的最大值（≈0）。
+   * 等退回首页帖子流时列表重新挂载，`scrollTop` 已经变成 0，于是「从详情退出
    * 会跳回最上方」。
    *
    * 所以退出前把位置量下来，重新挂上后写回去。只记**最底层**那一次：
-   * 详情 → 主页 → 详情这种多级压栈期间瀑布流始终不在场，中途再记会记成 0。
+   * 详情 → 主页 → 详情这种多级压栈期间首页列表始终不在场，中途再记会记成 0。
    */
   const feedScrollRef = useRef<number | null>(null);
   /**
-   * 上一次渲染时的视图（`undefined` = 瀑布流），由下面的 layout effect 维护。
+   * 上一次渲染时的视图（`undefined` = 首页帖子流），由下面的 layout effect 维护。
    *
    * 它有两个用处，都不引新状态：
-   * 1. 判定「**这一帧才刚刚**回到瀑布流」（上一帧有视图、这一帧空了）；
-   * 2. `pushView` 判定「现在是不是正从瀑布流离开」。
+   * 1. 判定「**这一帧才刚刚**回到首页帖子流」（上一帧有视图、这一帧空了）；
+   * 2. `pushView` 判定「现在是不是正从首页帖子流离开」。
    *
    * 比在 `setViewStack` 的 updater 里写标记干净得多：updater 在并发渲染下
    * 可能被重放或丢弃，标记写歪就会在无关时刻把页面拽走。这里只在状态
@@ -554,7 +566,7 @@ export default function MediaFeedPage() {
    */
   const prevViewRef = useRef<FeedView | undefined>(undefined);
   /**
-   * 离开瀑布流期间被临时按住、不许回收的封面。
+   * 离开首页帖子流期间被临时按住、不许回收的封面。
    *
    * 数组**存在 ref 里**而不是 state 里：它不参与渲染，改它不该触发重渲染；
    * 用 ref 而不是 effect 局部变量，是因为卸载时（组件被销毁）也要能 unpin。
@@ -562,11 +574,11 @@ export default function MediaFeedPage() {
    * 这样 `unpin` 时不会误放开头像、卡面之类本该常驻的图。
    */
   const heldImagesRef = useRef<string[]>([]);
-  /** 压入一层内容视图（瀑布流 → 详情 / 搜索 / 主页，或主页 → 详情）。 */
+  /** 压入一层内容视图（首页帖子流 → 详情 / 搜索 / 主页，或主页 → 详情）。 */
   const pushView = useCallback((view: FeedView) => {
     /*
-     * 只在「从瀑布流离开」的这一下记位置：之后的压栈（主页 → 详情）不许
-     * 覆盖它。滚动位置必须在这里**同步**读 —— 栈一变，瀑布流整棵 DOM 会在
+     * 只在「从首页帖子流离开」的这一下记位置：之后的压栈（主页 → 详情）不许
+     * 覆盖它。滚动位置必须在这里**同步**读 —— 栈一变，帖子流会在
      * 这一帧之后卸载，届时 `<main>` 的 `scrollTop` 已被夹到 0。
      *
      * `isConnected` 是第二道保险：若连点/连播在 layout effect 跑之前又压了
@@ -582,8 +594,8 @@ export default function MediaFeedPage() {
        * 同一时刻按住眼前这些封面（见 `holdReferenced`）：读长帖往往超过
        * 缓存的 20 秒延迟回收窗口，否则退出时第一屏全是被回收过的空块。
        *
-       * 只在这一下取 —— 深层压栈（主页 → 详情）时瀑布流的图早已释放，
-       * 被按住的这份必须原封不动地留到回到瀑布流为止。
+       * 只在这一下取 —— 深层压栈（主页 → 详情）时首页帖子流的图早已释放，
+       * 被按住的这份必须原封不动地留到回到首页帖子流为止。
        *
        * 取之前先把上一份放开：正常流程里回来时那份已经清空，这里纯粹是
        * 「万一没走到」时的兜底，免得旧的 pin 没人认领、永远不被回收。
@@ -601,8 +613,8 @@ export default function MediaFeedPage() {
    * 连播会话要一并重置：`listId` 是「一次连播会话」的标识，离开详情再进来
    * 应该是**新会话**，沿用旧的会让服务端接着上次的位置推。
    *
-   * 滚动位置不需要在这里处理 —— 退回瀑布流时由下面的 layout effect 统一
-   * 还原。那一刻瀑布流还没重新挂上，在这里写 `scrollTop` 会被夹到 0。
+   * 滚动位置不需要在这里处理 —— 退回首页帖子流时由下面的 layout effect 统一
+   * 还原。那一刻帖子流还没重新挂上，在这里写 `scrollTop` 会被夹到 0。
    */
   const popView = useCallback(() => {
     setViewStack((prev) => prev.slice(0, -1));
@@ -610,7 +622,7 @@ export default function MediaFeedPage() {
   }, []);
 
   /*
-   * 离开瀑布流期间被按住的封面，回来后（或组件卸载时）统一放开。
+   * 离开首页帖子流期间被按住的封面，回来后（或组件卸载时）统一放开。
    *
    * `unpin` 只是把条目从 `pinned` 里摘掉；对「已经没有引用」的条目它会顺手
    * 排一个 20 秒后的回收（见 `imageCacheManager.unpin`），这是正确的 ——
@@ -641,11 +653,11 @@ export default function MediaFeedPage() {
   }, []);
 
   /*
-   * 退回瀑布流后把滚动位置写回去。
+   * 退回首页帖子流后把滚动位置写回去。
    *
    * # 触发条件
    *
-   * 「上一帧栈顶有视图、这一帧空了」= 刚刚从内容视图回到瀑布流。首次挂载
+   * 「上一帧栈顶有视图、这一帧空了」= 刚刚从内容视图回到首页帖子流。首次挂载
    * （上一帧也是空）和多级回退的中间步（这一帧仍有视图）都不会进来。
    *
    * # 为什么是 `useLayoutEffect`
@@ -656,22 +668,20 @@ export default function MediaFeedPage() {
    *
    * # 为什么这里能量准
    *
-   * 卡片高度由封面**比例**（`style={{ aspectRatio }}`）决定，不依赖图片解码
-   * 完成 —— 分列结果一渲染，总高就定了。所以提交这一刻的 `scrollHeight`
-   * 已经是最终值，写回去不会被夹。少数情况（列宽/字体晚一帧结算）交给
-   * [`settleScrollTop`] 补两帧。
+   * 虚拟器在页面隐藏期间仍保留已测行高，列表重新挂载时可直接用此前的总高定位。
+   * 重新布局或字体结算仍可能改变行高，因此由 [`settleScrollTop`] 补两帧。
    */
   useLayoutEffect(() => {
     const prevView = prevViewRef.current;
     prevViewRef.current = currentView;
 
     if (currentView) return; // 仍在内容视图里
-    if (!prevView) return; // 本来就在瀑布流
+    if (!prevView) return; // 本来就在首页帖子流
     /* 记到的是 0（离开时就在顶部）或压根没记过：没什么可还原的 */
     const target = feedScrollRef.current;
     if (target == null || target <= 0) return;
     /*
-     * 走到这里瀑布流那支已经渲染并提交了，哨兵一定在文档里。取不到滚动
+     * 走到这里首页帖子流已经渲染并提交了，哨兵一定在文档里。取不到滚动
      * 祖先只可能是页面被塞进了别的容器（理论上不存在），静默放弃即可。
      */
     const scroller = readScrollAncestor(sentinelRef.current);
@@ -737,7 +747,7 @@ export default function MediaFeedPage() {
   /**
    * 账户就绪 / 切换账户时拉一次未读角标。
    *
-   * 只在**首页（瀑布流）**刷新：进消息中心 / 收藏 / 合集时不必重复打这个
+   * 只在**首页帖子流**刷新：进消息中心 / 收藏 / 合集时不必重复打这个
    * 请求（它们自己会拉真实数据）。但**从消息中心退回首页时要重拉** ——
    * 用户在那边可能已读过一部分，角标要跟上。
    *
@@ -776,6 +786,10 @@ export default function MediaFeedPage() {
 
       if ("url" in parsed) {
         openInAppBrowser(parsed.url);
+        return;
+      }
+      if ("tagId" in parsed) {
+        pushView({ kind: "tag", tagId: parsed.tagId, origin: null });
         return;
       }
 
@@ -836,6 +850,18 @@ export default function MediaFeedPage() {
             ),
           };
         }
+        if (patch.attitudeId !== undefined) {
+          next.itemRel = { ...next.itemRel, like: true };
+          next.itemRts = {
+            ...next.itemRts,
+            liked: String(Math.max(0, toCount(entry.itemRts.liked) + (entry.itemRel.like ? 0 : 1))),
+            attitudes: (next.itemRts.attitudes ?? []).map((a) => ({ ...a, count: String(Math.max(0, Number(a.count) - (entry.itemRel.like && patch.oldAttitudeId === a.id ? 1 : 0) + (a.id === patch.attitudeId ? 1 : 0))) })),
+          };
+        }
+        if (patch.unlike) {
+          next.itemRel = { ...next.itemRel, like: false };
+          next.itemRts = { ...next.itemRts, liked: String(Math.max(0, toCount(entry.itemRts.liked) - (entry.itemRel.like ? 1 : 0))), attitudes: (next.itemRts.attitudes ?? []).map((a) => ({ ...a, count: String(Math.max(0, Number(a.count) - (a.id === patch.oldAttitudeId ? 1 : 0))) })) };
+        }
         if (patch.collect !== undefined) {
           next.itemRts = {
             ...next.itemRts,
@@ -858,36 +884,26 @@ export default function MediaFeedPage() {
         return next;
       }),
     );
-    // 栈顶若是这条内容，同步它自己那份 entry，否则返回再进还是旧状态
-    setViewStack((prev) =>
-      prev.map((view) =>
-        view.kind === "detail" && view.entry.item.id === itemId
-          ? {
-              ...view,
-              entry: {
-                ...view.entry,
-                itemRel: {
-                  like: patch.like ?? view.entry.itemRel.like,
-                  collect: patch.collect ?? view.entry.itemRel.collect,
-                },
-              },
-            }
-          : view,
-      ),
-    );
+    // 函数式更新取最新快照：连续回写时不会用旧闭包覆盖外层状态。
+    setViewStack((prev) => prev.map((view) => {
+        if (view.kind !== "detail" || view.entry.item.id !== itemId) return view;
+        const current = view.entry;
+        const nextRts = { ...current.itemRts };
+        if (patch.like !== undefined) nextRts.liked = String(Math.max(0, toCount(nextRts.liked) + (current.itemRel.like === patch.like ? 0 : patch.like ? 1 : -1)));
+        if (patch.collect !== undefined) nextRts.collected = String(Math.max(0, toCount(nextRts.collected) + (current.itemRel.collect === patch.collect ? 0 : patch.collect ? 1 : -1)));
+        if (patch.attitudeId !== undefined) {
+          if (!current.itemRel.like) nextRts.liked = String(toCount(nextRts.liked) + 1);
+          nextRts.attitudes = (nextRts.attitudes ?? []).map((a) => ({ ...a, count: String(Math.max(0, toCount(a.count) + (a.id === patch.attitudeId ? 1 : 0) - (current.itemRel.like && patch.oldAttitudeId === a.id && patch.oldAttitudeId !== patch.attitudeId ? 1 : 0))) }));
+        }
+        if (patch.unlike) {
+          if (current.itemRel.like) nextRts.liked = String(Math.max(0, toCount(nextRts.liked) - 1));
+          nextRts.attitudes = (nextRts.attitudes ?? []).map((a) => ({ ...a, count: String(Math.max(0, toCount(a.count) - (patch.oldAttitudeId === a.id ? 1 : 0))) }));
+        }
+        if (patch.commentDelta) nextRts.commented = String(Math.max(0, toCount(nextRts.commented) + patch.commentDelta));
+        return { ...view, entry: { ...current, itemRts: nextRts, itemRel: { ...current.itemRel, like: patch.unlike ? false : patch.attitudeId ? true : patch.like ?? current.itemRel.like, collect: patch.collect ?? current.itemRel.collect } } };
+      }));
     // 连播队列也要跟着改，否则播到那条时显示的还是旧状态
-    setVideoQueue((prev) =>
-      prev.map((entry) => {
-        if (entry.item.id !== itemId) return entry;
-        return {
-          ...entry,
-          itemRel: {
-            like: patch.like ?? entry.itemRel.like,
-            collect: patch.collect ?? entry.itemRel.collect,
-          },
-        };
-      }),
-    );
+    setVideoQueue((prev) => prev.map((entry) => entry.item.id === itemId ? { ...entry, itemRel: { like: patch.unlike ? false : patch.attitudeId ? true : patch.like ?? entry.itemRel.like, collect: patch.collect ?? entry.itemRel.collect } } : entry));
   }, []);
 
   /**
@@ -1049,6 +1065,98 @@ export default function MediaFeedPage() {
     [feedTab],
   );
 
+  const beginFeedSwitch = useCallback(() => {
+    sessionSeqRef.current += 1;
+    setEntries([]);
+    setVideoQueue([]);
+    setHasMore(false);
+    setLoading(true);
+  }, []);
+
+  const handleFeedTabChange = useCallback(
+    (nextFeedTab: "recommend" | "follow") => {
+      if (nextFeedTab === feedTab) return;
+      beginFeedSwitch();
+      setFeedTab(nextFeedTab);
+    },
+    [beginFeedSwitch, feedTab],
+  );
+
+  const handleGameFilterChange = useCallback(
+    (nextGameId: number) => {
+      if (nextGameId === gameId) return;
+      beginFeedSwitch();
+      setGameId(nextGameId);
+    },
+    [beginFeedSwitch, gameId],
+  );
+
+  useEffect(() => {
+    const scroller = feedScrollerRef.current;
+    if (!scroller || entries.length === 0) return;
+
+    let startY: number | null = null;
+    let distance = 0;
+    const resetPull = () => {
+      startY = null;
+      distance = 0;
+      setPullDistance(0);
+    };
+    const handleTouchStart = (event: TouchEvent) => {
+      if (scroller.scrollTop > 0 || loading) {
+        startY = null;
+        return;
+      }
+      startY = event.touches.item(0)?.clientY ?? null;
+    };
+    const handleTouchMove = (event: TouchEvent) => {
+      if (startY === null) return;
+      if (scroller.scrollTop > 0) {
+        resetPull();
+        return;
+      }
+
+      const currentY = event.touches.item(0)?.clientY;
+      if (currentY === undefined) return;
+      const rawDistance = currentY - startY;
+      if (rawDistance <= 0) {
+        distance = 0;
+        setPullDistance(0);
+        return;
+      }
+
+      if (event.cancelable) event.preventDefault();
+      distance = Math.min(rawDistance, PULL_TO_REFRESH_MAX);
+      setPullDistance(distance);
+    };
+    const handleTouchEnd = () => {
+      const shouldRefresh = distance >= PULL_TO_REFRESH_THRESHOLD && !loading;
+      resetPull();
+      if (!shouldRefresh) return;
+
+      setPullRefreshing(true);
+      void loadFirstPage(gameId, userId).finally(() =>
+        setPullRefreshing(false),
+      );
+    };
+
+    scroller.addEventListener("touchstart", handleTouchStart, {
+      passive: true,
+    });
+    scroller.addEventListener("touchmove", handleTouchMove, {
+      passive: false,
+    });
+    scroller.addEventListener("touchend", handleTouchEnd, { passive: true });
+    scroller.addEventListener("touchcancel", resetPull, { passive: true });
+
+    return () => {
+      scroller.removeEventListener("touchstart", handleTouchStart);
+      scroller.removeEventListener("touchmove", handleTouchMove);
+      scroller.removeEventListener("touchend", handleTouchEnd);
+      scroller.removeEventListener("touchcancel", resetPull);
+    };
+  }, [entries.length, gameId, loading, loadFirstPage, userId]);
+
   /**
    * 补一页：沿用同一会话的 listId 与 pageToken。
    *
@@ -1172,12 +1280,12 @@ export default function MediaFeedPage() {
   }, [feedTab, gameId, loadFirstPage, userId]);
 
   /**
-   * 维护「3 页缓冲」的水位。
+   * 维护「1 页缓冲」的水位。
    *
    * # 模型
    *
-   * 始终让用户**前面还有 `PREFETCH_AHEAD_PAGES` 页**没看到。水位低于 3 页就
-   * 静默补一页 —— 用户每翻过一页，后台就悄悄补一页，永远追得上。
+   * 只保留 `PREFETCH_AHEAD_PAGES` 页缓冲。列表较长时不靠 ResizeObserver
+   * 一路预取，只有接近底部才会继续请求下一页。
    *
    * 这样做的两个直接好处（对比旧的「触底哨兵 + rootMargin」）：
    * 1. **不会卡住**：旧实现依赖 `IntersectionObserver` 的进/出边沿，追加内容后
@@ -1188,8 +1296,8 @@ export default function MediaFeedPage() {
    *
    * # 为什么先算「一页多高」
    *
-   * 瀑布流的卡片高度由封面原图比例决定，`20 条`根本不对应固定高度（同一页可能
-   * 是 900px 也可能是 3000px）。所以 `pageHeight` 必须是**实测**的：
+   * 纵向卡片的高度随图集数量和标题变化，固定条数不对应固定高度。所以
+   * `pageHeight` 必须是**实测**的：
    * 已渲染内容总高 ÷ 已成功加载的页数。内容还在加载、页数未知时返回 0，
    * 此时按「至少一屏」兜底，避免把还没量准的高度当成「已经到底」。
    */
@@ -1205,7 +1313,7 @@ export default function MediaFeedPage() {
 
       if (remainingPages <= PREFETCH_AHEAD_PAGES) {
         /*
-         * 还剩不到 3 页 → 静默补一页。
+         * 还剩不到 1 页 → 静默补一页。
          * 已经见底（≤ 0.5 页）时不再静默 —— 那时用户就在边界上等着，
          * 该给一个明确的「正在加载」，否则看起来像没反应。
          */
@@ -1218,12 +1326,11 @@ export default function MediaFeedPage() {
   const { kick: kickWatermark } = useScrollWatermark(
     sentinelRef,
     /*
-     * 进内容视图后瀑布流**整棵 DOM 都没了**（哨兵不在文档里），但 `entries`
-     * 还在 —— 只用 `entries.length > 0` 的话这个 effect 不会重跑，监听仍挂在
-     * 外层 `<main>` 上继续按**已卸载**的哨兵算水位：那期间用户在详情里滚动
-     * 会算出一个无意义的「还剩几页」，凭空补页并把列表撑长。
+     * 进内容视图后虚拟列表被卸载（哨兵不在文档里），但 `entries` 还在 ——
+     * 只用 `entries.length > 0` 的话这个 effect 不会重跑，监听仍挂在已卸载的
+     * 列表滚动区上并可能凭空补页。
      *
-     * 把「瀑布流在场」并进开关，退出时清理、回来时重建（重建那一帧正好接上
+     * 把「虚拟列表在场」并进开关，退出时清理、回来时重建（重建那一帧正好接上
      * 已经还原好的滚动位置）。
      */
     entries.length > 0 && !currentView,
@@ -1259,7 +1366,7 @@ export default function MediaFeedPage() {
    * 起点是当前队列**最后一条**的 `item.id`。
    *
    * 拉回来的条目**也**并入主列表（用同一个去重规则），这样用户关掉详情回到
-   * 瀑布流时能看到刚连播过的那些视频 —— 否则会「播了一堆，列表里一条都没有」。
+   * 首页帖子流时能看到刚连播过的那些视频 —— 否则会「播了一堆，列表里一条都没有」。
    */
   const videoLoadingRef = useRef(false);
   const handleVideoQueueExhausted = useCallback(async () => {
@@ -1287,7 +1394,7 @@ export default function MediaFeedPage() {
       );
       if (fresh.length > 0) {
         setVideoQueue((prev) => [...prev, ...fresh]);
-        // 并入主列表（用户回到瀑布流时也看得到）
+        // 并入主列表（用户回到首页帖子流时也看得到）
         setEntries((prev) => {
           const seen = new Set(prev.map((entry) => entry.item.id));
           return [...prev, ...page.list.filter((entry) => !seen.has(entry.item.id))];
@@ -1372,37 +1479,47 @@ export default function MediaFeedPage() {
     });
   }, [accounts, pinnedUserId, t]);
 
-  /**
-   * 瀑布流分列。
-   *
-   * `masonryItems` 只带分列需要的键与封面比例，与 `entries` 同序；
-   * `useMasonryColumns` 按「最矮列优先」把条目分配下去，再按列渲染 ——
-   * 点赞/收藏（entries 换新引用但顺序不变）不会让卡片跳列。
-   *
-   * ⚠️ 列数必须**同时**驱动 JS 分列与 CSS 栅格：只改 CSS（比如写死
-   * `grid-cols-4` 再用 `sm:grid-cols-3`）会让屏幕上少掉整列内容。
-   * 所以列数由 `matchMedia` 的真实断点给出，两处用同一个值。
+  const activeAccount = accounts.find((account) => account.userId === userId);
+  const activeAccountName =
+    activeAccount?.nickname || activeAccount?.userId || userId;
+
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+
+    const dismissOutside = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !accountMenuRef.current?.contains(event.target)
+      ) {
+        setAccountMenuOpen(false);
+      }
+    };
+    const dismissOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setAccountMenuOpen(false);
+      accountMenuTriggerRef.current?.focus();
+    };
+
+    document.addEventListener("pointerdown", dismissOutside);
+    document.addEventListener("keydown", dismissOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", dismissOutside);
+      document.removeEventListener("keydown", dismissOnEscape);
+    };
+  }, [accountMenuOpen]);
+
+  /*
+   * Stream cards each own one live material blur layer. Keep overscan at 1 so
+   * the mounted glass surfaces stay bounded; discovery grids remain flat.
    */
-  const isLg = useMediaQuery("(min-width: 1024px)");
-  const isSm = useMediaQuery("(min-width: 640px)");
-  const layoutColumns = isLg ? 4 : isSm ? 3 : 2;
-  const masonryItems = useMemo(
-    () =>
-      entries.map((entry) => ({
-        key: entry.item.id,
-        aspect: coverAspect(entry.item),
-        entry,
-      })),
-    [entries],
-  );
-  const columns = useMasonryColumns(masonryItems, layoutColumns);
-  /** 栅格列数（与 `layoutColumns` 一致，Tailwind 需要静态字面量所以映射一次） */
-  const gridClass =
-    layoutColumns === 4
-      ? "grid-cols-4"
-      : layoutColumns === 3
-        ? "grid-cols-3"
-        : "grid-cols-2";
+  const listVirtualizer = useVirtualizer({
+    count: entries.length + 1,
+    getScrollElement: () => feedScrollerRef.current,
+    estimateSize: (index) => (index === entries.length ? 56 : 520),
+    getItemKey: (index) => entries[index]?.item.id ?? "__feed-footer__",
+    overscan: 1,
+  });
+  const virtualRows = listVirtualizer.getVirtualItems();
 
   /** 连播是否启用：队列里至少两条视频才值得自动切下一条 */
   const autoAdvanceQueue =
@@ -1445,11 +1562,11 @@ export default function MediaFeedPage() {
   }
 
   /*
-   * ---------- 内容视图（整窗，替换掉瀑布流） ----------
+   * ---------- 内容视图（整窗，替换掉首页帖子流） ----------
    *
    * 三个视图都撑满 `<main>` 的内容区（`<main>` 已去掉内边距，见
-   * `layouts/dashboard.tsx`），各自管理内部滚动；瀑布流那份滚动语义
-   * （由外层 `<main>` 滚）在这里不适用，因为视图是「页面级」的定高布局。
+   * `layouts/dashboard.tsx`），各自管理内部滚动；首页帖子流由自己的滚动区承载，
+   * 在这里不适用，因为视图是「页面级」的定高布局。
    *
    * 高度用 `flex-1 min-h-0` 而不是 `h-full` / `h-dvh`：
    * - `<main>` 是 `flex-1 overflow-y-auto`，它的高度由 flex 分配得到，
@@ -1485,7 +1602,25 @@ export default function MediaFeedPage() {
             videoQueue={autoAdvanceQueue}
             onVideoQueueAdvance={replaceTopEntry}
             onVideoQueueExhausted={() => void handleVideoQueueExhausted()}
+            onEditItem={() => pushView({ kind: "compose", editingId: currentView.entry.item.id, initial: null })}
+            onDeletedItem={(deletedId) => {
+              sessionSeqRef.current += 1;
+              setEntries((list) => list.filter((e) => e.item.id !== deletedId));
+              setVideoQueue((list) => list.filter((e) => e.item.id !== deletedId));
+              setViewStack((stack) => stack.filter((v) => v.kind !== "detail" || v.entry.item.id !== deletedId));
+            }}
           />
+        ) : null}
+        {currentView.kind === "boards" ? (
+          <FeedDiscoveryView key={`boards:${userId}`} userId={userId} boards={boards} onBack={popView} onOpenEntry={openEntry} onOpenAuthor={(id, avatar) => { const rect = avatar?.getBoundingClientRect(); openAuthor(id, rect && rect.width > 0 ? rect : null); }} onOpenLink={openNotificationLink} pushView={pushView} startTagId={currentView.startTagId} initialSort={currentView.initialSort} />
+        ) : currentView.kind === "tag" ? (
+          <FeedDiscoveryView key={`tag:${currentView.tagId}:${userId}`} userId={userId} boards={boards} onBack={popView} onOpenEntry={openEntry} onOpenAuthor={(id, avatar) => { const rect = avatar?.getBoundingClientRect(); openAuthor(id, rect && rect.width > 0 ? rect : null); }} onOpenLink={openNotificationLink} pushView={pushView} startTagId={currentView.tagId} />
+        ) : currentView.kind === "web-comments" ? (
+          <FeedWebComments key={`comments:${currentView.entry.item.id}:${userId}`} userId={userId} itemId={currentView.entry.item.id} authorId={currentView.entry.item.userId} onBack={popView} onOpenLink={openNotificationLink} onChanged={(delta) => { if (delta) handleEntryChanged(currentView.entry.item.id, { commentDelta: delta }); }} />
+        ) : currentView.kind === "compose" ? (
+          <FeedComposeView key={`compose:${currentView.editingId ?? "new"}:${userId}`} userId={userId} boards={boards} editingId={currentView.editingId} initial={currentView.initial ?? null} onBack={popView} />
+        ) : currentView.kind === "creations" ? (
+          <FeedCreationsView key={`creations:${userId}`} userId={userId} boards={boards} onBack={popView} onOpenEntry={openEntry} pushView={pushView} />
         ) : currentView.kind === "search" ? (
           <FeedSearchView
             /*
@@ -1550,7 +1685,7 @@ export default function MediaFeedPage() {
               openAuthor(authorId, rect && rect.width > 0 ? rect : null);
             }}
           />
-        ) : (
+        ) : currentView.kind === "profile" ? (
           <FeedUserProfileView
             /*
              * key 也带账户：作者主页里有**关注态与粉丝数**，那是「当前登录的
@@ -1567,205 +1702,262 @@ export default function MediaFeedPage() {
             onOpenVolume={openVolume}
             onOpenLink={openNotificationLink}
           />
-        )}
+        ) : null}
       </div>
     );
   }
 
   return (
-    /* 瀑布流：留白放这里（`<main>` 不再带 padding），仍在 `<main>` 里整页滚 */
-    <div className="flex flex-col p-3 pb-28 sm:p-4 lg:p-8 lg:pt-6 wide:pb-8">
-      {/*
-       * 标题 / 副标题 / 筛选条与内容**一起滚动** —— 刻意不做固定头部。
-       *
-       * 图片流本来就该让位给内容。⚠️ 这里**不要再套一层 `overflow-y-auto`**：
-       * 外层布局的 `<main>`（`layouts/dashboard.tsx`）本身就是滚动容器，
-       * 两层嵌套时外层先按内容高度撑开并裁剪，底部内容会被切掉。
-       */}
-      <PageHeader
-        title={title}
-        description={subtitle}
-        className="mb-2.5"
-        actions={
-          /*
-           * 头部操作区：**两组**控件，用竖线分隔。
-           *
-           * 左组 = 「去哪里」（搜索 / 消息 / 收藏 / 关注与粉丝），四个**固定
-           * 入口**，点进去是另一个页面；右组 = 「对当前这份数据做什么」（账户 /
-           * 刷新），两个**作用于列表本身**的操作。
-           *
-           * 之前六个控件一字排开、全是同款 `secondary` 玻璃按钮，账户下拉
-           * 还夹在中间 —— 「跳走」和「就地操作」混成一排，用户扫一眼分不出
-           * 哪些会离开当前页面。分成两组后语义一眼可辨。
-           *
-           * ⚠️ 分隔线用 `div` 而不是给按钮加边框：按钮自己有玻璃底，插一条
-           * 线进去会变成「线压在玻璃上」，深色主题下像一道划痕。
-           */
-          <div className="flex flex-wrap items-center justify-start gap-1.5 sm:justify-end">
-            <GlassButton
-              size="sm"
-              variant="secondary"
-              onPress={() => pushView({ kind: "search" })}
-            >
-              <SearchIcon className="h-4 w-4" />
-              {t("media_feed_page.search_action")}
-            </GlassButton>
+    /* 左侧放导航、筛选与账户功能；右侧只保留内容，避免高 header 挤压首屏。 */
+    <div className="flex min-h-0 flex-1 gap-3 p-3 pb-28 sm:gap-4 sm:p-4 lg:p-6 wide:pb-8">
+      <aside className="flex min-h-0 w-56 shrink-0 flex-col gap-2 overflow-y-auto sm:w-60 lg:w-60 xl:w-64">
+        <header className="shrink-0 px-2 pt-2">
+          <img
+            src="/assets/skland-logo.svg"
+            alt="森空岛"
+            decoding="async"
+            className="h-auto w-full max-w-[138px]"
+          />
+        </header>
 
-            {/*
-             * 消息中心 / 我的收藏 / 关注与粉丝：icon-only。
-             *
-             * 头部已经有搜索（带文字）+ 账户下拉 + 刷新，再塞三个带文字的
-             * 按钮会把标题那一行挤成两行。这三项是**固定入口**（不随内容变化），
-             * 图标本身（铃铛 / 书签 / 人）足够自解释，配合 title 与 aria-label 即可。
-             *
-             * 未读角标只显示**一个数字**（总数），不铺开成 10 个分项：
-             * 首页只需要回答「有没有新东西」，具体分项在消息中心里看。
-             * 超过 99 显示 99+，避免角标撑成一个横条。
-             */}
-            <GlassButton
-              size="sm"
-              variant="secondary"
-              isIconOnly
-              aria-label={t("media_feed_page.notifications_action")}
-              title={t("media_feed_page.notifications_action")}
-              onPress={() => pushView({ kind: "notifications" })}
-              className="relative"
-            >
-              <BellIcon className="h-4 w-4" />
-              {unreadTotal !== null && unreadTotal > 0 ? (
-                <span
-                  aria-hidden
-                  className="absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[9px] font-bold leading-none text-danger-foreground"
-                >
-                  {unreadTotal > 99 ? "99+" : unreadTotal}
-                </span>
-              ) : null}
-            </GlassButton>
+        <button
+          type="button"
+          onClick={() => pushView({ kind: "search" })}
+          className="lg-material feed-sidebar-panel lg-glass-interactive flex h-11 w-full shrink-0 items-center gap-3 rounded-2xl px-4 text-left text-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+        >
+          <SearchIcon className="h-5 w-5 shrink-0" />
+          {t("media_feed_page.search_action")}
+        </button>
 
-            <GlassButton
-              size="sm"
-              variant="secondary"
-              isIconOnly
-              aria-label={t("media_feed_page.collection_action")}
-              title={t("media_feed_page.collection_action")}
-              onPress={() => pushView({ kind: "collection" })}
-            >
-              <BookmarkIcon className="h-4 w-4" />
-            </GlassButton>
-
-            {/*
-             * 关注 / 粉丝用户列表：icon-only，与铃铛、书签同一组「固定入口」。
-             *
-             * 放在这里而不是塞进「关注」Tab 里，是因为它是**另一个维度**：
-             * Tab 里的关注流是**内容**，这里列的是**人**。官方网页版把它们
-             * 分成两个独立页面（`/follow` 与 `/profile/follows`），这里保持
-             * 同样的分工。
-             */}
-            <GlassButton
-              size="sm"
-              variant="secondary"
-              isIconOnly
-              aria-label={t("media_feed_page.relations_action")}
-              title={t("media_feed_page.relations_action")}
-              onPress={() => pushView({ kind: "relations" })}
-            >
-              <UsersIcon className="h-4 w-4" />
-            </GlassButton>
-
-            <span
-              aria-hidden
-              className="mx-0.5 hidden h-5 w-px shrink-0 bg-separator/70 lg:block"
-            />
-
-            {accounts.length > 1 ? (
-              <GlassSelect
-                size="sm"
-                value={userId}
-                options={accountOptions}
-                onChange={setUserId}
+        <div
+          ref={accountMenuRef}
+          className="lg-material feed-sidebar-panel relative z-20 shrink-0 rounded-2xl p-1.5"
+        >
+          <button
+            ref={accountMenuTriggerRef}
+            type="button"
+            aria-expanded={accountMenuOpen}
+            aria-controls="feed-account-actions"
+            onClick={() => setAccountMenuOpen((open) => !open)}
+            className="lg-glass-interactive relative z-0 flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+          >
+            <span className="block h-10 w-10 shrink-0 overflow-hidden rounded-full">
+              <SelectAvatar
+                src={activeAccount?.avatar}
+                name={activeAccountName || t("media_feed_page.title")}
               />
-            ) : null}
-            <GlassButton
-              size="sm"
-              variant="secondary"
-              isDisabled={loading}
-              onPress={() => void loadFirstPage(gameId, userId)}
-            >
-              <RefreshIcon className={loading ? "lg-spin h-4 w-4" : "h-4 w-4"} />
-              {t("media_feed_page.refresh")}
-            </GlassButton>
-          </div>
-        }
-      />
-
-      {/*
-       * 顶部工具条：Tab（推荐 / 关注）+ 游戏筛选，**同一行**。
-       *
-       * 两者用的是同一个 `FeedSegmented` 控件，但语义不同：Tab 换的是
-       * **数据源**（另一个端点），游戏筛选换的是**当前数据源里的筛选条件**。
-       * 层级靠尺寸与强调档区分（见下方说明）。
-       *
-       * 「关注」Tab 下**不显示**游戏筛选 —— 关注流端点不接受这些参数，
-       * 服务端也不会真的按它们过滤（见 `FeedFollowView` 的注释）。给用户
-       * 一个「看起来能筛、其实不筛」的控件比不给更糟。
-       *
-       * # 为什么从两行收成一行
-       *
-       * 之前是「Tab 一行 + 七个游戏胶囊一行」，两行都是同款同大的胶囊，
-       * 扫一眼分不出哪两个是 Tab、哪七个是筛选 —— 加上页头的六个按钮，
-       * 首屏有三排控件，视觉上全是同一种东西，这就是「很乱」的来源。
-       *
-       * 现在靠**尺寸 + 强调档**建立层级（`FeedSegmented` 的 `size` /
-       * `variant`）：Tab 是大一号的主开关（实底主色），分区筛选是常规档的
-       * 次级筛选（浅主色底），中间再插一条竖分隔线。层级一眼可辨，且只占
-       * 一行 —— 内容（瀑布流）能多露一整屏。
-       *
-       * 窄屏放不下时靠 `flex-wrap` 自然换行，不会溢出。
-       */}
-      <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-        <FeedSegmented
-          ariaLabel={t("media_feed_page.feed_tabs_label")}
-          size="lg"
-          value={feedTab}
-          onChange={setFeedTab}
-          options={[
-            {
-              value: "recommend" as const,
-              label: t("media_feed_page.tab_recommend"),
-            },
-            {
-              value: "follow" as const,
-              label: t("media_feed_page.tab_follow"),
-            },
-          ]}
-        />
-
-        {/*
-         * 「关注」Tab 下**不显示**游戏筛选 —— 关注流端点不接受这些参数，
-         * 服务端也不会真的按它们过滤（见 `FeedFollowView` 的注释）。给用户
-         * 一个「看起来能筛、其实不筛」的控件比不给更糟。
-         *
-         * 分隔线跟着筛选条一起出现/消失 —— Tab 右边光秃秃一根竖线是噪音。
-         */}
-        {feedTab === "recommend" ? (
-          <>
-            <span
-              aria-hidden
-              className="hidden h-5 w-px shrink-0 bg-separator/70 lg:block"
+            </span>
+            <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
+              {activeAccountName || t("media_feed_page.title")}
+            </span>
+            <ChevronDownIcon
+              size={14}
+              className={[
+                "shrink-0 text-muted transition-transform",
+                accountMenuOpen ? "rotate-180" : "",
+              ].join(" ")}
             />
+          </button>
+
+          {accountMenuOpen ? (
+            <div
+              id="feed-account-actions"
+              aria-label={activeAccountName}
+              className="lg-material absolute left-0 right-0 top-full z-30 mt-2 overflow-hidden rounded-xl border border-separator/70 shadow-xl"
+            >
+              <div className="max-h-[70vh] overflow-y-auto p-2">
+                {accounts.length > 1 ? (
+                  <>
+                    <div className="mb-2 space-y-1">
+                      {accountOptions.map((option) => (
+                        <button
+                          key={option.value}
+                          type="button"
+                          aria-current={
+                            option.value === userId ? "true" : undefined
+                          }
+                          onClick={() => {
+                            if (option.value !== userId) beginFeedSwitch();
+                            setUserId(option.value);
+                            setAccountMenuOpen(false);
+                          }}
+                          className={[
+                            "flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
+                            option.value === userId
+                              ? "bg-primary/10 text-primary"
+                              : "text-foreground",
+                          ].join(" ")}
+                        >
+                          <span className="block h-10 w-10 shrink-0 overflow-hidden rounded-full">
+                            {option.icon}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate">
+                            {option.label}
+                          </span>
+                          {option.hint ? (
+                            <span className="shrink-0 text-[10px] text-muted">
+                              {option.hint}
+                            </span>
+                          ) : null}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="mb-2 border-t border-separator/60" />
+                  </>
+                ) : null}
+
+                <div className="space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      pushView({
+                        kind: "compose",
+                        editingId: null,
+                        initial: null,
+                      });
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-foreground hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                  >
+                    <EditIcon className="h-4 w-4" />
+                    {t("media_feed_page.compose_title")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      pushView({ kind: "creations" });
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-foreground hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                  >
+                    <BookmarkIcon className="h-4 w-4" />
+                    {t("media_feed_page.creations_title")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      pushView({ kind: "boards" });
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-foreground hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                  >
+                    <UsersIcon className="h-4 w-4" />
+                    {t("media_feed_page.boards_title")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      pushView({ kind: "notifications" });
+                    }}
+                    className="relative flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-foreground hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                  >
+                    <BellIcon className="h-4 w-4" />
+                    {t("media_feed_page.notifications_action")}
+                    {unreadTotal !== null && unreadTotal > 0 ? (
+                      <span className="ml-auto inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[9px] font-bold leading-none text-danger-foreground">
+                        {unreadTotal > 99 ? "99+" : unreadTotal}
+                      </span>
+                    ) : null}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      pushView({ kind: "collection" });
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-foreground hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                  >
+                    <BookmarkIcon className="h-4 w-4" />
+                    {t("media_feed_page.collection_action")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      pushView({ kind: "relations" });
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-foreground hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                  >
+                    <UsersIcon className="h-4 w-4" />
+                    {t("media_feed_page.relations_action")}
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        <section className="lg-material feed-sidebar-panel shrink-0 space-y-2 rounded-2xl p-2">
+          <h2 className="px-2 text-[10px] font-semibold uppercase tracking-wide text-muted">
+            {t("media_feed_page.feed_tabs_label")}
+          </h2>
+          <FeedSegmented
+            ariaLabel={t("media_feed_page.feed_tabs_label")}
+            variant="subtle"
+            className="w-full flex-col flex-nowrap items-stretch gap-2 [&>button]:px-2.5 [&>button]:py-1"
+            value={feedTab}
+            onChange={handleFeedTabChange}
+            options={[
+              {
+                value: "recommend" as const,
+                label: t("media_feed_page.tab_recommend"),
+              },
+              {
+                value: "follow" as const,
+                label: t("media_feed_page.tab_follow"),
+              },
+            ]}
+          />
+        </section>
+
+        {feedTab === "recommend" ? (
+          <section className="lg-material feed-sidebar-panel shrink-0 space-y-2 rounded-2xl p-2">
+            <h2 className="px-2 text-[10px] font-semibold uppercase tracking-wide text-muted">
+              {t("media_feed_page.game_filter_label")}
+            </h2>
             <FeedSegmented
               ariaLabel={t("media_feed_page.game_filter_label")}
               variant="subtle"
+              className="w-full flex-col flex-nowrap items-stretch gap-2 [&>button]:px-2.5 [&>button]:py-1"
               value={gameId}
-              onChange={setGameId}
+              onChange={handleGameFilterChange}
               options={gameFilterOptions}
             />
-          </>
+          </section>
         ) : null}
-      </div>
+      </aside>
+
+      <section className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      {feedTab !== "follow" && liveNav?.liveId ? <button type="button" onClick={() => openInAppBrowser(`https://act.skland.com/community/live?liveId=${encodeURIComponent(liveNav.liveId)}`)} className="mb-3 flex max-w-md shrink-0 items-center gap-2 rounded-xl border border-primary/30 bg-primary/[0.08] px-3 py-2 text-left text-xs"><span className="rounded bg-primary px-1.5 py-0.5 text-[11px] text-primary-foreground">{t("media_feed_page.live_now")}</span><span className="truncate font-medium text-foreground">{liveNav.name || t("media_feed_page.live_title")}</span></button> : null}
+      {feedTab !== "follow" && bulletins.length > 0 ? <div className="mb-3 flex shrink-0 flex-wrap gap-1.5">{bulletins.slice(0, 3).map((item) => <button type="button" key={item.id} onClick={() => void openNotificationLink(item.link)} className="max-w-full truncate rounded-lg border border-separator/50 bg-foreground/[0.035] px-2.5 py-1.5 text-xs text-foreground hover:border-primary/40">{item.content?.title || `#${item.id}`}</button>)}</div> : null}
+
+      <div className="relative min-h-0 flex-1">
+        {entries.length > 0 && (pullDistance > 0 || pullRefreshing) ? (
+          <div
+            className="pointer-events-none absolute inset-x-0 top-2 z-20 flex justify-center"
+            style={{ top: 8 + Math.min(pullDistance * 0.25, 24) }}
+            role="status"
+          >
+            <div className="lg-control inline-flex items-center gap-2 rounded-full border border-separator/60 px-3 py-2 text-xs font-medium text-foreground">
+              {pullRefreshing ? (
+                <RefreshIcon className="lg-spin h-3.5 w-3.5 text-primary" />
+              ) : null}
+              {pullRefreshing
+                ? t("media_feed_page.refreshing")
+                : pullDistance >= PULL_TO_REFRESH_THRESHOLD
+                  ? t("media_feed_page.release_to_refresh")
+                  : t("media_feed_page.pull_to_refresh")}
+            </div>
+          </div>
+        ) : null}
 
       {loading && entries.length === 0 ? (
-        <LoadingBlock label={t("media_feed_page.loading")} />
+        <LoadingBlock
+          label={t("media_feed_page.loading")}
+          minHeight="100%"
+          className="h-full"
+        />
       ) : failed ? (
         <EmptyState
           title={t("media_feed_page.load_failed")}
@@ -1803,34 +1995,76 @@ export default function MediaFeedPage() {
           }
         />
       ) : (
-        <>
-          {/*
-           * 错落瀑布流（官方那种参差的版面）。
-           *
-           * 结构是「列容器 × N」而不是「一个 grid 里连续排」：分列结果来自
-           * `useMasonryColumns`（最矮列优先），DOM 必须按列组织才能让每列独立
-           * 堆叠、卡片高度自由。翻页时已排好的卡片留在原列末尾，位置不变。
-           *
-           * 列数由 `layoutColumns` 同时驱动 JS 分列与 CSS 栅格（见上方注释）：
-           * 窄屏 2 / 中屏 3 / 桌面 4。
-           */}
+        <div
+          ref={feedScrollerRef}
+          className="min-h-0 h-full overflow-y-auto overscroll-y-contain scroll-touch"
+        >
           <div
-            className={`grid items-start gap-2.5 pb-4 ${gridClass}`}
+            className="relative mx-auto w-full max-w-4xl"
+            style={{ height: listVirtualizer.getTotalSize() }}
           >
-            {columns.map((column, columnIndex) => (
-              <div
-                key={columnIndex}
-                className="flex min-w-0 flex-col gap-2.5"
-              >
-                {column.map((item) => (
+            {virtualRows.map((virtualRow) => {
+              const isFooter = virtualRow.index === entries.length;
+              if (isFooter) {
+                return (
+                  <div
+                    key={virtualRow.key}
+                    data-index={virtualRow.index}
+                    ref={listVirtualizer.measureElement}
+                    className="absolute top-0 flex min-h-14 w-full justify-center px-2 pb-4 pt-2"
+                    style={{ transform: `translateY(${virtualRow.start}px)` }}
+                  >
+                    {loadingMore ? (
+                      <div
+                        className="lg-control inline-flex h-fit items-center gap-2 rounded-full border border-separator/60 px-4 py-2"
+                        role="status"
+                        aria-live="polite"
+                      >
+                        <RefreshIcon className="lg-spin h-4 w-4 text-primary" />
+                        <span className="text-sm font-medium text-foreground">
+                          {t("media_feed_page.loading_more")}
+                        </span>
+                      </div>
+                    ) : !hasMore ? (
+                      <p className="text-center text-xs text-muted/70">
+                        {t("media_feed_page.no_more")}
+                      </p>
+                    ) : nearBottom ? (
+                      <span
+                        className="inline-flex h-fit items-center gap-2 rounded-full border border-separator/40 bg-default-200/30 px-3 py-1.5 text-xs font-medium text-muted"
+                        role="status"
+                        aria-live="polite"
+                      >
+                        <span
+                          aria-hidden
+                          className="h-3 w-3 animate-spin rounded-full border-2 border-foreground/15 border-t-foreground/50"
+                        />
+                        {t("media_feed_page.loading")}
+                      </span>
+                    ) : null}
+                  </div>
+                );
+              }
+
+              const entry = entries[virtualRow.index];
+              if (!entry) return null;
+
+              return (
+                <div
+                  key={virtualRow.key}
+                  data-index={virtualRow.index}
+                  ref={listVirtualizer.measureElement}
+                  className="absolute top-0 w-full px-3 pt-3 pb-3"
+                  style={{ transform: `translateY(${virtualRow.start}px)` }}
+                >
                   <FeedCard
-                    key={item.key}
-                    entry={item.entry}
-                    /* 卡片交出被点的元素，这里量出封面矩形当打开动画的起点 */
-                    onOpen={(entry, card) =>
-                      openEntry(entry, captureCardOrigin(card))
+                    layout="stream"
+                    entry={entry}
+                    attitudeOptions={attitudeOptions}
+                    onOpen={(openedEntry, card) =>
+                      openEntry(openedEntry, captureCardOrigin(card))
                     }
-                    gameLabel={gameLabel(item.entry.item.gameId)}
+                    gameLabel={gameLabel(entry.item.gameId)}
                     onToggleLike={handleToggleLike}
                     onToggleCollect={handleToggleCollect}
                     onOpenAuthor={(authorId, avatar) => {
@@ -1840,61 +2074,21 @@ export default function MediaFeedPage() {
                         rect && rect.width > 0 ? rect : null,
                       );
                     }}
-                    busy={busyItemId === item.entry.item.id}
+                    busy={busyItemId === entry.item.id}
                   />
-                ))}
-              </div>
-            ))}
+                </div>
+              );
+            })}
+            <div
+              ref={sentinelRef}
+              aria-hidden
+              className="pointer-events-none absolute bottom-0 left-0 h-px w-px"
+            />
           </div>
-
-          {/*
-           * 底部状态条。
-           *
-           * 「正在加载更多」必须是**看得见**的：瀑布流一屏很高，用户拉到
-           * 到底时如果只有一行淡淡的灰字，很容易被当成「没内容了」或「卡住了」。
-           * 所以做成一个居中的胶囊（`.lg-control` 玻璃底）+ 转圈 + 对比度更高的
-           * 文案，并且高度给够（`py-6`），让人一眼看出「在加载」。
-           */}
-          <div ref={sentinelRef} className="h-8" />
-          {loadingMore ? (
-            <div
-              className="flex justify-center pb-4"
-              role="status"
-              aria-live="polite"
-            >
-              <div className="lg-control inline-flex items-center gap-2 rounded-full border border-separator/60 px-4 py-2">
-                <RefreshIcon className="lg-spin h-4 w-4 text-primary" />
-                <span className="text-sm font-medium text-foreground">
-                  {t("media_feed_page.loading_more")}
-                </span>
-              </div>
-            </div>
-          ) : !hasMore ? (
-            <p className="pb-3 text-center text-xs text-muted/70">
-              {t("media_feed_page.no_more")}
-            </p>
-          ) : nearBottom ? (
-            /*
-             * 有下一页、且用户已经滚进预取区，但数据还没到 —— 这才是真正的
-             * 「正在加载」。网速慢或拖滚动条拖得太快时这里会被看到，
-             * 有它就不会是「一片空白」。
-             */
-            <div
-              className="flex justify-center pb-4"
-              role="status"
-              aria-live="polite"
-            >
-              <span className="inline-flex items-center gap-2 rounded-full border border-separator/40 bg-default-200/30 px-3 py-1.5 text-xs font-medium text-muted">
-                <span
-                  aria-hidden
-                  className="h-3 w-3 animate-spin rounded-full border-2 border-foreground/15 border-t-foreground/50"
-                />
-                {t("media_feed_page.loading")}
-              </span>
-            </div>
-          ) : null}
-        </>
+        </div>
       )}
+      </div>
+      </section>
     </div>
   );
 }

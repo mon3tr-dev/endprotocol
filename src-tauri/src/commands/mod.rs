@@ -8,6 +8,7 @@ pub mod color_picker;
 pub mod config;
 pub mod diagnostics;
 pub mod feed;
+pub mod feed_web;
 pub mod gacha;
 pub mod image;
 pub mod launcher;

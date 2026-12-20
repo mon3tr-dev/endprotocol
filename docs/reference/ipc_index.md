@@ -1,6 +1,6 @@
 # IPC 命令索引（前端 invoke ↔ 后端定义）
 
-> 由脚本扫描 `#[tauri::command]` 与前端 `invoke('...')` 自动生成。共 182 个后端命令，其中 164 个在前端有直接调用；18 个未见前端调用。行号基于当前工作区版本。
+> 由脚本扫描 `#[tauri::command]` 与前端 `invoke('...')` 自动生成。共 206 个后端命令，其中 188 个在前端有直接调用；18 个未见前端调用。行号基于当前工作区版本。
 >
 > 注：`browser_go_back` / `browser_go_forward` / `browser_reload` / `browser_navigate` / `browser_current_url` 经 `src/utils/browserViewService.ts` 的私有 `run(command, args)` 动态调用（`invoke(command, …)`，命令名不是字面量），脚本的字面量正则扫不到，已人工补录。
 >
@@ -13,6 +13,8 @@
 > 注：第三批抓包新增的 8 个命令（`get_skland_unread_count`、`get_skland_unread_latest`、`get_skland_notification_activities`、`get_skland_collected_items`、`get_skland_user_volumes`、`get_skland_volume_info`、`get_skland_volume_items`、`collect_skland_volume`）同样全部经 `src/utils/feedService.ts` 调用。
 >
 > 注：第四批（关注流 / 关注列表）新增的 2 个命令（`get_skland_follow_feed`、`get_skland_relations`）同样全部经 `src/utils/feedService.ts` 调用。
+>
+> 注：网页版 Feed 扩展新增的 24 个命令均经 `src/utils/feedWebService.ts` 调用，UI 入口在 `feed-discovery-views.tsx` 与 `feed-web-comments.tsx`。
 >
 
 每个命令的参数、返回值与内部调用链见 [commands.md](backend/commands.md)；前端侧的封装函数见各 `utils_services_*.md`。
@@ -201,3 +203,32 @@
 | `tray_available` | [src-tauri/src/commands/tray.rs:95](backend/commands.md) | [utils/trayService.ts](../../src/utils/trayService.ts) |
 | `update_tray_user_data` | [src-tauri/src/commands/tray.rs:45](backend/commands.md) | [utils/trayService.ts](../../src/utils/trayService.ts) |
 | `write_file` | [src-tauri/src/commands/updater.rs:319](backend/commands.md) | — |
+
+### 网页版 Feed 扩展命令
+
+| 命令名 | 后端定义 | 前端调用方 |
+| --- | --- | --- |
+| `block_skland_user` | [src-tauri/src/commands/feed_web.rs:113](backend/commands.md) | [utils/feedWebService.ts](../../src/utils/feedWebService.ts) |
+| `delete_skland_feed_comment` | [src-tauri/src/commands/feed_web.rs:89](backend/commands.md) | [utils/feedWebService.ts](../../src/utils/feedWebService.ts) |
+| `delete_skland_feed_item` | [src-tauri/src/commands/feed_web.rs:119](backend/commands.md) | [utils/feedWebService.ts](../../src/utils/feedWebService.ts) |
+| `follow_skland_tag` | [src-tauri/src/commands/feed_web.rs:64](backend/commands.md) | [utils/feedWebService.ts](../../src/utils/feedWebService.ts) |
+| `get_skland_attitude_config` | [src-tauri/src/commands/feed_web.rs:39](backend/commands.md) | [utils/feedWebService.ts](../../src/utils/feedWebService.ts) |
+| `get_skland_bulletins` | [src-tauri/src/commands/feed_web.rs:33](backend/commands.md) | [utils/feedWebService.ts](../../src/utils/feedWebService.ts) |
+| `get_skland_category_feed` | [src-tauri/src/commands/feed_web.rs:46](backend/commands.md) | [utils/feedWebService.ts](../../src/utils/feedWebService.ts) |
+| `get_skland_creation_counts` | [src-tauri/src/commands/feed_web.rs:144](backend/commands.md) | [utils/feedWebService.ts](../../src/utils/feedWebService.ts) |
+| `get_skland_creation_detail` | [src-tauri/src/commands/feed_web.rs:150](backend/commands.md) | [utils/feedWebService.ts](../../src/utils/feedWebService.ts) |
+| `get_skland_creation_items` | [src-tauri/src/commands/feed_web.rs:138](backend/commands.md) | [utils/feedWebService.ts](../../src/utils/feedWebService.ts) |
+| `get_skland_hot_tags` | [src-tauri/src/commands/feed_web.rs:70](backend/commands.md) | [utils/feedWebService.ts](../../src/utils/feedWebService.ts) |
+| `get_skland_live_nav` | [src-tauri/src/commands/feed_web.rs:27](backend/commands.md) | [utils/feedWebService.ts](../../src/utils/feedWebService.ts) |
+| `get_skland_tag` | [src-tauri/src/commands/feed_web.rs:52](backend/commands.md) | [utils/feedWebService.ts](../../src/utils/feedWebService.ts) |
+| `get_skland_tag_feed` | [src-tauri/src/commands/feed_web.rs:58](backend/commands.md) | [utils/feedWebService.ts](../../src/utils/feedWebService.ts) |
+| `get_skland_user_collection` | [src-tauri/src/commands/feed_web.rs:132](backend/commands.md) | [utils/feedWebService.ts](../../src/utils/feedWebService.ts) |
+| `get_skland_web_boards` | [src-tauri/src/commands/feed_web.rs:21](backend/commands.md) | [utils/feedWebService.ts](../../src/utils/feedWebService.ts) |
+| `get_skland_web_comments` | [src-tauri/src/commands/feed_web.rs:77](backend/commands.md) | [utils/feedWebService.ts](../../src/utils/feedWebService.ts) |
+| `pin_skland_feed_comment` | [src-tauri/src/commands/feed_web.rs:95](backend/commands.md) | [utils/feedWebService.ts](../../src/utils/feedWebService.ts) |
+| `save_skland_creation` | [src-tauri/src/commands/feed_web.rs:162](backend/commands.md) | [utils/feedWebService.ts](../../src/utils/feedWebService.ts) |
+| `search_skland_web` | [src-tauri/src/commands/feed_web.rs:126](backend/commands.md) | [utils/feedWebService.ts](../../src/utils/feedWebService.ts) |
+| `set_skland_comment_like` | [src-tauri/src/commands/feed_web.rs:101](backend/commands.md) | [utils/feedWebService.ts](../../src/utils/feedWebService.ts) |
+| `set_skland_feed_attitude` | [src-tauri/src/commands/feed_web.rs:107](backend/commands.md) | [utils/feedWebService.ts](../../src/utils/feedWebService.ts) |
+| `submit_skland_web_comment` | [src-tauri/src/commands/feed_web.rs:83](backend/commands.md) | [utils/feedWebService.ts](../../src/utils/feedWebService.ts) |
+| `upload_skland_image` | [src-tauri/src/commands/feed_web.rs:156](backend/commands.md) | [utils/feedWebService.ts](../../src/utils/feedWebService.ts) |

@@ -232,17 +232,19 @@ export interface FeedItem {
   /** 数字：1=明日方舟 3=终末地 100/101=社区 */
   gameId: number;
   cateId: number;
-  /** 1=视频 2=图文 3=纯文字 */
+  /** 1=视频 2=图片帖（图集） 3=文字帖（正文可以包含 image 块） */
   viewKind: number;
   origin: number;
   repost: number;
   source: string;
   title: string;
   cover?: FeedImage;
+  /** 图片帖的图集；首页列表可预览文字帖的 imageList，详情正文图片仍按 `document` 顺序渲染 */
   imageList: FeedImage[];
   videoList: FeedVideo[];
   /** 正文富文本（列表页通常为空，详情页才有） */
   document?: FeedDocument;
+  /** Feed card preview runs (`text` / `newline`); some API responses leave this empty. */
   caption: unknown[];
   tagIds: number[];
   status: number;
@@ -347,6 +349,20 @@ export interface FeedGameRef {
   gameId: number;
   name: string;
 }
+
+export type FeedView =
+  | { kind: "detail"; entry: FeedEntry; origin?: DOMRect | null; animateIn?: boolean }
+  | { kind: "search" }
+  | { kind: "profile"; authorId: string; origin?: DOMRect | null }
+  | { kind: "notifications" }
+  | { kind: "collection" }
+  | { kind: "volume"; volumeId: string }
+  | { kind: "relations" }
+  | { kind: "boards"; startTagId?: number | null; initialSort?: 1 | 2 | 4 }
+  | { kind: "tag"; tagId: number; origin?: DOMRect | null }
+  | { kind: "compose"; editingId?: string | null; initial?: import("@/types/feedWeb").FeedDraft | Record<string, unknown> | null }
+  | { kind: "creations" }
+  | { kind: "web-comments"; entry: FeedEntry };
 
 /** 条目里内联的「分区」引用 */
 export interface FeedCateRef {
@@ -606,6 +622,8 @@ export function commentEntries(
        * 楼中楼里的子回复还是网页版信封（`meta` / `subMetas`），要**递归**
        * 归一化 —— 否则子回复的正文仍是未解析的旧格式，渲染成空白。
        */
+      commentRelation:
+        meta.commentRelation ?? (meta as FeedCommentEntry & { state?: { like?: boolean; collect?: boolean } }).state ?? { like: false, collect: false },
       subComments: wire.subMetas
         ? commentEntries(wire.subMetas)
         : (wire.subComments ?? []),
@@ -672,7 +690,11 @@ export function toMillis(ts: string | number | null | undefined): number {
 export function feedThumbnailUrl(item: FeedItem): string {
   const image =
     item.cover ?? item.imageList[0] ?? item.videoList[0]?.cover;
-  if (!image) return "";
+  return image ? feedImageThumbnailUrl(image) : "";
+}
+
+/** 缩略图优先用小尺寸 CDN 档，避免信息流一次加载多张原图。 */
+export function feedImageThumbnailUrl(image: FeedImage): string {
   for (const style of ["thirdScreen", "halfScreen"]) {
     const info = image.infos?.find((i) => i.style === style && i.url);
     if (info) return info.url;
@@ -769,13 +791,10 @@ function inlineRun(el: FeedInlineElement): FeedInlineRun | null {
  * - `text` 块 → 行内片段；`text.kind` 是 `heading1` / `heading2` 时把级别挂到
  *   本段第一个片段上（渲染层据此加粗放大）。
  * - `image` 块 → **保留**，按块顺序插在正文里。
- *   早先的实现把 image 块跳过了，理由是「它的图与 `item.imageList` 重复，
- *   图集已经由翻页器渲染」—— 但那只对**纯图集帖**成立。
- *   正文里夹图的活动帖（如「结果公示」的三张获奖名单图）就只出现在
- *   `image` 块里：跳过它们 = 整个「结果公示」在正文里**整段消失**，
- *   这正是用户报的「正文的结果公示没了」。
- *   图集（`item.imageList`）与正文块是两件事：翻页器渲染的是图集，
- *   正文块渲染的是行文里的插图，二者可以同时存在。
+ *   `item.imageList` 不能替代正文块：文字帖（`viewKind=3`）的图片只在正文中显示，
+ *   不作为卡片/详情图集；图片帖是否显示图集由 `viewKind=2` 决定。
+ *   活动帖「结果公示」里的三张获奖名单图只出现在 `image` 块中，跳过它们会让
+ *   整个「结果公示」在正文里**整段消失**。
  * - `horizontalLine` 是正文作者手插的分隔线（抓包里 4 处，`{"kind":"2"}` /
  *   `{"kind":"4"}` 是样式档位，语义相同），用一条 `kind: "rule"` 的空片段表示。
  *

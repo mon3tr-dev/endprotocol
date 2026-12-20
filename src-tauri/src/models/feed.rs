@@ -132,7 +132,7 @@ pub struct FeedItem {
     pub game_id: i32,
     /// 分区 ID
     pub cate_id: i32,
-    /// 1=视频 2=图文 3=纯文字
+    /// 1=视频 2=图片帖（图集）3=文字帖（正文可能有 image 块）
     pub view_kind: i32,
     pub origin: i32,
     pub repost: i32,
@@ -140,6 +140,7 @@ pub struct FeedItem {
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cover: Option<FeedImage>,
+    /// 图片帖的图集；文字帖正文图片由 document 按块顺序展示，视频帖也可能带封面元数据。
     pub image_list: Vec<FeedImage>,
     pub video_list: Vec<FeedVideo>,
     /// 正文富文本。**列表页通常为空**，详情页才有内容。

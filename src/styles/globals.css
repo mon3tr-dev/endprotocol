@@ -201,14 +201,15 @@
  *     只用于悬浮在内容之上的控件与导航：标题栏、侧栏、FAB、下拉、
  *     tooltip、模态、抽屉、toast、输入控件。
  *   - 内容层 .lg-material / .lg-material-flat：卡片、列表、设置分区等
- *     「本身就是内容」的容器。内容是无限量的，实时模糊实例数不能跟着
- *     内容量长，所以这里按**数量**选变体（详见 .lg-material-flat 的
- *     注释与文件末尾的性能预算）：
- *       .lg-material       模糊+提亮。一屏只有个位数实例的位置（仪表板
- *                          卡片、设置分区、面板）用它。
+ *     「本身就是内容」的容器。实时模糊实例数必须有上限，所以这里按
+ *     **同时挂载的实例数**选变体（详见 .lg-material-flat 的注释与性能预算）：
+ *       .lg-material       模糊+提亮。一屏只有个位数实例的位置，以及有
+ *                          严格虚拟化/overscan 上限的列表用它。
  *       .lg-material-flat  同一套观感、无 backdrop-filter，靠更高实度
- *                          补上「透出背景」的信息。实例数无上限的列表
- *                          （推荐流瀑布流）必须用它。
+ *                          补上「透出背景」的信息。未虚拟化、实例数随数据
+ *                          无限增长的列表必须用它。
+ *       Feed 首页纵向流已经虚拟化：卡片必须用 .lg-material，virtualizer
+ *       的 overscan 保持为 1；发现/搜索网格未虚拟化，仍用 .lg-material-flat。
  *       两者都不使用 `-sub` / `-row` 以外的嵌套模糊：那两档只做纯色叠加。
  *   - 变体：regular（模糊+提亮，可读性优先，大多数控件）与
  *     clear（高透明，仅悬浮于照片/视频等丰富背景，亮背景由
@@ -837,9 +838,12 @@
  * 嵌套约束：.lg-material-sub / -row 只做纯色叠加（它们总在 material
  * 内部，再叠一层 backdrop-filter 会变成"模糊的模糊"）。
  *
- * 数量约束：本类每实例都是一层活的 backdrop-filter，只给**实例数有上限**
- * 的位置用。列表/瀑布流这类会随滚动无限增长的容器改用 .lg-material-flat
- * （同族观感、无模糊），理由见下方该类的注释。
+ * 数量约束：本类每实例都是一层活的 backdrop-filter，只给**同时挂载实例数
+ * 有上限**的位置用。虚拟列表只有在 virtualizer 明确限制 overscan 时才能用；
+ * Feed 首页纵向流是该例外：FeedCard stream 用本类、overscan=1。FeedCard
+ * grid 与其它未虚拟化长列表必须改用 .lg-material-flat。**不要因为列表数据
+ * 可无限翻页，就把已经虚拟化的 Feed 首页降回 flat；那会让帖子退化为普通
+ * 半透明底，而不是这里定义的毛玻璃材质。**
  *
  * 底色约束：调用方**不能**在同一个元素上再写 bg-* 工具类。utilities 层排在
  * components 层之后，会把宿主规则的 `background: transparent` 覆盖掉，实色底
@@ -848,6 +852,12 @@
  * ------------------------------------------------------------------ */
 .lg-material {
   box-shadow: var(--lg-shadow-material);
+}
+.feed-sidebar-panel {
+  box-shadow: none;
+}
+.feed-stream-card {
+  box-shadow: none;
 }
 .lg-material::before {
   content: "";
@@ -862,6 +872,9 @@
     auto;
   backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate));
   box-shadow: var(--lg-edge-layers);
+}
+.lg-material.feed-sidebar-panel::before {
+  box-shadow: none;
 }
 
 /* 内容层的次级/行级底色：纯色叠加，无模糊（嵌套在 .lg-material 内） */
@@ -950,23 +963,19 @@
  * # 为什么需要它（不是「内容层不能有模糊」）
  *
  * 上面那段修正记录说的仍然成立：内容层该有玻璃感，不该被压成纯色。
- * 但 blur 的代价与**同屏实例数**成正比，而本系统的预算是同屏 ≤ 8 个
- * （见文件末尾「性能预算」）。仪表板卡片、设置面板这类「一屏几个」
- * 的位置用 .lg-material 完全没问题；瀑布流不是这类位置：
+ * 但 blur 的代价与**同时挂载实例数**成正比，而本系统的预算是同屏 ≤ 8 个
+ * （见文件末尾「性能预算」）。未虚拟化的发现/搜索网格、截图图库缩略图
+ * （`endfield-screenshot-gallery.tsx`）仍用本变体：数据增长不能无限创建
+ * 实时模糊层。Feed 首页纵向流已改为 TanStack Virtual，只有视口卡片和
+ * `overscan: 1` 邻近卡片挂载；该流的帖子背景应使用 `.lg-material`，从而
+ * 在数量受控时保留真正的模糊质感。
  *
- *   - 推荐流**不做虚拟化**（`media-feed.tsx` 有意如此），已加载的卡片
- *     永不卸载，滚动 10 页就是几百个 .lg-material 实例同时挂着；
- *   - 每个实例都是一个活的 backdrop-filter 合成层，WebView2 每帧都要
- *     重新采样背景。几百个一起，滚动时 Compositor 内存直接飙到数百 MB
- *     ——这正是「随便划一下占 800MB」的主因。
+ * ⚠️ 重要防回归规则：Feed 首页 stream 不属于「未虚拟化无限列表」，不能
+ * 用本类代替 `.lg-material`。这样做会把每张帖子再次变成普通半透明底；
+ * 限制 blur 数量的正确手段是维持虚拟化和 `overscan: 1`，不是牺牲玻璃效果。
  *
- * 所以这里不是推翻「内容层可以有模糊」，而是承认 blur 必须按**数量**取舍：
- * 无上限的列表用无模糊变体，有上限的面板继续用 .lg-material。
- * 现有两个用户：媒体推荐流卡片（`feed/feed-card.tsx`）与截图图库缩略图
- * （`endfield-screenshot-gallery.tsx`）——两者都是「数量随内容增长 + 卡片
- * 主体已被封面图占满」，后者连模糊效果都看不见，纯属白付合成成本。
- * 观感差距在缩略图卡片上几乎察觉不到（卡片本身已经被封面图占满，
- * 透出的壁纸只有 8px 圆角边缘那点），但内存与滚动帧率差一个量级。
+ * blur 必须按**同时挂载数量**取舍：未虚拟化长列表使用 flat；虚拟化首页
+ * Feed 保留 `.lg-material`，截图缩略图因为主体被封面占满而继续使用 flat。
  *
  * ⚠️ 换了本类之后，卡内也**不能**再放 `backdrop-filter` 子件（`lg-control`
  * 按钮、玻璃 chip 之类）：那等于一卡一层、卡数无上限，绕过了这条取舍。
@@ -2984,13 +2993,12 @@ html[data-narrow-layout="on"] [id^="settings-"] {
  * - backdrop-filter 同屏实例 ≤ 8（全屏 scrim 计 2）。实时模糊只留三类：
  *   导航/标题栏（.frost-*）、浮层（.lg-regular / .lg-clear / .lg-scrim）、
  *   以及**实例数有上限**的内容面板（.lg-material）。
- * - 内容层按数量分两档，这是本预算的核心约束：
- *     .lg-material       模糊，用于仪表板卡片/设置分区等「一屏几个」的位置；
- *     .lg-material-flat  无模糊，用于实例数跟内容量一起长的列表
- *                        （推荐流瀑布流：不虚拟化、卡片永不卸载）。
- *   此前推荐流每张卡都是 .lg-material，滚几页就是几百个实时模糊层，
- *   滚动时合成内存涨到数百 MB —— 违反本预算的正是「内容层也用模糊」
- *   这个组合，而不是模糊本身。
+ * - 内容层按同时挂载数量分两档，这是本预算的核心约束：
+ *     .lg-material       模糊，用于少量面板和严格虚拟化的首页 Feed 卡片；
+ *     .lg-material-flat  无模糊，用于发现/搜索网格等未虚拟化列表。
+ *   Feed 的防回归约束：stream 卡片用 .lg-material，virtualizer overscan=1；
+ *   不得把它误改为 flat（会丢失帖子毛玻璃），也不得取消虚拟化/增大
+ *   overscan（会重新造成大量活模糊层与内存压力）。
  * - 嵌套禁令：backdrop-filter 元素互为祖先不得超过一层。
  * - 模糊半径全部为静态令牌；运行时改写会触发 WebKitGTK 重合成 bug
  *   （旧 --glass-blur / glass_clarity 链路因此整体移除）。 */

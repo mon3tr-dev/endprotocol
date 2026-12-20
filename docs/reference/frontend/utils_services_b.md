@@ -813,8 +813,9 @@
     归一成 `FeedInlineRun[][]`（每段一行）。处理 `text` / `image` / `horizontalLine`
     三种块。⚠️ **2026-12-19 起不再跳过 `image` 块**：正文里夹图的长文（活动帖）
     的插图**只**存在于 `image` 块里，跳过 = 「结果公示」整段在正文里消失
-    （实测帖 `6104794`）。`images` 参数是 `item.imageList`，用来补全块内缺失的
-    CDN 尺寸档位（块内 `image.infos` 实测为空数组）。
+    （实测帖 `6104794`）。`images` 参数是 `item.imageList`，只用于补全块内缺失的
+    CDN 尺寸档位（块内 `image.infos` 实测为空数组），不决定是否显示图集；
+    图片图集由 `viewKind=2` 决定，文字帖图片仍留在正文中。
   - `commentDocument(comment)` —— 把**网页版旧格式**（`format` + `textSlice` /
     `linkSlice` / `atSlice` / `imageListSlice`）解析成统一的 `FeedDocument`。
     ⚠️ 旧格式的行内 `type` 是**字符串**（`"text"` / `"link"` / `"mention"` /
@@ -852,6 +853,23 @@
 - 为什么需要它：Feed 页的点赞 / 收藏 / 关注态、关注流、消息中心全是**森空岛账号**
   相关的。多账户用户一旦选错号，点赞会落到别的账号上，而且**没有任何提示**
   （服务端不会告诉你「这条是另一个号点的」）。
+
+## `src/utils/feedWebService.ts`
+**职责**：网页版 Feed 扩展的 IPC 封装（版区 / 话题 / 评论写入 / 搜索 / 创作与图片上传）；统一记录错误，读失败返回 `null` 或空数组，写失败返回 `{ok:false,message}`。
+**主要依赖**：`@tauri-apps/api/core`、`@/utils/logger`、`@/types/feedWeb`、`@/types/feed`。
+
+| 符号 | 说明 |
+|---|---|
+| `fetchSklandWebBoards` / `fetchSklandCategoryFeed` | 版区配置与游标分页；后者缺少 game / category id 时返回 `null` |
+| `fetchSklandTag` / `fetchSklandTagFeed` / `fetchSklandHotTags` / `setSklandTagFollow` | 话题详情、话题流、热门话题与显式关注状态写入 |
+| `fetchSklandWebComments` / `fetchSklandWebReplies` / `submitSklandWebComment` | 网页评论分页、楼中楼分页与旧版 format/slices 评论提交 |
+| `setSklandFeedAttitude` / `setSklandCommentLike` / `pinSklandComment` / `deleteSklandComment` / `setSklandUserBlock` / `deleteSklandItem` | 显式状态写操作；不实现未验证的转发或举报 |
+| `searchSklandWeb` / `fetchSklandWebItemSearch` / `fetchSklandWebUserSearch` / `fetchSklandWebTagSearch` | 搜索各分类的类型化入口 |
+| `uploadSklandImage` / `saveSklandCreation` / `fetchSklandCreationItems` / `fetchSklandCreationCounts` / `fetchSklandCreationDetail` | 上传图片与创作管理 IPC |
+| `EMPTY_FEED_DRAFT` / `readLocalDrafts` / `saveLocalDraft` / `deleteLocalDraft` | 本地草稿存储键 `feed_local_drafts_v1`；草稿不会自动上传或发布 |
+| `FeedWriteResult` | `{ok:true}` / `{ok:false,message}`，供 UI 显示失败并按需回滚乐观状态 |
+
+前端命令清单见 [ipc_index.md](../ipc_index.md)，网页端协议见 [`docs/feed_api.md` §15](../../feed_api.md)。
 
 ## `src/utils/stickerAssets.ts`
 **职责**：把富文本里 `emoji` / `sticker` 行内元素的 **id 解析成真实图片地址**（2026-12 接入）。表情/贴纸以前直接画服务端给的 `text`（「干杯」「加油」）当胶囊，现在显示成套 webp 美术资源。

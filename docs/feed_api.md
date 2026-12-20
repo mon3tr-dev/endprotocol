@@ -123,13 +123,13 @@ GET https://zonai.skland.com/api/v2/rec/index
 | `userId` | `"375344"` | 作者 ID |
 | `gameId` | `1` | **数字**，1=明日方舟 3=终末地 100/101=社区（见 §5） |
 | `cateId` | `32` | 分区 ID。32=COSPLAY，2=同人图，11/12=终末地版区… |
-| `viewKind` | `1`/`2`/`3` | 1=视频 2=图文 3=纯文字（**决定卡片怎么渲染**） |
+| `viewKind` | `1`/`2`/`3` | 1=视频 2=图片帖（图集）3=文字帖（正文可含 image 块）；决定媒体展示方式 |
 | `title` | `"包臀裙好显小肚子"` | 标题（纯文字帖可能为空） |
 | `cover` | `{…}` | 封面图（见下） |
-| `imageList` | `[…]` | 图集（最多看到 9 张） |
+| `imageList` | `[…]` | `viewKind=2` 图片帖图集（最多看到 9 张）；视频帖也可能带封面元数据。官方 Web 首页在 `viewKind=3` 列表项有 `imageList` 时也会将其作为卡片预览；详情正文图片仍以 `document` 原顺序为准 |
 | `videoList` | `[…]` | 视频（`viewKind=1` 时有值） |
-| `document` | `{…}` | 正文富文本（**列表页通常为空**，详情页才有） |
-| `caption` | `[]` | 图注/字幕 |
+| `document` | `{…}` | 正文富文本，含正文内图片块（**列表页通常为空**，详情页才有） |
+| `caption` | `[]` | 图注/正文摘要；官方 Web 信息流可返回 `text` / `newline` 片段供卡片显示两行摘要 |
 | `tagIds` | `[474]` | 话题 ID |
 | `status` / `operationStatus` / `auditStatus` | `1`/`70`/`2` | 审核状态；`operationStatus=70` 表示推荐加权 |
 | `createdAtTs` / `publishedAtTs` | `"1796378027"` | **字符串**形式的秒级时间戳 |
@@ -275,21 +275,16 @@ GET https://zonai.skland.com/api/v2/rec/index
 
 ##### 3.1.1 ⚠️ 正文块里的 `image` **必须渲染**（2026-12-19 修正）
 
-早先的读法是「`image` 块的图与 `item.imageList` 重复，图集已由翻页器渲染，
-正文里再画一遍就是同一张图出现两次」—— 于是 `documentRuns` 直接**跳过**
-了 `image` 块。
+`imageList` 的存在本身不能判断帖子类型：图片帖（`viewKind=2`）将其作为图集，
+文字帖（`viewKind=3`）的正文也可能有 `image` 块及对应图片元数据。
+因此卡片/详情图集必须由 `viewKind` 决定；正文图片始终由 `document` 的 `image`
+块按原文顺序渲染，不能因为 `imageList` 里也有图片而从正文删除或挪入图集。
 
-那只对**纯图集帖**成立。**正文里夹图的长文**（活动帖、公告帖）里，
-插图**只**出现在 `image` 块里：实测帖子 `6104794`（「向渊行」干员头像征集）
-的「结果公示」段落 ——「【创作之星奖】/【人气之星奖】/【幸运参与奖】」三个
-奖项名之后的**三张获奖名单图**只存在于 `document` 的 `image` 块中，
-`item.imageList` 里虽有同一批图，但翻页器给的是**图集**视图，
-不会把图插回「结果公示」那一段。
-
-跳过的后果 = **整段「结果公示」在正文里消失**（用户报的就是这个）。
-现在 `documentRuns` 保留 `image` 块并按块顺序插在正文里，
-`documentRuns(doc, images)` 还会用 `item.imageList` 的 `infos` 补全块内
-缺失的 CDN 尺寸档位（块内 `infos` 为空 → 只能拿原图，几 MB 一张）。
+实测帖子 `6104794`（「向渊行」干员头像征集）的「结果公示」段落中，
+「【创作之星奖】/【人气之星奖】/【幸运参与奖】」之后的三张获奖名单图
+位于 `document` 的 `image` 块中。`documentRuns` 保留这些块并按块顺序插入正文，
+同时用 `item.imageList` 的 `infos` 补全块内缺失的 CDN 尺寸档位
+（块内 `infos` 为空时只能取原图，可能达到几 MB）。
 
 实测该帖的块顺序（46 段）：`image`(封面) → 36 body → 5 heading1 → 1 heading2
 （`结果公示`）→ 3×`image`（三张名单图）→ 4 body，**与官方网页版逐段一致**。
@@ -596,12 +591,12 @@ EndProtocol 现有的 `SklandService::call_skland_api` 已经能覆盖
 |---|--------|------|-----------|
 | 1 | ~~取消点赞~~ | ✅ **已解决**（`F:\catch1` seq 182）：独立端点 `action/item/cancel-like` | — |
 | 2 | ~~取消收藏~~ | ✅ **已解决**（`F:\catch1` seq 185）：独立端点 `action/cancel` | — |
-| 3 | `action/trigger` 的 **action 码表** | 目前只验证了 `21 = 收藏` | 转发 / 屏蔽 各做一次 |
-| 4 | ~~关注 / 取关~~ | ✅ **已解决**（`F:\catch1` seq 173/178）：`relation/change` + `kind` | — |
-| 5 | **评论点赞** | `commentRts.liked` 读到了但没法写 | 给别人的评论点赞/取消 |
-| 6 | **回复评论（楼中楼）** | ✅ **读取已解决**（2026-12-19）：明细走 `comment/list-by-topic`（`parentKind=comment`），见 §4.1。**发送**仍只支持顶层评论（`replyToObjectKind: "item"`） | 点「回复」发一条，抓 `comment/submit` 的 `replyToObjectKind`/`replyToObjectId` |
-| 7 | **删除自己的评论** | — | 删除刚发的评论 |
-| 8 | ~~关注流 / 版区流~~ | ✅ **关注流已解决**（2026-12-19）：`GET /api/v2/feed/index`，见 §14.1。**版区流仍未实现**（与已有的「游戏筛选」重合，暂不单做） | 切到首页「版区」Tab 刷一次 |
+| 3 | `action/trigger` 的 **action 码表** | `21 = 收藏内容`、`41 = 收藏合集`；其余码仍未验证 | 不猜测转发等操作码 |
+| 4 | ~~关注 / 取关 / 拉黑~~ | ✅ 关注 / 取关见 §14；网页版拉黑用 `relation/change` kind 3/4，见 §15 | — |
+| 5 | ~~评论点赞~~ | ✅ 网页版 `action/trigger` / `action/cancel`，action=11，见 §15 | — |
+| 6 | ~~回复评论（楼中楼）~~ | ✅ 读取见 §4.1；网页版 `comment/post` 支持 level=2，见 §15 | — |
+| 7 | ~~删除自己的评论~~ | ✅ 网页版 `comment/del`，见 §15 | — |
+| 8 | ~~关注流 / 版区流~~ | ✅ 关注流见 §14.1；网页版版区流 `GET /web/v2/home/index`，见 §15 | — |
 | 9 | **`sortType=2`（热榜）** | 未验证 | 版区内切换排序 |
 | 10 | ~~富文本块/行内类型~~ | ✅ **已解决**（`F:\catch` 263 篇正文 + 114 条评论）：块 `text`/`image`/`horizontalLine`，行内 `text`/`emoji`/`sticker`/`link`/`at` 全部核实，见 §3.1、§3.2 | — |
 | 10b | ~~**正文内 `image` 块的渲染**~~ | ✅ **已解决**（2026-12-19）：`documentRuns` 保留 `image` 块并按块顺序插进正文（此前跳过 → 「结果公示」整段消失），见 §3.1.1 | — |
@@ -611,14 +606,18 @@ EndProtocol 现有的 `SklandService::call_skland_api` 已经能覆盖
 | 14 | **未登录（无 cred）能否读推荐流** | 决定是否必须绑账号 | 退出登录后刷一次首页 |
 | 15 | **`xsm` / `wtoken` 是否必需** | 当前实现没发也能用，但可能有风控降级 | 对照服务端返回 `code != 0` 的场景 |
 | 16 | **`search/item` 的 `sortType` 码表** | 只验证了 `1`（综合排序） | 搜索结果页切「最新 / 最多点赞」 |
-| 17 | **`search/item` 的 `viewKind` 过滤** | 只验证了 `0`（不限） | 切「视频 / 图文」筛选 |
+| 17 | **`search/item` 的 `viewKind` 过滤** | 只验证了 `0`（不限） | 切「视频 / 图片 / 文字」筛选 |
 | 18 | **`search/hot` 的 `icon` 码表** | 只见到 `1`（普通）与 `2`（活动/专题），第 3 种可能存在 | 多刷几次热词 |
 | 19 | **`user/item/list-v2` 的作品分类** | 只能拉「全部作品」，拉不到「专栏 / 视频 / 收藏」分栏 | 在主页点「专栏」「视频」等 Tab |
 | 20 | ~~「关注」Tab 的信息流~~ | ✅ **已解决**（2026-12-19）：`GET /api/v2/feed/index`，见 §14.1。另有 `GET /api/v1/relation/list` 给**关注/粉丝用户列表**（见 §14.2） | — |
-| 21 | **`relation/change` 的完整 `kind` 码表** | 只验证了 `1` 关注 / `2` 取关；粉丝回关、拉黑、特别关注各是什么码未知 | 回关粉丝、拉黑某人 |
+| 21 | `relation/change` 的完整 `kind` 码表 | 已知 `1/2` 关注/取关，网页版 `3/4` 拉黑/移除黑名单；粉丝回关、特别关注仍未知 | 回关粉丝、特别关注 |
 | 22 | **`video/rec/index` 的其余参数** | 只验证了 `startId` / `pageSize` / `sourcePage=rcmd` / `listId`；`sourcePage` 的其它取值未知 | 从「版区」「搜索」里进视频连播 |
 | 23 | **`video/rec/index` 的终止条件** | 抓包里 `hasMore` 一直为 `true`，不知何时到底 | 连播很多条直到服务端返回 `hasMore=false` |
 | 24 | **评论点踩 / 举报** | 未出现 | 举报一条内容 |
+
+> **写操作限制**：重发（repost）动作码与举报接口没有从官方网页 bundle 或抓包中确认，
+> 因此不实现、不推测。下列 §15 的网页版写接口来自官方网页 bundle；除表中明确标注的
+> 既有抓包行为外，不等同于真实账号端到端写入验证。
 
 ---
 
@@ -826,7 +825,7 @@ seq 204（第 1 页）/ 215（第 2 页，`pageToken=2`）。
 |------|------|------|
 | `gameId` | `0` | 0 = 全部游戏 |
 | `cateId` | `0` | 0 = 全部分区 |
-| `viewKind` | `0` | 0 = 不限；`1/2/3` 对应视频/图文/纯文字（**未验证**） |
+| `viewKind` | `0` | 0 = 不限；`1/2/3` 对应视频/图片帖/文字帖（**未验证**） |
 | `origin` | `0` | 0 = 不限来源（其它值未验证） |
 | `sortType` | `1` | 综合排序（其它值未验证） |
 | `pageToken` | `""` / `"2"` / `"3"` | 小整数串（**与作者作品列表的不透明游标不同**） |
@@ -1538,4 +1537,72 @@ Feed 页的内容（点赞 / 收藏 / 关注态、关注流、消息中心）全
 - 固定的那个账户被删除时**退回第一个可用账户**（而不是显示「还没有森空岛
   账户」—— 用户明明装着一堆可用账户）；
 - 空串 = 不固定。
+
+## 15. 网页版 Feed 扩展（官方 bundle）
+
+这一节记录新增的网页版接口。端点与请求结构来自 `www.skland.com` 的前端 bundle；
+代码统一经 `SklandService::call_skland_api` 签名。账号写入操作尚未逐个用真实账号
+端到端验证，遇到服务端字段变化时应先重新核对 bundle，**不要根据相似接口猜字段或动作码**。
+
+### 15.1 版区、话题与发现
+
+| 功能 | 端点 | 请求 / 备注 |
+|---|---|---|
+| 版区配置 | `GET /web/v1/game` | `data.list[]` 提供 game 与 cates |
+| 版区流 | `GET /web/v2/home/index` | `gameId`、`cateId`、`sortType`、`pageToken`、`pageSize`、`listId`；可选 `subkind` |
+| 话题详情 / 流 | `GET /web/v1/tag?id=` / `GET /web/v2/tag/index` | 话题流以 `tagId`、`sortType`、游标和 `listId` 分页 |
+| 热门话题 | `GET /web/v1/tag/hot/list?gameId=` | 只读 |
+| 关注 / 取关话题 | `POST /web/v1/tag/relation` | body `{kind:1|2, tagId}` |
+| 公告 / 直播 / 表态配置 | `/web/v1/bulletins/list`、`/web/v1/live/nav`、`/web/v1/action/attitude/conf` | 只读辅助数据 |
+
+### 15.2 评论读写
+
+评论分页使用 `GET /web/v1/comment/list-by-topic`，查询含 `parentId`、
+`parentKind=item|comment`、`sortType`、`pageToken`、`pageSize`、`listId`；
+只看楼主通过 `userId` 限定。楼中楼翻页期间复用同一个 `listId`。
+
+```jsonc
+POST /web/v1/comment/post
+{
+  "comment": {
+    "parentId": "<item-or-comment-id>",
+    "level": 1,                          // 回复评论为 2
+    "format": "{\"version\":1,\"data\":[...]}",
+    "textSlice": [{"id":"0","c":"正文"}],
+    "atSlice": [],
+    "linkSlice": [],
+    "imageListSlice": []
+  }
+}
+```
+
+网页版评论正文用版本 1 的 `format` JSON 字符串与 slices，不是 App 评论写入接口的
+`document`。回复评论使用 `level=2`，父评论 id 放在 `parentId`。评论图片走两阶段上传：
+`POST /web/v1/oss/sts` 取得短时票据，再用票据返回的表单字段向指定 OSS 地址上传；
+不要把 Skland 凭据附到对象存储请求。
+
+| 操作 | 端点 | 请求 |
+|---|---|---|
+| 删除评论 | `POST /web/v1/comment/del` | `{id}` |
+| 置顶 / 取消置顶 | `POST /web/v1/comment/pin` / `POST /api/v1/comment/unpin` | `{id}` |
+| 评论点赞 / 取消 | `POST /web/v1/action/trigger` / `POST /web/v1/action/cancel` | `{action:11, objectId}` |
+
+置顶控件只对帖子作者显示；删除控件只对评论作者显示。举报接口未在 bundle 中确认，
+不提供猜测实现。
+
+### 15.3 表态、拉黑与作品管理
+
+| 操作 | 端点 | 请求 / 备注 |
+|---|---|---|
+| 帖子表态 / 取消 | `POST /web/v1/action/item/like` / `/web/v1/action/item/cancel-like` | `{itemId, attitudeId}` / `{itemId}`；允许的态度 id 以配置接口为准 |
+| 拉黑 / 移除黑名单 | `POST /web/v1/relation/change` | `{kind:3|4, userId}`；与关注/取关的 kind 1/2 分开 |
+| 删除作品 | `POST /web/v1/item/del` | `{id}` |
+| 搜索 | `/web/v2/search/item`、`/web/v2/search/walkthrough`、`/web/v1/search/user`、`/web/v1/search/tag` | item/guide 额外带 `viewKind`、`sortType`；页大小最大 10 |
+| 用户收藏内容 | `GET /web/v2/action/collected-items` | `userId`、`pageToken`、`pageSize`、`listId` |
+| 创作列表 / 详情 | `GET /web/v2/creation/item/web-list`、`GET /web/v2/item?id=` | 列表按 `auditStatus` / `viewKind` 过滤 |
+| 新建 / 更新作品 | `POST /web/v2/item/sub` / `POST /web/v2/item/upd` | 新建 / 更新的正文使用编辑器 document block-map 格式，含 `id`、`blockIds`、`blockMap`、`authorMap`、`version` |
+
+本地草稿仅保存在应用本机；仅用户确认发布时调用作品写接口。当前编辑器只支持文字与
+图文内容，标题最多 100 字、文字正文最多 20,000 字、图片最多 20 张；评论最多 500 字，
+每条最多 9 张图。远端作品审核状态与用户权限由服务端决定。
 

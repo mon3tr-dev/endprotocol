@@ -380,7 +380,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 - ⚠️ **章节行的窄屏堆叠不能「优化」回单行**：封面按 1002:180 原比例，宽度一旦只给 1/3，高度就锁死在 `宽 ÷ 5.57`。Android 内容区 379px 时 1/3 宽只有 126px → 封面高 **22.6px**，整行连同状态一起被压成 **44.5px** 的细缝（用户报的「封面样式不对、每张卡太小」）。窄屏改成 `flex-col` + 封面 `w-full` 后，封面 377×67.7、行高 **112px**；`sm:w-1/3` 的桌面行为必须保持原样（实测 55.8px，与改动前逐像素一致）。
 
 ## `src/pages/media-feed.tsx`
-**职责**：森空岛首页媒体推送（推荐流）浏览页。两种形态：**瀑布流**（默认）与**整窗内容视图**（详情 / 搜索 / 作者主页，用 `viewStack` 栈管理，左上角统一返回键）。瀑布流部分：页头（`PageHeader` + **搜索**按钮 + 刷新按钮 + 多账户下拉【带头像】）→ 首页 Tab（**推荐 / 关注**，`FeedSegmented`；切到「关注」是换**端点** `/api/v2/feed/index`）→ 游戏筛选胶囊（全部/明日方舟/来自星尘/终末地/泡姆泡姆/纳斯特港/开拓芯，取 `gameId`；**「关注」Tab 下不渲染**）→ **错落瀑布流**（`useMasonryColumns` 按「最矮列优先」分列，列数由 `matchMedia` 给出：窄屏 2 / 中屏 3 / 桌面 4；卡片封面按原图比例 `coverAspect`（夹紧 0.6~1.25）占高，下方标题两行/作者（可点进作者主页）/游戏标签/**可点击的点赞与收藏**/评论数/相对时间，材质 `.lg-material-flat`【**不是** `.lg-material`，见备注「卡片为什么不用模糊材质」】）→ **3 页缓冲水位**（`PREFETCH_AHEAD_PAGES`；滚到「前面只剩 3 页」就静默补一页，见 `useScrollWatermark` / `handleWatermark`）自动翻页 → 点卡片开 `FeedDetailView`。
+**职责**：森空岛首页媒体推送（推荐流）浏览页。左侧栏以 `public/assets/skland-logo.svg` 作为品牌标识，不显示标题/副标题；搜索、账户头像/名称功能菜单、推荐/关注栏目和游戏筛选分组各自使用独立 `.lg-material` 毛玻璃卡片，侧栏卡片不带外投影，账户头像限制为 40×40；侧栏间距与筛选组内边距收紧，标准窗口高度下避免滚动，较矮窗口仍可滚动。切换账户、推荐/关注或游戏分区时清空旧列表并在右侧居中显示加载环。版区仅在账户菜单出现一次。右侧为官方网页风格的**纵向帖子流**：按 `viewKind` 区分视频、图片图集帖、文字帖；图片帖展示 `imageList`，文字帖在列表有 `imageList` 时也展示媒体预览，并显示 `caption`/正文摘要（最多两行），视频帖显示视频封面与标题/摘要；正文详情中的图片仍按 `document` 原顺序展示。卡片背景必须用真正的 `.lg-material` 毛玻璃，卡片间留白保证各自独立、不连成整片；鼠标悬停直接复用仪表盘 `.card-hover` 动效，行容器为动效预留顶部和两侧空间，避免边缘裁切；虚拟列表 `overscan=1` 控制实时模糊实例数量，**不得为追求性能改成 `.lg-material-flat`**。列表顶部下拉刷新，不显示常驻刷新按钮。卡片显示作者/时间、最多 4 张同一行的媒体预览，超出的图片数量用徽标提示；标题/摘要后显示话题标签和互动。`@tanstack/react-virtual` 只渲染视口附近的卡片，离开虚拟窗口后卸载并释放缩略图引用。推荐/关注走不同数据源（关注 `/api/v2/feed/index`），游戏筛选在关注流下隐藏；**1 页缓冲**自动翻页。版区、话题及搜索等次级发现界面保留紧凑网格卡片；整窗内容视图由 `viewStack` 管理，统一返回键。
 
 **导出**：`export default function MediaFeedPage`。卡片、详情、作者主页、搜索已拆到 `src/components/feed/`：
 
@@ -388,44 +388,49 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 - `FeedDetailView` + `EntryPatch`（`feed-detail-view.tsx`）
 - **`FeedUserProfileView`**（`feed-user-profile-view.tsx`）—— 作者主页 + 关注
 - **`FeedSearchView`**（`feed-search-view.tsx`）—— 搜索（热词 / 联想 / 结果）
+- **`FeedDiscoveryView` / `FeedComposeView` / `FeedCreationsView`**（`feed-discovery-views.tsx`）—— 版区 / 话题 / 创作管理
+- **`FeedWebComments`**（`feed-web-comments.tsx`）—— 网页评论与楼中楼
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `MediaFeedPage` | media-feed.tsx:430 | 页面入口 |
+| `MediaFeedPage` | media-feed.tsx:404 | 页面入口 |
 | `GAME_ALL` | media-feed.tsx:60 | `0` = 全部游戏（首页「推荐」Tab 的 `gameId`） |
-| `FEED_PAGE_SIZE` | media-feed.tsx:70 | 每页 **20** 条（后端 `MAX_PAGE_SIZE` 上限）。服务端默认 10 是给竖滑流用的，瀑布流一屏（桌面 4 列）就吃掉 8~12 条，10 条会频繁触底 |
-| `PREFETCH_AHEAD_PAGES` | media-feed.tsx:86 | **始终在用户前面预加载 3 页**（按内容高度折算，不是按次数）。水位 = `(scrollHeight − clientHeight − scrollTop) ÷ 实测页高`，≤ 3 就静默补一页 —— 用户每翻过一页，后台就悄悄补一页 |
+| `FEED_PAGE_SIZE` | media-feed.tsx:76 | 每页 **20** 条（后端 `MAX_PAGE_SIZE` 上限）；虚拟化列表按行窗口渲染，不会一次挂载整页卡片 |
+| `PREFETCH_AHEAD_PAGES` | media-feed.tsx:91 | **1 页缓冲**；水位 = `(scrollHeight − clientHeight − scrollTop) ÷ 实测页高`，接近列表底部才补一页 |
 | `LOAD_MORE_RETRY_DELAY` | media-feed.tsx:95 | 补页失败后退避 **5000ms**。⚠️ 失败**不关** `hasMore`（旧实现关了：一次瞬时故障就把列表永久变成「没有更多了」，只能整页刷新），退避到点会主动 `kick` 一次水位 |
-| `readScrollAncestor` | media-feed.tsx:137 | 找真正的滚动祖先（外层 `<main>`）。**只看 CSS `overflow-y`**，绝不要求「此刻真能滚」——后者在内容没撑满时会让它一路找到 `html`，几何全错 |
-| `settleScrollTop` | media-feed.tsx:160 | 写 `scrollTop` 并在**最多 2 帧**内重试（仅当 `|scrollTop − target| ≥ 1`）。瀑布流重新挂上那一帧高度基本已定，但列宽（`ResizeObserver`）/字体可能晚一帧 —— 高度没撑开时写入会被**夹到**偏上的位置。到位就立刻停，不跟用户抢滚动 |
-| `measureRemainingPages` | :186 | `(scrollHeight − clientHeight − scrollTop) ÷ 页高` = 还剩几页。用滚动容器的纯几何，而不是 `offsetTop` / `getBoundingClientRect()`（后者含页头与坐标原点误差）。**负值 = 内容还没撑满** → 一定补页 |
-| `refreshPageHeight` / `pageHeightRef` | :244 / :214 | 页高 = `scrollHeight ÷ 已加载页数`（瀑布流高度取决于封面比例，条目数不代表高度，只能实测）。**必须先刷新页高再算水位**，否则补页晚一帧 |
-| `useScrollWatermark` | :270 | 订阅 scroll / resize / `ResizeObserver(内容容器)` + rAF 节流，回调 `(remainingPages)`；返回 `kick()` 供退避到点后主动重估。⚠️ 不能用 `IntersectionObserver`：它只在**进出边界那一瞬**回调，追加内容后哨兵若没真正移出边界就再也不触发 —— 这就是「拉到底没反应」的根因 |
-| `handleWatermark` | :1196 | 水位 ≤ 3 页 → `loadMore(silent = true)`；已经见底（≤ 0.5 页）→ `silent = false` 点亮底部指示器 |
-| `pagesLoadedRef` / `retryTimerRef` / `watermarkKickRef` | :463 / :1069 / :1077 | 已加载页数（算页高的分母）/ 失败退避计时 / 主动重估入口 |
+| `readScrollAncestor` | media-feed.tsx:142 | 找最近的滚动祖先（首页 Feed 列表是独立滚动区）。**只看 CSS `overflow-y`**，不要求「此刻真能滚」，避免短列表阶段误判到 `html` |
+| `settleScrollTop` | media-feed.tsx:165 | 写 `scrollTop` 并在**最多 2 帧**内重试（仅当 `|scrollTop − target| ≥ 1`）；虚拟列表刚挂载时行高可能还在测量，避免位置被浏览器夹到顶部 |
+| `measureRemainingPages` | media-feed.tsx:191 | `(scrollHeight − clientHeight − scrollTop) ÷ 页高` = 还剩几页。用列表滚动容器的几何值；**负值 = 内容还没撑满** → 继续补页 |
+| `refreshPageHeight` / `pageHeightRef` | media-feed.tsx:249 / :219 | 页高按虚拟列表总高度 ÷ 已加载页数估算。**必须先刷新页高再算水位**，否则补页晚一帧 |
+| `useScrollWatermark` | media-feed.tsx:275 | 订阅 scroll / resize / `ResizeObserver(内容容器)` + rAF 节流，回调 `(remainingPages)`；返回 `kick()` 供退避到点后主动重估。水位持续重算，避免依赖 `IntersectionObserver` 边沿导致的漏触发 |
+| `handleWatermark` | media-feed.tsx:1185 | 水位 ≤ 1 页 → `loadMore(silent = true)`；已经见底（≤ 0.5 页）→ `silent = false` 点亮底部指示器 |
+| `pagesLoadedRef` / `retryTimerRef` / `watermarkKickRef` | media-feed.tsx:445 / 1058 / 1066 | 已加载页数（算页高的分母）/ 失败退避计时 / 主动重估入口 |
 | `VIDEO_QUEUE_MIN` | media-feed.tsx:353 | 连播队列至少 **2** 条视频才启用「播完自动下一条」（只有一条时会切回自己，表现为卡住） |
-| `videoQueue` / `videoListIdRef` | media-feed.tsx:483 / 484 | **视频连播队列**（只放视频帖、按播放顺序）+ 连播会话 ID。返回（弹栈）时重置会话（下次点开是**新会话**，否则服务端会接着上次位置推） |
-| `pageTokenRef` / `listIdRef` | media-feed.tsx:516 / 517 | 推荐流翻页游标 / 会话 ID（`newSessionId()` 来自 `feedService`）：**刷新换新、翻页复用** |
-| `sentinelRef` | media-feed.tsx:518 | 网格末尾的哨兵。**不再喂给 `IntersectionObserver`** —— 只用来定位内容容器（`ResizeObserver` 观察它的父节点）与滚动祖先 |
+| `videoQueue` / `videoListIdRef` | media-feed.tsx:464 / 465 | **视频连播队列**（只放视频帖、按播放顺序）+ 连播会话 ID。返回（弹栈）时重置会话 |
+| `pageTokenRef` / `listIdRef` | media-feed.tsx:498 / 499 | 推荐流翻页游标 / 会话 ID（`newSessionId()` 来自 `feedService`）：**刷新换新、翻页复用** |
+| `sentinelRef` / `feedScrollerRef` | media-feed.tsx:500 / 501 | 虚拟列表末尾的常驻哨兵（供水位与容器尺寸监听）/ 首页 Feed 独立滚动容器 |
 | `sessionSeqRef` | media-feed.tsx:525 | 会话栅栏：刷新/切账户/切分区时 +1。异步回来的旧会话数据据此丢弃，避免新旧列表混在一起、`pageToken` 被写坏 |
-| `feedScrollRef` / `prevViewRef` | media-feed.tsx:541 / 555 | 瀑布流的**滚动位置存档**与「上一帧视图」。内容视图是整窗页面，一挂上瀑布流那棵长 DOM 就被卸载，外层 `<main>` 的 `scrollTop` 被浏览器**夹到 0** —— 不存就表现为「从详情退出跳回最上方」。只记**最底层**那一次离开（`prevViewRef === undefined` 且哨兵 `isConnected`：多级压栈期间瀑布流始终不在场，中途记会记成 0 或 `null`）；`loadFirstPage` 会清空（新会话的列表与旧位置无关）。`prevViewRef` 由下方的 `useLayoutEffect` 维护，用来判定「这一帧才刚回到瀑布流」—— 比在 updater 里写标记可靠（updater 可能被重放/丢弃） |
-| `heldImagesRef` | media-feed.tsx:564 | 离开瀑布流期间被 `cacheManager.holdReferenced()` 按住（`pin`）的封面路径。**`pushView` 里与滚动位置一起记**：那一刻缩略图全部卸载、引用归零，20s 后就会被 `scheduleEviction` 回收，而读长帖通常远超 20s —— 不按住的话退出时第一屏全是空块。回到瀑布流（或组件卸载）时由下方 `useLayoutEffect` / 清理 effect `unpin` 放回正常 LRU 管辖。⚠️ 只存**本次由 `holdReferenced` 新按下的**那些（已被人 pin 的跳过），否则 `unpin` 会把头像、卡面等本该常驻的图错误放开 |
-| `handleEntryChanged` | media-feed.tsx:819 | 互动状态补丁 `{like?, collect?, commentDelta?}`：详情视图 → 列表的回写通道；同时同步**栈顶的那条 detail** 与 `videoQueue`（否则播到那条时显示的还是旧状态） |
+| `feedScrollRef` / `prevViewRef` | media-feed.tsx:524 / 538 | 首页 Feed 列表的滚动位置与「上一帧视图」。进入整窗内容视图时列表滚动区卸载，位置会被浏览器夹到 0；只记录最底层那一次离开，返回时由 layout effect 恢复 |
+| `heldImagesRef` | media-feed.tsx:564 | 离开首页帖子流期间被 `cacheManager.holdReferenced()` 按住（`pin`）的封面路径。**`pushView` 里与滚动位置一起记**；回到首页帖子流（或组件卸载）时由 `useLayoutEffect` / 清理 effect `unpin` 放回正常 LRU 管辖。⚠️ 只存**本次由 `holdReferenced` 新按下的**那些（已被人 pin 的跳过），否则 `unpin` 会把头像、卡面等本该常驻的图错误放开 |
+| `handleEntryChanged` | media-feed.tsx:819 | 互动状态补丁 `{like?, collect?, attitudeId?, unlike?, commentDelta?}`：详情 / 网页评论视图 → 列表的回写通道；同时同步**栈顶的 detail** 与 `videoQueue` |
 | `handleToggleLike` / `handleToggleCollect` | media-feed.tsx:900 / 917 | 列表内点赞 / 收藏。**显式定向**（传目标状态 `next`，不是 toggle），乐观更新 + 失败严格回滚 |
-| `loadFirstPage` | media-feed.tsx:980 | 首屏 / 刷新：新会话（换 listId）+ 清空旧数据；同时从同一批数据里筛出视频帖填 `videoQueue`，并清掉 `feedScrollRef`。⚠️ 切到「关注」Tab 时改走 `fetchSklandFollowFeed`（**另一个端点**，`list_id` / `pageToken` 都不适用） |
-| `fetchInFlightRef` / `loadMore` | media-feed.tsx:1068 / 1078 | 翻页并发保护（用 ref 不用 state，避免多一轮渲染）/ 翻页（新拉到的视频帖也并入连播队列） |
-| `loadMoreRef` | media-feed.tsx:1160 | 指向最新 `loadMore`（observer 只建一次 + 预取递归调用自己） |
+| `loadFirstPage` | media-feed.tsx:975 | 首屏 / 刷新：新会话（换 listId）+ 清空旧数据；同时从同一批数据里筛出视频帖填 `videoQueue`，并清掉 `feedScrollRef`。⚠️ 切到「关注」Tab 时改走 `fetchSklandFollowFeed`（**另一个端点**，`list_id` / `pageToken` 都不适用） |
+| `fetchInFlightRef` / `loadMore` | media-feed.tsx:1057 / 1067 | 翻页并发保护（用 ref 不用 state，避免多一轮渲染）/ 翻页（新拉到的视频帖也并入连播队列） |
+| `loadMoreRef` | media-feed.tsx:1149 | 指向最新 `loadMore`（水位监听只建一次，回调通过 ref 调用当前实现） |
 | `handleVideoQueueExhausted` | media-feed.tsx:1265 | 连播队列到底 → 用 `fetchSklandVideoFeed`（游标 `startId` = 队尾 `item.id`）再拉一页，并**并入主列表**（否则「播了一堆，列表里一条都没有」） |
-| `FeedView` / `viewStack` | media-feed.tsx:369 / 472 | 内容视图栈：`{kind:"detail"\|"search"\|"profile"\|"notifications"\|"collection"\|"volume"\|"relations"}`。空栈 = 瀑布流，栈顶 = 当前视图 |
+| `FeedView` / `viewStack` | media-feed.tsx:369 / 472 | 内容视图栈：`detail / search / profile / notifications / collection / volume / relations / boards / tag / web-comments / compose / creations`。空栈 = 首页帖子流，栈顶 = 当前视图 |
 | `unreadSeqRef` / `unreadOwnerRef` | media-feed.tsx:506 / 513 | 角标的会话栅栏 / 角标当前属于哪个账户。**与 `sessionSeqRef` 分开**：那个管推荐流列表，共用会让「进一次详情」就把列表会话顶掉 |
 | `refreshUnread` | media-feed.tsx:722 | 拉未读角标。⚠️ 用 `unreadTotalCount(count)`（`types/feed.ts`）而**不是** `count.total` —— 后者只统计互动，系统消息/活动通知一条不算，导致「有未读但角标不亮」。失败静默（保持「无角标」而不是留一个过期数字）。**带会话栅栏**：回来时序号变了就整个丢弃（含失败分支），否则切账户时旧响应会把新账号的角标清空 |
-| `pushView` / `popView` / `openEntry` / `openAuthor` | media-feed.tsx:566 / 607 / 688 / 695 | 压栈（**压栈前**读 `scrollTop` 存进 `feedScrollRef`，并 `holdReferenced` 按住眼前一屏封面）/ 弹栈（重置连播会话；滚动还原与 `unpin` 都交给 `useLayoutEffect`）/ 打开详情 / 打开主页 |
+| `pushView` / `popView` / `openEntry` / `openAuthor` | media-feed.tsx:549 / 588 / 669 / 676 | 压栈（**压栈前**存 Feed 列表 `scrollTop` 并按住视口附近封面）/ 弹栈（重置连播会话；滚动还原与 `unpin` 交给 `useLayoutEffect`）/ 打开详情 / 打开主页 |
 | `openNotificationLink` | media-feed.tsx:772 | **所有「文本里的链接」的统一落点**（通知、简介、合集简介、正文行内链接）。经 `parseNotificationLink` 归一：站内帖子（`skland://detail?id=` 或 `skland.com/article?id=`）先 `fetchSklandFeedItem` 换完整条目再 `pushView({kind:"detail", origin:null})`，失败退回网页版；其余交给 `openInAppBrowser`。⚠️ 从消息里点进来没有卡片可量，`origin` 传 `null`（退化成淡入） |
 | `replaceTopEntry` | media-feed.tsx:1424 | 连播切下一条（**播完自动切**与**上滑手动切**共用）：**替换栈顶**而不是压栈（否则连播一串会堆几十层，返回要按几十次），并置 `animateIn: false` —— 切条那一帧画面已被上一条的滑动/甩出动画带到位，再播一次打开动画就是「刚滑到位又闪一下」 |
 | `accountOptions` | media-feed.tsx:1342 | 账户下拉选项：`{value, label, icon: <SelectAvatar …/>, hint?}`。**头像走 `icon` 而不是拼进 `label`**；`hint` 只在昵称重复时填 `userId`（多服小号同名时分不清），固定账户则显示「已固定」 |
-| `masonryItems` / `columns` / `layoutColumns` / `gridClass` | media-feed.tsx:1389 / 1386 / 1376 / 1388 | 带 `{key, aspect, entry}` 的条目 → `useMasonryColumns` 分列结果；列数由 `useMediaQuery` 真实断点（1024/640）给 4/3/2。**必须同时驱动 JS 分列与 CSS 栅格**，只改一边会少掉整列内容（Tailwind 不能拼类名，所以映射成静态字面量） |
+| `listVirtualizer` / `virtualRows` | media-feed.tsx:1489 / 1496 | TanStack Virtual 动态测量纵向卡片，`overscan=1`。⚠️ 首页 stream 卡片各有一层活的 `.lg-material` 毛玻璃；必须保持此虚拟化上限，不得改回 flat（帖子会退化成普通半透明底）或扩大 overscan（会增加模糊层/内存） |
+| `PULL_TO_REFRESH_THRESHOLD` / `PULL_TO_REFRESH_MAX` | media-feed.tsx:82 / :83 | 仅在首页列表滚动位置为 0 时识别下拉手势；到阈值松手调用 `loadFirstPage`，无常驻刷新按钮 |
+| `accountMenuOpen` / `accountOptions` | media-feed.tsx:417 / :1423 | 左侧头像/名称下拉菜单收纳创作、作品、版区、消息、收藏、关注/粉丝与账户切换；搜索单独置于其上方 |
+| `attitudeOptions` | media-feed.tsx:415 | 按账户读取表态配置并传给首页 `FeedCard`，用来显示帖子 `itemRts.attitudes` 中非默认态度的缩略贴纸 |
 | `autoAdvanceQueue` | media-feed.tsx:1408 | `videoQueue.length >= VIDEO_QUEUE_MIN ? videoQueue : undefined`，传给详情视图决定是否启用连播 |
-| `feedTab` / `setFeedTab` | media-feed.tsx:448 | 首页 Tab：`"recommend"` / `"follow"`。⚠️ 切到「关注」是换**端点**（`/api/v2/feed/index`），不复用推荐流的 `list_id` / `pageToken` 状态 —— `loadFirstPage` / `loadMore` 都按它分支 |
+| `feedTab` / `setFeedTab` | media-feed.tsx:419 | 首页数据源：`"recommend"` / `"follow"`；「版区」入口直接压入 `viewStack` 打开 `FeedDiscoveryView`。切到「关注」走独立端点 `/api/v2/feed/index` |
 | `pinnedUserId` / `setPinnedUserId` | media-feed.tsx:938 | 被固定的 Feed 账户（设置项「Feed 固定账户」）。空串 = 不固定 |
 
 **备注**：
@@ -440,15 +445,15 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   - 没有起点时（连播切下一条）退化成 `flip-in-fallback` 的轻量淡入，不硬闪。
   - ⚠️ 动画层必须是**内层绝对定位 div**，不能挂在外层带 `overflow-hidden` 的
     舞台容器上 —— 否则第一帧会被按最终盒子裁掉，看起来像没播。
-- **三个内容视图都是整窗页面**：详情 / 搜索 / 作者主页替换掉瀑布流、占满窗口，左上角统一返回键。
-  `viewStack` 是一个**栈**（不是三个互斥布尔）：从瀑布流进详情、详情里点作者进主页、
+- **内容视图都是整窗页面**：详情 / 搜索 / 作者主页等视图替换首页帖子流、占满窗口，左上角统一返回键。
+  `viewStack` 是一个**栈**（不是互斥布尔状态）：从首页帖子流进详情、详情里点作者进主页、
   主页里再点作品进详情 …… 返回键逐层回退。早先弹窗时代必须互斥（Esc 监听在 `window`
   上、滚动锁都改 `body`），改成页面后这个约束从结构上消失了；连播切下一条则**替换栈顶**
   而不是压栈，否则连播一串会堆几十层、返回要按几十次。
 - **「关注」Tab 是换端点，不是换参数**（2026-12 接入）：推荐流走
   `/api/v2/rec/index`（`gameId` / `cateId` / `sortType` / `list_id`），
   关注流走 **`/api/v2/feed/index`**（**只有** `pageSize` / `pageToken`）。
-  两者响应逐字段同构，所以瀑布流、点赞、收藏、打开详情全部复用。
+  两者响应逐字段同构，所以首页帖子流、点赞、收藏、打开详情全部复用。
   ⚠️ 关注流**不支持游戏筛选** —— 服务端照单全收但**不生效**（返回的仍是全
   部分区内容），所以「关注」Tab 下**不渲染**游戏筛选条。
   ⚠️ `pageSize` 上限 **10**（传 11 → `code=10001` 整页空）。
@@ -476,7 +481,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   - 其余各视图（搜索 / 收藏 / 作者主页 / 合集 / 活动列表）各自都有独立的 `*SessionRef`
     栅栏，**不要合并**：它们请求不同端点、不同时机，共用一个计数器会让一次刷新把另一处的
     序号顶掉。
-  - 注意账户下拉**只在瀑布流页头渲染**，所以「停在内容视图里切账户」这条路径当前进不来；
+  - 注意账户下拉**只在首页帖子流页头渲染**，所以「停在内容视图里切账户」这条路径当前进不来；
     带 `userId` 的 `key` 是防它将来被挪到全局标题栏时才暴露的。
 - 数据全部来自 `feedService`（10 个只读命令 + 4 个写命令），端点与字段见 [docs/feed_api.md](../../../docs/feed_api.md)。
 - **`list_id` / `listId` 是「会话」而不是「翻页游标」**：下拉刷新必须换新 UUID（新推荐会话），翻页必须复用同一个。两者混用会让服务端把翻页当成新会话，表现为「翻来翻去都是第一页」。
@@ -510,16 +515,13 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     ⚠️ 早先「外壳一层玻璃」的方案同一时刻只多 0~1 个实例，但那 1 层是整片连续模糊；现在换成 2 张固定卡 + 4 个按钮，仍在预算内、且结构对得上数据页的卡片语言。
   - ⚠️ **加材质时必须删掉该元素上的 `bg-*` 底色**：`@layer utilities` 的 `bg-surface` 会覆盖 components 层的填充，卡片当场塌成实色板。
   - ⚠️ 视频帖评论面板的 `transform + opacity` 滑出过渡**仍然安全**，理由是两个稳态都合法：展开态恒 `opacity-100`（不建 backdrop root，里面的 `.lg-material` 卡全程有效），收起态 `opacity-0` 且已 `inert` + `pointer-events-none`（看不见，退化无从观察，与 `.flip-out` 同一豁免）。`opacity < 1` 期间面板内的玻璃卡会采样不到视频、退化成半透明色。**若将来给它加一个常驻可见的半透明态，必须把 opacity 从过渡里拿掉**。
-- **卡片为什么不用模糊材质（2026-12，内存 800MB 的根因）**：瀑布流**不虚拟化**，卡片渲染后永不卸载，几百张卡片同时在场。`.lg-material` 的 `::before` 是真实 `backdrop-filter` 层，每一张都让合成器为它单独保留一路 backdrop 采样 —— 几百个活模糊层直接把渲染进程内存推到几百 MB 到 1GB 量级，滚动一下就能涨到 800MB。设计系统的「内容层可以模糊」没有错，错的是**数量**：一屏个位数实例才在预算内（`globals.css` 末尾的性能预算把模糊限定在导航/标题栏、覆盖层与**实例数有限**的内容面板）。
+- **卡片材质与模糊层预算**：`.lg-material` 的 `::before` 会增加真实 `backdrop-filter` 合成层；没有虚拟化上限的列表应使用 `.lg-material-flat`，避免每张卡片各自创建 backdrop 采样层。首页帖子流现由虚拟列表限制已挂载卡片；发现、搜索等未虚拟化列表仍必须使用 flat 材质。不要把先前观察到的 WebView 高内存归因于某一个 CSS 效果。
   - `.lg-material-flat` = 同样的画布/噪点/描边/投影，去掉 `backdrop-filter`，改用**更高的不透明度**（`--lg-fill-material-flat`，比 `--lg-fill-material` 多 +14%）来维持同样的「材质感」。
   - ⚠️ 它**故意不加入** `@layer components` 里那份 `:is(.lg-regular,.lg-clear,…,.lg-material,…)` 宿主列表：那条规则会给宿主写 `background: transparent`，正好会把 flat 自己的填充抹掉。所以它在**另一段** `@layer components` 里单独声明填充。
-  - 同类判断标准（**两条，缺一就用 `-flat`**）：① **数量无上限的列表**用 `.lg-material-flat`，固定几个面板用 `.lg-material`；② 卡片内**已有 `backdrop-filter` 子件**（`lg-control` 按钮、非 `ghost`/`tertiary` 的 `GlassButton`、玻璃 chip）时宿主也只能用 `-flat` —— 否则就是两层嵌套模糊，违反 globals.css 的 nesting 禁令。判断 ① 已推广到 `endfield-screenshot-gallery.tsx` 的缩略图网格（不分页不虚拟化，且封面图铺满卡片使模糊不可见），见 [components_dialogs.md](components_dialogs.md)；判断 ② 的范例是 feed 详情的互动条（含 2 个 `lg-control`）与视频滑出面板（含 `GlassButton` 返回键）。
+  - 同类判断标准：① **没有虚拟化上限、实例数随内容增长的列表**用 `.lg-material-flat`；有明确虚拟窗口/overscan 上限的列表可在层数预算内用 `.lg-material`（Feed 首页即此例，`overscan=1`）；固定几个面板也可用 `.lg-material`。② 卡片内**已有 `backdrop-filter` 子件**（`lg-control` 按钮、非 `ghost`/`tertiary` 的 `GlassButton`、玻璃 chip）时宿主仍只能用 `-flat` —— 否则就是两层嵌套模糊，违反 globals.css 的 nesting 禁令。判断 ① 已推广到 `endfield-screenshot-gallery.tsx` 的缩略图网格（不分页不虚拟化，且封面图铺满卡片使模糊不可见），见 [components_dialogs.md](components_dialogs.md)；判断 ② 的范例是 feed 详情的互动条（含 2 个 `lg-control`）与视频滑出面板（含 `GlassButton` 返回键）。
   - **「卡内要放按钮」不再等于「宿主只能 `-flat`」**：`ghost` / `tertiary` 两个变体不带 `.lg-control`（`ui/button.tsx`），放进玻璃卡不会嵌套。feed 详情的作者行与作者主页资料区就是这么从 `-flat` 升回 `.lg-material` 的 —— 关注按钮改成 `variant="ghost"`、强调改由文字色承担。⚠️ `defaultVariants.variant` 是 `secondary`，省略 `variant` 等于把玻璃底挂回来。
-- **版面是「错落瀑布流」而不是等高网格**（对齐官方）：封面比例由 `utils/feedMedia.ts`
-  `coverAspect()` 给出（原图 `width/height`，夹紧到 0.6~1.25），分列由
-  `hooks/useMasonryColumns.ts` 按「最矮列优先」算。
-  ⚠️ **不用 CSS `columns`**：它是「填满一列再换下一列」，翻页追加会整列重排、
-  卡片在眼皮底下跳位，且视觉顺序与 Tab 顺序不一致。
+- **首页版面是纵向帖子流**（对齐官方网页）：单帖按作者/时间、最多 4 张并排图片、
+  标题与互动的顺序展示；详情、搜索、版区等发现视图保留网格卡片布局。
 - **网格断点用 `lg`（1024px）而不是 `xl`（1280px）**：桌面端侧边栏占 ~240px，窗口 1280 时内容区只剩 ~1000px，用 `xl` 会在常见窗口尺寸下退回三列，无法稳定「一行四个」。
 - **详情视图见 `components/feed/feed-detail-view.tsx`**：占满整个窗口（不再是固定尺寸弹窗），
   媒体舞台 `h-full w-full` 铺满左区、图片 `object-contain` 不裁切 ——
@@ -583,7 +585,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     `-height`）。动画演完才调 `onAdvance`，观感是「滑出去 → 下一条正好就位」。
   - ⚠️ **位移必须写在独立的一层**（当前条）上，不能和 FLIP 关键帧挤同一个元素：
     两者都占 `transform`，一拖动就会被打开动画的 `transform` 盖掉。
-  - ⚠️ **预览层不预热播放器**：只画封面（多半已在瀑布流缓存里）。用户可能只是划一下
+  - ⚠️ **预览层不预热播放器**：只画封面（多半已在列表缩略图缓存里）。用户可能只是划一下
     试试就弹回来，为它建一路 HLS + 拉详情 + 拉评论纯属白烧。
   - ⚠️ **拖完要吞一次 `click`**（`capture` + 350ms），否则松手会被当成点画面 → 视频暂停。
   - 手势与「播完自动切」都要 `replaceTopEntry`，因此那一条视频**不播打开动画**
@@ -591,43 +593,41 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 - **视频帖的评论抽屉**：默认收起，点评论按钮从右侧滑出（`transform` + `opacity`，
   `--lg-dur-slow`）。**没有关闭按钮** —— 收起的手势是「点视频画面」，且此时**不暂停**
   （`MediaPager.onVideoTap` → `HlsVideo.onStageClick` 返回 `true` 消费这次点击）。
-- **滚动性能与「不出现空白」**（2026-12）：
-  - 每页 20 条 + 触底余量 1.5 屏（换算成 px）+ 后台补 1 页；
-  - **预加载用「3 页缓冲水位」而不是 `IntersectionObserver`**：IO 只在进出边界那一瞬回调，追加内容后哨兵若没真正移出边界就再也不触发（「拉到底没反应」的根因）；水位是每次 scroll/resize/内容尺寸变化都重算的；
+- **滚动性能与内存约束**：
+  - 每页 20 条，使用 1 页缓冲水位；水位在滚动、尺寸及内容变化时重新计算；
+  - **TanStack Virtual 动态高度虚拟化**：只挂载视口附近卡片及 1 行 overscan，底部状态作为额外虚拟行；数据项仍保留在 `entries`，虚拟化限制的是 DOM/卡片与图片引用，并非无限列表数据的硬上限；
+  - **预取使用缓冲水位而非 `IntersectionObserver`**：IO 只在进出边界那一瞬回调，追加内容后哨兵若没真正移出边界就再也不触发；水位是每次滚动/resize/内容尺寸变化都重算的；
   - ~~列表一到就 `cacheManager.prefetch` 整屏封面（50ms 防抖合并）~~ —— **2026-12 已移除**，
     见下条「后台不再无限缓存」；
-  - **后台不再无限缓存（2026-12）**：早期「静置不动内存涨到 1GB」的根因是三条链路叠在一起：
-    ①瀑布流**不虚拟化**、卡片渲染后永不卸载；②`RemoteThumb` 挂载即 `load`，
-    于是已加载的每一页封面都被下载并 `decode` 成完整位图（`halfScreen` 580×871 约 2MB/张，
-    几百张就是 1GB 量级）；③列表级 `prefetch` 每次都按**整份** `entries` 重排，
-    随页数线性放大。且因为卡片不卸载、引用永不释放，缓存条目全部被「保护」，
-    `SMART_MAX_SIZE_MB`（只统计**编码后**字节）实际驱逐不掉任何一张。
-    现在的约定：
+  - **限制缩略图与卡片驻留**：`RemoteThumb` 使用 `rootMargin: 400px` 的 `IntersectionObserver`
+    懒加载；滑出缓冲区后交出引用并卸载图片，虚拟列表也会卸载远离视口的卡片。
+    这能约束已解码图片和 DOM 的活跃量；`entries` 中的帖子数据仍随分页增长，不能据此
+    宣称整个 Feed 内存有严格上限。当前不对整份列表执行 `cacheManager.prefetch`：
     - `RemoteThumb` 用 `rootMargin: 400px` 的 `IntersectionObserver` **懒加载**：
       进入缓冲带才下载/解码，滑出后**交出引用并把 `<img>` 换回占位块**（解码位图随之释放）；
     - 视口外的静止占位块**不画转圈**（否则几百个 `animate-spin` 一起烧 CPU）；
-    - 媒体推送页 / 搜索结果 / 作者主页**都不要再对整份列表 `cacheManager.prefetch`**，
+    - 媒体推送页 / 搜索结果 / 作者主页**都不要对整份列表 `cacheManager.prefetch`**，
       预热职责只在 `RemoteThumb` 内部，范围与「眼前看到什么」挂钩而不是「后台拉了多少页」。
   - `RemoteThumb` 加载中显示**转圈 +「正在加载…」**（`showLoadingText`），不再是一片脉冲空块；
   - 底部「正在加载」提示只在**水位进缓冲区**（`nearBottom`）时显示；已经见底时的补页会点亮 `loadingMore`（醒目的胶囊 + 转圈 + 文案），静默预取则不点亮。
   - ⚠️ 刷新/切分区用 `sessionSeqRef` 当栅栏：旧会话的在途响应到达时直接丢弃。
-- **从详情退出要回到原位置（2026-12）**：内容视图是**整窗页面**，它一挂上，瀑布流那棵极长的
-  DOM 就被卸载了。滚动容器是外层 `layouts/dashboard.tsx` 的 `<main>`，它**不卸载** —— 但内容一矮，
-  浏览器会把 `scrollTop` **夹到**新的最大值（≈0）；等退回瀑布流 DOM 重新长高时，位置已经是 0
+- **从详情退出要回到原位置**：内容视图是**整窗页面**，它一挂上，首页帖子流的虚拟列表
+  就被卸载了。帖子流滚动容器是页面内独立容器；内容视图一矮，
+  浏览器会把 `scrollTop` **夹到**新的最大值（≈0）；等退回首页帖子流重新挂载时，位置已经是 0
   （「从 post 退出会错误返回最上方」的根因）。
   - `pushView` 在**压栈前**把 `scrollTop` 量进 `feedScrollRef`（压栈后下一帧 DOM 就没了，届时读到的是 0）；
     只记**最底层**那一次离开（`viewStack.length === 0` 时）—— `详情 → 主页 → 详情` 这种多级压栈期间
-    瀑布流始终不在场，中途再记会记成 0。
+    首页帖子流始终不在场，中途再记会记成 0。
   - 弹栈后由 `useLayoutEffect`（依赖 `currentView`）在**DOM 提交后、绘制前**写回 —— 换成 `useEffect`
     会先闪一下顶部再跳回来，正是要修的观感。触发条件是 `prevViewRef`「上一帧有视图、这一帧空了」
     （首次挂载与多级回退的中间步都不会进来），而不是在 `setViewStack` 的 updater 里写标记 ——
     updater 在并发渲染下可能被重放或丢弃，标记写歪就会在无关时刻把页面拽走。
-  - 写入走 `settleScrollTop`：卡片高度由封面**比例**（`aspectRatio`）决定、不依赖图片解码，
-    所以提交那一刻 `scrollHeight` 已是最终值；列宽/字体晚一帧的情况由 2 帧重试兜住。
+  - 写入走 `settleScrollTop`：虚拟器保留已测行高，回到列表时按此前总高定位；重新布局或
+    字体结算可能改变行高，由 2 帧重试兜住。
   - **同一处还要把封面按住（2026-12）**：位置还原对了、图却全被回收同样是「卡了一下」的观感。
-    瀑布流一卸载，缩略图的引用就归零，缓存 20s 后回收 —— 读长帖远超 20s，退出时那一屏
+    首页帖子流一卸载，缩略图的引用就归零，缓存 20s 后回收 —— 读长帖远超 20s，退出时那一屏
     全是空块、再一张张重新下载。`pushView` 在记 `scrollTop` 的同一分支里调
-    `cacheManager.holdReferenced()`，回到瀑布流（`currentView` 变回 `undefined`）时
+    `cacheManager.holdReferenced()`，回到首页帖子流（`currentView` 变回 `undefined`）时
     `unpin`；再配合 `RemoteThumb` 的首帧 `peek`（见 `ui_components.md`），回来的第一帧
     就是真图。两件事必须成对做：只 unpin 不 peek，图在缓存里但首帧仍画不出；只 peek 不 hold，
     用户稍读久一点缓存里根本没图。

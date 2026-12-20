@@ -55,7 +55,7 @@ impl SklandService {
     }
 
     /// 获取或缓存的 dId
-    async fn get_or_refresh_did(&self) -> Result<String, AppError> {
+    pub(crate) async fn get_or_refresh_did(&self) -> Result<String, AppError> {
         // 尝试从配置中获取缓存的 dId
         let cached_did: Option<String> = {
             let config = self
@@ -434,7 +434,7 @@ impl SklandService {
     }
 
     /// 计算森空岛特定的 Sign
-    fn calculate_sign(&self, path: &str, body: &str, ts: &str, did: &str, token: &str) -> String {
+    pub(crate) fn calculate_sign(&self, path: &str, body: &str, ts: &str, did: &str, token: &str) -> String {
         // 构造 header JSON 字符串（按 Python 的键顺序和紧凑格式）
         let h_ca_str = format!(
             "{{\"platform\":\"1\",\"timestamp\":\"{}\",\"dId\":\"{}\",\"vName\":\"1.45.1\"}}",

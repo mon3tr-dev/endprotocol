@@ -6,18 +6,61 @@ import { RemoteThumb } from "@/components/ui/remote-thumb";
 import { BookmarkIcon, HeartIcon } from "@/components/icons";
 import { HoverVideoPreview } from "@/components/feed/hover-video-preview";
 import { useCompactCount, useRelativeTime } from "@/hooks/useFeedFormat";
-import { coverAspect, preferredVideoInfo } from "@/utils/feedMedia";
+import {
+  coverAspect,
+  isFeedImagePost,
+  preferredVideoInfo,
+} from "@/utils/feedMedia";
 import { supportsHover } from "@/utils/platform";
-import { feedThumbnailUrl, type FeedEntry } from "@/types/feed";
+import {
+  feedImageThumbnailUrl,
+  feedThumbnailUrl,
+  documentParagraphs,
+  type FeedEntry,
+  type FeedImage,
+} from "@/types/feed";
+import type { FeedAttitudeOption } from "@/types/feedWeb";
+
+/** Match the official feed's four-image preview and overflow count. */
+const STREAM_IMAGE_PREVIEW_LIMIT = 4;
+
+function captionPreviewText(caption: readonly unknown[]): string {
+  return caption
+    .map((part) => {
+      if (!part || typeof part !== "object" || !("kind" in part)) return "";
+      if (part.kind === "newline") return " ";
+      if (part.kind !== "text" || !("text" in part)) return "";
+      if (typeof part.text === "string") return part.text;
+      if (
+        part.text &&
+        typeof part.text === "object" &&
+        "text" in part.text &&
+        typeof part.text.text === "string"
+      ) {
+        return part.text.text;
+      }
+      return "";
+    })
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function formatVideoDuration(durationMs?: string): string {
+  const totalSeconds = Math.floor(Number(durationMs) / 1000);
+  if (!Number.isFinite(totalSeconds) || totalSeconds <= 0) return "";
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
 
 /**
- * 森空岛网格里的一张卡片（错落瀑布流单元）。
+ * 森空岛 Feed 卡片：首页用纵向图文样式，发现/搜索等视图使用紧凑网格样式。
  *
  * # 为什么封面比例是算出来的
  *
- * 官方是**错落**的：竖图占一列高、横图矮一块。早期这里写死 `aspect-[4/5]`，
- * 所有卡片一样高，看起来像规整表格。现在比例来自 [`coverAspect`]
- * （夹紧到 0.6~1.25），由 `useMasonryColumns` 据此把卡片分到最矮的一列。
+ * 网格样式按 [`coverAspect`]（夹紧到 0.6~1.25）展示封面；首页纵向样式则
+ * 将最多 4 张媒体缩略图限制在一行，并按图片数量限制画廊宽度。
  *
  * # 根元素是 div 而不是 button
  *
@@ -29,10 +72,9 @@ import { feedThumbnailUrl, type FeedEntry } from "@/types/feed";
 /** 图片角上的小徽标 —— 刻意**不用**玻璃。
  *
  * 两条硬约束（见 `styles/globals.css` 与 `ui/badge.tsx` 的注释）：
- * 1. 卡片是 `.lg-material-flat`（**无模糊**的内容材质，理由见该类的注释）。
- *    徽标若改用玻璃 chip，就会成为这张卡片里**唯一**的 `backdrop-filter`
- *    层 —— 而瀑布流不虚拟化、卡片永不卸载，几百张卡一起就是几百个实时
- *    模糊层，正是这轮内存问题要消掉的那笔开销。
+ * 1. 首页虚拟流卡片用 `.lg-material`，每张已有且仅有一层实时模糊；
+ *    搜索/发现网格仍用 `.lg-material-flat`。徽标不能再加第二层模糊，
+ *    网格卡也不能因徽标创建新的合成层。
  * 2. 小面积模糊无收益（HIG 克制原则），chip 一律纯色。
  *
  * 所以这里保留半透明实色底：视觉上是「压在图上的一小块」，符合设计系统。
@@ -52,12 +94,14 @@ function ActionButton({
   disabled,
   label,
   children,
+  size = "sm",
 }: {
   active: boolean;
   onClick: () => void;
   disabled?: boolean;
   label: string;
   children: React.ReactNode;
+  size?: "sm" | "md";
 }) {
   return (
     <button
@@ -72,7 +116,9 @@ function ActionButton({
         onClick();
       }}
       className={[
-        "inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 text-[10px]",
+        size === "md"
+          ? "inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-sm"
+          : "inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 text-[10px]",
         "[transition:color_var(--lg-dur-fast)_var(--lg-ease-standard),background-color_var(--lg-dur-fast)_var(--lg-ease-standard)]",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
         "disabled:opacity-50 disabled:pointer-events-none",
@@ -86,6 +132,8 @@ function ActionButton({
 
 export interface FeedCardProps {
   entry: FeedEntry;
+  /** 首页使用纵向图文卡；其他发现视图默认保留紧凑网格卡。 */
+  layout?: "grid" | "stream";
   /**
    * 打开详情。
    *
@@ -98,6 +146,7 @@ export interface FeedCardProps {
   onToggleLike: (entry: FeedEntry) => void;
   onToggleCollect: (entry: FeedEntry) => void;
   busy: boolean;
+  attitudeOptions?: readonly FeedAttitudeOption[];
   /**
    * 点作者头像 / 昵称 → 打开作者主页。
    *
@@ -120,23 +169,132 @@ export function FeedCard({
   onToggleLike,
   onToggleCollect,
   busy,
+  attitudeOptions,
   onOpenAuthor,
+  layout = "grid",
 }: FeedCardProps) {
   const { t } = useTranslation();
   const relative = useRelativeTime();
   const compact = useCompactCount();
 
   const item = entry.item;
-  const thumb = feedThumbnailUrl(item);
   const isVideo = item.viewKind === 1 || item.videoList.length > 0;
-  const imageCount = item.imageList.length;
+  const isImagePost = isFeedImagePost(item);
+  // viewKind=3 may carry body-image metadata; it is not a card gallery.
+  const thumb = isVideo || isImagePost ? feedThumbnailUrl(item) : "";
+  const imageCount = isImagePost ? item.imageList.length : 0;
   const author = entry.user?.nickname ?? "";
   const authorId = entry.user?.id ?? item.userId;
   const liked = entry.itemRel.like;
   const collected = entry.itemRel.collect;
   const commentCount = compact(entry.itemRts.commented);
-  /** 封面比例（夹紧后的宽高比），决定这一格在瀑布流里占多高 */
+  /** 封面比例（夹紧后的宽高比），用于紧凑网格样式 */
   const aspect = coverAspect(item);
+  const streamImages: FeedImage[] = isVideo
+    ? [item.videoList[0]?.cover ?? item.cover ?? item.imageList[0]].filter(
+        (image): image is FeedImage => Boolean(image),
+      )
+    : isImagePost || item.viewKind === 3
+      ? item.imageList.length > 0
+        ? item.imageList
+        : item.cover
+          ? [item.cover]
+          : []
+      : [];
+  const previewImages = streamImages.slice(0, STREAM_IMAGE_PREVIEW_LIMIT);
+  const reactions = (entry.itemRts.attitudes ?? [])
+    .filter((attitude) => attitude.id !== "default" && Number(attitude.count) > 0)
+    .sort((a, b) => Number(b.count) - Number(a.count))
+    .slice(0, 2)
+    .map((attitude) => ({
+      attitude,
+      option: attitudeOptions?.find((option) => option.id === attitude.id),
+    }))
+    .filter(({ option }) => Boolean(option?.static));
+  const captionPreview =
+    captionPreviewText(item.caption ?? []) ||
+    documentParagraphs(item.document).join(" ").replace(/\s+/g, " ").trim();
+  const reactionIcons = reactions.length > 0 ? (
+    <span
+      role="group"
+      aria-label={t("media_feed_page.attitude_picker_label")}
+      className="inline-flex shrink-0 items-center gap-0.5"
+    >
+      {reactions.map(({ attitude, option }) =>
+        option?.static ? (
+          <RemoteThumb
+            key={attitude.id}
+            src={option.static}
+            alt={option.name}
+            className="h-5 w-5 object-contain"
+            fallbackClassName="h-5 w-5"
+          />
+        ) : null,
+      )}
+    </span>
+  ) : null;
+  const renderActions = (size: "sm" | "md") => {
+    const iconClass = size === "md" ? "h-4 w-4" : "h-2.5 w-2.5";
+    const likeAction = (
+      <ActionButton
+        active={liked}
+        disabled={busy}
+        onClick={() => onToggleLike(entry)}
+        label={
+          liked
+            ? t("media_feed_page.unlike_action")
+            : t("media_feed_page.like_action")
+        }
+        size={size}
+      >
+        <HeartIcon className={liked ? `${iconClass} fill-current` : iconClass} />
+        {compact(entry.itemRts.liked)}
+      </ActionButton>
+    );
+    const collectAction = (
+      <ActionButton
+        active={collected}
+        disabled={busy}
+        onClick={() => onToggleCollect(entry)}
+        label={
+          collected
+            ? t("media_feed_page.uncollect_action")
+            : t("media_feed_page.collect_action")
+        }
+        size={size}
+      >
+        <BookmarkIcon
+          className={collected ? `${iconClass} fill-current` : iconClass}
+        />
+        {compact(entry.itemRts.collected)}
+      </ActionButton>
+    );
+    const commentAction = (
+      <span className="inline-flex shrink-0 items-center gap-1">
+        <CommentIcon className={iconClass} />
+        {commentCount}
+      </span>
+    );
+
+    if (size === "md") {
+      return (
+        <>
+          {commentAction}
+          {reactionIcons}
+          {likeAction}
+          {collectAction}
+        </>
+      );
+    }
+
+    return (
+      <>
+        {likeAction}
+        {collectAction}
+        {commentAction}
+      </>
+    );
+  };
 
   /**
    * 视频悬停预览。
@@ -159,6 +317,9 @@ export function FeedCard({
    * `preferredVideoInfo` 要求非空入参，所以先取到再判空。
    */
   const firstVideo = item.videoList[0];
+  const videoDuration = formatVideoDuration(
+    firstVideo ? preferredVideoInfo(firstVideo)?.duration : undefined,
+  );
   const previewSrc = isVideo && firstVideo
     ? preferredVideoInfo(firstVideo)?.url
     : undefined;
@@ -170,6 +331,184 @@ export function FeedCard({
    * 决定挂载，交给 `HoverVideoPreview` 自己处理 `active=false` 时的防抖与销毁。
    */
   const armPreview = hoverable && isVideo && Boolean(previewSrc);
+
+  if (layout === "stream") {
+    const previewGridClass =
+      previewImages.length === 1
+        ? "grid-cols-1 max-w-[19rem]"
+        : previewImages.length === 2
+          ? "grid-cols-2 max-w-[38rem]"
+          : previewImages.length === 3
+            ? "grid-cols-3"
+            : "grid-cols-4";
+    const avatar = entry.user?.avatar ? (
+      <RemoteThumb
+        src={entry.user.avatar}
+        alt={author}
+        className="h-9 w-9 rounded-full"
+        fallbackClassName="h-9 w-9 rounded-full"
+      />
+    ) : (
+      <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-default-200 text-sm font-semibold text-muted">
+        {author.slice(0, 1)}
+      </span>
+    );
+
+    return (
+      <article
+        role="button"
+        tabIndex={0}
+        data-feed-card
+        onClick={(event) => onOpen(entry, event.currentTarget)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            onOpen(entry, event.currentTarget);
+          }
+        }}
+        onMouseEnter={
+          hoverable && isVideo ? () => setHovered(true) : undefined
+        }
+        onMouseLeave={
+          hoverable && isVideo ? () => setHovered(false) : undefined
+        }
+        className={[
+          /*
+           * Keep real glass on the virtualized home stream. The separate row
+           * gutters make each post's backdrop an individual surface.
+           */
+          "feed-stream-card group relative z-0 flex w-full flex-col overflow-hidden rounded-xl border border-separator/60 lg-material text-left",
+          hoverable ? "card-hover" : "",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
+        ].join(" ")}
+      >
+        <div className="flex min-w-0 items-center gap-3 px-4 pt-4">
+          {onOpenAuthor ? (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                if (authorId) onOpenAuthor(authorId, event.currentTarget);
+              }}
+              title={t("media_feed_page.open_author")}
+              className="shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+            >
+              {avatar}
+            </button>
+          ) : (
+            avatar
+          )}
+          <div className="min-w-0">
+            {onOpenAuthor ? (
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  if (authorId) onOpenAuthor(authorId);
+                }}
+                title={t("media_feed_page.open_author")}
+                className="block max-w-full truncate text-left text-sm font-semibold text-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+              >
+                {author}
+              </button>
+            ) : (
+              <p className="truncate text-sm font-semibold text-foreground">
+                {author}
+              </p>
+            )}
+            <p className="truncate text-xs text-muted">
+              {relative(item.createdAtTs)} · {gameLabel}
+            </p>
+          </div>
+        </div>
+
+        {previewImages.length > 0 ? (
+          <div
+            data-feed-cover
+            className={[
+              "grid w-full gap-1.5 px-4 pt-4",
+              previewGridClass,
+            ].join(" ")}
+          >
+            {previewImages.map((image, index) => (
+              <div
+                key={image.id || `${image.url}:${index}`}
+                className={[
+                  "relative overflow-hidden rounded-lg bg-default-200/30",
+                  isVideo ? "aspect-video" : "aspect-square",
+                ].join(" ")}
+              >
+                <RemoteThumb
+                  src={feedImageThumbnailUrl(image)}
+                  alt={image.description || item.title || author || "media"}
+                  className="absolute inset-0 h-full w-full object-cover"
+                  fallbackClassName="absolute inset-0 h-full w-full"
+                />
+                {index === 0 && armPreview ? (
+                  <HoverVideoPreview
+                    src={previewSrc}
+                    poster={feedThumbnailUrl(item)}
+                    active={hovered}
+                  />
+                ) : null}
+                {index === 0 && isVideo ? (
+                  <span className={`${MEDIA_BADGE_CLASS} bottom-2 left-2`}>
+                    <PlayIcon size={11} />
+                    {t("media_feed_page.badge_video")}
+                  </span>
+                ) : null}
+                {index === 0 && isVideo && videoDuration ? (
+                  <span className={`${MEDIA_BADGE_CLASS} right-2 bottom-2`}>
+                    {videoDuration}
+                  </span>
+                ) : null}
+                {index === 0 && !isVideo && streamImages.length > 1 ? (
+                  <span className={`${MEDIA_BADGE_CLASS} right-2 bottom-2`}>
+                    {t("media_feed_page.badge_images", {
+                      count: streamImages.length,
+                    })}
+                  </span>
+                ) : null}
+                {index === previewImages.length - 1 &&
+                streamImages.length > previewImages.length ? (
+                  <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/55 text-lg font-semibold text-white">
+                    +{streamImages.length - previewImages.length}
+                  </span>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        <div className="px-4 pb-3 pt-3">
+          {item.title ? (
+            <h2 className="text-base font-semibold leading-snug text-foreground">
+              {item.title}
+            </h2>
+          ) : null}
+          {captionPreview ? (
+            <p className="mt-1 line-clamp-2 text-sm leading-5 text-muted">
+              {captionPreview}
+            </p>
+          ) : null}
+          <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-separator/50 pt-2 text-sm text-muted">
+            {entry.tags.slice(0, 5).map((tag) => (
+              <span
+                key={tag.id}
+                title={tag.description || tag.name}
+                className="inline-flex max-w-[10rem] truncate rounded-full bg-foreground/[0.07] px-2 py-0.5 text-[10px] text-foreground/75"
+              >
+                {tag.name}
+              </span>
+            ))}
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              {renderActions("md")}
+            </div>
+          </div>
+        </div>
+      </article>
+    );
+  }
 
   return (
     <div
@@ -199,9 +538,8 @@ export function FeedCard({
       }
       className={[
         /*
-         * `.lg-material-flat` 而不是 `.lg-material`：推荐流不虚拟化、卡片
-         * 永不卸载，滚几页就是几百张卡同时挂着；每张一个活的
-         * `backdrop-filter` 合成层会把滚动时的内存推到数百 MB。
+         * `.lg-material-flat` 而不是 `.lg-material`：发现 / 搜索等网格视图
+         * 尚未虚拟化，避免每张卡各自创建一个活的 `backdrop-filter` 合成层。
          * flat 变体观感同族（噪点 + 边缘高光 + 阴影 + 同档染色），只是
          * 用更高实度代替「透出壁纸」。理由见 `globals.css` 该类的注释。
          */
@@ -253,7 +591,7 @@ export function FeedCard({
             <PlayIcon size={9} />
             {t("media_feed_page.badge_video")}
           </span>
-        ) : imageCount > 1 ? (
+        ) : isImagePost && imageCount > 1 ? (
           <span className={`${MEDIA_BADGE_CLASS} right-1 bottom-1`}>
             {t("media_feed_page.badge_images", { count: imageCount })}
           </span>

@@ -35,10 +35,11 @@ import {
   fetchSklandFeedItem,
   newSessionId,
   setSklandFeedCollect,
-  setSklandFeedLike,
   setSklandUserFollow,
   submitSklandFeedComment,
 } from "@/utils/feedService";
+import { deleteSklandItem, fetchSklandAttitudeConfig, setSklandFeedAttitude } from "@/utils/feedWebService";
+import type { FeedAttitudeOption } from "@/types/feedWeb";
 import {
   commentBodyRuns,
   commentEntries,
@@ -54,7 +55,12 @@ import {
   type FeedItemRts,
   type FeedImage,
 } from "@/types/feed";
-import { buildDetailMediaItems, preferredImageUrl, viewerImages } from "@/utils/feedMedia";
+import {
+  buildDetailMediaItems,
+  isFeedImagePost,
+  preferredImageUrl,
+  viewerImages,
+} from "@/utils/feedMedia";
 import { cacheManager } from "@/utils/imageCacheManager";
 import { logError } from "@/utils/logger";
 
@@ -64,6 +70,9 @@ export interface EntryPatch {
   collect?: boolean;
   /** 新增评论时让列表里的评论数 +1 */
   commentDelta?: number;
+  attitudeId?: string;
+  oldAttitudeId?: string;
+  unlike?: boolean;
 }
 
 /**
@@ -289,6 +298,14 @@ function FeedInfoPanel({
   expandedThreads,
   onToggleThread,
   showActions,
+  attitudeOptions,
+  selectedAttitude,
+  attitudeOpen,
+  onAttitudeOpenChange,
+  onSelectAttitude,
+  onEditItem,
+  onDeleteItem,
+  actionError,
   className,
 }: {
   entry: FeedEntry;
@@ -348,6 +365,14 @@ function FeedInfoPanel({
   onOpenLink?: (href: string) => void;
   /** 视频浮层模式：互动按钮已在画面上，这里不再重复一行 */
   showActions: boolean;
+  attitudeOptions: FeedAttitudeOption[];
+  selectedAttitude: string;
+  attitudeOpen: boolean;
+  onAttitudeOpenChange: (open: boolean) => void;
+  onSelectAttitude: (option: FeedAttitudeOption) => void;
+  onEditItem?: () => void;
+  onDeleteItem?: () => void;
+  actionError?: string;
   className?: string;
 }) {
   const { t } = useTranslation();
@@ -670,6 +695,13 @@ function FeedInfoPanel({
         ) : null}
 
         {/* 【点赞 / 收藏 / 评论】—— 点赞与收藏是真按钮，由用户显式点击 */}
+        {actionError ? <p role="alert" className="rounded-lg bg-danger/10 px-2.5 py-1.5 text-xs text-danger">{actionError}</p> : null}
+        {attitudeOpen ? <div role="group" aria-label={t("media_feed_page.attitude_picker_label")} className="flex flex-wrap items-center gap-1 rounded-xl border border-separator/60 bg-foreground/[0.03] p-2">{attitudeOptions.map((option) => <button key={option.id} type="button" aria-pressed={liked && selectedAttitude === option.id} disabled={actionBusy} onClick={() => onSelectAttitude(option)} className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs transition-colors ${liked && selectedAttitude === option.id ? "bg-primary text-primary-foreground" : "bg-foreground/[0.05] text-foreground hover:bg-primary/15"}`}><span>{option.static ? <RemoteThumb src={option.static} alt="" className="h-6 w-6 object-contain" fallbackClassName="h-6 w-6" /> : null}</span>{option.name}{liked && selectedAttitude === option.id ? " ✓" : ""}</button>)}</div> : null}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button type="button" title={t("media_feed_page.more_actions")} aria-label={t("media_feed_page.more_actions")} aria-expanded={attitudeOpen} onClick={() => onAttitudeOpenChange(!attitudeOpen)} className="rounded-lg px-2 py-1 text-xs text-muted hover:bg-foreground/[0.06] hover:text-foreground">＋</button>
+          {onEditItem ? <button type="button" onClick={onEditItem} className="rounded-lg px-2 py-1 text-xs text-muted hover:bg-foreground/[0.06] hover:text-foreground">{t("media_feed_page.edit_action")}</button> : null}
+          {onDeleteItem ? <button type="button" onClick={onDeleteItem} className="rounded-lg px-2 py-1 text-xs text-danger/80 hover:bg-danger/10">{t("media_feed_page.delete_action")}</button> : null}
+        </div>
         {showActions ? (
           /*
            * `-flat`：卡内是两个 `.lg-control`（点赞 / 收藏），它们各自的
@@ -1074,6 +1106,8 @@ export interface FeedDetailViewProps {
    * 打开动画只在**从列表点进来**时有意义。
    */
   animateIn?: boolean;
+  onEditItem?: () => void;
+  onDeletedItem?: (itemId: string) => void;
 }
 
 /**
@@ -1092,6 +1126,8 @@ export function FeedDetailView({
   onVideoQueueExhausted,
   origin,
   animateIn = true,
+  onEditItem,
+  onDeletedItem,
 }: FeedDetailViewProps) {
   const { t } = useTranslation();
   const compact = useCompactCount();
@@ -1106,6 +1142,20 @@ export function FeedDetailView({
    */
   const flip = useSharedElementFlip(animateIn, animateIn ? origin : null);
   const flipStyle = flip.style;
+
+  const [attitudes, setAttitudes] = useState<FeedAttitudeOption[]>([]);
+  const [selectedAttitude, setSelectedAttitude] = useState("default");
+  const [attitudeOpen, setAttitudeOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [actionError, setActionError] = useState("");
+
+  useEffect(() => {
+    if (!userId) return;
+    let alive = true;
+    void fetchSklandAttitudeConfig(userId).then((list) => { if (alive) setAttitudes(list); });
+    return () => { alive = false; };
+  }, [userId]);
 
   const [detail, setDetail] = useState<FeedItemDetail | null>(null);
   const [comments, setComments] = useState<FeedCommentEntry[]>([]);
@@ -1218,6 +1268,43 @@ export function FeedDetailView({
   const [closing, setClosing] = useState(false);
 
   const itemId = entry?.item.id ?? "";
+
+  /** 隐藏或取消表态：成功后同步当前表态与条目计数，失败回滚。 */
+  const handleAttitude = useCallback(async (option: FeedAttitudeOption) => {
+    if (actionBusy || !itemId) return;
+    setAttitudeOpen(false);
+    const wasLiked = liked;
+    const oldId = selectedAttitude;
+    const remove = wasLiked && oldId === option.id;
+    setActionBusy(true);
+    if (remove) {
+      setLiked(false);
+      setSelectedAttitude("default");
+      const result = await setSklandFeedAttitude(userId, itemId, option.id, false);
+      if (result.ok) onEntryChanged(itemId, { unlike: true, oldAttitudeId: option.id });
+      else { setLiked(true); setSelectedAttitude(oldId); }
+    } else {
+      setLiked(true);
+      setSelectedAttitude(option.id);
+      const result = await setSklandFeedAttitude(userId, itemId, option.id, true);
+      if (result.ok) onEntryChanged(itemId, { attitudeId: option.id, oldAttitudeId: oldId });
+      else { setLiked(wasLiked); setSelectedAttitude(oldId); }
+    }
+    setActionBusy(false);
+  }, [actionBusy, itemId, liked, onEntryChanged, selectedAttitude, userId]);
+
+  const handleDeleteItem = useCallback(async () => {
+    if (deleteBusy || !itemId) return;
+    setDeleteBusy(true);
+    const result = await deleteSklandItem(userId, itemId);
+    if (result.ok) {
+      setConfirmDelete(false);
+      onDeletedItem?.(itemId);
+    } else {
+      setActionError(`${t("media_feed_page.web_action_failed")} ${result.message}`);
+    }
+    setDeleteBusy(false);
+  }, [deleteBusy, itemId, onDeletedItem, t, userId]);
   /** 悬浮标题栏的收起定时器（鼠标移动时重置） */
   const chromeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** 关闭动画结束后出栈的定时器 */
@@ -1407,30 +1494,6 @@ export function FeedDetailView({
     setLoadingMore(false);
   }, [commentSort, itemId, userId]);
 
-  /**
-   * 点赞 / 取消点赞。
-   *
-   * 后端是**显式定向**（`on=true` → `action/item/like`，`false` →
-   * `action/item/cancel-like`），不是 toggle —— 所以这里传的是「操作完成后的
-   * 目标状态」`next`，而不是「取反后的值当 toggle」。两者在「失败后重试」
-   * 的场景下结果完全不同：定向接口重试两次仍是已赞，toggle 会翻回去。
-   *
-   * 乐观更新：先翻转本地状态，失败再严格回滚。
-   */
-  const handleToggleLike = useCallback(async () => {
-    if (actionBusy || !itemId) return;
-    const next = !liked;
-    setActionBusy(true);
-    setLiked(next);
-    const ok = await setSklandFeedLike(userId, itemId, next);
-    if (!ok) {
-      setLiked(!next);
-    } else {
-      onEntryChanged(itemId, { like: next });
-    }
-    setActionBusy(false);
-  }, [actionBusy, itemId, liked, onEntryChanged, userId]);
-
   /** 收藏 / 取消收藏（同 [`handleToggleLike`]，也是显式定向）。 */
   const handleToggleCollect = useCallback(async () => {
     if (actionBusy || !itemId) return;
@@ -1557,9 +1620,12 @@ export function FeedDetailView({
    * 视频」+ 角落里一个 `2 / 2` 页码；视频是主体，详情里就该只显示视频。
    */
   const sourceItem = detail?.item ?? entry?.item;
+  const gallerySourceImages = isFeedImagePost(sourceItem)
+    ? sourceItem?.imageList
+    : undefined;
   const mediaItems = useMemo(
-    () => buildDetailMediaItems(sourceItem?.imageList, sourceItem?.videoList),
-    [sourceItem?.imageList, sourceItem?.videoList],
+    () => buildDetailMediaItems(gallerySourceImages, sourceItem?.videoList),
+    [gallerySourceImages, sourceItem?.videoList],
   );
 
   /**
@@ -1587,8 +1653,8 @@ export function FeedDetailView({
    * 必须与翻页器同源（`viewerImages`）：翻页器给的 `imageIndex` 就是它的下标。
    */
   const galleryImages = useMemo(
-    () => viewerImages(sourceItem?.imageList, sourceItem?.videoList),
-    [sourceItem?.imageList, sourceItem?.videoList],
+    () => viewerImages(gallerySourceImages, sourceItem?.videoList),
+    [gallerySourceImages, sourceItem?.videoList],
   );
 
   /** 第一条视频在序列里的位置；视频帖打开时直接落在这里 */
@@ -1693,8 +1759,8 @@ export function FeedDetailView({
   /**
    * 是否有任何媒体。
    *
-   * 纯文字帖（`viewKind=3`，既无图也无视频）没有媒体可展示 —— 这时整块媒体
-   * 舞台不渲染，信息栏吃满宽度，而不是留一块写着「暂无封面」的黑板。
+   * 文字帖（`viewKind=3`）的 `imageList` 不作为图集；正文里的 image 块仍在信息栏
+   * 内展示。没有视频或图文图集时，媒体舞台不渲染，信息栏吃满宽度。
    * 详情还没回来时先用列表项判断，避免弹出瞬间闪一下黑板再消失。
    */
   const hasMedia = mediaItems.length > 0;
@@ -1713,7 +1779,20 @@ export function FeedDetailView({
       liked={liked}
       collected={collected}
       actionBusy={actionBusy}
-      onToggleLike={() => void handleToggleLike()}
+      onToggleLike={() => {
+        if (!liked) {
+          setSelectedAttitude("default");
+          void handleAttitude({ id: "default", name: t("media_feed_page.label_likes"), static: "", default: true, weight: 6, duration: 0 });
+        } else { void handleAttitude({ id: selectedAttitude as FeedAttitudeOption["id"], name: selectedAttitude, static: "", default: selectedAttitude === "default", weight: 0, duration: 0 }); }
+      }}
+      attitudeOptions={attitudes}
+      selectedAttitude={selectedAttitude}
+      attitudeOpen={attitudeOpen}
+      onAttitudeOpenChange={setAttitudeOpen}
+      onSelectAttitude={(option) => void handleAttitude(option)}
+      onEditItem={onEditItem}
+      onDeleteItem={() => setConfirmDelete(true)}
+      actionError={actionError}
       onToggleCollect={() => void handleToggleCollect()}
       onOpenAuthor={onOpenAuthor}
       following={following}
@@ -2001,7 +2080,7 @@ export function FeedDetailView({
                         type="button"
                         aria-pressed={liked}
                         disabled={actionBusy}
-                        onClick={() => void handleToggleLike()}
+                        onClick={() => void handleAttitude(liked ? (attitudes.find((option) => option.id === selectedAttitude) ?? { id: "default" as const, name: selectedAttitude, static: "", default: true, weight: 6, duration: 0 }) : { id: "default", name: t("media_feed_page.label_likes"), static: "", default: true, weight: 6, duration: 0 })}
                         title={t("media_feed_page.like_action")}
                         className={
                           liked
@@ -2206,6 +2285,7 @@ export function FeedDetailView({
 
         查看器里用**原图**（不取 CDN 的 fullScreen 档位）：它是用来放大看
         细节的，缩到 1404 宽再放到 8x 会糊。 */}
+      {confirmDelete ? <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 p-4"><div role="alertdialog" aria-modal="true" aria-label={t("media_feed_page.compose_delete_title")} className="w-full max-w-sm rounded-2xl border border-separator bg-background p-4 shadow-xl"><h3 className="text-base font-semibold">{t("media_feed_page.compose_delete_title")}</h3><p className="mt-2 text-sm text-muted">{t("media_feed_page.compose_delete_desc")}</p><div className="mt-4 flex justify-end gap-2"><GlassButton size="sm" variant="ghost" onPress={() => setConfirmDelete(false)}>{t("common.cancel")}</GlassButton><GlassButton size="sm" variant="danger" isLoading={deleteBusy} onPress={() => void handleDeleteItem()}>{t("media_feed_page.delete_action")}</GlassButton></div></div></div> : null}
       {entry ? (
         <ImageViewer
           images={galleryImages.map((image) => ({

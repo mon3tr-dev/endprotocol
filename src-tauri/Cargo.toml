@@ -31,7 +31,7 @@ serde_json = "1"
 # query/form 在 0.13 变为 opt-in feature（account_service 用到 .query）。
 # native-tls 在 Android 上没有实现（openssl-sys 无法针对 NDK 构建），
 # 因此只在桌面段补充该 feature，移动端走默认 rustls。
-reqwest = { version = "0.13", features = ["json", "stream", "socks", "query"] }
+reqwest = { version = "0.13", features = ["json", "stream", "socks", "query", "multipart"] }
 futures-util = "0.3"
 urlencoding = "2"
 # 媒体代理协议（utils/media_proxy.rs）需要解析/拼接 URL 做白名单校验与 m3u8 重写

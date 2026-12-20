@@ -141,8 +141,23 @@
 - 章节进度聚合：`activity[].zones[]` 逐区相加 `clearedStage/totalStage`；分区不下发名称，只做活动级聚合。
 - **干员头像不在接口里**（`charInfoMap` 无图片字段、`charAssets` 实测空数组），但官方 CDN 有确定规律：**半身像** `https://web.hycdn.cn/arknights/game/assets/char/portrait/{charId}.png`（180×360，实测 12 个含 token 干员的 id 均 200）→ `arknightsPortraitUrl`；**方形头像** `https://web.hycdn.cn/arknights/game/assets/char_skin/avatar/{charId}%231.png`（180×180，实测 24/24 覆盖）→ `arknightsAvatarUrl`。⚠️ 小尺寸方块一律用后者——半身像塞进正方形缩略图会被 `object-cover` 裁成躯干、看不见脸。封面用接口自带的 `activityInfoMap[].picUrl`（约 57% 覆盖，**空时前端不渲染封面**，章节行降级为紧凑行、引航者试炼图标不渲染）。
 
+## `src/types/feedWeb.ts`
+**职责**：网页版 Feed 扩展类型与前端归一化 / 输入辅助函数；复用 `src/types/feed.ts` 的帖子、用户、图片与评论条目模型。
+
+| 类型 / 函数 | 说明 |
+|---|---|
+| `FeedCate` / `FeedBoard` / `FeedBulletin` / `FeedLiveNav` / `FeedAttitudeOption` | 版区、公告、直播入口与帖子表态选项 |
+| `FeedTagStats` / `FeedTagInfo` / `FeedTagFeedPage` | 话题详情、统计与分页流 |
+| `FeedWebCommentPage` / `FeedCommentDraft` / `FeedCommentOrder` | 网页评论原始分页、评论提交草稿与排序 |
+| `FeedWebUserHit` / `FeedWebTagHit` / `FeedWebSearchPage<T>` | 搜索命中与分页响应 |
+| `FeedUploadedImage` / `FeedDraft` / `FeedReplyRaw` | 上传图片、创作草稿与回复条目 |
+| `webCommentEntries(rows)` | 将网页版 `{meta, subMetas}` 评论包装为通用 `FeedCommentEntry`，保留网页评论数据 |
+| `buildWebCommentPayload(...)` | 生成旧版 `format` 与 slices 评论草稿 |
+| `readLocalImageFile(file)` | 通过 WebView `FileReader` / `Image` 读取用户选取图片的 data URL 与尺寸 |
+| `FeedImage` / `feedImageThumbnailUrl(image)` | 图片元数据类型与信息流缩略图选择器；优先 `thirdScreen` / `halfScreen` 档，避免列表卡片下载原图 |
+
 ## `src/locales/zh/translation.json`
-**职责**：中文 i18n 资源，共 1327 行、1226 个叶子 key、29 个顶层命名空间（2026-11 加入 recruitment/building/gamedata 三页后更新；`media_feed_page` 已含推荐流/搜索/作者主页/消息中心/收藏/合集/正文折叠文案）。
+**职责**：中文 i18n 资源，共 1437 行、1336 个叶子 key、29 个顶层命名空间；`media_feed_page` 含推荐流、搜索、作者主页、消息中心、收藏、合集、版区 / 话题、网页版评论、创作管理与正文折叠文案。
 **顶层命名空间清单**（这是重点，要完整列出）：
 
 | 命名空间/key 前缀 | 用途 | 大致行号 |
@@ -184,11 +199,11 @@
 | `building_page.*` | 基地数据页面（**明日方舟**）：无人机（距补满 `{{time}}`）、宿舍休息、疲劳干员、各设施 `room_*`、`facility_room`/`facility_rooms`/`level_short`（槽位文案）、`facility_not_built`、`hire_refresh_next`/`hire_refresh_ready`、心情/订单/线索、训练室 | :175 |
 | `gamedata_page.*` | 游戏数据页面（**明日方舟**）：主线进度、章节分组 `chapter_type_*`（别传 Side Story / 故事集 Story Collection / 插曲 Intermezzo / 活动 Event）、行内状态 `state_done`/`state_ongoing`、`max_kills`、`medal_progress`、`bp_level`、`relics`（Collectibles）、`bank_invest`（Investments）、`bossrush_name`（Trials for Navigator）、`bossrush_season`（第 N 期 / Season N）、`not_played`（暂无记录） | :214 |
 
-- **与 en/translation.json 的 key 差异**：无。经脚本对比，zh 与 en 叶子 key 均为 1226 个，键集合完全一致（既无 zh 缺键也无 en 缺键），且两文件结构逐行对齐（行号一一对应）。`media_feed_page.expand_body` / `collapse_body`（zh「展开全文」/「收起全文」，en「Read full post」/「Collapse post」）只给帖子详情正文折叠按钮用。
+- **与 en/translation.json 的 key 差异**：无。zh 与 en 叶子 key 均为 1336 个，键集合完全一致，且两文件结构逐行对齐（行号一一对应）；`media_feed_page` 共 252 个 key。`media_feed_page.expand_body` / `collapse_body`（zh「展开全文」/「收起全文」，en「Read full post」/「Collapse post」）只给帖子详情正文折叠按钮用。
 - **异常（两边共有）**：`settings.update` 内存在重复键 —— `latest_version` 同时出现于 :177 与 :187、`release_date` 同时出现于 :179 与 :188。JSON 解析时后者覆盖前者（zh 实际生效值为 :187 的“远端最新版本”、:188 的“发布日期”；en 同理）。建议后续合并为 `latest_version_remote` 之类的独立键。
 
 ## `src/locales/en/translation.json`
-**职责**：英文 i18n 资源，与 zh 文件同为 1327 行、1226 个叶子 key、29 个顶层命名空间，行号与 zh 完全对应（见上表）。
+**职责**：英文 i18n 资源，与 zh 文件同为 1437 行、1336 个叶子 key、29 个顶层命名空间，行号与 zh 完全对应（见上表）。
 - 主要差异仅在文案语言，个别本地化选择值得注意：`settings.characters.cultivation_talents` zh 为“基建技能”而 en 为 “O.M.V. Dijiang Skills”（帝江号相关译名）；`settings.logs.level_*` en 使用大写日志级别（DEBUG/INFO/WARN/ERROR），`source_frontend/source_backend` 缩写为 FE/BE。
 - 同样存在 `settings.update` 的 `latest_version` / `release_date` 重复键（:177/:187、:179/:188），与 zh 完全一致。
 
@@ -290,7 +305,7 @@
 | `.lg-material` / `-sub` / `-row` | 399-427 | 内容层标准材质（卡片/列表/分区），与功能层共用同一套 blur/saturate。**滚动分层约束**：材质层 `::before` 是宿主的 `inset:0` abspos 子元素，会随滚动内容一起平移裁掉——玻璃宿主（`lg-regular/clear/control/field/material` 与冻结别名 `glass-surface*`）**自身禁止挂 `overflow-auto/scroll`**，需要滚动的容器必须拆成「外层挂玻璃类 + 内层 overflow-y-auto（同圆角）」两层（`overflow-hidden` 纯裁切不受限）。全站违规点已于蚀刻章修复时清零：medal-browser 章列表/搜索下拉、achievement-modal 条带、developer 日志、characters/settings/dashboard-sidebar 下拉、ui/select、card-context-menu、char-select-modal 下拉。**调用时的两条硬约束**：① 宿主上**不能再写 `bg-*` 底色**——`@layer utilities` 排在 `@layer components` 之后，`bg-surface` 会覆盖宿主规则的 `background: transparent`，玻璃直接变实色；② 宿主/祖先**不能带 `opacity < 1`**，视频帖评论面板那种 `transform + opacity` 滑出之所以仍然合规，是因为展开态恒 `opacity-100`、收起态已 `inert` + `pointer-events-none`（看不见就不算退化），**新增常驻半透明态时必须去掉 opacity 过渡** |
 | **`.lg-material-comment`** | 约 886（令牌 `--lg-alpha-material-comment` 在 :289 / :529） | **评论区专用纯色叠加层**（2026-12）：与 `.lg-material-row` 同一套噪点/描边，但填充走独立令牌 `--lg-alpha-material-comment`（浅色 **72%** / 深色 **56%**，比 `-row` 的 40% 实得多），**且没有 `backdrop-filter`** —— 它总是嵌在 `.lg-material` 里面，再叠一层模糊就是「玻璃里套玻璃」，两层都得合成（见 :797 的嵌套约束）。⚠️ **目前无调用点**（feed 详情页 2026-12 改为卡片叠层后已移除，见下条），类定义保留是因为令牌与 `-sub`/`-row` 同族，将来若要「贴在一整块玻璃内部的评论条」仍可用。**不要把它推广到列表行**：`-row` 的调用点要的就是轻透感 |
 | **`.lg-stage-mica`** | 约 924（兜底变量 :267-279 / :516-529） | **媒体舞台底板**（2026-12）：不再用 `bg-black`，改成「近黑/近白中性底 + 图片边缘主题色的径向染色」（mica 观感）。`background-color: var(--stage-base)`；`background-image` 是 `--lg-noise` + `radial-gradient(130% 115% at 50% 50%, transparent 38%, var(--stage-glow) 100%)` —— **中心透明、只在四缘上色**，因为画面居中时眼睛比较的是「画面边缘 ↔ 留边」，中间那一圈被画面盖住，染色铺在那里纯属浪费还会让留边看起来更脏。整层**必须不透明**（翻页时下层页的留边会从上层透明留边里透出来，见 `ui_components.md` 的 media-pager）。`--stage-*` 全部由 `hooks/useStageBackdrop` 在运行时算出，`:root`/`.dark` 里各有一套**兜底值**（`--stage-base`、`--stage-glow` + 9 个浮层控件色：`--stage-fg` / `-fg-soft` / `-fg-muted` / `-dot-off` / `-chip-bg` / `-arrow-bg` / `-arrow-bg-hover` / `-scrim-from` / `-scrim-via`），保证 JS 没跑完时也有可读配色。⚠️ 不要在组件里再写死 `text-white` / `bg-black/45`，用上述变量 |
-| **`.lg-material-flat`** | 约 855-905 | **无模糊内容材质**（2026-12）。与 `.lg-material` 同一套画布/噪点/描边/投影，但**没有 `backdrop-filter`**，填充改用 `--lg-fill-material-flat`（material 密度 + 14%）。**按「实例数」二选一**：内容层模糊本身合法，预算是一屏 ≤8 个并发模糊实例；**实例数会跟内容量一起增长的容器必须用 flat**。已落地先例：① 瀑布流卡片（不虚拟化、卡片永不卸载，几百个活模糊层把渲染进程内存推到几百 MB~1GB，滚动一下就涨到 800MB）；② 截图图库缩略图网格（不分页不虚拟化，且 16:10 主体已被封面图铺满，壁纸只在圆角漏出几像素，模糊看不出效果却照付合成成本）；③ **feed 详情页视口外的评论卡**（`IntersectionObserver` 按视口判定，屏外的用 `-flat`；条数随翻页无上限）；④ **卡内含有 `backdrop-filter` 子件时的宿主**（feed 详情的互动条含 2 个 `lg-control`、视频滑出面板含 `GlassButton` 返回键）—— 此时选 flat 不是因为实例数，而是因为嵌套禁令（见 `.lg-material-comment` 条与「性能预算」）。⚠️ ④ 的反面同样成立：**把卡内按钮换成不带 `.lg-control` 的变体后，宿主就能升回 `.lg-material`** —— feed 详情的作者行与作者主页资料区原先都因此判为 flat，2026-12 把关注按钮从 `primary`/`secondary` 改成 `ghost`（纯透明、无玻璃层）后两处都升成了真玻璃。判断时先看按钮的 `variant`，而不是看到按钮就判 flat。反向约束：**同一张 flat 卡内也不要再塞 `backdrop-filter` 子件**（如 `lg-control` 删除键、玻璃 chip）——一卡一层、卡数无上限，等于绕过本类；这类角标/浮层统一用实色（`MEDIA_BADGE_CLASS` 是范例）。⚠️ 它**刻意不在**下条那份 `:is(...)` 宿主列表里：那条会给宿主写 `background: transparent`，正好抹掉 flat 自己的填充；它把填充声明在**另一段** `@layer components` 里（宿主规则仍复用 `position:relative; z-index:0`）。`::before` 只承载 `box-shadow: var(--lg-edge-layers)`（边缘高光）。无原生磨砂平台（`data-window-effects="fallback"`）退化为纯 `--surface` 实底 |
+| **`.lg-material-flat`** | 约 855-905 | **无模糊内容材质**（2026-12）。与 `.lg-material` 同一套画布/噪点/描边/投影，但**没有 `backdrop-filter`**，填充改用 `--lg-fill-material-flat`（material 密度 + 14%）。**按同时挂载的模糊实例数选择**：内容层模糊本身合法，预算是一屏 ≤8 个并发模糊实例；**未虚拟化、实例数随数据增长的容器必须用 flat**。当前先例：① Feed 发现/搜索等未虚拟化网格卡片；② 截图图库缩略图网格（不分页不虚拟化，且 16:10 主体已被封面图铺满，壁纸只在圆角漏出几像素，模糊收益低）；③ **feed 详情页视口外的评论卡**（`IntersectionObserver` 按视口判定，屏外的用 `-flat`；条数随翻页无上限）；④ **卡内含有 `backdrop-filter` 子件时的宿主**（feed 详情的互动条含 2 个 `lg-control`、视频滑出面板含 `GlassButton` 返回键）—— 此时选 flat 是因为嵌套禁令（见 `.lg-material-comment` 条与「性能预算」）。⚠️ ④ 的反面同样成立：把卡内按钮换成不带 `.lg-control` 的变体后，宿主可升回 `.lg-material`；判断时先看 `variant`。反向约束：flat 卡内也不要再塞 `backdrop-filter` 子件，角标/浮层统一用实色（`MEDIA_BADGE_CLASS` 是范例）。⚠️ Feed 首页 stream **不是 flat 的适用场景**：它已由 TanStack Virtual 虚拟化，overscan=1，帖子必须用 `.lg-material` 真毛玻璃；改回 flat 会退化成普通半透明底。未虚拟化的无限列表仍必须用 flat。`::before` 只承载 `box-shadow: var(--lg-edge-layers)`；无原生磨砂平台（`data-window-effects="fallback"`）退化为纯 `--surface` 实底 |
 | `.lg-scrim` | 708-712 | 全屏遮罩（黑 35% + `blur(calc(--lg-blur * 0.4))`）。它是玻璃浮层的**祖先**（modal 的 `Backdrop` 包着 `Dialog`），入场必须用 `@keyframes lg-backdrop-in`（背景色渐显）而不是 opacity 淡入，否则内部弹窗的玻璃在入场期间会发虚 |
 | `.dashboard-card-shell` | 438-467 | **仪表板卡片壳（唯一约束点）**：`:has(> div > .lg-material)` 检测到卡片根自带材质时退位为透明纯容器；始终负责圆角/裁切/阴影 |
 | `.lg-native` | 476-490 | 原生磨砂窗口层（托盘 Acrylic）：不叠 webview 模糊，只压渐变 |

@@ -60,7 +60,7 @@ const SEGMENTED_SIZE: Record<FeedSegmentedSize, string> = {
  * - `solid`（默认）：**主开关**。选中态是实底主色（`lg-control lg-solid`）。
  * - `subtle`：**次级筛选**。选中态是主色的浅色底（`bg-primary/15`），不抢主色。
  *
- * # 为什么次级筛选不用玻璃
+ * # 为什么次级筛选按钮各自不用玻璃
  *
  * 一是**层级**：同一条工具条上同时有一个实底主色的主开关（推荐 / 关注）和
  * 一组同样实底主色的筛选芯片（七个游戏分区）时，两组互相抢眼，谁是主开关
@@ -70,6 +70,8 @@ const SEGMENTED_SIZE: Record<FeedSegmentedSize, string> = {
  * 二是**成本**：`lg-control` 的 `::before` 是一层活的 `backdrop-filter`，
  * 而 `globals.css` 末尾的性能预算是「同屏 ≤ 8 个」。七个筛选芯片各挂一层
  * 模糊，既超预算又只是小色块（模糊在小面积上几乎看不出收益）。
+ * 需要完整磨砂底时，通过 `className` 给**整组**加一个 `lg-control`，
+ * 共享单层模糊，不要给每个按钮各加一层。
  */
 export type FeedSegmentedVariant = "solid" | "subtle";
 
@@ -125,12 +127,12 @@ export function FeedSegmented<T extends string | number>({
               variant === "subtle"
                 ? active
                   ? // 次级筛选的选中态：浅主色底 + 主色文字。
-                    // 不带 `lg-control` —— 这一组动辄七八项，每项一层
+                    // 按钮不带 `lg-control` —— 这一组动辄七八项，每项一层
                     // backdrop-filter 会顶穿同屏预算（见 globals.css 末尾）。
                     // 选中项也要有 hover 反馈（略加深），否则鼠标停在当前
                     // 选项上一点反应都没有，像是「按不动」。
-                    "border-primary/50 bg-primary/15 text-primary-text hover:bg-primary/25"
-                  : "border-separator/60 text-muted lg-hoverable hover:text-foreground"
+                    "border-transparent bg-primary/15 text-primary-text hover:bg-primary/25"
+                  : "border-transparent text-muted lg-hoverable hover:bg-foreground/[0.05] hover:text-foreground"
                 : active
                   ? "lg-control lg-solid border-primary/60 bg-primary text-primary-foreground shadow-[inset_0_1px_1px_var(--lg-edge-glint)]"
                   : "lg-control lg-glass-interactive border-separator/70 text-muted hover:text-foreground",

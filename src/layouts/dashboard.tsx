@@ -433,7 +433,7 @@ function DashboardShell({ children }: DashboardLayoutProps) {
 
         <div className="relative z-10 flex flex-1 flex-col overflow-hidden min-w-0">
           {/*
-           * 滚动容器**不带内边距**：推流页里既有「会滚动的瀑布流」也有
+           * 滚动容器**不带内边距**：推流页里既有「纵向虚拟帖子流」也有
            * 「整窗内容视图（详情 / 搜索 / 作者主页）」，两者的留白策略不同，
            * 由 `MediaFeedPage` 自己按当前视图决定。放在这里会让整窗视图
            * 四周多出一圈 padding —— 视频详情就不再是「整个窗口」了。
