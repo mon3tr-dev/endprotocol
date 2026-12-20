@@ -398,9 +398,9 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 | `LOAD_MORE_RETRY_DELAY` | media-feed.tsx:95 | 补页失败后退避 **5000ms**。⚠️ 失败**不关** `hasMore`（旧实现关了：一次瞬时故障就把列表永久变成「没有更多了」，只能整页刷新），退避到点会主动 `kick` 一次水位 |
 | `readScrollAncestor` | media-feed.tsx:137 | 找真正的滚动祖先（外层 `<main>`）。**只看 CSS `overflow-y`**，绝不要求「此刻真能滚」——后者在内容没撑满时会让它一路找到 `html`，几何全错 |
 | `settleScrollTop` | media-feed.tsx:160 | 写 `scrollTop` 并在**最多 2 帧**内重试（仅当 `|scrollTop − target| ≥ 1`）。瀑布流重新挂上那一帧高度基本已定，但列宽（`ResizeObserver`）/字体可能晚一帧 —— 高度没撑开时写入会被**夹到**偏上的位置。到位就立刻停，不跟用户抢滚动 |
-| `measureRemainingPages` | :166 | `(scrollHeight − clientHeight − scrollTop) ÷ 页高` = 还剩几页。用滚动容器的纯几何，而不是 `offsetTop` / `getBoundingClientRect()`（后者含页头与坐标原点误差）。**负值 = 内容还没撑满** → 一定补页 |
-| `refreshPageHeight` / `pageHeightRef` | :224 / :194 | 页高 = `scrollHeight ÷ 已加载页数`（瀑布流高度取决于封面比例，条目数不代表高度，只能实测）。**必须先刷新页高再算水位**，否则补页晚一帧 |
-| `useScrollWatermark` | :250 | 订阅 scroll / resize / `ResizeObserver(内容容器)` + rAF 节流，回调 `(remainingPages)`；返回 `kick()` 供退避到点后主动重估。⚠️ 不能用 `IntersectionObserver`：它只在**进出边界那一瞬**回调，追加内容后哨兵若没真正移出边界就再也不触发 —— 这就是「拉到底没反应」的根因 |
+| `measureRemainingPages` | :186 | `(scrollHeight − clientHeight − scrollTop) ÷ 页高` = 还剩几页。用滚动容器的纯几何，而不是 `offsetTop` / `getBoundingClientRect()`（后者含页头与坐标原点误差）。**负值 = 内容还没撑满** → 一定补页 |
+| `refreshPageHeight` / `pageHeightRef` | :244 / :214 | 页高 = `scrollHeight ÷ 已加载页数`（瀑布流高度取决于封面比例，条目数不代表高度，只能实测）。**必须先刷新页高再算水位**，否则补页晚一帧 |
+| `useScrollWatermark` | :270 | 订阅 scroll / resize / `ResizeObserver(内容容器)` + rAF 节流，回调 `(remainingPages)`；返回 `kick()` 供退避到点后主动重估。⚠️ 不能用 `IntersectionObserver`：它只在**进出边界那一瞬**回调，追加内容后哨兵若没真正移出边界就再也不触发 —— 这就是「拉到底没反应」的根因 |
 | `handleWatermark` | :1196 | 水位 ≤ 3 页 → `loadMore(silent = true)`；已经见底（≤ 0.5 页）→ `silent = false` 点亮底部指示器 |
 | `pagesLoadedRef` / `retryTimerRef` / `watermarkKickRef` | :463 / :1069 / :1077 | 已加载页数（算页高的分母）/ 失败退避计时 / 主动重估入口 |
 | `VIDEO_QUEUE_MIN` | media-feed.tsx:353 | 连播队列至少 **2** 条视频才启用「播完自动下一条」（只有一条时会切回自己，表现为卡住） |
@@ -421,10 +421,10 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 | `refreshUnread` | media-feed.tsx:722 | 拉未读角标。⚠️ 用 `unreadTotalCount(count)`（`types/feed.ts`）而**不是** `count.total` —— 后者只统计互动，系统消息/活动通知一条不算，导致「有未读但角标不亮」。失败静默（保持「无角标」而不是留一个过期数字）。**带会话栅栏**：回来时序号变了就整个丢弃（含失败分支），否则切账户时旧响应会把新账号的角标清空 |
 | `pushView` / `popView` / `openEntry` / `openAuthor` | media-feed.tsx:566 / 607 / 688 / 695 | 压栈（**压栈前**读 `scrollTop` 存进 `feedScrollRef`，并 `holdReferenced` 按住眼前一屏封面）/ 弹栈（重置连播会话；滚动还原与 `unpin` 都交给 `useLayoutEffect`）/ 打开详情 / 打开主页 |
 | `openNotificationLink` | media-feed.tsx:772 | **所有「文本里的链接」的统一落点**（通知、简介、合集简介、正文行内链接）。经 `parseNotificationLink` 归一：站内帖子（`skland://detail?id=` 或 `skland.com/article?id=`）先 `fetchSklandFeedItem` 换完整条目再 `pushView({kind:"detail", origin:null})`，失败退回网页版；其余交给 `openInAppBrowser`。⚠️ 从消息里点进来没有卡片可量，`origin` 传 `null`（退化成淡入） |
-| `replaceTopEntry` | media-feed.tsx:1412 | 连播切下一条（**播完自动切**与**上滑手动切**共用）：**替换栈顶**而不是压栈（否则连播一串会堆几十层，返回要按几十次），并置 `animateIn: false` —— 切条那一帧画面已被上一条的滑动/甩出动画带到位，再播一次打开动画就是「刚滑到位又闪一下」 |
-| `accountOptions` | media-feed.tsx:1330 | 账户下拉选项：`{value, label, icon: <SelectAvatar …/>, hint?}`。**头像走 `icon` 而不是拼进 `label`**；`hint` 只在昵称重复时填 `userId`（多服小号同名时分不清），固定账户则显示「已固定」 |
-| `masonryItems` / `columns` / `layoutColumns` / `gridClass` | media-feed.tsx:1377 / 1386 / 1376 / 1388 | 带 `{key, aspect, entry}` 的条目 → `useMasonryColumns` 分列结果；列数由 `useMediaQuery` 真实断点（1024/640）给 4/3/2。**必须同时驱动 JS 分列与 CSS 栅格**，只改一边会少掉整列内容（Tailwind 不能拼类名，所以映射成静态字面量） |
-| `autoAdvanceQueue` | media-feed.tsx:1396 | `videoQueue.length >= VIDEO_QUEUE_MIN ? videoQueue : undefined`，传给详情视图决定是否启用连播 |
+| `replaceTopEntry` | media-feed.tsx:1424 | 连播切下一条（**播完自动切**与**上滑手动切**共用）：**替换栈顶**而不是压栈（否则连播一串会堆几十层，返回要按几十次），并置 `animateIn: false` —— 切条那一帧画面已被上一条的滑动/甩出动画带到位，再播一次打开动画就是「刚滑到位又闪一下」 |
+| `accountOptions` | media-feed.tsx:1342 | 账户下拉选项：`{value, label, icon: <SelectAvatar …/>, hint?}`。**头像走 `icon` 而不是拼进 `label`**；`hint` 只在昵称重复时填 `userId`（多服小号同名时分不清），固定账户则显示「已固定」 |
+| `masonryItems` / `columns` / `layoutColumns` / `gridClass` | media-feed.tsx:1389 / 1386 / 1376 / 1388 | 带 `{key, aspect, entry}` 的条目 → `useMasonryColumns` 分列结果；列数由 `useMediaQuery` 真实断点（1024/640）给 4/3/2。**必须同时驱动 JS 分列与 CSS 栅格**，只改一边会少掉整列内容（Tailwind 不能拼类名，所以映射成静态字面量） |
+| `autoAdvanceQueue` | media-feed.tsx:1408 | `videoQueue.length >= VIDEO_QUEUE_MIN ? videoQueue : undefined`，传给详情视图决定是否启用连播 |
 | `feedTab` / `setFeedTab` | media-feed.tsx:448 | 首页 Tab：`"recommend"` / `"follow"`。⚠️ 切到「关注」是换**端点**（`/api/v2/feed/index`），不复用推荐流的 `list_id` / `pageToken` 状态 —— `loadFirstPage` / `loadMore` 都按它分支 |
 | `pinnedUserId` / `setPinnedUserId` | media-feed.tsx:938 | 被固定的 Feed 账户（设置项「Feed 固定账户」）。空串 = 不固定 |
 

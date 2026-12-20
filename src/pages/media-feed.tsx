@@ -1318,6 +1318,18 @@ export default function MediaFeedPage() {
   const gameOptions = useMemo(() => [GAME_ALL, 1, 2, 3, 4, 100, 101], []);
 
   /**
+   * 游戏分区筛选的胶囊选项。
+   *
+   * 单独 `useMemo`：工具条每次渲染都会重建 `options` 数组的话，
+   * `FeedSegmented` 的每一项都会重新渲染（七个按钮 × 每次滚动/点赞）。
+   */
+  const gameFilterOptions = useMemo(
+    () =>
+      gameOptions.map((id) => ({ value: id, label: gameLabel(id) })),
+    [gameLabel, gameOptions],
+  );
+
+  /**
    * 账户下拉选项：带头像。
    *
    * 头像与昵称分开传（`icon` / `label`）而不是拼进 `label`：`GlassSelect`
@@ -1573,15 +1585,23 @@ export default function MediaFeedPage() {
       <PageHeader
         title={title}
         description={subtitle}
-        className="mb-3"
+        className="mb-2.5"
         actions={
           /*
-           * 头部操作区。
+           * 头部操作区：**两组**控件，用竖线分隔。
            *
-           * 「搜索 / 消息中心 / 我的收藏 / 关注与粉丝」是**固定入口**（点进去
-           * 是另一个页面），「账户 / 刷新」作用于**当前这份列表**。
+           * 左组 = 「去哪里」（搜索 / 消息 / 收藏 / 关注与粉丝），四个**固定
+           * 入口**，点进去是另一个页面；右组 = 「对当前这份数据做什么」（账户 /
+           * 刷新），两个**作用于列表本身**的操作。
+           *
+           * 之前六个控件一字排开、全是同款 `secondary` 玻璃按钮，账户下拉
+           * 还夹在中间 —— 「跳走」和「就地操作」混成一排，用户扫一眼分不出
+           * 哪些会离开当前页面。分成两组后语义一眼可辨。
+           *
+           * ⚠️ 分隔线用 `div` 而不是给按钮加边框：按钮自己有玻璃底，插一条
+           * 线进去会变成「线压在玻璃上」，深色主题下像一道划痕。
            */
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          <div className="flex flex-wrap items-center justify-start gap-1.5 sm:justify-end">
             <GlassButton
               size="sm"
               variant="secondary"
@@ -1652,6 +1672,11 @@ export default function MediaFeedPage() {
               <UsersIcon className="h-4 w-4" />
             </GlassButton>
 
+            <span
+              aria-hidden
+              className="mx-0.5 hidden h-5 w-px shrink-0 bg-separator/70 lg:block"
+            />
+
             {accounts.length > 1 ? (
               <GlassSelect
                 size="sm"
@@ -1674,19 +1699,33 @@ export default function MediaFeedPage() {
       />
 
       {/*
-       * 顶部两行：Tab（推荐 / 关注）+ 游戏筛选。
+       * 顶部工具条：Tab（推荐 / 关注）+ 游戏筛选，**同一行**。
        *
-       * 两者用的是**同一套胶囊样式**（`lg-control` + 玻璃层提亮走 ::before），
-       * 但语义不同：Tab 换的是**数据源**（另一个端点），游戏筛选换的是
-       * **当前数据源里的筛选条件**。
+       * 两者用的是同一个 `FeedSegmented` 控件，但语义不同：Tab 换的是
+       * **数据源**（另一个端点），游戏筛选换的是**当前数据源里的筛选条件**。
+       * 层级靠尺寸与强调档区分（见下方说明）。
        *
        * 「关注」Tab 下**不显示**游戏筛选 —— 关注流端点不接受这些参数，
        * 服务端也不会真的按它们过滤（见 `FeedFollowView` 的注释）。给用户
        * 一个「看起来能筛、其实不筛」的控件比不给更糟。
+       *
+       * # 为什么从两行收成一行
+       *
+       * 之前是「Tab 一行 + 七个游戏胶囊一行」，两行都是同款同大的胶囊，
+       * 扫一眼分不出哪两个是 Tab、哪七个是筛选 —— 加上页头的六个按钮，
+       * 首屏有三排控件，视觉上全是同一种东西，这就是「很乱」的来源。
+       *
+       * 现在靠**尺寸 + 强调档**建立层级（`FeedSegmented` 的 `size` /
+       * `variant`）：Tab 是大一号的主开关（实底主色），分区筛选是常规档的
+       * 次级筛选（浅主色底），中间再插一条竖分隔线。层级一眼可辨，且只占
+       * 一行 —— 内容（瀑布流）能多露一整屏。
+       *
+       * 窄屏放不下时靠 `flex-wrap` 自然换行，不会溢出。
        */}
-      <div className="mb-2 flex flex-wrap items-center gap-1.5">
+      <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
         <FeedSegmented
           ariaLabel={t("media_feed_page.feed_tabs_label")}
+          size="lg"
           value={feedTab}
           onChange={setFeedTab}
           options={[
@@ -1700,35 +1739,30 @@ export default function MediaFeedPage() {
             },
           ]}
         />
-      </div>
 
-      {feedTab === "recommend" ? (
-        <div className="mb-3 flex flex-wrap items-center gap-1.5">
-          {gameOptions.map((id) => {
-            const active = gameId === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setGameId(id)}
-                aria-pressed={active}
-                className={[
-                  "relative z-0 inline-flex shrink-0 items-center rounded-full border px-2.5 py-1 text-[11px] font-medium",
-                  "[transition:color_var(--lg-dur-fast)_var(--lg-ease-standard),border-color_var(--lg-dur-fast)_var(--lg-ease-standard)]",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
-                  active
-                    ? // 选中：实底主色，玻璃层只留边缘高光（lg-solid 语义），
-                      // 否则 ::before 的 tint 会把主色压成灰紫
-                      "lg-control lg-solid border-primary/60 bg-primary text-primary-foreground shadow-[inset_0_1px_1px_var(--lg-edge-glint)]"
-                    : "lg-control lg-glass-interactive border-separator/70 text-muted hover:text-foreground",
-                ].join(" ")}
-              >
-                {gameLabel(id)}
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
+        {/*
+         * 「关注」Tab 下**不显示**游戏筛选 —— 关注流端点不接受这些参数，
+         * 服务端也不会真的按它们过滤（见 `FeedFollowView` 的注释）。给用户
+         * 一个「看起来能筛、其实不筛」的控件比不给更糟。
+         *
+         * 分隔线跟着筛选条一起出现/消失 —— Tab 右边光秃秃一根竖线是噪音。
+         */}
+        {feedTab === "recommend" ? (
+          <>
+            <span
+              aria-hidden
+              className="hidden h-5 w-px shrink-0 bg-separator/70 lg:block"
+            />
+            <FeedSegmented
+              ariaLabel={t("media_feed_page.game_filter_label")}
+              variant="subtle"
+              value={gameId}
+              onChange={setGameId}
+              options={gameFilterOptions}
+            />
+          </>
+        ) : null}
+      </div>
 
       {loading && entries.length === 0 ? (
         <LoadingBlock label={t("media_feed_page.loading")} />

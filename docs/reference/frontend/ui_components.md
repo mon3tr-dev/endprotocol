@@ -311,13 +311,18 @@
 
 ## `src/components/feed/feed-segmented.tsx`
 **职责**：feed 内通用的**分段胶囊**（互斥单选），替代各视图里各自手写的 Tab 条。
-**导出**：`FeedSegmented<T extends string | number>`（props: `options: {value, label, dot?}[]` / `value` / `onChange` / `ariaLabel` / `className?`）。
+**导出**：`FeedSegmented<T extends string | number>`（props: `options: {value, label, dot?}[]` / `value` / `onChange` / `ariaLabel` / `className?` / `size?` / `variant?`）、类型 `FeedSegmentedSize`、`FeedSegmentedVariant`。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `FeedSegmented` | feed-segmented.tsx:42 | 选中 `lg-control lg-solid bg-primary text-primary-foreground`，未选中 `lg-control lg-glass-interactive border-separator/70 text-muted`；`dot` 用于「有新内容」的小圆点 |
+| `FeedSegmented` | feed-segmented.tsx:89 | `variant="solid"`（默认）：选中 `lg-control lg-solid bg-primary text-primary-foreground`，未选中 `lg-control lg-glass-interactive border-separator/70 text-muted`；`dot` 用于「有新内容」的小圆点 |
+| `FeedSegmentedSize` / `SEGMENTED_SIZE` | feed-segmented.tsx:48 / 50 | 尺寸档：`md` = `px-2.5 py-1 text-[11px] font-medium`（工具条常规档），`lg` = `px-4 py-2 text-[13px] font-semibold`（**页面级主开关**）。首页用它把「推荐 / 关注」与同行的游戏分区筛选区分开 |
+| `FeedSegmentedVariant` | feed-segmented.tsx:74 | 强调档：`solid`（默认，主开关）/ `subtle`（**次级筛选**：选中 `border-primary/50 bg-primary/15 text-primary-text hover:bg-primary/25`，未选中 `border-separator/60 text-muted lg-hoverable`）。`subtle` **不带 `lg-control`** —— 一组七八项各挂一层 `backdrop-filter` 会顶穿 globals.css 末尾「同屏 ≤ 8」的预算 |
 
 **备注**：容器用 `role="group"` + 每个按钮 `aria-pressed`，**刻意不用 `role="tablist"`** —— 这些分段切换的是同页内的数据段，没有配套的 `role="tabpanel"` 与方向键语义，声明成 tablist 会让读屏器期待一套并不存在的键盘交互。
+
+- **尺寸与强调档是配套的两根杠杆**：`size` 管「多大」（主开关 vs 次级筛选），`variant` 管「多强调」（实底主色 vs 浅主色底）。首页工具条两者同时用上才有清晰层级。
+- `subtle` 档的 hover 底色由 `lg-hoverable` 提供（改宿主 `background-color`），所以按钮的 transition 里**必须**包含 `background-color`，否则 hover 底色是「啪」地一下出现。
 
 ## `src/components/feed/feed-notifications-view.tsx`
 **职责**：消息中心**整窗视图**：`互动提醒`（最新消息 + 互动统计卡）+ `活动中心`（按游戏筛选的通知列表，触底翻页）。
@@ -371,10 +376,10 @@
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
 | `LOAD_MORE_MARGIN` | feed-relation-view.tsx:23 | 触底提前量 600px（整窗视图内部滚动） |
-| `FeedRelationView` | feed-relation-view.tsx:59 | 分段胶囊切「关注 / 粉丝 / 互关」（`kind` 1/2/3），`RELATION_PAGE_SIZE`（=10）分页 + `IntersectionObserver` 触底；内部 `overflow-y-auto scroll-touch` |
+| `FeedRelationView` | 约 59 | 分段胶囊切「关注 / 粉丝 / 互关」（`kind` 1/2/3），`RELATION_PAGE_SIZE`（=10）分页 + `IntersectionObserver` 触底；内部 `overflow-y-auto scroll-touch` |
 | `avatarRefs` / `registerAvatar` / `handleOpenAuthor` | 约 92 | 头像元素登记表：打开作者主页时把**头像元素**交给页面层（共享元素缩放动画的起点）。⚠️ 不用 `data-*` 选择器回头查 DOM —— 列表重排后同一个选择器可能已经指向别的行 |
-| `visibleIds` / `visibleIdsRef` | 约 124 / 125 | **当前在视口内的行 id 集合**（含 20% 余量）。决定该行用真玻璃还是 `-flat`，见下方备注 |
-| `scrollRef` / `rowObserverRef` / `observedRowsRef` | 约 132-136 | 观察器与行登记表：`root` = 列表滚动容器，`rootMargin: "20% 0px"` |
+| `visibleIds` / `visibleIdsRef` | 约 124 | **当前在视口内的行 id 集合**（含 20% 余量）。决定该行用真玻璃还是 `-flat`，见下方备注 |
+| `scrollRef` / `rowObserverRef` / `observedRowsRef` | 约 127-131 | 观察器与行登记表：`root` = 列表滚动容器，`rootMargin: "20% 0px"` |
 | `handleToggleFollow` | 约 308 | 行内「关注 / 已关注」按钮。**乐观更新 + 失败严格回滚**（`relation/change` 不返回新状态，本地翻转是唯一真相） |
 | `title` / `emptyTitle` | 约 340 / 346 | 视图标题与空态文案，按 `kind` 变。两者**共用同一份来源** —— 分段标签与空态文案必须一致，否则切到「粉丝」却显示「关注列表为空」 |
 

@@ -30,6 +30,49 @@ export interface FeedSegmentedOption<T extends string | number> {
   dot?: boolean;
 }
 
+/**
+ * 分段胶囊的尺寸档。
+ *
+ * - `md`（默认）：工具条里的常规档 —— 11px 小胶囊。
+ * - `lg`：**页面级主开关**（首页的「推荐 / 关注」）—— 更大的字号与内边距，
+ *   用来把它和**同一条工具条**里的次级筛选（游戏分区）区分开。
+ *
+ * # 为什么用尺寸而不是颜色建立层级
+ *
+ * 首页的工具条上同时有「数据源 Tab」和「分区筛选」两组互斥单选，它们
+ * 之前是**同款同大的胶囊**、还各占一行 —— 扫一眼分不出哪两个是 Tab、
+ * 哪七个是筛选，整片看着就是「很乱」。颜色已经没有余量可分（选中态要
+ * 实底主色才能在玻璃上读出来），那就从尺寸下手：主开关大一档、次级
+ * 筛选保持常规档，层级一眼可辨。
+ */
+export type FeedSegmentedSize = "md" | "lg";
+
+const SEGMENTED_SIZE: Record<FeedSegmentedSize, string> = {
+  md: "px-2.5 py-1 text-[11px] font-medium",
+  /* 主开关要比常规档**明显**大一圈（字号 +1 级、内边距 +1 级、字重加粗），
+   * 否则两组并排时层级差得太弱，「哪个是主开关」还是看不出来。 */
+  lg: "px-4 py-2 text-[13px] font-semibold",
+};
+
+/**
+ * 分段胶囊的强调档。
+ *
+ * - `solid`（默认）：**主开关**。选中态是实底主色（`lg-control lg-solid`）。
+ * - `subtle`：**次级筛选**。选中态是主色的浅色底（`bg-primary/15`），不抢主色。
+ *
+ * # 为什么次级筛选不用玻璃
+ *
+ * 一是**层级**：同一条工具条上同时有一个实底主色的主开关（推荐 / 关注）和
+ * 一组同样实底主色的筛选芯片（七个游戏分区）时，两组互相抢眼，谁是主开关
+ * 一眼看不出来 —— 那正是首页工具条显得乱的原因。改成浅主色底之后，主次
+ * 一眼可辨。
+ *
+ * 二是**成本**：`lg-control` 的 `::before` 是一层活的 `backdrop-filter`，
+ * 而 `globals.css` 末尾的性能预算是「同屏 ≤ 8 个」。七个筛选芯片各挂一层
+ * 模糊，既超预算又只是小色块（模糊在小面积上几乎看不出收益）。
+ */
+export type FeedSegmentedVariant = "solid" | "subtle";
+
 export interface FeedSegmentedProps<T extends string | number> {
   options: FeedSegmentedOption<T>[];
   value: T;
@@ -37,6 +80,10 @@ export interface FeedSegmentedProps<T extends string | number> {
   /** 整组的无障碍名称（必填：屏幕上不止一组胶囊） */
   ariaLabel: string;
   className?: string;
+  /** 尺寸档，默认 `md`（工具条常规档） */
+  size?: FeedSegmentedSize;
+  /** 强调档，默认 `solid`（主开关） */
+  variant?: FeedSegmentedVariant;
 }
 
 export function FeedSegmented<T extends string | number>({
@@ -45,6 +92,8 @@ export function FeedSegmented<T extends string | number>({
   onChange,
   ariaLabel,
   className = "",
+  size = "md",
+  variant = "solid",
 }: FeedSegmentedProps<T>) {
   return (
     <div
@@ -61,12 +110,30 @@ export function FeedSegmented<T extends string | number>({
             aria-pressed={active}
             onClick={() => onChange(option.value)}
             className={[
-              "relative z-0 inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium",
-              "[transition:color_var(--lg-dur-fast)_var(--lg-ease-standard),border-color_var(--lg-dur-fast)_var(--lg-ease-standard)]",
+              "relative z-0 inline-flex shrink-0 items-center gap-1 rounded-full border",
+              SEGMENTED_SIZE[size],
+              /*
+               * `background-color` 也要在过渡里：`subtle` 档的未选中态用
+               * `lg-hoverable` 做 hover 反馈，而它是在宿主上改背景色的。
+               * 过渡里漏掉这一项，hover 底色就是「啪」地一下出现。
+               *
+               * 玻璃档不受影响 —— `lg-glass-interactive` 的提亮走 `::before`
+               * 上的过渡（globals.css），宿主这一条只管文字与边框。
+               */
+              "[transition:color_var(--lg-dur-fast)_var(--lg-ease-standard),border-color_var(--lg-dur-fast)_var(--lg-ease-standard),background-color_var(--lg-dur-fast)_var(--lg-ease-standard)]",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
-              active
-                ? "lg-control lg-solid border-primary/60 bg-primary text-primary-foreground shadow-[inset_0_1px_1px_var(--lg-edge-glint)]"
-                : "lg-control lg-glass-interactive border-separator/70 text-muted hover:text-foreground",
+              variant === "subtle"
+                ? active
+                  ? // 次级筛选的选中态：浅主色底 + 主色文字。
+                    // 不带 `lg-control` —— 这一组动辄七八项，每项一层
+                    // backdrop-filter 会顶穿同屏预算（见 globals.css 末尾）。
+                    // 选中项也要有 hover 反馈（略加深），否则鼠标停在当前
+                    // 选项上一点反应都没有，像是「按不动」。
+                    "border-primary/50 bg-primary/15 text-primary-text hover:bg-primary/25"
+                  : "border-separator/60 text-muted lg-hoverable hover:text-foreground"
+                : active
+                  ? "lg-control lg-solid border-primary/60 bg-primary text-primary-foreground shadow-[inset_0_1px_1px_var(--lg-edge-glint)]"
+                  : "lg-control lg-glass-interactive border-separator/70 text-muted hover:text-foreground",
             ].join(" ")}
           >
             {option.label}
