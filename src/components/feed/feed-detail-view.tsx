@@ -686,7 +686,7 @@ function FeedInfoPanel({
               <span
                 key={tag.id}
                 title={tag.description || tag.name}
-                className="rounded-full bg-foreground/[0.07] px-2.5 py-1 text-[11px] text-foreground/75"
+                className="lg-material relative rounded-full px-2.5 py-1 text-[11px] text-foreground/75 shadow-none"
               >
                 {tag.name}
               </span>
@@ -696,7 +696,7 @@ function FeedInfoPanel({
 
         {/* 【点赞 / 收藏 / 评论】—— 点赞与收藏是真按钮，由用户显式点击 */}
         {actionError ? <p role="alert" className="rounded-lg bg-danger/10 px-2.5 py-1.5 text-xs text-danger">{actionError}</p> : null}
-        {attitudeOpen ? <div role="group" aria-label={t("media_feed_page.attitude_picker_label")} className="flex flex-wrap items-center gap-1 rounded-xl border border-separator/60 bg-foreground/[0.03] p-2">{attitudeOptions.map((option) => <button key={option.id} type="button" aria-pressed={liked && selectedAttitude === option.id} disabled={actionBusy} onClick={() => onSelectAttitude(option)} className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs transition-colors ${liked && selectedAttitude === option.id ? "bg-primary text-primary-foreground" : "bg-foreground/[0.05] text-foreground hover:bg-primary/15"}`}><span>{option.static ? <RemoteThumb src={option.static} alt="" className="h-6 w-6 object-contain" fallbackClassName="h-6 w-6" /> : null}</span>{option.name}{liked && selectedAttitude === option.id ? " ✓" : ""}</button>)}</div> : null}
+        {attitudeOpen ? <div role="group" aria-label={t("media_feed_page.attitude_picker_label")} className="lg-material flex flex-wrap items-center gap-1 rounded-xl border border-separator/60 p-2">{attitudeOptions.map((option) => <button key={option.id} type="button" aria-pressed={liked && selectedAttitude === option.id} disabled={actionBusy} onClick={() => onSelectAttitude(option)} className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs transition-colors ${liked && selectedAttitude === option.id ? "bg-primary text-primary-foreground" : "bg-foreground/[0.05] text-foreground hover:bg-primary/15"}`}><span>{option.static ? <RemoteThumb src={option.static} alt="" className="h-6 w-6 object-contain" fallbackClassName="h-6 w-6" /> : null}</span>{option.name}{liked && selectedAttitude === option.id ? " ✓" : ""}</button>)}</div> : null}
         <div className="flex flex-wrap items-center gap-1.5">
           <button type="button" title={t("media_feed_page.more_actions")} aria-label={t("media_feed_page.more_actions")} aria-expanded={attitudeOpen} onClick={() => onAttitudeOpenChange(!attitudeOpen)} className="rounded-lg px-2 py-1 text-xs text-muted hover:bg-foreground/[0.06] hover:text-foreground">＋</button>
           {onEditItem ? <button type="button" onClick={onEditItem} className="rounded-lg px-2 py-1 text-xs text-muted hover:bg-foreground/[0.06] hover:text-foreground">{t("media_feed_page.edit_action")}</button> : null}
@@ -1131,6 +1131,8 @@ export function FeedDetailView({
 }: FeedDetailViewProps) {
   const { t } = useTranslation();
   const compact = useCompactCount();
+  const canManagePost =
+    Boolean(userId) && (entry.item.userId || entry.user?.id) === userId;
 
   /*
    * 共享元素打开动画：媒体舞台从被点的卡片封面缩放到最终位置。
@@ -1294,7 +1296,7 @@ export function FeedDetailView({
   }, [actionBusy, itemId, liked, onEntryChanged, selectedAttitude, userId]);
 
   const handleDeleteItem = useCallback(async () => {
-    if (deleteBusy || !itemId) return;
+    if (!canManagePost || deleteBusy || !itemId) return;
     setDeleteBusy(true);
     const result = await deleteSklandItem(userId, itemId);
     if (result.ok) {
@@ -1304,7 +1306,7 @@ export function FeedDetailView({
       setActionError(`${t("media_feed_page.web_action_failed")} ${result.message}`);
     }
     setDeleteBusy(false);
-  }, [deleteBusy, itemId, onDeletedItem, t, userId]);
+  }, [canManagePost, deleteBusy, itemId, onDeletedItem, t, userId]);
   /** 悬浮标题栏的收起定时器（鼠标移动时重置） */
   const chromeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** 关闭动画结束后出栈的定时器 */
@@ -1790,8 +1792,8 @@ export function FeedDetailView({
       attitudeOpen={attitudeOpen}
       onAttitudeOpenChange={setAttitudeOpen}
       onSelectAttitude={(option) => void handleAttitude(option)}
-      onEditItem={onEditItem}
-      onDeleteItem={() => setConfirmDelete(true)}
+      onEditItem={canManagePost ? onEditItem : undefined}
+      onDeleteItem={canManagePost ? () => setConfirmDelete(true) : undefined}
       actionError={actionError}
       onToggleCollect={() => void handleToggleCollect()}
       onOpenAuthor={onOpenAuthor}

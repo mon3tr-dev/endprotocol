@@ -20,7 +20,7 @@
 | `likeFeedback` / `collectFeedback` / `followFeedback` | 约 289 | 信息栏三个互动按钮的点击反馈（`useActionFeedback`，见 [entry_and_app.md](entry_and_app.md)）。光环只给视频浮层用，长条按钮上只有图标缩放 |
 | `overlayLikeFeedback` / `overlayCollectFeedback` | 约 783 | 视频浮层两个按钮的反馈，**与信息栏是两套独立状态**：位置互不相干，但 `FeedInfoPanel` 是本组件的子节点，共用一份 phase 会「点浮层、信息栏也跟着弹」 |
 | `FeedNextPreview` | 约 130 | 上滑联播的**下一条预览层**：封面 + 标题 + 作者/点赞/时间，**不挂播放器**（避免「划一下试试」也建一路 HLS）。只有当前是视频帖且有下一条时渲染 |
-| `FeedInfoPanel` | 约 220 | 作者 / 正文 / 互动合计 / 热评 / 评论列表 + 底部固定输入框。**图文帖与视频帖共用一份实现**，只是摆放容器不同。2026-12 起作者行的按钮是**关注 / 已关注**（不再是「主页」），头像与昵称都可点进作者主页。正文卡里那行「态度」chip（点赞 / 爱你 / 加油…）已删。评论卡通过 `IntersectionObserver`（`COMMENT_VISIBILITY_MARGIN`）按视口内/外切换 `.lg-material` / `-flat` |
+| `FeedInfoPanel` | 约 220 | 作者 / 正文 / 互动合计 / 热评 / 评论列表 + 底部固定输入框。**图文帖与视频帖共用一份实现**，只是摆放容器不同。2026-12 起作者行的按钮是**关注 / 已关注**（不再是「主页」），头像与昵称都可点进作者主页；帖子编辑/删除仅作者本人可用，其他作者的内容不渲染管理按钮。话题标签使用独立 `.lg-material` 玻璃胶囊；态度选择器整组使用单层玻璃面板，选项不再各自叠加模糊。正文卡里那行「态度」chip（点赞 / 爱你 / 加油…）已删。评论卡通过 `IntersectionObserver`（`COMMENT_VISIBILITY_MARGIN`）按视口内/外切换 `.lg-material` / `-flat` |
 | `COMMENT_VISIBILITY_MARGIN` | 约 146 | `"20% 0px"`。评论卡按视口可见性分档的 `IntersectionObserver` 余量：视口内（含余量）给 `.lg-material`，视口外给 `-flat`；见下方档位表 |
 | `FeedDetailViewProps` | 约 703 | `entry`（已收窄为 `FeedEntry`，视图栈保证非空）等，见上 |
 | `FeedDetailView` | 约 757 | 取数（详情 + 第一页评论）、可写点赞/收藏/关注/评论状态、查看器与视频/图文形态切换、连播调度、上滑手势 |
