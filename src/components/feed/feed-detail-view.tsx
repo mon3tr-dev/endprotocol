@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { GlassButton } from "@/components/ui/glass";
@@ -139,34 +146,28 @@ const CHROME_HIDE_DELAY = 2000;
 const CLOSE_ANIM_MS = 260;
 
 /**
- * 评论列表里前几条给**真模糊**（`.lg-material`），其余一律 `.lg-material-flat`。
+ * 评论卡按**是否在视口内**分档：视口内给真模糊（`.lg-material`），视口外
+ * 一律 `.lg-material-flat`（零 backdrop-filter）。
  *
- * # 为什么要分档，而不是全给真玻璃
+ * # 为什么不再按「前 N 条」分档
+ *
+ * 之前用固定 `LEAD_GLASS_COMMENTS = 2`，结果首屏只要露出第三条评论，就会
+ * 出现「前两张毛玻璃、后面半透明纸片」的断层 —— 同一屏里两种材质并排，
+ * 用户一眼就能看出后半截没生效。
+ *
+ * # 为什么不能在视口内全给玻璃
  *
  * 评论条数**没有上限**：`loadMoreComments` 只追加、永不卸载，翻十页就是几百
- * 条。每条挂 `.lg-material` 就是几百个活的 `backdrop-filter` 合成层，WebView2
- * 每帧都要重采样背景 —— 推荐流瀑布流当初就是这样把内存顶到数百 MB 的
- * （见 `globals.css` 里 `.lg-material-flat` 的注释）。
+ * 条。全量挂 `.lg-material` 就是几百个活的 `backdrop-filter` 合成层，
+ * WebView2 每帧都要重采样背景 —— 推荐流瀑布流当初就是这样把内存顶到数百 MB
+ * 的（见 `globals.css` 里 `.lg-material-flat` 的注释）。
  *
- * # 为什么前几条值得给
- *
- * 详情页一进来落在屏幕上半部分的，正好是作者行、正文、热评和最早的一两条
- * 评论。用户看得最久的就是这几块，玻璃质感有感知；翻到第三页之后那些卡片
- * 本来就得滚动才看得见，模糊的收益远小于它常驻的合成成本。
- *
- * # 为什么是 2
- *
- * 同屏预算 ≤ 8（全屏 scrim 计 2，见 `globals.css` 末尾「性能预算」）。本页
- * 的固定支出已经贴着上界：`frost-main` 2 + 标题栏窗口按钮组 1 + 作者行 1 +
- * 正文 1 + 热评 1 + 互动条两个 `.lg-control` 2 = 8。也就是说这份预算里
- * **不存在**给评论的余量，N 取多少都是借的。
- *
- * 借 2 而不是借 3、4：评论卡是列表里唯一会被无限追加的真玻璃，借得越少
- * 越容易在后续改动里守住；而 2 正好覆盖「进详情页不用滚动就能看到」的那
- * 两条，再往后的卡片必须滚动才可见，收益断崖式下降。若要再往这个视图加
- * 真玻璃，先减这里的 N。
+ * 视口判定与关注列表（`feed-relation-view.tsx`）同一套做法：IntersectionObserver
+ * 只管当前看得见的评论，切走即退回 `-flat`。视口内（含 20% 余量）的每一条
+ * 都是真玻璃，不会出现一屏之内材质断层；同时活着的模糊层数只跟视口容量有关，
+ * 不随翻页增长。
  */
-const LEAD_GLASS_COMMENTS = 2;
+const COMMENT_VISIBILITY_MARGIN = "20% 0px";
 
 /** 系统是否要求「减少动效」。取不到（无 matchMedia）就当没有要求。 */
 function prefersReducedMotion(): boolean {
@@ -354,6 +355,77 @@ function FeedInfoPanel({
   const compact = useCompactCount();
   const authorId = entry.user?.id ?? entry.item.userId;
 
+  /**
+   * 评论卡的视口可见性判定（见 `COMMENT_VISIBILITY_MARGIN` 的注释）。
+   *
+   * 滚动容器是下面那层 `overflow-y-auto`，所以观察器的 root 必须指向它；
+   * 观察器只建一次，行元素按 `data-feed-comment` 登记。
+   */
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const commentObserverRef = useRef<IntersectionObserver | null>(null);
+  const observedCommentsRef = useRef<Set<string>>(new Set());
+  const [visibleCommentIds, setVisibleCommentIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const visibleCommentIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      (records) => {
+        const next = new Set(visibleCommentIdsRef.current);
+        for (const record of records) {
+          const id = (record.target as HTMLElement).dataset.feedComment;
+          if (!id) continue;
+          if (record.isIntersecting) next.add(id);
+          else next.delete(id);
+        }
+        visibleCommentIdsRef.current = next;
+        setVisibleCommentIds(next);
+      },
+      {
+        root: scrollRef.current,
+        rootMargin: COMMENT_VISIBILITY_MARGIN,
+        threshold: 0,
+      },
+    );
+    commentObserverRef.current = observer;
+    return () => {
+      observer.disconnect();
+      commentObserverRef.current = null;
+      observedCommentsRef.current.clear();
+    };
+  }, []);
+
+  /*
+   * 渲染后把新出现的评论登记进观察器，并清掉已经不在列表里的评论。
+   *
+   * 用 `useLayoutEffect` + 按 data 属性查 DOM，而不是 ref 回调：ref 回调
+   * 每次渲染都是新函数，会被反复注销再登记，滚动时材质来回闪。
+   */
+  useLayoutEffect(() => {
+    const observer = commentObserverRef.current;
+    const root = scrollRef.current;
+    if (!observer || !root) return;
+
+    const alive = new Set(comments.map((comment) => comment.comment.id));
+    for (const id of Array.from(observedCommentsRef.current)) {
+      if (alive.has(id)) continue;
+      observedCommentsRef.current.delete(id);
+    }
+    for (const id of Array.from(visibleCommentIdsRef.current)) {
+      if (alive.has(id)) continue;
+      visibleCommentIdsRef.current.delete(id);
+    }
+
+    const cards = root.querySelectorAll<HTMLElement>("[data-feed-comment]");
+    for (const card of cards) {
+      const id = card.dataset.feedComment;
+      if (!id || observedCommentsRef.current.has(id)) continue;
+      observedCommentsRef.current.add(id);
+      observer.observe(card);
+    }
+  }, [comments]);
+
   /*
    * 三个互动按钮的点击反馈。
    *
@@ -380,7 +452,10 @@ function FeedInfoPanel({
   return (
     <div className={`flex min-h-0 min-w-0 flex-col ${className ?? ""}`}>
       {/* 可滚动区 */}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto scroll-touch px-4 py-3">
+      <div
+        ref={scrollRef}
+        className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto scroll-touch px-4 py-3"
+      >
         {/* 作者 —— 整块可点，进作者主页 */}
         {/*
          * # 作者行是真玻璃（`.lg-material`）
@@ -782,30 +857,31 @@ function FeedInfoPanel({
                 : t("media_feed_page.no_comments")}
             </p>
           ) : (
-            comments.map((comment, index) => (
+            comments.map((comment) => (
               /*
-               * 单条评论 = 一张卡片，材质按位置分档：
-               *   前 `LEAD_GLASS_COMMENTS` 条 → `.lg-material`（真模糊）
-               *   其余                        → `.lg-material-flat`（同族观感，无 blur）
+               * 单条评论 = 一张卡片，材质按**是否在视口内**分档：
+               *   视口内（含 20% 余量） → `.lg-material`（真模糊）
+               *   视口外                → `.lg-material-flat`（同族观感，无 blur）
                *
-               * 分档的理由见 `LEAD_GLASS_COMMENTS` 的注释：评论条数**没有
+               * 分档理由见 `COMMENT_VISIBILITY_MARGIN` 的注释：评论条数**没有
                * 上限**（翻页越翻越多、永不卸载），全给真模糊就是几百个活的
-               * 合成层 —— 推荐流瀑布流当初这么把内存顶到数百 MB。`-flat`
-               * 零 backdrop-filter，条数再多也只是普通块级元素。
+               * 合成层；而按「前 N 条」分档会让同一屏里的评论一部分是玻璃、
+               * 一部分是半透明纸片。
                *
                * 用 `-flat` 而不是原来的 `.lg-material-comment` 纯色条，是因为
                * 外壳的玻璃已经撤掉了：纯色叠加离开玻璃底就只剩一层几乎看不
                * 见的薄色，评论文本直接压在壁纸上，长评论区会整片糊在一起。
                *
                * ⚠️ 这里只有纯色/模糊两档，卡内**不要**再放 `.lg-control` 按钮
-               * 或 `GlassButton`（非 ghost）：前两条本身已是玻璃宿主，卡内再
-               * 挂 blur 就是嵌套。以后给评论加「点赞/回复」按钮时，用实色
+               * 或 `GlassButton`（非 ghost）：视口内的卡片本身已是玻璃宿主，
+               * 卡内再挂 blur 就是嵌套。以后给评论加「点赞/回复」按钮时，用实色
                * 或 ghost。
                */
               <div
                 key={comment.comment.id}
+                data-feed-comment={comment.comment.id}
                 className={`${
-                  index < LEAD_GLASS_COMMENTS
+                  visibleCommentIds.has(comment.comment.id)
                     ? "lg-material"
                     : "lg-material-flat"
                 } flex gap-2 rounded-xl border border-separator px-3 py-2.5`}
@@ -2006,8 +2082,8 @@ export function FeedDetailView({
 
               这一层**故意没有材质**，只是一块透明的版面目：它负责宽度、边框和
               flex 分栏，玻璃下沉到 `FeedInfoPanel` 里的每一张卡片（作者行 / 正文 /
-              热评各一张 `.lg-material`，前 `LEAD_GLASS_COMMENTS` 条评论也是，其余
-              评论与互动条是 `-flat`）。
+              热评各一张 `.lg-material`，视口内的评论也是，视口外的评论与互动条
+              是 `-flat`）。
 
               早先的做法是反过来——外壳挂一层 `.lg-material`，内层全做纯色叠加
               （`-row` / `-comment`）。那样确实省实例数，但代价是整块面板变成
@@ -2016,9 +2092,10 @@ export function FeedDetailView({
 
               # 实例数怎么控住
 
-              外壳撤掉模糊之后，唯一会随内容增长的是**评论条**：只有前
-              `LEAD_GLASS_COMMENTS` 条给真模糊（它们落在首屏，看得最久），其余
-              一律 `-flat`（零 backdrop-filter），所以模糊实例数**不随翻页增长**。
+              外壳撤掉模糊之后，唯一会随内容增长的是**评论条**：按是否在视口内
+              分档（见 `COMMENT_VISIBILITY_MARGIN`），视口内的给真模糊、视口外
+              一律 `-flat`（零 backdrop-filter），所以模糊实例数**不随翻页增长**，
+              只与当前视口能看到几条评论有关。
               固定支出是作者行 / 正文 / 热评三张卡 + 视频面板的返回按钮等零散
               控件，与「同屏 ≤ 8」的预算相符。
 

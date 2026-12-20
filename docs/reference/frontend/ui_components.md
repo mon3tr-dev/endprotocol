@@ -20,8 +20,8 @@
 | `likeFeedback` / `collectFeedback` / `followFeedback` | 约 289 | 信息栏三个互动按钮的点击反馈（`useActionFeedback`，见 [entry_and_app.md](entry_and_app.md)）。光环只给视频浮层用，长条按钮上只有图标缩放 |
 | `overlayLikeFeedback` / `overlayCollectFeedback` | 约 783 | 视频浮层两个按钮的反馈，**与信息栏是两套独立状态**：位置互不相干，但 `FeedInfoPanel` 是本组件的子节点，共用一份 phase 会「点浮层、信息栏也跟着弹」 |
 | `FeedNextPreview` | 约 130 | 上滑联播的**下一条预览层**：封面 + 标题 + 作者/点赞/时间，**不挂播放器**（避免「划一下试试」也建一路 HLS）。只有当前是视频帖且有下一条时渲染 |
-| `FeedInfoPanel` | 约 220 | 作者 / 正文 / 互动合计 / 热评 / 评论列表 + 底部固定输入框。**图文帖与视频帖共用一份实现**，只是摆放容器不同。2026-12 起作者行的按钮是**关注 / 已关注**（不再是「主页」），头像与昵称都可点进作者主页。正文卡里那行「态度」chip（点赞 / 爱你 / 加油…）已删 |
-| `LEAD_GLASS_COMMENTS` | 约 126 | `2`。评论列表前几条给真模糊（`.lg-material`）、其余 `-flat` 的分界；改它等于改本页的 glass 预算，见下方档位表 |
+| `FeedInfoPanel` | 约 220 | 作者 / 正文 / 互动合计 / 热评 / 评论列表 + 底部固定输入框。**图文帖与视频帖共用一份实现**，只是摆放容器不同。2026-12 起作者行的按钮是**关注 / 已关注**（不再是「主页」），头像与昵称都可点进作者主页。正文卡里那行「态度」chip（点赞 / 爱你 / 加油…）已删。评论卡通过 `IntersectionObserver`（`COMMENT_VISIBILITY_MARGIN`）按视口内/外切换 `.lg-material` / `-flat` |
+| `COMMENT_VISIBILITY_MARGIN` | 约 146 | `"20% 0px"`。评论卡按视口可见性分档的 `IntersectionObserver` 余量：视口内（含余量）给 `.lg-material`，视口外给 `-flat`；见下方档位表 |
 | `FeedDetailViewProps` | 约 703 | `entry`（已收窄为 `FeedEntry`，视图栈保证非空）等，见上 |
 | `FeedDetailView` | 约 757 | 取数（详情 + 第一页评论）、可写点赞/收藏/关注/评论状态、查看器与视频/图文形态切换、连播调度、上滑手势 |
 | `nextEntry` | 约 943 | `videoQueue[queueIndex + 1]`：上滑手势的目标。没有它时手势**不启用**（滑到一半去等接口只能弹回来） |
@@ -80,8 +80,8 @@
     | 正文 | `.lg-material` | 卡内只有富文本；一屏固定一块（原来那行态度 chip 已删） |
     | 互动条（点赞/收藏/评论数） | `lg-material-flat` | 内含 2 个 `.lg-control` |
     | 热门评论 | `.lg-material` | 一屏恒一条，卡内无玻璃子件；`border-primary/25` 与普通评论区分 |
-    | 评论（前 `LEAD_GLASS_COMMENTS` 条） | `.lg-material` | 首屏不用滚动就能看到、停留最久，值得那一层模糊 |
-    | 评论（其余） | `lg-material-flat` | **条数无上限**（翻页越多越多、永不卸载），每条都给真模糊会冲破同屏预算 |
+    | 评论（视口内，含 20% 余量） | `.lg-material` | 由 `IntersectionObserver` 判定（与 `feed-relation-view.tsx` 同一套做法）；视口内每条都是真玻璃，避免同屏材质断层 |
+    | 评论（视口外） | `lg-material-flat` | **条数无上限**（翻页越多越多、永不卸载），屏外条目零 blur，活模糊层数只跟视口容量有关、不随翻页增长 |
     | 评论输入区 | 外壳透明 + `lg-field` textarea | `<textarea>` 是替换元素，`::before` 不渲染、`backdrop-filter: none` |
   - **判据**：`-flat` 与 `.lg-material` 是同一族材质（同噪点/边缘柔光/阴影，实度 +14%），唯一差别是那层实时模糊。
     真模糊只给「实例数有上限 **且** 卡内没有 `backdrop-filter` 子件」的位置；两者缺一就用 `-flat`。
@@ -196,7 +196,7 @@
   与消息中心、简介里的同一类链接共用一条路径）。本文件只渲染、不认识帖子 id，
   所以只把 href 透传出去；不传 `onOpenLink` 时仍是内置浏览器（独立使用不退化）。
 - **正文超长折叠（`collapsible`）**：
-  - **只有详情正文启用**：`feed-detail-view.tsx` 的正文卡传 `collapsible`；热评与评论列表不传，长评论始终全文显示。卡片外层的 `.lg-material` / `lg-material-flat`、渐进玻璃预算与评论的 `LEAD_GLASS_COMMENTS` 分档均不变（折叠按钮是透明小字，不带 `.lg-control`）。
+  - **只有详情正文启用**：`feed-detail-view.tsx` 的正文卡传 `collapsible`；热评与评论列表不传，长评论始终全文显示。卡片外层的 `.lg-material` / `lg-material-flat`、渐进玻璃预算与评论的视口分档均不变（折叠按钮是透明小字，不带 `.lg-control`）。
   - **按自然高度判断，不按段数**：外层视口负责 `max-height: collapsedHeight` + `overflow-hidden`，内层 `contentRef` 始终按完整正文排版；`useLayoutEffect` + `ResizeObserver` 量内层的实际高度，超过 `collapsedHeight + 1px` 才判定溢出并渲染按钮/底部渐隐。短帖、恰好不溢出的帖子不会被裁、不出按钮、不加 mask；容器变宽变窄时自动重算（宽到能容纳全文会收起按钮）。
   - **渐隐 mask 只挂在视口层**：卡片宿主本身有 `backdrop-filter`，若把 `mask-image` 加到 `.lg-material` 宿主，Android WebView 上会触发 mask 与 backdrop-filter 同元素失效的坑（见 `globals.css` 的 `.frost-drawer`）。视口本身无背景，只裁切/遮罩正文；折叠态 `mask-image` + `-webkit-mask-image` 由内联样式成对写入。
   - **展开 / 收起**：按钮两端的 `aria-expanded` / `aria-controls` 指向正文视口；文案取 `media_feed_page.expand_body` / `collapse_body`（zh「展开全文 / 收起全文」，en「Read full post / Collapse post」）。展开后无 max-height、无 mask、无 `overflow-hidden`，全文与所有行内链接正常可点/可读；`ChevronDownIcon` 旋转 180°。

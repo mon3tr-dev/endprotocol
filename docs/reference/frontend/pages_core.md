@@ -490,8 +490,8 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   | 详情·热门评论卡 | `.lg-material` | 一屏恒一条；`border-primary/25` 与普通评论区分 |
   | 详情·作者行 | `.lg-material` | 一屏恒一块；关注按钮用 `ghost`（无 `.lg-control`）→ 卡内无 blur 子件 |
   | 详情·互动条 | `lg-material-flat` | 内含 2 个 `.lg-control` |
-  | 详情·评论（前 2 条） | `.lg-material` | 首屏可见、看得最久；由 `LEAD_GLASS_COMMENTS` 控制 |
-  | 详情·评论（其余） | `lg-material-flat` | 条数随翻页无上限，不能给每条挂真模糊 |
+  | 详情·评论（视口内） | `.lg-material` | 由 `IntersectionObserver`（`COMMENT_VISIBILITY_MARGIN`，20% 余量）判定；视口内每条都是真玻璃，避免同屏材质断层 |
+  | 详情·评论（视口外） | `lg-material-flat` | 条数随翻页无上限，屏外条目零 blur，活模糊层数只跟视口容量有关 |
   | 详情·图文右栏外壳 | **不挂材质** | 只做宽度/边框/flex 分栏；材质全在下沉的卡片上 |
   | 详情·视频滑出面板 | `lg-material-flat` | 必须有不透明底（否则正文压在视频上）；内含 `GlassButton` + 两张 `.lg-material` 卡 → 不能真模糊 |
   | 合集头部卡 | `lg-material-flat` | 内含 `lg-control` 收藏按钮 |
@@ -502,12 +502,11 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   - **同屏实例数上限**（`.frost-main` 全屏磨砂层按预算恒计 2）：
     | 视图 | 上限 | 组成 |
     |---|---|---|
-    | 图文详情 | **10** | 磨砂 2 + 作者行 1 + 正文卡 1 + 热评卡 1 + 前 2 条评论 2 + 点赞 1 + 收藏 1 + 发表 1（关注已改 `ghost`，记 0） |
-    | 视频详情 | **8** | 磨砂 2 + 作者行 1 + 正文卡 1 + 热评卡 1 + 前 2 条评论 2 + 发布 1（`showActions={!isVideo}`，没有互动条） |
+    | 图文详情 | **8 + 视口内评论数** | 磨砂 2 + 作者行 1 + 正文卡 1 + 热评卡 1 + 点赞 1 + 收藏 1 + 发表 1（关注已改 `ghost`，记 0）+ 视口内评论 |
+    | 视频详情 | **6 + 视口内评论数** | 磨砂 2 + 作者行 1 + 正文卡 1 + 热评卡 1 + 发布 1（`showActions={!isVideo}`，没有互动条）+ 视口内评论 |
 
-    「加载更多评论」是 `variant="ghost"`（纯透明、**不带** `.lg-control`），返回键是 `tertiary`，评论输入框是替换元素 `lg-field`（`backdrop-filter: none`），关注按钮同为 `ghost` —— 这四者都记 0，所以这两个数是**封闭的上界**（上表未计入标题栏窗口按钮组的 1 个 `.lg-regular`，那属于全局外壳、不随页面变）。
-    关键在**不随内容增长**：评论一万条还是这个数（只有前 `LEAD_GLASS_COMMENTS = 2` 条给真模糊，其余一律 `-flat`，零 blur），翻页不改变这个数。
-    ⚠️ 这里的 10/8 已经**贴着上限**：高于「同屏 ≤ 8」的常驻预算，靠的是评论条的模糊只出现在首屏、滚动离开即出视口（浏览器会跳过屏外合成层）。再往这个视图加真玻璃，必须先把 `LEAD_GLASS_COMMENTS` 减到 0。
+    「加载更多评论」是 `variant="ghost"`（纯透明、**不带** `.lg-control`），返回键是 `tertiary`，评论输入框是替换元素 `lg-field`（`backdrop-filter: none`），关注按钮同为 `ghost` —— 这四者都记 0；评论卡由 `IntersectionObserver` 按是否在视口内（含 20% 余量）分档，视口外一律 `-flat`，与 `feed-relation-view.tsx` 同一套做法（上表未计入标题栏窗口按钮组的 1 个 `.lg-regular`，那属于全局外壳、不随页面变）。
+    关键在**不随内容增长**：评论一万条也只对当前视口内的少数条目挂真模糊，翻页不改变活模糊层的量级；但一屏能同时看到多少条评论，就会有相应数量的 `.lg-material`（视口内的每一条统一为真玻璃，不再出现「前两条毛玻璃、后面半透明」的断层）。
     ⚠️ 早先「外壳一层玻璃」的方案同一时刻只多 0~1 个实例，但那 1 层是整片连续模糊；现在换成 2 张固定卡 + 4 个按钮，仍在预算内、且结构对得上数据页的卡片语言。
   - ⚠️ **加材质时必须删掉该元素上的 `bg-*` 底色**：`@layer utilities` 的 `bg-surface` 会覆盖 components 层的填充，卡片当场塌成实色板。
   - ⚠️ 视频帖评论面板的 `transform + opacity` 滑出过渡**仍然安全**，理由是两个稳态都合法：展开态恒 `opacity-100`（不建 backdrop root，里面的 `.lg-material` 卡全程有效），收起态 `opacity-0` 且已 `inert` + `pointer-events-none`（看不见，退化无从观察，与 `.flip-out` 同一豁免）。`opacity < 1` 期间面板内的玻璃卡会采样不到视频、退化成半透明色。**若将来给它加一个常驻可见的半透明态，必须把 opacity 从过渡里拿掉**。
