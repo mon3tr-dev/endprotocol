@@ -601,7 +601,7 @@ EndProtocol 现有的 `SklandService::call_skland_api` 已经能覆盖
 | 5 | **评论点赞** | `commentRts.liked` 读到了但没法写 | 给别人的评论点赞/取消 |
 | 6 | **回复评论（楼中楼）** | ✅ **读取已解决**（2026-12-19）：明细走 `comment/list-by-topic`（`parentKind=comment`），见 §4.1。**发送**仍只支持顶层评论（`replyToObjectKind: "item"`） | 点「回复」发一条，抓 `comment/submit` 的 `replyToObjectKind`/`replyToObjectId` |
 | 7 | **删除自己的评论** | — | 删除刚发的评论 |
-| 8 | **关注流 / 版区流** | 首页另外两个 Tab | 切到「关注」「版区」各刷一次 |
+| 8 | ~~关注流 / 版区流~~ | ✅ **关注流已解决**（2026-12-19）：`GET /api/v2/feed/index`，见 §14.1。**版区流仍未实现**（与已有的「游戏筛选」重合，暂不单做） | 切到首页「版区」Tab 刷一次 |
 | 9 | **`sortType=2`（热榜）** | 未验证 | 版区内切换排序 |
 | 10 | ~~富文本块/行内类型~~ | ✅ **已解决**（`F:\catch` 263 篇正文 + 114 条评论）：块 `text`/`image`/`horizontalLine`，行内 `text`/`emoji`/`sticker`/`link`/`at` 全部核实，见 §3.1、§3.2 | — |
 | 10b | ~~**正文内 `image` 块的渲染**~~ | ✅ **已解决**（2026-12-19）：`documentRuns` 保留 `image` 块并按块顺序插进正文（此前跳过 → 「结果公示」整段消失），见 §3.1.1 | — |
@@ -614,7 +614,7 @@ EndProtocol 现有的 `SklandService::call_skland_api` 已经能覆盖
 | 17 | **`search/item` 的 `viewKind` 过滤** | 只验证了 `0`（不限） | 切「视频 / 图文」筛选 |
 | 18 | **`search/hot` 的 `icon` 码表** | 只见到 `1`（普通）与 `2`（活动/专题），第 3 种可能存在 | 多刷几次热词 |
 | 19 | **`user/item/list-v2` 的作品分类** | 只能拉「全部作品」，拉不到「专栏 / 视频 / 收藏」分栏 | 在主页点「专栏」「视频」等 Tab |
-| 20 | **「关注」Tab 的信息流** | 只有「推荐」有端点；关注流是另一个接口 | 切到首页「关注」Tab 刷一次 |
+| 20 | ~~「关注」Tab 的信息流~~ | ✅ **已解决**（2026-12-19）：`GET /api/v2/feed/index`，见 §14.1。另有 `GET /api/v1/relation/list` 给**关注/粉丝用户列表**（见 §14.2） | — |
 | 21 | **`relation/change` 的完整 `kind` 码表** | 只验证了 `1` 关注 / `2` 取关；粉丝回关、拉黑、特别关注各是什么码未知 | 回关粉丝、拉黑某人 |
 | 22 | **`video/rec/index` 的其余参数** | 只验证了 `startId` / `pageSize` / `sourcePage=rcmd` / `listId`；`sourcePage` 的其它取值未知 | 从「版区」「搜索」里进视频连播 |
 | 23 | **`video/rec/index` 的终止条件** | 抓包里 `hasMore` 一直为 `true`，不知何时到底 | 连播很多条直到服务端返回 `hasMore=false` |
@@ -1347,3 +1347,195 @@ action=21 & subjectId=<uid> & pageToken=<token> & pageSize=10
 失败要翻回去，否则按钮显示「已关注」而服务端其实没记上。
 
 另一个约束：**自己不能关注自己**，`authorId === userId` 时不要渲染按钮。
+
+---
+
+## 14. 第四批抓包（2026-12-19）：关注流 / 关注列表
+
+这一批补上了前三批一直空着的第 8、20 条缺口：**「关注」Tab 的信息流**与
+**关注 / 粉丝用户列表**。
+
+来源不是抓包，而是**官方网页版的前端 bundle**（`https://www.skland.com/`
+的 `skland-bbs` 主包，chunk `6479` / `3289` / `2921`）。里面的
+`services/feed.ts` 与 `services/user.ts` 把端点与参数写得很清楚，再用
+真实账号逐个验证。
+
+### 14.1 ★ 关注流 `GET /api/v2/feed/index`
+
+官方网页版的 `feed.getFollowFeedList`：
+
+```js
+S = function () {
+  return w({ pageSize: e.pageSize, pageToken: e.pageToken })
+}
+```
+
+`w` 就是 `GET /web/v2/feed/index`（App 端是 `/api/v2/feed/index`）。
+
+| 参数 | 实测 | 说明 |
+|------|------|------|
+| `pageSize` | `10` | **上限 10** —— 传 11 返回 `code=10001 参数错误` |
+| `pageToken` | `""` / base64 串 | 游标，**原样回传** |
+
+**没有** `gameId` / `cateId` / `sortType` / `list_id`。
+
+响应与 `rec/index` **逐字段同构**（`list[{item,user,tags,itemRel,userRel,
+itemRts,itemConfig,…}]` + `pageToken/pageSize/hasMore`），所以前端直接复用
+推荐流的卡片、瀑布流、点赞、收藏、详情 —— **不另写一套卡片**。
+
+⚠️ 关注流的响应**没有** `track` 字段（推荐流有 `track.requestId`），
+埋点会话标识在关注流里不存在。
+
+实测（账号 `sciencekill`，uid 4718764）：
+
+```
+关注流: 10 条, hasMore=true, pageToken="ChMxNzk3NjkxMDQyNjA1MzAxNDM0EAo"
+[关注] 6572301 by 阿郑本人 (viewKind=2, game=1)
+[关注] 6570937 by 明日方舟终末地 (viewKind=3, game=3)
+关注流第二页: 10 条, 与第一页重合 0 条
+```
+
+> ⚠️ **不要给关注流加 `gameId` / `cateId`**：实测服务端**照单全收但不生效**
+> （返回的仍是全部分区的内容）。给用户一个「看起来能筛、其实不筛」的控件
+> 比不给更糟。
+
+### 14.2 ★ 关注 / 粉丝列表 `GET /api/v1/relation/list`
+
+官方网页版的 `services/user.ts`：
+
+```js
+I = function (t) { return Jt("/web/v1/relation/list", t) }
+E = function () { return I({ ...e, kind: Follow }) }   // getFollowUsers
+k = function () { return I({ ...e, kind: Fan }) }      // getFanUsers
+```
+
+`kind` 码（官方枚举 `services/user.ts`）：
+
+| kind | 含义 | 常量 |
+|------|------|------|
+| 1 | **我关注的人** | `RELATION_LIST_FOLLOW` |
+| 2 | **关注我的人**（粉丝） | `RELATION_LIST_FAN` |
+| 3 | **互相关注** | `RELATION_LIST_MUTUAL` |
+| 4 | 黑名单 | 未实现 |
+
+请求：
+
+```
+GET /api/v1/relation/list?kind=1&userId=<社区uid>&pageToken=&pageSize=10
+```
+
+#### 🔴 三条必须记住的坑
+
+**1. `userId` 是「社区用户 id」，不是 imUid。**
+
+| 来源 | 字段 | 实测值（同一账号） |
+|------|------|-------------------|
+| `/api/v1/user` | `data.user.id` | **4718764** ← 社区 id，要用这个 |
+| `/web/v1/user` | `data.user.id` | **7345042541775** ← imUid，**不能用** |
+| `generate_cred_by_code` | `data.userId` | 4718764 ← 社区 id（凭据存储键） |
+
+把 imUid 传给 `relation/list` 会拿到 **`code=10001`**（实测）。
+`user/center` / `user/item/list-v2` 等社区接口也都用社区 id。
+
+> 本应用的账户 `user_id` 恰好就是社区 id（来自 `generate_cred_by_code`），
+> 但**两个账号实测就不同**（`7345042541775` vs `4718764`），所以不能把
+> 「恰好相同」当契约 —— 后端 `get_skland_relations` 显式查一次
+> `/api/v1/user` 拿社区 id。
+
+**2. `userId` 是必填。** 不带它服务端回 HTTP 400。
+
+**3. `pageSize` 上限 10。** 传 20 同样 `code=10001`。
+
+#### 响应结构
+
+```jsonc
+{
+  "code": 0, "message": "OK",
+  "data": {
+    "list": [
+      {
+        "user": { "id": "913625", "nickname": "…", "avatar": "…", "…": "…" },
+        "relation": { "follow": true, "fans": false, "black": false, "…": false },
+        "userRts": { "follow": "19", "fans": "212" },   // ⚠️ 只有这两个键
+        "im": { "imUid": "1574192920112", "noReminder": false }
+      }
+    ],
+    "pageToken": "MTI0NzE2MDE=",   // base64
+    "pageSize": 10,
+    "hasMore": false
+  }
+}
+```
+
+⚠️ `userRts` **只有 `follow` / `fans` 两个键**，与 `user/center` 的
+`userRts`（7 个键）**不是同一个结构**。直接套用会静默拿到 0。
+
+⚠️ `user` 与内容列表里的 `user` **完全同构**，可以直接复用 `FeedUser`。
+
+实测（账号 `sciencekill`）：
+
+```
+关注列表: 5 条, hasMore=false, pageToken="MTI0NzE2MDE="
+[关系] 杭柒院长今天出院了吗 关注19 粉丝212 (我关注他: true)
+[关系] 森空岛塔卫二勘测局 关注0 粉丝1256678 (我关注他: true)
+[关系] 阿郑本人 关注30 粉丝251 (我关注他: true)
+[关系] 终末地Delta机器人 关注2 粉丝921 (我关注他: true)
+[关系] 明日方舟终末地 关注0 粉丝1943135 (我关注他: true)
+粉丝列表: 0 条
+```
+
+### 14.3 「关注」Tab 与「关注列表」是两件事
+
+官方网页版有**两个独立的页面**：
+
+| 页面 | 路由 | 端点 | 内容 |
+|------|------|------|------|
+| 关注信息流 | `/follow` | `/api/v2/feed/index` | **内容**（我关注的人发的帖子） |
+| 关注列表 | `/profile/follows` | `/api/v1/relation/list` | **用户**（我关注了谁） |
+| 粉丝列表 | `/profile/fans` | `/api/v1/relation/list`（`kind=2`） | **用户**（谁关注了我） |
+
+所以 EndProtocol 也分成两个视图：
+
+- **「关注」Tab**（`media-feed.tsx` 的 `feedTab === "follow"`）→ 关注流，
+  复用推荐流那套瀑布流；
+- **「关注与粉丝」入口**（头部图标按钮）→ `FeedRelationView`，
+  内部用分段胶囊切「关注 / 粉丝 / 互关」。
+
+### 14.4 取关后**不**把那一行从关注列表里移除
+
+`relation/change` 不返回新状态（见 §13.6），所以关注列表里的「已关注」
+按钮是**乐观更新 + 失败严格回滚**。
+
+但**成功取关后不移除那一行** —— 服务端的关系变更不影响「关注列表」这个
+快照的语义（官方也不会因为取消关注就把人从列表里删掉）。移除会让整列
+重排，用户反而看不出操作是否生效。改为把按钮翻回「关注」。
+
+### 14.5 关注列表的版式：卡片网格，不是分隔线列表
+
+官方网页版的 `profile/follows`（chunk `2921`）把关注对象排成**卡片网格**
+（`follows__ToolList` + 卡片工具栏），不是带分隔线的列表。
+
+EndProtocol 跟它：每一行是一张**真毛玻璃卡片**（视口内 `.lg-material`，真
+`backdrop-filter`），与数据页的卡片（`GlassCard`）、post 页的正文卡/评论卡
+同一档材质。视口外的行退回 `.lg-material-flat`（无模糊的半透明实底）以守住
+「同屏 backdrop-filter ≤ 8」的性能预算 —— 详见
+[ui_components.md](reference/frontend/ui_components.md) 的
+`feed-relation-view.tsx` 一节。
+
+⚠️ **不要用 `.lg-material-flat` 冒充毛玻璃**：它没有 `backdrop-filter`，透不出
+背后的壁纸，用户看到的是「半透明纸片」。
+
+### 14.6 Feed 的「固定账户」设置项
+
+Feed 页的内容（点赞 / 收藏 / 关注态、关注流、消息中心）全是**森空岛账号**
+相关的。多账户用户一旦选错号，点赞会落到别的账号上，而且**没有任何提示**
+（服务端不会告诉你「这条是另一个号点的」）。
+
+因此加了一个设置项：**固定 Feed 使用的账户**（配置键
+`feed_pinned_account_id`，存森空岛社区用户 id）。
+
+- 固定后，Feed 页**总是**用那个账户，不再受全局选中账户影响；
+- 固定的那个账户被删除时**退回第一个可用账户**（而不是显示「还没有森空岛
+  账户」—— 用户明明装着一堆可用账户）；
+- 空串 = 不固定。
+

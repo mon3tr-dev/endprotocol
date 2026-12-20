@@ -28,7 +28,10 @@ use std::env;
 use std::sync::{Arc, Mutex};
 
 use endprotocol_lib::services::config_service::ConfigService;
-use endprotocol_lib::services::feed_service::{FeedRequest, FeedService, FeedSort};
+use endprotocol_lib::services::feed_service::{
+    FeedCommentSort, FeedRequest, FeedService, FeedSort, RELATION_LIST_FAN,
+    RELATION_LIST_FOLLOW,
+};
 use endprotocol_lib::services::skland_service::SklandService;
 use serde_json::{json, Value};
 
@@ -324,9 +327,10 @@ async fn feed_item_detail_and_comments() {
         &cred,
         &token,
         &item_id,
+        FeedCommentSort::Hot,
         "",
         10,
-        Some(&list_id),
+        Some(list_id.as_str()),
     )
     .await
     .unwrap_or_else(|e| panic!("comment/list-by-item 请求失败: {}", e));
@@ -358,9 +362,10 @@ async fn feed_item_detail_and_comments() {
             &cred,
             &token,
             &item_id,
+            FeedCommentSort::Hot,
             &comments.page_token,
             10,
-            Some(&list_id),
+            Some(list_id.as_str()),
         )
         .await
         .expect("评论第二页");
@@ -429,4 +434,140 @@ async fn feed_filtered_by_game() {
         page.list.len() >= mismatched.len(),
         "过滤结果的 gameId 统计异常"
     );
+}
+
+/// [只读] 关注流（`GET /api/v2/feed/index`）。
+///
+/// 关注流与推荐流**条目同构**（`item` / `user` / `itemRel` / `userRel` /
+/// `itemRts`），所以前端能直接复用 `FeedCard`。这里验证：
+/// 1. 端点可用且返回 `code=0`；
+/// 2. `pageToken` 能翻页（第二页与第一页不重合）；
+/// 3. `pageSize` 被夹在 10 以内（超过 10 服务端会 `code=10001`）。
+#[tokio::test]
+async fn follow_feed_pages() {
+    let skland = make_skland();
+    let Some((cred, token)) = obtain_credentials().await else {
+        eprintln!("跳过：未设置凭据");
+        return;
+    };
+
+    let first = FeedService::fetch_follow_feed(&skland, &cred, &token, "", 10)
+        .await
+        .expect("关注流首屏");
+
+    eprintln!(
+        "  关注流: {} 条, hasMore={}, pageToken={:?}",
+        first.list.len(),
+        first.has_more,
+        first.page_token
+    );
+    assert!(first.page_size <= 10, "关注流 pageSize 必须夹在 10 以内");
+
+    // 条目结构必须与推荐流同构 —— 前端复用同一套卡片
+    for (idx, entry) in first.list.iter().enumerate().take(3) {
+        assert!(!entry.item.id.is_empty(), "关注流 item[{idx}].id 为空");
+        assert!(!entry.user.id.is_empty(), "关注流 user[{idx}].id 为空");
+        eprintln!(
+            "  [关注] {} by {} (viewKind={}, game={})",
+            entry.item.id,
+            entry.user.nickname,
+            entry.item.view_kind,
+            entry.item.game_id
+        );
+    }
+
+    if first.has_more && !first.page_token.is_empty() {
+        let second =
+            FeedService::fetch_follow_feed(&skland, &cred, &token, &first.page_token, 10)
+                .await
+                .expect("关注流第二页");
+        let first_ids: std::collections::HashSet<_> =
+            first.list.iter().map(|e| e.item.id.clone()).collect();
+        let overlap = second
+            .list
+            .iter()
+            .filter(|e| first_ids.contains(&e.item.id))
+            .count();
+        eprintln!(
+            "  关注流第二页: {} 条, 与第一页重合 {} 条",
+            second.list.len(),
+            overlap
+        );
+        assert!(
+            overlap < second.list.len(),
+            "关注流两页内容完全一致 —— pageToken 翻页没有生效"
+        );
+    }
+}
+
+/// [只读] 关注 / 粉丝列表（`GET /api/v1/relation/list`）。
+///
+/// ⚠️ `userId` 是**社区用户 id**（`/api/v1/user` 的 `data.user.id`），
+/// **不是** `/web/v1/user` 的 `data.user.id`（那是 imUid）。传错会拿到
+/// `code=10001`。
+#[tokio::test]
+async fn relation_list_follows() {
+    let skland = make_skland();
+    let Some((cred, token)) = obtain_credentials().await else {
+        eprintln!("跳过：未设置凭据");
+        return;
+    };
+
+    // 用自己的**社区 uid** 查「我关注的人」。
+    let uid = skland
+        .get_community_user_id(&cred, &token)
+        .await
+        .expect("读取社区用户 id");
+    eprintln!("  当前社区 uid = {}", uid);
+
+    let page = FeedService::fetch_relations(
+        &skland,
+        &cred,
+        &token,
+        RELATION_LIST_FOLLOW,
+        &uid,
+        "",
+        10,
+    )
+    .await
+    .expect("关注列表");
+
+    eprintln!(
+        "  关注列表: {} 条, hasMore={}, pageToken={:?}",
+        page.list.len(),
+        page.has_more,
+        page.page_token
+    );
+    assert!(page.page_size <= 10, "关系列表 pageSize 必须夹在 10 以内");
+
+    for entry in page.list.iter().take(5) {
+        assert!(!entry.user.id.is_empty(), "关系列表 user.id 为空");
+        // `userRts` 只有 follow / fans 两个键，且是**字符串**数字
+        assert!(
+            entry.user_rts.follow.parse::<i64>().is_ok(),
+            "userRts.follow 不是字符串数字: {:?}",
+            entry.user_rts.follow
+        );
+        eprintln!(
+            "  [关系] {} 关注{} 粉丝{} (我关注他: {})",
+            entry.user.nickname,
+            entry.user_rts.follow,
+            entry.user_rts.fans,
+            entry.relation.follow
+        );
+    }
+
+    // 粉丝列表（kind=2）也必须能拉通（账号可能没有粉丝，但不应报错）
+    let fans = FeedService::fetch_relations(
+        &skland,
+        &cred,
+        &token,
+        RELATION_LIST_FAN,
+        &uid,
+        "",
+        10,
+    )
+    .await
+    .expect("粉丝列表");
+    eprintln!("  粉丝列表: {} 条", fans.list.len());
 }

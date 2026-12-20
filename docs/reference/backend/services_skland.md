@@ -24,6 +24,7 @@
 | 426-477 | `build_skland_request`：统一请求头注入 |
 | 479-601 | `call_skland_api`：统一 API 调用入口（2 次重试 + code 校验） |
 | 603-658 | `get_user_info` + `parse_user_info_response`（`/web/v1/user`） |
+| 895-933 | `get_community_user_id`（`/api/v1/user`）—— 取**社区用户 id**（不是 imUid） |
 | 660-692 | `get_game_list` + `parse_game_list_response`（`/web/v1/game`） |
 | 694-713 | `get_player_binding`（`/api/v1/game/player/binding`） |
 | 715-742 | `get_role_detail`（`/api/v1/game/endfield/card/detail`） |
@@ -49,6 +50,7 @@
 | `rotate_did(&self)` 私有 async | `rotate_did` | 清 `did_cache` → `fetch_new_did` → **写回 `did_cache`** → `Ok(String)`。旧实现只换本次请求的 dId 不写回，导致一次 401 之后每次请求都要重新申请指纹、dId 永不稳定 |
 | `get_user_info(&self, cred, token)` pub async | 603-623 | cred+token → `GET /web/v1/user` → `parse_user_info_response` → `SklandUserInfo` |
 | `parse_user_info_response(json)` pub | 625-658 | 响应 JSON → 无网络 → `data.user` 反序列化为 `SklandUserInfo`（634-637），`userRts`→`stats`、`background` 解析失败非致命（640-645），顶层 `pendant` 覆盖 `user.pendant`（647-652）→ `SklandUserInfo` |
+| `get_community_user_id(&self, cred, token)` pub async | 895-933 | cred+token → `GET /api/v1/user` → 取 `data.user.id`（字符串或数字都归一为字符串）→ `String`。⚠️ **不能拿 `get_user_info` 的 `id` 顶替** —— `/web/v1/user` 的 `data.user.id` 是 **imUid**（实测 `7345042541775`），而社区接口（`user/center`、`relation/list`、`user/item/list-v2`）要的是**社区用户 id**（实测 `4718764`）；两者对同一账号可能相同也可能不同，传错 → `code=10001`。社区 id 缺失时报 `AppError::AuthError` |
 | `get_game_list(&self, cred, token)` pub async | 660-673 | cred+token → `GET /web/v1/game` → `parse_game_list_response` → `Vec<SklandGameInfo>` |
 | `parse_game_list_response(json)` pub | 675-692 | 响应 JSON → 无网络 → 取 `data.list[]`，逐项取 `game` 并反序列化（过滤失败项）→ `Vec<SklandGameInfo>`；缺 `data.list` 报错 |
 | `get_player_binding(&self, cred, token)` pub async | 694-713 | cred+token → `GET /api/v1/game/player/binding` → 整体反序列化为 `BindingResponse`（704-707）→ `response.data.list: Vec<GameBinding>` |
@@ -63,7 +65,7 @@
 | `extract_game_roles(bindings)` pub（无 `self`） | 1219-1301 | `&[GameBinding]` → 无网络 → 只保留 `app_code` 为 `endfield` / `arknights` 的游戏（其余应用跳过并 debug 日志），跳过 `is_delete` 的渠道绑定 → `Vec<GameRoleBinding>`（含 `game` / `binding_uid` / `channel_master_id` / `channel_name` / `server_id` / `server_name` / `role_id` / `nickname` / `level`）。<br>⚠️ **两个游戏的角色在不同层级**：终末地在 `bindingList[].roles[]`（走通用分支，`role_id` 取 `roles[].roleId`）；**明日方舟的 `roles` 是空数组**，角色在 `bindingList` 这一层 —— `uid` 即角色标识（`roleId = uid`）、`nickName` 是昵称、`channelMasterId` 当 `server_id`（1=官服 2=B服）、`level` 给 0 由 `player/info` 补。<br>**只遍历 `roles` 会完全漏掉明日方舟角色**（前端表现为「找不到可绑定的明日方舟角色」） |
 | `des_encrypt_3des(key, data)` 自由函数 | 1240-1270 | 8 字节 Zero Padding → 单 DES 加密每个 8 字节块 → Base64 字符串 |
 
-合计：impl 内 20 个方法（pub 13）+ 1 个自由加密函数 = 21 个可调用项；另有 5 个测试函数（1201、1312、1342、1382、1399）与 2 个测试常量（1221、1348）。
+合计：impl 内 21 个方法（pub 14）+ 2 个自由函数（`parse_http_date`、`des_encrypt_3des`）= 23 个可调用项；另有 8 个测试函数（1528、1639、1669、1709、1726、1824、1879、1936）与 3 个测试内 JSON 常量（1548、1675、1735）。
 
 ## API 端点总表（重点）
 
@@ -72,6 +74,7 @@
 | `POST https://fp-it.portal101.cn/deviceprofile/v4` | 数美设备指纹，换取 dId | `fetch_new_did_inner` | 332（payload 317-325，日志 328） |
 | `ANY https://zonai.skland.com{path}[?query]` | 所有签名业务 API 的统一出口 | `call_skland_api` | 525-529 |
 | `GET /web/v1/user` | 用户资料（昵称、头像、积分、挂件、背景、社区数据） | `get_user_info` | 606 |
+| `GET /api/v1/user` | **森空岛社区用户 id**（社区接口要的那个 uid，**不是** imUid） | `get_community_user_id` | 902 |
 | `GET /web/v1/game` | 森空岛游戏列表（图标等） | `get_game_list` | 667 |
 | `GET /api/v1/game/player/binding` | 账号绑定的角色列表 | `get_player_binding` | 699 |
 | `GET /api/v1/game/endfield/card/detail?roleId=&serverId=&userId=` | 终末地角色详情 | `get_role_detail` | 723-727 |

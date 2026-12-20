@@ -27,6 +27,10 @@ import {
   getTauriVersionSafe,
 } from "@/utils/appInfoService";
 import { getConfig, setConfig } from "@/utils/configService";
+import {
+  getFeedPinnedAccount,
+  setFeedPinnedAccount as persistFeedPinnedAccount,
+} from "@/utils/feedAccountService";
 import { roleDetailService } from "@/utils/roleDetailService";
 import { isTrayAvailable, setTrayUser } from "@/utils/trayService";
 import { SettingsDivider } from "@/components/ui/settings-row";
@@ -71,6 +75,24 @@ export default function SettingsPage() {
   const [closeAction, setCloseAction] = useState<string>("ask");
   const [trayAvailable, setTrayAvailable] = useState(true);
   const [trayUserRoleId, setTrayUserRoleId] = useState<string>("");
+  /**
+   * Feed 固定账户（森空岛 userId）。
+   *
+   * 空串 = 不固定，Feed 页用第一个可用账户。
+   */
+  const [feedPinnedAccount, setFeedPinnedAccount] = useState<string>("");
+  /**
+   * 可供固定的森空岛账户列表。
+   *
+   * 与 `accounts`（游戏角色，用于托盘）**不是一回事**：托盘要的是「游戏
+   * 角色」，这里要的是「森空岛社区账户」—— Feed 页的点赞/收藏/关注态
+   * 全是**森空岛账号**的，不是某个游戏角色的。
+   *
+   * `nickname` 允许为空（未缓存过用户资料的账号），下拉里回退显示 userId。
+   */
+  const [sklandAccounts, setSklandAccounts] = useState<
+    Array<{ userId: string; nickname?: string; avatar?: string }>
+  >([]);
   const [accounts, setAccounts] = useState<
     Array<{ id: string; nickname: string; avatar: string; game?: string }>
   >([]);
@@ -163,6 +185,7 @@ export default function SettingsPage() {
         closeAct,
         trayUser,
         trayAvailability,
+        pinnedFeedAccount,
       ] = await Promise.all([
         getConfig<boolean>("refresh_on_account_switch"),
         roleDetailService.isLazyLoadEnabled(),
@@ -176,6 +199,7 @@ export default function SettingsPage() {
         getConfig<string>("close_action"),
         getConfig<string>("tray_user_role_id"),
         isTrayAvailable(),
+        getFeedPinnedAccount(),
       ]);
       setRefreshOnSwitch(value ?? false);
       setLazyLoadEnabled(lazyLoadValue);
@@ -186,6 +210,7 @@ export default function SettingsPage() {
       setAppId(identifier);
       setCloseAction(closeAct ?? "ask");
       setTrayUserRoleId(trayUser ?? "");
+      setFeedPinnedAccount(pinnedFeedAccount ?? "");
       setTrayAvailable(trayAvailability);
       // 托盘不可用时把残留的 minimize_to_tray 收敛为 close，避免选项无高亮、行为含糊。
       if (!trayAvailability && closeAct === "minimize_to_tray") {
@@ -207,6 +232,15 @@ export default function SettingsPage() {
             game: a.game,
           })),
         );
+      } catch {
+        // ignore
+      }
+
+      // Load Skland accounts for the pinned-feed-account setting.
+      // 这是**森空岛社区账户**（不是游戏角色），与上面的托盘列表不同源。
+      try {
+        const { getSklandAccounts } = await import("@/utils/accountService");
+        setSklandAccounts(await getSklandAccounts());
       } catch {
         // ignore
       }
@@ -280,6 +314,16 @@ export default function SettingsPage() {
     setTrayUserRoleId(value);
     await setConfig("tray_user_role_id", value);
     await setTrayUser(value);
+  };
+
+  /**
+   * 固定 / 取消固定 Feed 使用的森空岛账户。
+   *
+   * 传**空串**表示取消固定（Feed 页回到「用第一个可用账户」）。
+   */
+  const handleFeedPinnedAccountChange = async (value: string) => {
+    setFeedPinnedAccount(value);
+    await persistFeedPinnedAccount(value);
   };
 
   const handleDevModeToggle = (value: boolean) => {
@@ -754,6 +798,47 @@ export default function SettingsPage() {
                     <GlassSwitch.Thumb />
                   </GlassSwitch.Control>
                 </GlassSwitch>
+              </div>
+
+              <SettingsDivider />
+
+              {/*
+               * Feed 固定账户。
+               *
+               * Feed 页的点赞 / 收藏 / 关注态、关注流、消息中心全是**森空岛
+               * 账号**相关的。多账户用户一旦选错号，点赞会落到别的账号上，
+               * 而且**没有任何提示**（服务端不会告诉你「这条是另一个号点的」）。
+               * 固定之后就不会再错。
+               *
+               * 选项是**森空岛社区账户**（不是游戏角色），所以单独拉一份列表
+               * —— 与上面的托盘列表不是同一批东西。
+               */}
+              <div id="settings-feed-pinned-account">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-4">
+                  <div className="min-w-0">
+                    <p className="font-medium text-foreground">
+                      {t("settings.general.feed_pinned_account")}
+                    </p>
+                    <p className="text-sm text-muted mt-0.5">
+                      {t("settings.general.feed_pinned_account_desc")}
+                    </p>
+                  </div>
+                  <GlassSelect
+                    value={feedPinnedAccount || null}
+                    placeholder={t("settings.general.feed_pinned_account_none")}
+                    options={[
+                      {
+                        value: "",
+                        label: t("settings.general.feed_pinned_account_none"),
+                      },
+                      ...sklandAccounts.map((account) => ({
+                        value: account.userId,
+                        label: account.nickname || account.userId,
+                      })),
+                    ]}
+                    onChange={handleFeedPinnedAccountChange}
+                  />
+                </div>
               </div>
 
               {/* Close Action + Tray User：窗口关闭语义 / 系统托盘仅桌面存在，

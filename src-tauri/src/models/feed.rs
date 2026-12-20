@@ -764,6 +764,68 @@ pub struct FeedHomeTab {
 }
 
 // ---------------------------------------------------------------------------
+// 关注列表 `GET /api/v1/relation/list?kind=<n>&userId=<uid>`
+// ---------------------------------------------------------------------------
+
+/// `GET /api/v1/relation/list` 的 `data`。
+///
+/// 与 `FeedPage` 同构（`list` / `pageToken` / `pageSize` / `hasMore`），
+/// 只是 `list` 里装的是**用户**而不是内容，所以另立一套模型。
+///
+/// ⚠️ `pageToken` 是 base64 字符串（实测 `MTI0NzE2MDE=`），**原样回传**。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedRelationPage {
+    pub list: Vec<FeedRelationEntry>,
+    /// 下一页游标（base64 字符串），原样回传即可。空串表示没有下一页。
+    pub page_token: String,
+    pub page_size: i32,
+    pub has_more: bool,
+}
+
+/// 关系列表里的一项（一个用户）。
+///
+/// 实测结构：`{ user, relation, userRts, im }`。
+/// - `user`：与内容列表里的 `user` **完全同构**（`FeedUser`），可以直接复用。
+/// - `relation`：**我**与该用户的关系（`follow` = 我关注了他）。
+/// - `userRts`：该用户自己的计数，⚠️ **只有 `follow` / `fans` 两个键**，
+///   与 `user/center` 的 `userRts`（7 个键）不是同一个结构。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedRelationEntry {
+    pub user: FeedUser,
+    /// 我（当前账号）与该用户的关系
+    pub relation: FeedUserRel,
+    /// 该用户的关注数 / 粉丝数（**字符串**数字）
+    pub user_rts: FeedRelationUserRts,
+    /// IM 通道信息（`imUid`）；本应用不用，仅保留原样以便将来做私信。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub im: Option<FeedRelationIm>,
+}
+
+/// 关系列表里的用户计数。
+///
+/// ⚠️ 与 `FeedUserRts` **不是同一个结构**：这里只有 `follow` / `fans`
+/// 两个键，且是字符串数字。直接套 `FeedUserRts` 会静默拿到 0。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedRelationUserRts {
+    /// 该用户关注的人的数量
+    pub follow: String,
+    /// 该用户的粉丝数
+    pub fans: String,
+}
+
+/// IM 通道信息。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedRelationIm {
+    /// IM 通道的用户 id（**不是**社区用户 id）
+    pub im_uid: String,
+    pub no_reminder: bool,
+}
+
+// ---------------------------------------------------------------------------
 // 作者主页 `GET /api/v1/user/center?uid=<uid>`
 // ---------------------------------------------------------------------------
 

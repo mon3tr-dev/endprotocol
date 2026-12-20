@@ -49,6 +49,8 @@
 | `get_skland_feed_comments` | commands/feed.rs:133 | `state`、`user_id: String`、`item_id: String`、`sort_type: Option<String>`、`page_token: Option<String>`、`page_size: Option<i32>`、`list_id: Option<String>` | `Result<FeedCommentPage, String>` | `FeedService::fetch_comments`（`GET /api/v2/comment/list-by-item?sortType=hot\|new`）。`listId` 同一详情页内翻页必须复用；返回含 `total`。⚠️ `sortType` **只有 `hot` / `new` 可用**，其余值服务端 400（`FeedCommentSort::parse` 未知值回退 hot） |
 | `get_skland_feed_comment_replies` | commands/feed.rs:163 | `state`、`user_id: String`、`comment_id: String`、`page_token: Option<String>`、`page_size: Option<i32>`、`list_id: Option<String>` | `Result<FeedReplyPage, String>` | `FeedService::fetch_comment_replies`（`GET /web/v1/comment/list-by-topic?parentId=&parentKind=comment&sortType=3`）。**楼中楼明细**：父评论只带回复计数，明细只有这条**网页版**端点能取到。回包是另一种信封（`meta` / `subMetas`），原样透传给前端解析 |
 | `get_skland_feed_games` | commands/feed.rs:187 | `state`、`user_id: String` | `Result<Vec<FeedGameEntry>, String>` | `FeedService::fetch_games`（`GET /api/v1/game`）。返回 6 个游戏 + 首页 Tab（关注/推荐/版区）；推荐流筛选用 `gameId` |
+| `get_skland_follow_feed` | commands/feed.rs:395 | `state`、`user_id: String`、`page_token: Option<String>`、`page_size: Option<i32>` | `Result<FeedPage, String>` | `FeedService::fetch_follow_feed`（`GET /api/v2/feed/index`）。**关注流**（我关注的人发的内容）。⚠️ 与推荐流 `rec/index` 是**不同端点**，只有 `pageSize` / `pageToken` 两个参数（**没有** `gameId` / `cateId` / `sortType` / `list_id`）。`pageSize` 上限 **10**（传 11 → `code=10001`）。响应与推荐流逐字段同构，直接复用 `FeedPage` + 瀑布流；⚠️ **没有** `track` 字段 |
+| `get_skland_relations` | commands/feed.rs:430 | `state`、`user_id: String`、`kind: Option<i32>`、`page_token: Option<String>`、`page_size: Option<i32>` | `Result<FeedRelationPage, String>` | `FeedService::fetch_relations`（`GET /api/v1/relation/list?kind=&userId=&pageToken=&pageSize=`）。**关注 / 粉丝用户列表**。`kind`：1=我关注的人 / 2=粉丝 / 3=互关。⚠️ 主体 `userId` 是**社区用户 id**（`/api/v1/user` 的 `data.user.id`），**不是** `/web/v1/user` 的 imUid（传错 → `code=10001`）—— 命令内部先用 `SklandService::get_community_user_id` 查一次社区 id。`pageSize` 上限 **10**。`pageToken` 是 base64 串，原样回传 |
 | `get_skland_user_center` | commands/feed.rs:206 | `state`、`user_id: String`、`uid: String` | `Result<FeedUserCenter, String>` | `FeedService::fetch_user_center`（`GET /api/v1/user/center?uid=`）。**作者主页**。响应主体在 **`data.userInfo`** 下；`userRts` 的计数全是字符串，发布数字段服务端叫 `pub`（`#[serde(rename)]`）。`uid` 是社区用户 ID，**不是** `share.link` 里的 `imUid` |
 | `get_skland_user_items` | commands/feed.rs:224 | `state`、`user_id: String`、`author_id: String`、`page_token: Option<String>`、`page_size: Option<i32>` | `Result<FeedPage, String>` | `FeedService::fetch_user_items`（`GET /api/v2/user/item/list-v2`）。作者作品列表：`pageToken` 是**不透明字符串**（不是 `"2"`），**没有** `list_id`；条目多带 `game` / `cate` 内联引用 |
 | `get_skland_search_hot` | commands/feed.rs:253 | `state`、`user_id: String`、`game_id: Option<i32>` | `Result<Vec<FeedHotKeyword>, String>` | `FeedService::fetch_search_hot`（`GET /api/v1/search/hot`）。`game_id` 缺省用 **999 = 全部游戏**（注意推荐流的「全部」是 0）。`icon`：1 普通 / 2 活动专题 |
@@ -1197,6 +1199,27 @@ Tauri 的 `emit` 每次调用就是一次 webview 的 `evaluate_script`：序列
 - 返回：`Result<Vec<FeedGameEntry>, String>`
 - 逻辑：`FeedService::fetch_games`（`GET /api/v1/game`），只取 `data.list[].game`
 - 前端调用方：`src/utils/feedService.ts`（`fetchSklandFeedGames`）
+
+### `get_skland_follow_feed`
+- 位置：feed.rs:395（async）
+- 参数：`state`、`user_id: String`、`page_token: Option<String>`（首屏空）、`page_size: Option<i32>`（默认 10，上限 10）
+- 返回：`Result<FeedPage, String>` —— `{list, pageToken, pageSize, hasMore}`（⚠️ **没有** `track`）
+- 逻辑：`feed_credentials!` 取凭据 → `FeedService::fetch_follow_feed`（`GET /api/v2/feed/index?pageSize=&pageToken=`）
+- ⚠️ **与推荐流是不同端点**：推荐流走 `/api/v2/rec/index`（有 `gameId` / `cateId` / `sortType` / `list_id`），关注流走 `/api/v2/feed/index`（**只有** `pageSize` / `pageToken`）。两者响应逐字段同构，所以复用 `FeedPage` + 瀑布流
+- ⚠️ `pageSize` 上限 **10**（`FOLLOW_FEED_PAGE_SIZE_MAX`）：传 11 服务端回 `code=10001 参数错误`
+- ⚠️ **不要**给关注流加 `gameId` / `cateId`：服务端照单全收但**不生效**（返回的仍是全部分区内容）
+- 前端调用方：`src/utils/feedService.ts`（`fetchSklandFollowFeed`）→ `src/pages/media-feed.tsx`（「关注」Tab）
+
+### `get_skland_relations`
+- 位置：feed.rs:430（async）
+- 参数：`state`、`user_id: String`、`kind: Option<i32>`（1=我关注的人 / 2=粉丝 / 3=互关，默认 1）、`page_token: Option<String>`、`page_size: Option<i32>`（默认 10，上限 10）
+- 返回：`Result<FeedRelationPage, String>` —— `{list:[{user,relation,userRts,im}], pageToken, pageSize, hasMore}`
+- 逻辑：`feed_credentials!` 取凭据 → `SklandService::get_community_user_id`（`GET /api/v1/user` 拿**社区 id**）→ `FeedService::fetch_relations`（`GET /api/v1/relation/list?kind=&userId=&pageToken=&pageSize=`）
+- 🔴 **主体 `userId` 必须是社区用户 id**（`/api/v1/user` 的 `data.user.id`，实测 `4718764`），**不是** `/web/v1/user` 的 `data.user.id`（那是 **imUid**，实测 `7345042541775`）。传错 → `code=10001`
+- ⚠️ 本应用的账户 `user_id`（凭据存储键）**恰好**就是社区 id，但两个账号实测就不同 —— 所以命令内部**显式查一次**，不依赖那个巧合
+- ⚠️ `pageSize` 上限 **10**（`RELATION_PAGE_SIZE_MAX`）；`pageToken` 是 base64 串，原样回传
+- ⚠️ 条目的 `userRts` **只有 `follow` / `fans` 两个键**，与 `user/center` 的 `userRts`（7 个键）不是同一个结构
+- 前端调用方：`src/utils/feedService.ts`（`fetchSklandRelations`）→ `src/components/feed/feed-relation-view.tsx`
 
 ### `get_skland_user_center`
 - 位置：feed.rs:208（async）

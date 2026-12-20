@@ -364,6 +364,51 @@
   （`https://game.skland.com/arknights/tools?header=0&gameId=<id>`）交给内置浏览器，
   其余**返回 `null`** → 卡片渲染成**禁用态**（而不是埋一个点了没反应的按钮）。
 
+## `src/components/feed/feed-relation-view.tsx`
+**职责**：**关注 / 粉丝用户列表**整窗视图（`GET /api/v1/relation/list`）。
+**导出**：`FeedRelationView`（props: `userId` / `onOpenAuthor?` / `onBack`）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `LOAD_MORE_MARGIN` | feed-relation-view.tsx:23 | 触底提前量 600px（整窗视图内部滚动） |
+| `FeedRelationView` | feed-relation-view.tsx:59 | 分段胶囊切「关注 / 粉丝 / 互关」（`kind` 1/2/3），`RELATION_PAGE_SIZE`（=10）分页 + `IntersectionObserver` 触底；内部 `overflow-y-auto scroll-touch` |
+| `avatarRefs` / `registerAvatar` / `handleOpenAuthor` | 约 92 | 头像元素登记表：打开作者主页时把**头像元素**交给页面层（共享元素缩放动画的起点）。⚠️ 不用 `data-*` 选择器回头查 DOM —— 列表重排后同一个选择器可能已经指向别的行 |
+| `visibleIds` / `visibleIdsRef` | 约 124 / 125 | **当前在视口内的行 id 集合**（含 20% 余量）。决定该行用真玻璃还是 `-flat`，见下方备注 |
+| `scrollRef` / `rowObserverRef` / `observedRowsRef` | 约 132-136 | 观察器与行登记表：`root` = 列表滚动容器，`rootMargin: "20% 0px"` |
+| `handleToggleFollow` | 约 308 | 行内「关注 / 已关注」按钮。**乐观更新 + 失败严格回滚**（`relation/change` 不返回新状态，本地翻转是唯一真相） |
+| `title` / `emptyTitle` | 约 340 / 346 | 视图标题与空态文案，按 `kind` 变。两者**共用同一份来源** —— 分段标签与空态文案必须一致，否则切到「粉丝」却显示「关注列表为空」 |
+
+**备注**：
+
+- 🔴 **「关注流」与「关注列表」是两件事**：关注流（`/api/v2/feed/index`）是**内容**，
+  在 `pages/media-feed.tsx` 的「关注」Tab 里；本视图是**用户**
+  （`/api/v1/relation/list`），是头部图标按钮进入的独立页面。官方网页版也把
+  它们分成 `/follow` 与 `/profile/follows` 两个页面。
+- **每一行是一张真毛玻璃卡片**：视口内用 `.lg-material`（真
+  `backdrop-filter`），与数据页的卡片（`GlassCard`）、post 页的正文卡/评论卡
+  同一档材质 —— 壁纸的光斑要**被模糊**后透出来。
+  - ⚠️ **不能用 `.lg-material-flat` 冒充**：`-flat` **没有** `backdrop-filter`，
+    只是「同族观感」的**半透明实底**（实度更高），透不出背后的壁纸。用户看到
+    的是「半透明纸片」，与数据页 card 背景不是同一种材质。
+    详情页的作者行踩过同一个坑并已改掉（见 `feed-detail-view.tsx` 的作者行
+    注释）：它曾是 `-flat`，改成真玻璃时行内关注按钮从 `primary`/`secondary`
+    换成了**无玻璃底的 `ghost`** ——「宁可让按钮换变体，也不让作者行退回无
+    模糊，因为它看起来像半透明纸片，整页的玻璃基调就垮了」。这里是同一处理。
+  - **视口外的行退回 `-flat`**：这份列表能翻页、条目永不卸载，全量挂真玻璃
+    就是几百个活的合成层（推荐流瀑布流当初正是这样把合成内存顶到数百 MB 的，
+    见 `globals.css` 末尾「性能预算」）。按视口分档后，真玻璃实例数与数据页
+    同量级（一屏几行到十来行），滚动时进出视口的行随之切换材质。
+  - `rootMargin: "20% 0px"` 是让切换发生在行**还没进入视口**时 —— 否则快速
+    滚动会看到「纸片 → 玻璃」的硬切突变。
+  - ⚠️ 行内的「关注」按钮用 `variant="ghost"`（**不带玻璃底**）：卡片本身是材质
+    宿主，按钮再挂 `lg-control`（也有 backdrop-filter）就是嵌套两层模糊 ——
+    globals.css 明令禁止（`backdrop-filter` 元素互为祖先不得超过一层）。
+- **取关成功后**不移除那一行 —— 服务端的关系变更不影响「关注列表」这个快照的
+  语义（官方也不会因为取消关注就把人从列表里删掉）。移除会让整列重排，用户
+  反而看不出操作是否生效。改为把按钮翻回「关注」。
+- `userRts` **只有 `follow` / `fans` 两个键**且是**字符串**数字 —— 必须走
+  `toCount` 再 `useCompactCount`，直接渲染会显示 "16389" 而不是 1.6万。
+
 ## `src/components/feed/feed-collection-view.tsx`
 **职责**：我的收藏**整窗视图**：收藏内容的瀑布流 + 游戏筛选 / 排序 / 关键词搜索 + 取消收藏。
 **导出**：`FeedCollectionView`（props: `userId` / `onBack` / `onOpenEntry` / `onOpenAuthor?`）。

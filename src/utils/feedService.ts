@@ -10,6 +10,7 @@ import type {
   FeedItemDetail,
   FeedNotificationActivityPage,
   FeedPage,
+  FeedRelationPage,
   FeedReplyPage,
   FeedSearchPage,
   FeedUnreadCount,
@@ -337,6 +338,96 @@ export async function fetchSklandUserItems(
       error,
       "FeedService",
     );
+    return null;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * 关注流 / 关注列表
+ * ------------------------------------------------------------------------- */
+
+/**
+ * **关注流**每页条数。
+ *
+ * ⚠️ 端点是 `GET /api/v2/feed/index`（不是推荐流的 `rec/index`），且
+ * **`pageSize` 上限是 10** —— 传 11 服务端回 `code=10001 参数错误`，整页空。
+ * 官方网页版的 `getFollowFeedList` 也固定传 10。
+ */
+export const FOLLOW_FEED_PAGE_SIZE = 10;
+
+/**
+ * 拉取一页**关注流**（我关注的人发的内容）。
+ *
+ * # 与推荐流的差别
+ *
+ * | | 推荐流 | 关注流 |
+ * |---|---|---|
+ * | 端点 | `/api/v2/rec/index` | **`/api/v2/feed/index`** |
+ * | 参数 | `gameId` / `cateId` / `sortType` / `list_id` | **只有 `pageSize` / `pageToken`** |
+ * | 会话 id | 有（`list_id`） | **没有** |
+ *
+ * 关注流**没有** `list_id` 会话参数，翻页只靠 `pageToken` 原样回传。
+ *
+ * 失败返回 `null`。
+ */
+export async function fetchSklandFollowFeed(
+  userId: string,
+  pageToken = "",
+  pageSize = FOLLOW_FEED_PAGE_SIZE,
+): Promise<FeedPage | null> {
+  if (!userId) return null;
+  try {
+    return await invoke<FeedPage>("get_skland_follow_feed", {
+      userId,
+      pageToken,
+      pageSize,
+    });
+  } catch (error) {
+    logError("Failed to fetch Skland follow feed", error, "FeedService");
+    return null;
+  }
+}
+
+/**
+ * 关系列表的 `kind` 码（`GET /api/v1/relation/list`）。
+ *
+ * 与 `relation/change` 的「关注 = 1 / 取关 = 2」**不是同一套语义**，
+ * 别混用。
+ */
+export type FeedRelationKind = "follow" | "fan" | "mutual";
+
+/** 关系列表每页条数（⚠️ 上限 10，传 20 会 `code=10001`）。 */
+export const RELATION_PAGE_SIZE = 10;
+
+/**
+ * 拉取**关注 / 粉丝列表**（一页）。
+ *
+ * `kind`：
+ * - `follow`（1）：我关注的人
+ * - `fan`（2）：关注我的人
+ * - `mutual`（3）：互相关注
+ *
+ * ⚠️ `pageToken` 是 base64 字符串，**原样回传**。
+ *
+ * 失败返回 `null`。
+ */
+export async function fetchSklandRelations(
+  userId: string,
+  kind: FeedRelationKind = "follow",
+  pageToken = "",
+  pageSize = RELATION_PAGE_SIZE,
+): Promise<FeedRelationPage | null> {
+  if (!userId) return null;
+  const kindCode = kind === "fan" ? 2 : kind === "mutual" ? 3 : 1;
+  try {
+    return await invoke<FeedRelationPage>("get_skland_relations", {
+      userId,
+      kind: kindCode,
+      pageToken,
+      pageSize,
+    });
+  } catch (error) {
+    logError(`Failed to fetch Skland relations (${kind})`, error, "FeedService");
     return null;
   }
 }

@@ -215,6 +215,9 @@ pub fn run() {
             commands::feed::get_skland_feed_comments,
             commands::feed::get_skland_feed_comment_replies,
             commands::feed::get_skland_feed_games,
+            // 关注流 / 关注列表
+            commands::feed::get_skland_follow_feed,
+            commands::feed::get_skland_relations,
             // 作者主页 / 作者作品
             commands::feed::get_skland_user_center,
             commands::feed::get_skland_user_items,

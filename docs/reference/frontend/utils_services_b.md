@@ -714,7 +714,8 @@
 **职责**：森空岛首页媒体推送（推荐流）的前端封装。
 
 - **读**：`get_skland_feed` / `get_skland_video_feed` / `get_skland_feed_item` /
-  `get_skland_feed_comments` / `get_skland_feed_games` / `get_skland_user_center` /
+  `get_skland_feed_comments` / `get_skland_feed_games` / **`get_skland_follow_feed` /
+  `get_skland_relations`（关注流 + 关注/粉丝用户列表）** / `get_skland_user_center` /
   `get_skland_user_items` / `get_skland_search_hot` / `get_skland_search_suggestions` /
   `search_skland_feed` / `get_skland_unread_count` / `get_skland_unread_latest` /
   `get_skland_notification_activities` / `get_skland_collected_items` /
@@ -722,7 +723,8 @@
 - **写**：`like_skland_feed_item` / `collect_skland_feed_item` / `follow_skland_user` /
   `submit_skland_feed_comment` / `collect_skland_volume`。
 
-端点与字段见 [docs/feed_api.md](../../../docs/feed_api.md)（§11 第二批、§12 第三批抓包）。
+端点与字段见 [docs/feed_api.md](../../../docs/feed_api.md)（§11 第二批、§12 第三批抓包、
+**§14 关注流 / 关注列表**）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
@@ -736,7 +738,12 @@
 | `fetchSklandFeedComments(options)` | feedService.ts:208 | → `FeedCommentPage \| null`；`listId` 同一详情页内翻页复用 |
 | `fetchSklandFeedGames(userId)` | feedService.ts:231 | → `FeedGameEntry[]`（失败返回 `[]`） |
 | `fetchSklandUserCenter(userId, uid)` | feedService.ts:254 | → `FeedUserCenter \| null`（**作者主页**）。`uid` 是社区用户 ID，不是 `imUid`；空串直接返回 `null` 不发请求 |
-| `fetchSklandUserItems(options)` | feedService.ts:280 | → `FeedPage \| null`（作者作品，`pageToken` 是不透明字符串） |
+| `fetchSklandUserItems(options)` | feedService.ts:323 | → `FeedPage \| null`（作者作品，`pageToken` 是不透明字符串） |
+| `FOLLOW_FEED_PAGE_SIZE` | feedService.ts:356 | **10** —— 关注流（`/api/v2/feed/index`）每页条数。⚠️ 上限就是 10，传 11 服务端回 `code=10001` |
+| `fetchSklandFollowFeed(userId, pageToken, pageSize)` | feedService.ts:373 | → `FeedPage \| null`（**关注流**）。⚠️ 与推荐流是**不同端点**：只有 `pageSize` / `pageToken`，**没有** `gameId` / `cateId` / `sortType` / `list_id`。响应与推荐流逐字段同构 |
+| `FeedRelationKind` | feedService.ts:397 | `"follow"` \| `"fan"` \| `"mutual"` → 服务端 kind 码 1 / 2 / 3 |
+| `RELATION_PAGE_SIZE` | feedService.ts:400 | **10** —— 关系列表（`/api/v1/relation/list`）每页条数。⚠️ 上限 10，传 20 → `code=10001` |
+| `fetchSklandRelations(userId, kind, pageToken, pageSize)` | feedService.ts:414 | → `FeedRelationPage \| null`（**关注 / 粉丝用户列表**）。⚠️ `pageToken` 是 base64 串，原样回传；服务端的主体是**社区用户 id**，后端已自行处理 |
 | `fetchSklandSearchHot(userId, gameId?)` | feedService.ts:307 | → `FeedHotKeyword[]`（失败 `[]`）。`gameId` 缺省 `SEARCH_ALL_GAMES` |
 | `fetchSklandSearchSuggestions(userId, keyword)` | feedService.ts:323 | → `string[]`。空关键词直接返回 `[]` 不发请求 |
 | `searchSklandFeed(options)` | feedService.ts:355 | → `FeedSearchPage \| null`。空关键词返回 `null` |
@@ -764,8 +771,15 @@
 - 写操作产生真实副作用（点赞、收藏、关注、公开发言），只能由用户点击触发；
   不得在加载、滚动、自动刷新时调用。
 - 类型定义在 `src/types/feed.ts`（`FeedPage` / `FeedItem` / `FeedItemRts` / `FeedDocument` /
-  `FeedUserCenter` / `FeedUserRts` / `FeedSearchPage` / `FeedHotKeyword` / `toCount` /
+  `FeedUserCenter` / `FeedUserRts` / **`FeedRelationPage` / `FeedRelationEntry` /
+  `FeedRelationUserRts` / `FeedRelationIm`** / `FeedSearchPage` / `FeedHotKeyword` / `toCount` /
   `feedThumbnailUrl` / `documentParagraphs` 等）。
+- 2026-12 新增的类型与工具（同在 `src/types/feed.ts`）：
+  - `FeedRelationPage` / `FeedRelationEntry` / `FeedRelationUserRts` / `FeedRelationIm` ——
+    **关注 / 粉丝用户列表**的类型。⚠️ `FeedRelationUserRts` **只有 `follow` / `fans`
+    两个键**（字符串数字），与 `FeedUserRts`（7 个键）**不是同一个结构** ——
+    套用会静默拿到 0。`FeedRelationEntry.user` 与内容列表里的 `FeedUser`
+    **完全同构**，可直接复用。
 - 2026-12 新增的类型与工具（同在 `src/types/feed.ts`）：
   - `unreadTotalCount(count)` —— **未读角标的唯一正确来源**。⚠️ 不要用
     `FeedUnreadCount.total`：那个字段只统计互动（赞/收藏/回复/粉丝/@），
@@ -819,6 +833,25 @@
     也算），官方页面「编辑于」用的是前者。
     `documentParagraphs()` **保留原语义**（纯文本段落，供搜索关键词匹配用，
     见 `feed-collection-view.tsx`），`commentBodyText` 已删除。
+
+## `src/utils/feedAccountService.ts`
+**职责**：管理「**Feed 固定账户**」设置（2026-12 接入）——固定森空岛媒体推送使用的账号。
+**导出**：常量 `FEED_PINNED_ACCOUNT_KEY`；函数 `getFeedPinnedAccount()`、`setFeedPinnedAccount(userId)`、`resolveFeedAccount(pinnedUserId, candidates)`。
+**主要依赖**：`@/utils/configService`（`getConfig` / `setConfig` / `removeConfig`，落到后端 `app_config.json`）。**无 Tauri 命令直调**（走通用的 `get_config` / `set_config`）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `FEED_PINNED_ACCOUNT_KEY` | feedAccountService.ts:14 | 配置键 **`feed_pinned_account_id`**。存的是森空岛**社区用户 id**（= 本应用账户列表里的 `SklandAccount.userId`）。空串 = 不固定 |
+| `getFeedPinnedAccount()` | feedAccountService.ts:21 | → `Promise<string>`。读失败按「没固定」处理（页面仍可用，只是回到默认账户） |
+| `setFeedPinnedAccount(userId)` | feedAccountService.ts:32 | 写配置。传**空串** = 取消固定（走 `removeConfig`） |
+| `resolveFeedAccount(pinnedUserId, candidates)` | feedAccountService.ts:52 | 纯函数：固定账户在候选里 → 用它；否则**退回第一个**候选；再否则空串。⚠️ 固定账户被删除时必须退回而不是返回空串 —— 否则页面会显示「还没有森空岛账户」，而用户明明装着一堆可用账户 |
+
+**备注**：
+- 调用方：`src/pages/settings.tsx`（设置项 `settings-feed-pinned-account`）与
+  `src/pages/media-feed.tsx`（选账户时的优先级解析）。
+- 为什么需要它：Feed 页的点赞 / 收藏 / 关注态、关注流、消息中心全是**森空岛账号**
+  相关的。多账户用户一旦选错号，点赞会落到别的账号上，而且**没有任何提示**
+  （服务端不会告诉你「这条是另一个号点的」）。
 
 ## `src/utils/stickerAssets.ts`
 **职责**：把富文本里 `emoji` / `sticker` 行内元素的 **id 解析成真实图片地址**（2026-12 接入）。表情/贴纸以前直接画服务端给的 `text`（「干杯」「加油」）当胶囊，现在显示成套 webp 美术资源。

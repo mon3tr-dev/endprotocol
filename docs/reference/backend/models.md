@@ -489,6 +489,15 @@ derive 均为 `Serialize, Deserialize, Clone, Debug` + 容器 `rename_all = "cam
 | `FeedReplyEntry` / `FeedReplyPage` | feed.rs:642 / 652 | **楼中楼**（网页版 `comment/list-by-topic`，`parentKind=comment`）：回包是**另一种信封**（`meta` / `subMetas`），正文用旧版 `format` + `textSlice` 表达。两个字段都是 `serde_json::Value` —— **原样透传**，解析在 `src/types/feed.ts` 的 `commentEntries` / `commentDocument`（后端再复制一份解析口径只会带来两套规则） |
 | `FeedGameList` / `FeedGame` / `FeedHomeTab` | feed.rs:734 / 749 / 760 | `GET /api/v1/game`：6 个游戏 + 首页 Tab（FOLLOW/RECOMMEND/GAME） |
 
+### 关注 / 粉丝列表（第四批新增）
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `FeedRelationPage` | feed.rs:778 | `GET /api/v1/relation/list` 的 `data`：`list` / `pageToken` / `pageSize` / `hasMore`。与 `FeedPage` 同构但装的是**用户**。⚠️ `pageToken` 是 base64 串，原样回传 |
+| `FeedRelationEntry` | feed.rs:795 | 关系列表里的一项：`user` / `relation` / `userRts` / `im?`。⚠️ `user` 与内容列表里的 `user` **完全同构**（复用 `FeedUser`） |
+| `FeedRelationUserRts` | feed.rs:812 | ⚠️ **只有 `follow` / `fans` 两个键**（字符串数字），与 `FeedUserRts`（7 个键）**不是同一个结构** —— 套用会静默拿到 0 |
+| `FeedRelationIm` | feed.rs:822 | IM 通道信息（`imUid` / `noReminder`）。本应用不用，仅保留原样 |
+
 ### 作者主页 / 搜索（第二批抓包新增）
 
 | 符号 | 位置 | 说明 |

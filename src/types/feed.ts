@@ -914,6 +914,52 @@ export interface FeedUserCenter {
   userInfo: FeedUserInfoBlock;
 }
 
+/* ---------- 关注 / 粉丝列表（`GET /api/v1/relation/list`） ---------- */
+
+/**
+ * 关系列表里的用户计数。
+ *
+ * ⚠️ 与 {@link FeedUserRts} **不是同一个结构**：这里只有 `follow` / `fans`
+ * 两个键（字符串数字），`user/center` 的那份有 7 个键。混用会静默拿到 0。
+ */
+export interface FeedRelationUserRts {
+  follow: string;
+  fans: string;
+}
+
+/** IM 通道信息（本应用暂不使用） */
+export interface FeedRelationIm {
+  /** IM 通道的用户 id（不是社区用户 id） */
+  imUid: string;
+  noReminder: boolean;
+}
+
+/**
+ * 关系列表里的一项（一个用户）。
+ *
+ * `user` 与内容列表里的 `user` **完全同构**，可直接复用 `FeedUser`。
+ */
+export interface FeedRelationEntry {
+  user: FeedUser;
+  /** 我（当前账号）与该用户的关系 */
+  relation: FeedUserRel;
+  /** 该用户自己的关注数 / 粉丝数 */
+  userRts: FeedRelationUserRts;
+  im?: FeedRelationIm;
+}
+
+/**
+ * `GET /api/v1/relation/list` 的 `data`。
+ *
+ * ⚠️ `pageToken` 是 base64 字符串（实测 `MTI0NzE2MDE=`），**原样回传**。
+ */
+export interface FeedRelationPage {
+  list: FeedRelationEntry[];
+  pageToken: string;
+  pageSize: number;
+  hasMore: boolean;
+}
+
 /* ---------- 搜索 ---------- */
 
 /** 搜索热词的一项 */

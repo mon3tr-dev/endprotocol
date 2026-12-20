@@ -110,6 +110,22 @@ export function buildSettingsSections({
           labelKey: "settings.general.wiki_detail_preload",
           keywords: ["wiki", "预加载", "preload", "启动", "startup", "角色"],
         },
+        {
+          id: "settings-feed-pinned-account",
+          labelKey: "settings.general.feed_pinned_account",
+          keywords: [
+            "feed",
+            "推送",
+            "森空岛",
+            "skland",
+            "固定",
+            "pin",
+            "账户",
+            "account",
+            "关注",
+            "follow",
+          ],
+        },
         ...(supportsTray
           ? [
               {

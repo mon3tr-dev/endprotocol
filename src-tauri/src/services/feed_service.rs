@@ -1,7 +1,8 @@
 //! 森空岛首页媒体推送（推荐流）服务
 //!
 //! 读：拉取推荐流、视频连播流、内容详情、评论列表、作者主页、作者作品、
-//! 搜索（热词 / 联想 / 结果）、未读计数、活动中心、我的收藏、作者合集。
+//! 搜索（热词 / 联想 / 结果）、未读计数、活动中心、我的收藏、作者合集、
+//! **关注流**、**关注 / 粉丝列表**。
 //! 写：点赞 / 取消点赞、收藏 / 取消收藏、关注 / 取关、发表评论、收藏合集。
 //!
 //! # 端点来源
@@ -12,12 +13,14 @@
 //! | 方法 | 端点 | 用途 |
 //! |------|------|------|
 //! | `GET` | `/api/v2/rec/index` | 推荐流（首页信息流） |
+//! | `GET` | `/api/v2/feed/index` | **关注流**（我关注的人发的内容） |
 //! | `GET` | `/api/v2/video/rec/index` | **视频连播流**（`startId` 游标） |
 //! | `GET` | `/api/v2/item` | 内容详情 + 热门评论 |
 //! | `GET` | `/api/v2/comment/list-by-item` | 评论列表 |
 //! | `GET` | `/api/v1/game` | 游戏列表 + 首页 Tab |
 //! | `GET` | `/api/v1/user/center` | **作者主页** |
 //! | `GET` | `/api/v2/user/item/list-v2` | **作者作品列表** |
+//! | `GET` | `/api/v1/relation/list` | **关注 / 粉丝列表** |
 //! | `GET` | `/api/v1/search/hot` | **搜索热词** |
 //! | `GET` | `/api/v1/search/suggestion` | **搜索联想** |
 //! | `GET` | `/api/v2/search/item` | **搜索内容** |
@@ -62,8 +65,9 @@ use serde_json::json;
 
 use crate::models::feed::{
     FeedCommentPage, FeedGameEntry, FeedGameList, FeedHotKeyword, FeedItemDetail,
-    FeedNotificationActivityPage, FeedPage, FeedSearchPage, FeedSearchSuggestion, FeedUnreadCount,
-    FeedReplyPage, FeedUserCenter, FeedVolumeDetail, FeedVolumePage,
+    FeedNotificationActivityPage, FeedPage, FeedRelationPage, FeedSearchPage,
+    FeedSearchSuggestion, FeedUnreadCount, FeedReplyPage, FeedUserCenter, FeedVolumeDetail,
+    FeedVolumePage,
 };
 use crate::services::skland_service::SklandService;
 use crate::utils::AppError;
@@ -118,10 +122,34 @@ pub const VOLUME_PAGE_SIZE_MAX: i32 = 20;
 /// 会走与 `search/item` 同一类参数校验（`code=10001` 并计入熔断）。
 pub const COLLECTION_PAGE_SIZE_MAX: i32 = 10;
 
+/// **关注流**（`GET /api/v2/feed/index`）每页条数上限。
+///
+/// ⚠️ 实测上限是 **10**：`pageSize=11` 时服务端回
+/// `{"code":10001,"message":"参数错误"}`（HTTP 200），整页全空。
+/// 官方网页版的 `getFollowFeedList` 也固定传 10。
+pub const FOLLOW_FEED_PAGE_SIZE_MAX: i32 = 10;
+
+/// **关注 / 粉丝列表**（`GET /api/v1/relation/list`）每页条数上限。
+///
+/// ⚠️ 传 20 时服务端回 `code=10001 参数错误`，同样会让整页空。
+/// 实测 10 可用。
+pub const RELATION_PAGE_SIZE_MAX: i32 = 10;
+
 /// `POST /api/v1/relation/change` 的 kind 码：**关注**（`F:\catch1` seq 173 实测）。
 pub const RELATION_FOLLOW: i32 = 1;
 /// `POST /api/v1/relation/change` 的 kind 码：**取消关注**（`F:\catch1` seq 178 实测）。
 pub const RELATION_UNFOLLOW: i32 = 2;
+
+/// `GET /api/v1/relation/list` 的 kind 码：**我关注的人**。
+///
+/// 官方网页版的 `relation/list` 用同一组 kind（`Follow = 1` / `Fan = 2` /
+/// `MutualFollowing = 3` / `Black = 4`），与 `relation/change` 的
+/// 关注/取关码**不是同一套语义**，别混用。
+pub const RELATION_LIST_FOLLOW: i32 = 1;
+/// `GET /api/v1/relation/list` 的 kind 码：**关注我的人**（粉丝）。
+pub const RELATION_LIST_FAN: i32 = 2;
+/// `GET /api/v1/relation/list` 的 kind 码：**互相关注**。
+pub const RELATION_LIST_MUTUAL: i32 = 3;
 
 /// 搜索热词接口里 `gameId=999` 表示「全部游戏」（抓包 seq 196 实测）。
 pub const SEARCH_ALL_GAMES: i32 = 999;
@@ -996,6 +1024,122 @@ impl FeedService {
         serde_json::from_value(data.clone()).map_err(|error| AppError::ApiError {
             code: -1,
             message: format!("Failed to parse collected item page: {}", error),
+        })
+    }
+
+    /// **关注流**（`GET /api/v2/feed/index`）。
+    ///
+    /// # 与推荐流 `rec/index` 的差别
+    ///
+    /// | | 推荐流 `rec/index` | 关注流 `feed/index` |
+    /// |---|---|---|
+    /// | 端点 | `/api/v2/rec/index` | **`/api/v2/feed/index`** |
+    /// | 参数 | `gameId` / `cateId` / `sortType` / `list_id` | **`pageSize` / `pageToken`** |
+    /// | 内容 | 全站推荐 | **我关注的人发的内容** |
+    ///
+    /// 官方网页版的 `getFollowFeedList`（`services/feed.ts` 的 `S`）只传
+    /// `pageSize` + `pageToken`，**没有** `list_id` 会话参数。
+    ///
+    /// ⚠️ `pageSize` 上限是 **10**（[`FOLLOW_FEED_PAGE_SIZE_MAX`]）：传 11
+    /// 会被服务端判 `code=10001 参数错误`，整页空。
+    ///
+    /// ⚠️ 响应**没有** `track` 字段（推荐流有 `track.requestId`），所以
+    /// [`FeedPage::track`] 会是 `None` —— 埋点会话标识在关注流里不存在。
+    pub async fn fetch_follow_feed(
+        skland: &SklandService,
+        cred: &str,
+        token: &str,
+        page_token: &str,
+        page_size: i32,
+    ) -> Result<FeedPage, AppError> {
+        let page_size = page_size.clamp(1, FOLLOW_FEED_PAGE_SIZE_MAX);
+        // 参数顺序与官方网页版一致（签名输入就是这串原文）。
+        let query = format!("pageSize={}&pageToken={}", page_size, page_token);
+        log_info!(
+            "FeedService::fetch_follow_feed: pageToken={:?}, pageSize={}",
+            page_token,
+            page_size
+        );
+
+        let json = skland
+            .call_skland_api(
+                "GET",
+                "/api/v2/feed/index",
+                Some(&query),
+                None,
+                cred,
+                token,
+                vec![],
+            )
+            .await?;
+
+        let data = Self::extract_data(&json, "feed/index")?;
+        serde_json::from_value(data.clone()).map_err(|error| AppError::ApiError {
+            code: -1,
+            message: format!("Failed to parse follow feed page: {}", error),
+        })
+    }
+
+    /// **关注 / 粉丝列表**（`GET /api/v1/relation/list?kind=<n>&userId=<uid>`）。
+    ///
+    /// # `kind` 码（官方网页版 `services/user.ts` 的 `getFollowUsers` /
+    /// `getFanUsers`）
+    ///
+    /// | kind | 含义 | 常量 |
+    /// |------|------|------|
+    /// | 1 | 我关注的人 | [`RELATION_LIST_FOLLOW`] |
+    /// | 2 | 关注我的人（粉丝） | [`RELATION_LIST_FAN`] |
+    /// | 3 | 互相关注 | [`RELATION_LIST_MUTUAL`] |
+    ///
+    /// # ⚠️ `userId` 是**社区用户 ID**，而且是**必填**
+    ///
+    /// 实测：不带 `userId` 时服务端回 HTTP 400（`code=10001 参数错误`）；
+    /// 带 `userId=<自己的社区 uid>` 才返回自己关注的人列表。
+    ///
+    /// 注意这个 `userId` 与本应用「账户 userId」**不是同一个东西**：
+    /// 前者是森空岛社区的用户 id（`/web/v1/user` 的 `data.user.id`），
+    /// 后者是 `generate_cred_by_code` 返回的 `userId`（用于取凭据）。
+    /// 两者恰好在部分账号上相同，但不能互相假设。
+    ///
+    /// ⚠️ `pageSize` 上限是 **10**（[`RELATION_PAGE_SIZE_MAX`]）。
+    pub async fn fetch_relations(
+        skland: &SklandService,
+        cred: &str,
+        token: &str,
+        kind: i32,
+        user_id: &str,
+        page_token: &str,
+        page_size: i32,
+    ) -> Result<FeedRelationPage, AppError> {
+        let user_id = Self::require_id(user_id, "user_id")?;
+        let page_size = page_size.clamp(1, RELATION_PAGE_SIZE_MAX);
+        let query = format!(
+            "kind={}&userId={}&pageToken={}&pageSize={}",
+            kind, user_id, page_token, page_size
+        );
+        log_info!(
+            "FeedService::fetch_relations: kind={}, userId={}, pageToken={:?}",
+            kind,
+            user_id,
+            page_token
+        );
+
+        let json = skland
+            .call_skland_api(
+                "GET",
+                "/api/v1/relation/list",
+                Some(&query),
+                None,
+                cred,
+                token,
+                vec![],
+            )
+            .await?;
+
+        let data = Self::extract_data(&json, "relation/list")?;
+        serde_json::from_value(data.clone()).map_err(|error| AppError::ApiError {
+            code: -1,
+            message: format!("Failed to parse relation page: {}", error),
         })
     }
 

@@ -873,6 +873,65 @@ impl SklandService {
         Ok(info)
     }
 
+    /// 获取森空岛**社区用户 id**（`GET /api/v1/user` 的 `data.user.id`）。
+    ///
+    /// # 为什么不能直接用 `get_user_info` 的 `id`
+    ///
+    /// `/web/v1/user` 返回的 `data.user.id` 是 **imUid**（IM 通道的用户 id，
+    /// 实测 `7345042541775`），而社区接口（`user/center`、`relation/list`、
+    /// `user/item/list-v2` …）要的是**社区用户 id**（实测 `4718764`）。
+    ///
+    /// 两者对**同一个账号**来说恰好可能相同，也可能不同 —— 不能互相假设：
+    /// 实测把 imUid 传给 `relation/list` 会拿到 `code=10001`。
+    ///
+    /// 而 `generate_cred_by_code` 返回的 `userId` 是**社区用户 id** ——
+    /// 所以本应用账户列表里的 `userId`（即凭据的存储键）本来就是社区 id。
+    ///
+    /// # 用途
+    ///
+    /// 关系列表（关注 / 粉丝）必须按**社区 id** 查询，所以需要这个独立的
+    /// 入口；`/web/v1/user` 的资料（昵称 / 头像 / 等级）另走
+    /// [`Self::get_user_info`]。
+    pub async fn get_community_user_id(
+        &self,
+        cred: &str,
+        token: &str,
+    ) -> Result<String, AppError> {
+        let path = "/api/v1/user";
+        let json = self
+            .call_skland_api("GET", path, None, None, cred, token, vec![])
+            .await?;
+
+        let code = json.get("code").and_then(|c| c.as_i64()).unwrap_or(-1);
+        if code != 0 {
+            let message = json
+                .get("message")
+                .and_then(|m| m.as_str())
+                .unwrap_or("unknown error");
+            return Err(AppError::ApiError {
+                code: code as i32,
+                message: format!("api/v1/user failed: {}", message),
+            });
+        }
+
+        let id = json
+            .get("data")
+            .and_then(|data| data.get("user"))
+            .and_then(|user| user.get("id"))
+            .map(|value| match value {
+                serde_json::Value::String(text) => text.clone(),
+                serde_json::Value::Number(number) => number.to_string(),
+                _ => String::new(),
+            })
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| AppError::AuthError {
+                message: "community user id not found in /api/v1/user response".to_string(),
+            })?;
+
+        log_info!("Skland community user id loaded: {}", id);
+        Ok(id)
+    }
+
     /// 解析 `GET /web/v1/user` 的响应体
     ///
     /// - `data.user` → [`SklandUserInfo`] 主体

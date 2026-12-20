@@ -26,13 +26,13 @@ use tokio::sync::Mutex;
 use crate::log_debug;
 use crate::models::feed::{
     FeedComment, FeedCommentPage, FeedGameEntry, FeedHotKeyword, FeedItemDetail,
-    FeedNotificationActivityPage, FeedPage, FeedReplyPage, FeedSearchPage, FeedUnreadCount,
-    FeedUserCenter, FeedVolumeDetail, FeedVolumePage,
+    FeedNotificationActivityPage, FeedPage, FeedRelationPage, FeedReplyPage, FeedSearchPage,
+    FeedUnreadCount, FeedUserCenter, FeedVolumeDetail, FeedVolumePage,
 };
 use crate::services::account_service::AccountService;
 use crate::services::feed_service::{
     FeedCommentSort, FeedRequest, FeedService, FeedSort, SearchRequest, VideoFeedRequest,
-    DEFAULT_PAGE_SIZE, SEARCH_ALL_GAMES,
+    DEFAULT_PAGE_SIZE, RELATION_LIST_FOLLOW, SEARCH_ALL_GAMES,
 };
 
 /// 把「锁内取凭据」这一步抽出来。
@@ -374,6 +374,81 @@ pub async fn get_skland_notification_activities(
         &cred,
         &token,
         game_id,
+        page_token.as_deref().unwrap_or(""),
+        page_size.unwrap_or(DEFAULT_PAGE_SIZE),
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// 关注流 / 关注列表
+// ---------------------------------------------------------------------------
+
+/// **关注流**（我关注的人发的内容，一页）。
+///
+/// 对应官方网页版的「关注」Tab（`feed.getFollowFeedList`），端点是
+/// `GET /api/v2/feed/index` —— **不是**推荐流的 `rec/index`。
+///
+/// ⚠️ 没有 `list_id` 会话参数（官方网页版也不传），翻页只靠 `pageToken`。
+/// ⚠️ `pageSize` 上限 10（后端 `FOLLOW_FEED_PAGE_SIZE_MAX` 会夹）。
+#[tauri::command]
+pub async fn get_skland_follow_feed(
+    state: State<'_, Arc<Mutex<AccountService>>>,
+    user_id: String,
+    page_token: Option<String>,
+    page_size: Option<i32>,
+) -> Result<FeedPage, String> {
+    let (skland, cred, token) = feed_credentials!(state, user_id);
+
+    FeedService::fetch_follow_feed(
+        &skland,
+        &cred,
+        &token,
+        page_token.as_deref().unwrap_or(""),
+        page_size.unwrap_or(DEFAULT_PAGE_SIZE),
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
+/// **关注 / 粉丝列表**（一页，`GET /api/v1/relation/list`）。
+///
+/// `kind`：1 = 我关注的人、2 = 关注我的人（粉丝）、3 = 互相关注。
+///
+/// # ⚠️ 关系列表的主体是**社区用户 id**，不是账户 userId
+///
+/// `relation/list` 要的 `userId` 是森空岛**社区**用户 id（`/api/v1/user` 的
+/// `data.user.id`，实测 `4718764`），而 `/web/v1/user` 返回的 `data.user.id`
+/// 是 **imUid**（实测 `7345042541775`）—— 两者**不能互换**：把 imUid 传进去
+/// 会拿到 `code=10001`。
+///
+/// 本应用的账户 `user_id`（凭据存储键）来自 `generate_cred_by_code` 的
+/// `userId`，它**恰好**就是社区 id —— 但「恰好相同」不能当作契约
+/// （两个账号实测就不同）。所以这里**显式查一次** `/api/v1/user`，
+/// 不依赖那个巧合。
+#[tauri::command]
+pub async fn get_skland_relations(
+    state: State<'_, Arc<Mutex<AccountService>>>,
+    user_id: String,
+    kind: Option<i32>,
+    page_token: Option<String>,
+    page_size: Option<i32>,
+) -> Result<FeedRelationPage, String> {
+    let (skland, cred, token) = feed_credentials!(state, user_id);
+
+    // 关系列表的主体 = 我自己的**社区 id**。
+    let community_id = skland
+        .get_community_user_id(&cred, &token)
+        .await
+        .map_err(|error| error.to_string())?;
+
+    FeedService::fetch_relations(
+        &skland,
+        &cred,
+        &token,
+        kind.unwrap_or(RELATION_LIST_FOLLOW),
+        &community_id,
         page_token.as_deref().unwrap_or(""),
         page_size.unwrap_or(DEFAULT_PAGE_SIZE),
     )

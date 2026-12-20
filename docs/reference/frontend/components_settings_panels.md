@@ -25,6 +25,11 @@
 - **玻璃宿主与滚动容器必须分层**：`.lg-material` 的材质是宿主上的 `::before { position:absolute; inset:0 }`，它**不随内容滚动**。若把 `lg-material` 和 `overflow-y-auto` 写在同一个元素上，滚动时材质留在原地、内容滚走，露出透明底（分区栏曾出现这道断层）。正确写法是外层负责玻璃/圆角/裁切，内层负责滚动。
 - **高度链用 `min-h-0 flex-1` 而不是 `h-full`**：`height:100%` 要求父级有确定高度，而滚动容器的高度来自 flex 分配，百分比在个别 WebView 会解析成 `auto`，导致内层跟着内容长高、`overflow-y` 永不触发。
 - **滚动容器标 `data-no-ovs` 以隐藏滚动条**：`@/utils/overlayScrollbar` 会给每个 `overflow-y: auto|scroll` 的元素自动打 `data-ovs`，而 `[data-ovs]::-webkit-scrollbar { width: 8px }` 会把全局隐藏的滚动条恢复出来。分区栏**能滚但不要可见的条**（内容超出直接滚），故在**真正的滚动容器**上标 `data-no-ovs` —— 标在只负责玻璃的外层不起作用，因为外层是 `overflow-hidden`，不会被 `overlayScrollbar` 接管。
+- **「固定 Feed 使用的账户」在「通用」分区**（2026-12 接入）：锚点
+  `settings-feed-pinned-account`，`labelKey` 是
+  `settings.general.feed_pinned_account`，`keywords` 覆盖 `feed` / `推送` /
+  `森空岛` / `固定` / `account` / `follow` 等中英检索词 —— 用户多半是按
+  「森空岛」「推送」找它，而不是按设置项原名。
 
 ## `src/components/network-settings.tsx`
 **职责**：设置页「网络」分区的完整表单——自定义代理的启用开关、HTTP/SOCKS5 协议单选、主机/端口、排除主机、可选认证（用户名+密码）、SOCKS5 专属的远程 DNS 解析开关、从系统代理一键读取、自动嗅探本地代理、连通性测试与重置。**代理关闭时所有子选项与操作按钮都不显示**；字段变更后 **自动保存**（500ms 防抖），无需手动点「保存」；**开启代理时弹出警告对话框**（说明可能影响 API 可用性，可勾选「不再提示」）。

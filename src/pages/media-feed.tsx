@@ -13,7 +13,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { LoadingBlock } from "@/components/ui/loading-block";
 import { PageHeader } from "@/components/ui/page-header";
 import { RefreshIcon } from "@/components/ui/app-icon";
-import { BellIcon, BookmarkIcon, SearchIcon } from "@/components/icons";
+import { BellIcon, BookmarkIcon, SearchIcon, UsersIcon } from "@/components/icons";
 import { FeedCard } from "@/components/feed/feed-card";
 import { FeedDetailView, type EntryPatch } from "@/components/feed/feed-detail-view";
 import { FeedSearchView } from "@/components/feed/feed-search-view";
@@ -24,12 +24,21 @@ import {
 } from "@/components/feed/feed-notifications-view";
 import { FeedCollectionView } from "@/components/feed/feed-collection-view";
 import { FeedVolumeView } from "@/components/feed/feed-volume-view";
+import { FeedRelationView } from "@/components/feed/feed-relation-view";
+import { FeedSegmented } from "@/components/feed/feed-segmented";
 import { useMasonryColumns } from "@/hooks/useMasonryColumns";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { openInAppBrowser } from "@/stores/inAppBrowser";
 import { getSklandAccounts, type SklandAccount } from "@/utils/accountService";
 import {
+  getFeedPinnedAccount,
+  resolveFeedAccount,
+  setFeedPinnedAccount,
+} from "@/utils/feedAccountService";
+import {
+  FOLLOW_FEED_PAGE_SIZE,
   fetchSklandFeedItem,
+  fetchSklandFollowFeed,
   fetchSklandUnreadCount,
   fetchSklandVideoFeed,
   fetchSklandFeed,
@@ -352,6 +361,7 @@ const VIDEO_QUEUE_MIN = 2;
  * - `notifications`：消息中心（互动提醒 + 活动中心）
  * - `collection`：我的收藏
  * - `volume`：合集详情
+ * - `relations`：关注 / 粉丝用户列表
  *
  * 栈里只存「看什么」，不存「从哪来」——返回键弹栈即回到上一层，
  * 来源天然由栈顺序表达。
@@ -381,7 +391,8 @@ type FeedView =
   | { kind: "profile"; authorId: string; origin?: DOMRect | null }
   | { kind: "notifications" }
   | { kind: "collection" }
-  | { kind: "volume"; volumeId: string };
+  | { kind: "volume"; volumeId: string }
+  | { kind: "relations" };
 
 /**
  * 森空岛首页媒体推送（推荐流）。
@@ -422,6 +433,19 @@ export default function MediaFeedPage() {
   const [accounts, setAccounts] = useState<SklandAccount[]>([]);
   const [userId, setUserId] = useState<string>("");
   const [gameId, setGameId] = useState<number>(GAME_ALL);
+
+  /**
+   * 首页 Tab：**推荐** / **关注**。
+   *
+   * 官方客户端的首页有三个 Tab（关注 / 推荐 / 版区，见 `GET /api/v1/game`
+   * 的 `homeTabs`）。本应用只实现前两个 —— 「版区」是按游戏分区浏览的
+   * 形态，与已有的「游戏筛选」重合，没有单独实现的必要。
+   *
+   * 「关注」走的是**另一个端点**（`/api/v2/feed/index`），参数也完全不同
+   * （没有 `gameId` / `cateId` / `sortType` / `list_id`），所以它是一个
+   * 独立的视图而不是「推荐流换个参数」—— 见 `FeedFollowView` 的注释。
+   */
+  const [feedTab, setFeedTab] = useState<"recommend" | "follow">("recommend");
 
   const [entries, setEntries] = useState<FeedEntry[]>([]);
   const [loading, setLoading] = useState(false);
@@ -906,12 +930,49 @@ export default function MediaFeedPage() {
     [busyItemId, handleEntryChanged, userId],
   );
 
-  // 选账户：默认第一个森空岛账户
+  /**
+   * 固定的 Feed 账户（设置项「Feed 固定账户」）。
+   *
+   * 空串 = 不固定，按普通逻辑选第一个可用账户。
+   */
+  const [pinnedUserId, setPinnedUserId] = useState<string>("");
+
+  /**
+   * 选账户：优先用**固定的**账户，否则用第一个森空岛账户。
+   *
+   * # 为什么要有一个「固定账户」设置项
+   *
+   * Feed 页的内容（点赞/收藏/关注态、关注流、消息中心）全是**账户相关**的。
+   * 多账户用户每次进 Feed 都要先确认下拉框里是不是自己的常用号 —— 一旦
+   * 选错，点赞会落到别的账号上，而且**没有任何提示**（服务端不会告诉你
+   * 「这条是另一个号点的」）。固定之后就不会再错。
+   *
+   * # 固定账户不在列表里时怎么办
+   *
+   * 账户可能被删除。这时退回第一个可用账户（见
+   * [`resolveFeedAccount`]），并把失效的固定记录清掉 —— 页面不能因为
+   * 一个陈旧的 id 就显示「还没有森空岛账户」。
+   */
   useEffect(() => {
     void (async () => {
       const list = await getSklandAccounts();
       setAccounts(list);
-      setUserId((current) => current || list[0]?.userId || "");
+      const pinned = await getFeedPinnedAccount();
+      setPinnedUserId(pinned);
+      const ids = list.map((account) => account.userId);
+      /*
+       * 固定的那个账户**已经不在列表里**（被删除了 / 换了 cred）。
+       *
+       * 这时把配置里的陈旧 id 清掉 —— 留着它的话，账户哪天回来了又会被
+       * 自动选中，而用户早就以为「取消固定了」。
+       */
+      if (pinned && !ids.includes(pinned)) {
+        await setFeedPinnedAccount("");
+        setPinnedUserId("");
+      }
+      setUserId((current) =>
+        resolveFeedAccount(pinned, ids) || current || ids[0] || "",
+      );
     })();
   }, []);
 
@@ -946,13 +1007,26 @@ export default function MediaFeedPage() {
         retryTimerRef.current = null;
       }
 
-      const page = await fetchSklandFeed({
-        userId: targetUserId,
-        gameId: targetGameId,
-        sort: "recommend" satisfies FeedSort,
-        listId: listIdRef.current,
-        pageSize: FEED_PAGE_SIZE,
-      });
+      /*
+       * 关注流走的是**另一个端点**（`/api/v2/feed/index`），参数完全不同：
+       * 没有 `gameId` / `cateId` / `sortType` / `list_id`，只有 `pageSize` 与
+       * `pageToken`。服务端也不接受 `list_id` —— 传了不会报错，但那一页的
+       * 会话标识就没意义了。
+       */
+      const page =
+        feedTab === "follow"
+          ? await fetchSklandFollowFeed(
+              targetUserId,
+              "",
+              FOLLOW_FEED_PAGE_SIZE,
+            )
+          : await fetchSklandFeed({
+              userId: targetUserId,
+              gameId: targetGameId,
+              sort: "recommend" satisfies FeedSort,
+              listId: listIdRef.current,
+              pageSize: FEED_PAGE_SIZE,
+            });
 
       // 期间又切了账户/分区：这次结果作废
       if (seq !== sessionSeqRef.current) return;
@@ -972,7 +1046,7 @@ export default function MediaFeedPage() {
       }
       setLoading(false);
     },
-    [],
+    [feedTab],
   );
 
   /**
@@ -1011,13 +1085,21 @@ export default function MediaFeedPage() {
       const seq = sessionSeqRef.current;
       if (!silent) setLoadingMore(true);
 
-      const page = await fetchSklandFeed({
-        userId,
-        gameId,
-        listId: listIdRef.current,
-        pageToken: pageTokenRef.current,
-        pageSize: FEED_PAGE_SIZE,
-      });
+      // 关注流走另一个端点（参数只有 pageSize / pageToken），见 loadFirstPage。
+      const page =
+        feedTab === "follow"
+          ? await fetchSklandFollowFeed(
+              userId,
+              pageTokenRef.current,
+              FOLLOW_FEED_PAGE_SIZE,
+            )
+          : await fetchSklandFeed({
+              userId,
+              gameId,
+              listId: listIdRef.current,
+              pageToken: pageTokenRef.current,
+              pageSize: FEED_PAGE_SIZE,
+            });
 
       // 期间刷新/切分区了：这一页属于旧会话，丢弃
       if (seq !== sessionSeqRef.current) {
@@ -1067,7 +1149,7 @@ export default function MediaFeedPage() {
       if (!silent) setLoadingMore(false);
       fetchInFlightRef.current = false;
     },
-    [gameId, hasMore, loading, userId],
+    [feedTab, gameId, hasMore, loading, userId],
   );
 
   /**
@@ -1078,11 +1160,16 @@ export default function MediaFeedPage() {
   const loadMoreRef = useRef(loadMore);
   loadMoreRef.current = loadMore;
 
-  // 账户 / 游戏变化 → 重新拉首屏
+  /**
+   * 账户 / 游戏 / Tab 变化 → 重新拉首屏。
+   *
+   * `feedTab` 必须在依赖里：切到「关注」是换**端点**，不复用推荐流的
+   * 任何状态（`list_id` / `pageToken` 都属于另一套游标）。
+   */
   useEffect(() => {
     if (!userId) return;
     void loadFirstPage(gameId, userId);
-  }, [gameId, loadFirstPage, userId]);
+  }, [feedTab, gameId, loadFirstPage, userId]);
 
   /**
    * 维护「3 页缓冲」的水位。
@@ -1251,14 +1338,27 @@ export default function MediaFeedPage() {
     return accounts.map((account) => {
       const name = account.nickname || account.userId;
       const duplicated = (nameCount.get(name) ?? 0) > 1;
+      /*
+       * 被固定的账户在右侧标一下（`hint` 只在菜单行内显示，触发器里不显示）。
+       *
+       * 固定的意义就是「每次进来都用它」—— 用户从下拉里挑别的号时，
+       * 看到「已固定」标记才知道自己偏离了设置。昵称重复时 userId 尾号
+       * 已经占了 `hint` 的位置，那种情况下用固定标记覆盖它（固定比
+       * 「分清同名」更重要 —— 同名的号靠头像也能分）。
+       */
+      const pinned = account.userId === pinnedUserId;
       return {
         value: account.userId,
         label: name,
         icon: <SelectAvatar src={account.avatar} name={name} />,
-        hint: duplicated ? account.userId : undefined,
+        hint: pinned
+          ? t("media_feed_page.account_pinned_hint")
+          : duplicated
+            ? account.userId
+            : undefined,
       };
     });
-  }, [accounts]);
+  }, [accounts, pinnedUserId, t]);
 
   /**
    * 瀑布流分列。
@@ -1428,6 +1528,16 @@ export default function MediaFeedPage() {
             /* 简介里的站内帖子链接 → 应用内详情，其余走内置浏览器 */
             onOpenLink={openNotificationLink}
           />
+        ) : currentView.kind === "relations" ? (
+          <FeedRelationView
+            key={`relations:${userId}`}
+            userId={userId}
+            onBack={popView}
+            onOpenAuthor={(authorId, avatar) => {
+              const rect = avatar?.getBoundingClientRect();
+              openAuthor(authorId, rect && rect.width > 0 ? rect : null);
+            }}
+          />
         ) : (
           <FeedUserProfileView
             /*
@@ -1465,6 +1575,12 @@ export default function MediaFeedPage() {
         description={subtitle}
         className="mb-3"
         actions={
+          /*
+           * 头部操作区。
+           *
+           * 「搜索 / 消息中心 / 我的收藏 / 关注与粉丝」是**固定入口**（点进去
+           * 是另一个页面），「账户 / 刷新」作用于**当前这份列表**。
+           */
           <div className="flex flex-wrap items-center justify-end gap-2">
             <GlassButton
               size="sm"
@@ -1476,11 +1592,11 @@ export default function MediaFeedPage() {
             </GlassButton>
 
             {/*
-             * 消息中心 / 我的收藏：icon-only。
+             * 消息中心 / 我的收藏 / 关注与粉丝：icon-only。
              *
-             * 头部已经有搜索（带文字）+ 账户下拉 + 刷新，再塞两个带文字的按钮
-             * 会把标题那一行挤成两行。这两项是**固定入口**（不随内容变化），
-             * 图标本身（铃铛 / 书签）足够自解释，配合 title 与 aria-label 即可。
+             * 头部已经有搜索（带文字）+ 账户下拉 + 刷新，再塞三个带文字的
+             * 按钮会把标题那一行挤成两行。这三项是**固定入口**（不随内容变化），
+             * 图标本身（铃铛 / 书签 / 人）足够自解释，配合 title 与 aria-label 即可。
              *
              * 未读角标只显示**一个数字**（总数），不铺开成 10 个分项：
              * 首页只需要回答「有没有新东西」，具体分项在消息中心里看。
@@ -1517,6 +1633,25 @@ export default function MediaFeedPage() {
               <BookmarkIcon className="h-4 w-4" />
             </GlassButton>
 
+            {/*
+             * 关注 / 粉丝用户列表：icon-only，与铃铛、书签同一组「固定入口」。
+             *
+             * 放在这里而不是塞进「关注」Tab 里，是因为它是**另一个维度**：
+             * Tab 里的关注流是**内容**，这里列的是**人**。官方网页版把它们
+             * 分成两个独立页面（`/follow` 与 `/profile/follows`），这里保持
+             * 同样的分工。
+             */}
+            <GlassButton
+              size="sm"
+              variant="secondary"
+              isIconOnly
+              aria-label={t("media_feed_page.relations_action")}
+              title={t("media_feed_page.relations_action")}
+              onPress={() => pushView({ kind: "relations" })}
+            >
+              <UsersIcon className="h-4 w-4" />
+            </GlassButton>
+
             {accounts.length > 1 ? (
               <GlassSelect
                 size="sm"
@@ -1538,32 +1673,62 @@ export default function MediaFeedPage() {
         }
       />
 
-      {/* 游戏筛选：玻璃分段胶囊（`lg-control` + 玻璃层提亮走 ::before） */}
-      <div className="mb-3 flex flex-wrap items-center gap-1.5">
-        {gameOptions.map((id) => {
-          const active = gameId === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setGameId(id)}
-              aria-pressed={active}
-              className={[
-                "relative z-0 inline-flex shrink-0 items-center rounded-full border px-2.5 py-1 text-[11px] font-medium",
-                "[transition:color_var(--lg-dur-fast)_var(--lg-ease-standard),border-color_var(--lg-dur-fast)_var(--lg-ease-standard)]",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
-                active
-                  ? // 选中：实底主色，玻璃层只留边缘高光（lg-solid 语义），
-                    // 否则 ::before 的 tint 会把主色压成灰紫
-                    "lg-control lg-solid border-primary/60 bg-primary text-primary-foreground shadow-[inset_0_1px_1px_var(--lg-edge-glint)]"
-                  : "lg-control lg-glass-interactive border-separator/70 text-muted hover:text-foreground",
-              ].join(" ")}
-            >
-              {gameLabel(id)}
-            </button>
-          );
-        })}
+      {/*
+       * 顶部两行：Tab（推荐 / 关注）+ 游戏筛选。
+       *
+       * 两者用的是**同一套胶囊样式**（`lg-control` + 玻璃层提亮走 ::before），
+       * 但语义不同：Tab 换的是**数据源**（另一个端点），游戏筛选换的是
+       * **当前数据源里的筛选条件**。
+       *
+       * 「关注」Tab 下**不显示**游戏筛选 —— 关注流端点不接受这些参数，
+       * 服务端也不会真的按它们过滤（见 `FeedFollowView` 的注释）。给用户
+       * 一个「看起来能筛、其实不筛」的控件比不给更糟。
+       */}
+      <div className="mb-2 flex flex-wrap items-center gap-1.5">
+        <FeedSegmented
+          ariaLabel={t("media_feed_page.feed_tabs_label")}
+          value={feedTab}
+          onChange={setFeedTab}
+          options={[
+            {
+              value: "recommend" as const,
+              label: t("media_feed_page.tab_recommend"),
+            },
+            {
+              value: "follow" as const,
+              label: t("media_feed_page.tab_follow"),
+            },
+          ]}
+        />
       </div>
+
+      {feedTab === "recommend" ? (
+        <div className="mb-3 flex flex-wrap items-center gap-1.5">
+          {gameOptions.map((id) => {
+            const active = gameId === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setGameId(id)}
+                aria-pressed={active}
+                className={[
+                  "relative z-0 inline-flex shrink-0 items-center rounded-full border px-2.5 py-1 text-[11px] font-medium",
+                  "[transition:color_var(--lg-dur-fast)_var(--lg-ease-standard),border-color_var(--lg-dur-fast)_var(--lg-ease-standard)]",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
+                  active
+                    ? // 选中：实底主色，玻璃层只留边缘高光（lg-solid 语义），
+                      // 否则 ::before 的 tint 会把主色压成灰紫
+                      "lg-control lg-solid border-primary/60 bg-primary text-primary-foreground shadow-[inset_0_1px_1px_var(--lg-edge-glint)]"
+                    : "lg-control lg-glass-interactive border-separator/70 text-muted hover:text-foreground",
+                ].join(" ")}
+              >
+                {gameLabel(id)}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
 
       {loading && entries.length === 0 ? (
         <LoadingBlock label={t("media_feed_page.loading")} />
@@ -1582,8 +1747,26 @@ export default function MediaFeedPage() {
         />
       ) : entries.length === 0 ? (
         <EmptyState
-          title={t("media_feed_page.empty_title")}
-          description={t("media_feed_page.empty_desc")}
+          title={
+            feedTab === "follow"
+              ? t("media_feed_page.follow_feed_empty")
+              : t("media_feed_page.empty_title")
+          }
+          description={
+            feedTab === "follow"
+              ? t("media_feed_page.follow_feed_empty_desc")
+              : t("media_feed_page.empty_desc")
+          }
+          action={
+            feedTab === "follow" ? (
+              <GlassButton
+                size="sm"
+                onPress={() => pushView({ kind: "relations" })}
+              >
+                {t("media_feed_page.following_tab")}
+              </GlassButton>
+            ) : undefined
+          }
         />
       ) : (
         <>

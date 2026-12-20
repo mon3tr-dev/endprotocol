@@ -1,6 +1,6 @@
 # IPC 命令索引（前端 invoke ↔ 后端定义）
 
-> 由脚本扫描 `#[tauri::command]` 与前端 `invoke('...')` 自动生成。共 180 个后端命令，其中 154 个在前端有直接调用；26 个未见前端调用。行号基于当前工作区版本。
+> 由脚本扫描 `#[tauri::command]` 与前端 `invoke('...')` 自动生成。共 182 个后端命令，其中 164 个在前端有直接调用；18 个未见前端调用。行号基于当前工作区版本。
 >
 > 注：`browser_go_back` / `browser_go_forward` / `browser_reload` / `browser_navigate` / `browser_current_url` 经 `src/utils/browserViewService.ts` 的私有 `run(command, args)` 动态调用（`invoke(command, …)`，命令名不是字面量），脚本的字面量正则扫不到，已人工补录。
 >
@@ -11,6 +11,9 @@
 > 注：森空岛媒体推送新增的 9 个命令（`get_skland_video_feed`、`get_skland_user_center`、`get_skland_user_items`、`get_skland_search_hot`、`get_skland_search_suggestions`、`search_skland_feed`、`follow_skland_user` 等）全部经 `src/utils/feedService.ts` 调用。
 >
 > 注：第三批抓包新增的 8 个命令（`get_skland_unread_count`、`get_skland_unread_latest`、`get_skland_notification_activities`、`get_skland_collected_items`、`get_skland_user_volumes`、`get_skland_volume_info`、`get_skland_volume_items`、`collect_skland_volume`）同样全部经 `src/utils/feedService.ts` 调用。
+>
+> 注：第四批（关注流 / 关注列表）新增的 2 个命令（`get_skland_follow_feed`、`get_skland_relations`）同样全部经 `src/utils/feedService.ts` 调用。
+>
 
 每个命令的参数、返回值与内部调用链见 [commands.md](backend/commands.md)；前端侧的封装函数见各 `utils_services_*.md`。
 
@@ -40,7 +43,7 @@
 | `capture_status` | [src-tauri/src/commands/capture.rs:13](backend/commands.md) | [pages/developer.tsx](../../src/pages/developer.tsx) |
 | `capture_stop` | [src-tauri/src/commands/capture.rs:8](backend/commands.md) | [pages/developer.tsx](../../src/pages/developer.tsx) |
 | `check_and_refresh_cred` | [src-tauri/src/commands/account.rs:309](backend/commands.md) | [utils/accountService.ts](../../src/utils/accountService.ts) |
-| `check_update_endpoint` | [src-tauri/src/commands/updater.rs:300](backend/commands.md) | — |
+| `check_update_endpoint` | [src-tauri/src/commands/updater.rs:300](backend/commands.md) | [utils/updateService.ts](../../src/utils/updateService.ts) |
 | `clear_proxy_settings` | [src-tauri/src/commands/proxy.rs:85](backend/commands.md) | [utils/proxyService.ts](../../src/utils/proxyService.ts) |
 | `close_window` | [src-tauri/src/commands/window.rs:64](backend/commands.md) | — |
 | `collect_skland_feed_item` | [src-tauri/src/commands/feed.rs:523](backend/commands.md) | [utils/feedService.ts](../../src/utils/feedService.ts) |
@@ -97,9 +100,11 @@
 | `get_skland_feed_comments` | [src-tauri/src/commands/feed.rs:133](backend/commands.md) | [utils/feedService.ts](../../src/utils/feedService.ts) |
 | `get_skland_feed_comment_replies` | [src-tauri/src/commands/feed.rs:163](backend/commands.md) | [utils/feedService.ts](../../src/utils/feedService.ts) |
 | `get_skland_feed_games` | [src-tauri/src/commands/feed.rs:187](backend/commands.md) | [utils/feedService.ts](../../src/utils/feedService.ts) |
+| `get_skland_follow_feed` | [src-tauri/src/commands/feed.rs:395](backend/commands.md) | [utils/feedService.ts](../../src/utils/feedService.ts) |
 | `get_skland_feed_item` | [src-tauri/src/commands/feed.rs:115](backend/commands.md) | [utils/feedService.ts](../../src/utils/feedService.ts) |
 | `get_skland_games` | [src-tauri/src/commands/account.rs:115](backend/commands.md) | [utils/accountService.ts](../../src/utils/accountService.ts) |
 | `get_skland_notification_activities` | [src-tauri/src/commands/feed.rs:357](backend/commands.md) | [utils/feedService.ts](../../src/utils/feedService.ts) |
+| `get_skland_relations` | [src-tauri/src/commands/feed.rs:430](backend/commands.md) | [utils/feedService.ts](../../src/utils/feedService.ts) |
 | `get_skland_search_hot` | [src-tauri/src/commands/feed.rs:253](backend/commands.md) | [utils/feedService.ts](../../src/utils/feedService.ts) |
 | `get_skland_search_suggestions` | [src-tauri/src/commands/feed.rs:272](backend/commands.md) | [utils/feedService.ts](../../src/utils/feedService.ts) |
 | `get_skland_unread_count` | [src-tauri/src/commands/feed.rs:327](backend/commands.md) | [utils/feedService.ts](../../src/utils/feedService.ts) |
