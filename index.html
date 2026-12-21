@@ -7,34 +7,89 @@
     <meta name="theme-color" content="#090d18" />
     <title>EndProtocol</title>
     <style>
+      /*
+        启动过场动画。
+
+        ⚠️ **不加载用户自定义背景** —— 过场阶段只使用品牌色/纯色。
+           用户的背景图由主界面使用；放进过场既会与 Logo 动画抢视觉，
+           也可能在首帧触发一次图片解码抖动。
+      */
       #startup-splash {
         position: fixed;
         inset: 0;
         z-index: 9999;
-        display: grid;
-        place-items: center;
+        /*
+          纯定位容器：Logo 用绝对定位精确居中，文案块跟在它下方。
+          （曾试过 `grid-template-rows: 1fr auto 1fr`，但第三行的内容
+          高度超过它应得的那份，行高就不再相等，Logo 会被顶到上方。）
+        */
+        display: block;
         overflow: hidden;
         isolation: isolate;
-        background: #090d18;
+        background: #0b0d18;
         color: #f3f5fb;
         opacity: 1;
-        transition: opacity 420ms ease;
+        transition: opacity 420ms cubic-bezier(0.4, 0, 0.2, 1);
       }
 
-      #startup-splash::before {
+      /* 低对比品牌色径向渐变 */
+      .startup-splash-bg {
         position: absolute;
         z-index: -1;
-        inset: -64px;
-        background-image: var(--bg-image, none),
-          radial-gradient(circle at 15% 15%, color-mix(in oklch, var(--primary, #6366f1) 18%, transparent), transparent 42%),
-          radial-gradient(circle at 85% 80%, color-mix(in oklch, var(--accent, #a78bfa) 16%, transparent), transparent 38%),
-          linear-gradient(135deg, var(--background, #090d18), color-mix(in oklch, var(--background, #090d18) 72%, var(--primary, #6366f1)));
-        background-position: center, 15% 15%, 85% 80%, center;
-        background-size: cover, 70% 70%, 60% 60%, cover;
-        background-repeat: no-repeat;
-        opacity: var(--bg-image-opacity, 0.5);
-        filter: blur(var(--bg-blur, 16px));
+        inset: 0;
+        background:
+          radial-gradient(
+            circle at 50% 46%,
+            color-mix(in oklch, #346CE4 24%, transparent),
+            transparent 58%
+          ),
+          radial-gradient(
+            circle at 24% 78%,
+            color-mix(in oklch, #20B080 15%, transparent),
+            transparent 52%
+          ),
+          radial-gradient(
+            circle at 78% 18%,
+            color-mix(in oklch, #346CE4 11%, transparent),
+            transparent 46%
+          ),
+          linear-gradient(160deg, #101427 0%, #0b0d18 52%, #0c1019 100%);
+      }
+
+      /* 极轻噪点：打散大面积渐变的色带，避免与 Logo 边缘产生撕裂感 */
+      .startup-splash-bg::after {
+        position: absolute;
+        inset: 0;
+        background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='140' height='140' filter='url(%23n)' opacity='0.04'/></svg>");
+        opacity: 0.5;
+        mix-blend-mode: overlay;
         content: "";
+      }
+
+      /* 浅色主题下整体提亮一档 */
+      html:not(.dark) #startup-splash {
+        background: #f6f7fb;
+        color: #14161f;
+      }
+
+      html:not(.dark) .startup-splash-bg {
+        background:
+          radial-gradient(
+            circle at 50% 46%,
+            color-mix(in oklch, #346CE4 16%, transparent),
+            transparent 58%
+          ),
+          radial-gradient(
+            circle at 24% 78%,
+            color-mix(in oklch, #20B080 13%, transparent),
+            transparent 52%
+          ),
+          radial-gradient(
+            circle at 78% 18%,
+            color-mix(in oklch, #346CE4 9%, transparent),
+            transparent 46%
+          ),
+          linear-gradient(160deg, #ffffff 0%, #f2f4fa 52%, #eef1f8 100%);
       }
 
       #startup-splash.is-hiding {
@@ -101,22 +156,31 @@
       }
 
       .startup-splash-content {
-        position: relative;
+        position: absolute;
         z-index: 1;
+        left: 50%;
+        top: calc(50% + 84px);
+        transform: translateX(-50%);
         display: flex;
         width: min(320px, calc(100vw - 48px));
         flex-direction: column;
         align-items: center;
-        transform: translateY(-12px);
       }
 
-      .startup-splash-logo {
-        width: 88px;
-        height: 88px;
-        margin-bottom: 24px;
-        border-radius: 24px;
-        box-shadow: 0 0 52px rgba(105, 125, 255, 0.28);
-        animation: startup-logo-pulse 2.4s ease-in-out infinite;
+      /*
+        Logo 舞台。`viewBox="0 0 128 128"` + 默认的 `xMidYMid meet`
+        → Logo 在任何分辨率下都居中且等比，不会被拉伸。
+      */
+      .startup-splash-mark {
+        position: absolute;
+        z-index: 1;
+        left: 50%;
+        top: 50%;
+        width: 132px;
+        height: 132px;
+        /* 居中的是 Logo 本身，而不是包含文案的整体 */
+        transform: translate(-50%, -50%);
+        overflow: visible;
       }
 
       .startup-splash-title {
@@ -132,6 +196,10 @@
         font: 13px/20px system-ui, sans-serif;
       }
 
+      html:not(.dark) .startup-splash-status {
+        color: #5c6478;
+      }
+
       .startup-splash-track {
         width: 100%;
         height: 3px;
@@ -144,18 +212,12 @@
         width: 8%;
         height: 100%;
         border-radius: inherit;
-        background: linear-gradient(90deg, #7287ff, #b4c1ff);
-        box-shadow: 0 0 12px rgba(130, 151, 255, 0.7);
+        background: linear-gradient(90deg, #346CE4, #20B080);
+        box-shadow: 0 0 12px color-mix(in oklch, #346CE4 55%, transparent);
         transition: width 360ms ease;
       }
 
-      @keyframes startup-logo-pulse {
-        0%, 100% { transform: scale(1); }
-        50% { transform: scale(1.035); }
-      }
-
       @media (prefers-reduced-motion: reduce) {
-        .startup-splash-logo { animation: none; }
         #startup-splash, .startup-splash-progress { transition-duration: 0ms; }
       }
     </style>
@@ -186,9 +248,107 @@
   </head>
 
   <body>
+    <!--
+      启动过场动画。
+
+      结构（详见 src/utils/splashAnimation.ts 的注释）：
+        填充层 = Logo 的真实轮廓，第 0 帧就在 DOM 里，只被 <mask> 遮住；
+        遮罩   = Logo 的中心线加粗描边 + dash 扫掠 → 颜色是被连续揭开的；
+        细线   = 同一条中心线、更长的 dash → 骑在前沿前方，充当幕布边缘；
+        遮罩上的高斯模糊提供羽化，边界不会出现 alpha 硬边。
+    -->
     <div id="startup-splash" role="status" aria-live="polite">
+      <div class="startup-splash-bg" aria-hidden="true"></div>
+
+      <!-- Logo：填充层从第 0 帧就存在，只被遮罩盖住 -->
+      <svg
+        class="startup-splash-mark"
+        viewBox="0 0 128 128"
+        role="img"
+        aria-label="EndProtocol"
+        fill="none"
+      >
+          <defs>
+            <linearGradient id="ep-splash-fill-blue" x1="0.1" y1="0" x2="0.45" y2="1">
+              <stop offset="0" stop-color="#7198EC" />
+              <stop offset="1" stop-color="#2E5FC9" />
+            </linearGradient>
+            <linearGradient id="ep-splash-fill-green" x1="0.55" y1="0" x2="0.15" y2="1">
+              <stop offset="0" stop-color="#63C8A6" />
+              <stop offset="1" stop-color="#1C9B71" />
+            </linearGradient>
+
+            <!-- 羽化：把揭开边界变成柔和过渡，避免 alpha 硬边与背景撕裂 -->
+            <filter id="ep-splash-soften" x="-30%" y="-30%" width="160%" height="160%">
+              <feGaussianBlur stdDeviation="2.4" />
+            </filter>
+
+            <mask id="ep-splash-mask-blue" maskUnits="userSpaceOnUse" x="-24" y="-24" width="176" height="176">
+              <rect x="-24" y="-24" width="176" height="176" fill="black" />
+              <path
+                id="ep-splash-mask-stroke-blue"
+                d="M55.75 64.5 C55.67 64.76 55.41 65.03 55.25 66.04 C55.09 67.05 54.22 69.19 54.81 70.56 C55.4 71.93 57.71 73.43 58.79 74.25 C59.86 75.07 60.13 75.12 61.27 75.5 C62.41 75.88 64.09 76.25 65.61 76.5 C67.13 76.75 68.59 77.08 70.4 77 C72.22 76.92 74.85 76.46 76.49 76 C78.13 75.54 79.26 74.83 80.26 74.24 C81.27 73.65 77.97 76.95 82.53 72.47 C87.09 67.99 103.11 52.11 107.64 47.36 C112.18 42.61 109.28 44.82 109.75 43.98 C110.22 43.13 110.27 43.02 110.47 42.28 C110.68 41.53 110.83 40.8 111 39.49 C111.17 38.19 111.54 36.11 111.5 34.45 C111.46 32.78 111 30.78 110.75 29.51 C110.5 28.24 110.47 27.87 110 26.82 C109.53 25.76 108.86 24.37 107.92 23.17 C106.99 21.98 105.34 20.46 104.39 19.64 C103.44 18.82 103.15 18.69 102.21 18.25 C101.27 17.81 100.09 17.33 98.73 17 C97.37 16.67 95.36 16.38 94.04 16.25 C92.71 16.12 91.88 16.17 90.79 16.25 C89.69 16.33 88.84 16.38 87.49 16.76 C86.15 17.14 84 17.88 82.72 18.53 C81.45 19.17 82.6 18.03 79.85 20.65 C77.1 23.27 70.34 31.39 66.23 34.25 C62.12 37.11 57.73 36.89 55.2 37.8 C52.66 38.72 51.7 39.43 51 39.75"
+                stroke="white"
+                stroke-width="23.75"
+                stroke-linejoin="round"
+                stroke-linecap="round"
+                pathLength="1000"
+                stroke-dasharray="1000 1000"
+                stroke-dashoffset="1000"
+                filter="url(#ep-splash-soften)"
+              />
+            </mask>
+            <mask id="ep-splash-mask-green" maskUnits="userSpaceOnUse" x="-24" y="-24" width="176" height="176">
+              <rect x="-24" y="-24" width="176" height="176" fill="black" />
+              <path
+                id="ep-splash-mask-stroke-green"
+                d="M71.75 64.25 C71.92 63.49 72.59 60.88 72.75 59.67 C72.91 58.45 73.14 57.84 72.69 56.94 C72.24 56.04 70.98 55.03 70.04 54.29 C69.09 53.55 68.46 53.07 67.02 52.52 C65.58 51.97 63.2 51.3 61.4 51 C59.61 50.7 57.86 50.67 56.26 50.75 C54.66 50.83 53.36 51 51.82 51.5 C50.28 52 52.12 49.1 47 53.75 C41.89 58.4 25.79 74.67 21.13 79.37 C16.46 84.08 19.68 80.86 19 82 C18.33 83.13 17.52 84.71 17.06 86.19 C16.6 87.66 16.39 89.53 16.25 90.85 C16.11 92.17 16.08 92.59 16.25 94.1 C16.42 95.61 17 98.87 17.25 99.94 C17.5 101 17.57 100.1 17.73 100.48 C17.9 100.87 17.91 101.58 18.26 102.26 C18.62 102.95 19.03 103.66 19.86 104.61 C20.68 105.55 22.15 107.11 23.21 107.96 C24.28 108.82 25.36 109.31 26.23 109.73 C27.1 110.15 27.07 110.21 28.41 110.5 C29.75 110.79 32.94 111.33 34.25 111.5 C35.55 111.66 35.13 111.62 36.24 111.5 C37.36 111.38 39.47 111.13 40.93 110.75 C42.4 110.37 43.97 109.73 45.04 109.21 C46.12 108.68 44.61 110.27 47.38 107.62 C50.16 104.97 57.43 96.28 61.7 93.3 C65.96 90.32 70.51 90.63 72.98 89.75 C75.44 88.87 75.91 88.29 76.5 88"
+                stroke="white"
+                stroke-width="23.75"
+                stroke-linejoin="round"
+                stroke-linecap="round"
+                pathLength="1000"
+                stroke-dasharray="1000 1000"
+                stroke-dashoffset="1000"
+                filter="url(#ep-splash-soften)"
+              />
+            </mask>
+          </defs>
+
+          <!-- 填充层：第 0 帧就存在，只是被遮罩盖住 -->
+          <g class="startup-splash-fill">
+            <g mask="url(#ep-splash-mask-blue)">
+              <path id="ep-splash-fill-blue" d="M91.36 9 C92.45 9.08 95.82 9.09 97.92 9.5 C100.01 9.92 102.02 10.59 103.94 11.51 C105.87 12.43 107.96 13.85 109.46 15.02 C110.97 16.19 112.38 17.88 112.98 18.54 C113.57 19.2 112.77 18.63 113.02 18.96 C113.27 19.29 114.19 20.13 114.48 20.54 C114.77 20.95 114.43 20.85 114.76 21.44 C115.1 22.03 116.2 23.52 116.49 24.06 C116.78 24.6 116.39 24.4 116.51 24.69 C116.64 24.98 116.99 25.24 117.24 25.81 C117.49 26.37 117.79 27.15 118 28.08 C118.21 29.02 118.38 30.83 118.5 31.42 C118.63 32.01 118.71 31.15 118.75 31.61 C118.79 32.07 118.71 33.71 118.75 34.17 C118.8 34.63 119.04 33.28 119 34.36 C118.96 35.44 118.87 38.7 118.5 40.67 C118.12 42.64 117.32 44.73 116.74 46.19 C116.15 47.66 115.6 48.53 114.98 49.46 C114.36 50.39 113.36 51.33 113.02 51.79 C112.69 52.25 117.4 47.72 112.98 52.21 C108.55 56.7 90.95 74.3 86.46 78.73 C81.97 83.15 86.46 78.48 86.04 78.77 C85.62 79.07 84.77 79.94 83.96 80.48 C83.15 81.01 81.76 81.73 81.19 81.99 C80.62 82.24 81.1 81.8 80.56 82.01 C80.01 82.22 78.86 82.92 77.92 83.25 C76.98 83.58 76.09 83.83 74.92 84 C73.74 84.16 71.57 84.17 70.86 84.25 C70.15 84.33 71.65 84.54 70.64 84.5 C69.64 84.46 66.64 84.33 64.83 84 C63.03 83.66 61.23 83.03 59.81 82.49 C58.38 81.94 57.25 81.27 56.29 80.73 C55.33 80.18 54.55 79.64 54.04 79.23 C53.53 78.82 53.42 78.44 53.21 78.27 C53 78.11 53.53 78.95 52.79 78.23 C52.05 77.51 49.69 75.05 48.77 73.96 C47.85 72.87 47.64 72.32 47.26 71.69 C46.88 71.06 46.63 70.55 46.51 70.19 C46.39 69.83 45.48 70.69 46.52 69.54 C47.57 68.39 51.67 64.33 52.79 63.27 C53.9 62.22 52.92 63.44 53.21 63.23 C53.51 63.02 53.86 62.34 54.56 62.01 C55.26 61.68 56.69 60.8 57.39 61.25 C58.09 61.7 58.38 63.88 58.77 64.71 C59.17 65.54 59.27 65.62 59.77 66.21 C60.28 66.8 60.95 67.6 61.79 68.23 C62.63 68.86 64.05 69.61 64.81 69.99 C65.57 70.37 65.53 70.37 66.33 70.5 C67.13 70.62 68.76 70.71 69.61 70.75 C70.46 70.79 70.7 70.87 71.42 70.75 C72.14 70.62 72.89 70.49 73.94 69.99 C74.99 69.49 72.87 72.36 77.71 67.73 C82.55 63.1 98.56 46.8 102.98 42.21 C107.4 37.62 103.86 41.08 104.24 40.19 C104.62 39.3 105.08 38.12 105.25 36.89 C105.42 35.66 105.37 33.93 105.25 32.83 C105.12 31.74 104.78 31.06 104.49 30.31 C104.2 29.55 104.12 29.15 103.49 28.31 C102.86 27.47 101.68 26.07 100.71 25.27 C99.74 24.47 98.66 23.93 97.69 23.51 C96.72 23.09 95.99 22.88 94.89 22.75 C93.79 22.62 92.26 22.59 91.08 22.75 C89.9 22.92 88.86 23.26 87.81 23.76 C86.76 24.26 87.85 22.86 84.79 25.77 C81.73 28.69 72.79 38.91 69.44 41.24 C66.09 43.57 65.98 40.04 64.67 39.75 C63.36 39.46 62.13 39.58 61.58 39.5 C61.04 39.41 62.34 39.29 61.39 39.25 C60.44 39.21 56.81 39.21 55.86 39.25 C54.91 39.29 56.01 39.45 55.67 39.5 C55.33 39.54 54.64 39.38 53.83 39.5 C53.03 39.63 50.97 40.53 50.83 40.25 C50.7 39.96 48.81 42.05 53.01 37.81 C57.21 33.56 72.13 18.62 76.04 14.77 C79.95 10.93 76.04 15.02 76.46 14.73 C76.88 14.43 77.46 13.67 78.56 13.01 C79.66 12.35 81.6 11.35 83.06 10.76 C84.52 10.18 85.99 9.76 87.33 9.5 C88.68 9.25 90.51 9.29 91.14 9.25" fill="url(#ep-splash-fill-blue)" />
+            </g>
+            <g mask="url(#ep-splash-mask-green)">
+              <path id="ep-splash-fill-green" d="M56.86 43.5 C57.7 43.54 61.02 43.67 61.89 43.75 C62.76 43.83 61.49 43.87 62.08 44 C62.67 44.12 64.48 44.29 65.42 44.5 C66.35 44.71 66.43 44.68 67.69 45.26 C68.95 45.85 71.99 47.45 72.96 48.02 C73.94 48.6 73.21 48.48 73.54 48.73 C73.87 48.98 74.14 48.8 74.96 49.52 C75.78 50.24 77.88 52.38 78.48 53.04 C79.07 53.7 78.4 53.29 78.52 53.46 C78.65 53.63 78.86 53.56 79.23 54.04 C79.6 54.51 80.36 55.68 80.74 56.31 C81.12 56.94 81.36 57.45 81.49 57.81 C81.61 58.16 82.53 57.29 81.49 58.44 C80.44 59.59 76.33 63.67 75.21 64.73 C74.09 65.78 75.08 64.56 74.79 64.77 C74.49 64.98 74.01 65.66 73.44 65.99 C72.88 66.32 71.92 66.67 71.39 66.75 C70.86 66.83 70.46 66.66 70.27 66.46 C70.08 66.27 70.42 66.11 70.25 65.58 C70.07 65.06 69.57 63.94 69.24 63.31 C68.9 62.68 68.69 62.34 68.23 61.79 C67.76 61.24 67.22 60.61 66.46 60.02 C65.71 59.44 64.53 58.68 63.69 58.26 C62.85 57.84 62.56 57.67 61.42 57.5 C60.28 57.34 58.09 57.17 56.86 57.25 C55.63 57.33 54.99 57.63 54.06 58.01 C53.13 58.39 52.18 58.87 51.29 59.52 C50.4 60.18 52.33 58.32 48.74 61.94 C45.14 65.56 32.95 78 29.71 81.23 C26.47 84.45 29.86 80.76 29.29 81.27 C28.72 81.78 26.78 83.72 26.27 84.29 C25.76 84.86 26.52 84.34 26.23 84.71 C25.93 85.09 24.98 85.9 24.52 86.54 C24.07 87.18 23.81 87.8 23.51 88.56 C23.22 89.32 22.88 90.03 22.75 91.08 C22.63 92.14 22.62 93.79 22.75 94.89 C22.88 95.99 23.09 96.72 23.51 97.69 C23.93 98.66 24.64 99.87 25.27 100.71 C25.9 101.55 26.45 102.1 27.29 102.73 C28.13 103.36 29.34 104.07 30.31 104.49 C31.28 104.91 31.84 105.17 33.11 105.25 C34.38 105.33 36.53 105.29 37.92 105 C39.31 104.7 40.59 103.98 41.44 103.49 C42.29 102.99 42.7 102.28 43.04 102.02 C43.38 101.77 40.87 104.52 43.46 101.98 C46.05 99.43 55.25 89.05 58.56 86.76 C61.87 84.47 61.99 87.96 63.33 88.25 C64.68 88.54 66.05 88.42 66.64 88.5 C67.23 88.58 66.36 88.71 66.86 88.75 C67.35 88.79 68.4 88.79 69.61 88.75 C70.82 88.71 72.93 88.67 74.14 88.5 C75.35 88.33 76.35 87.84 76.86 87.75 C77.37 87.66 81.38 83.71 77.23 87.96 C73.08 92.21 56.24 109.01 51.96 113.23 C47.68 117.45 52.08 112.9 51.54 113.27 C51 113.65 50.19 114.69 48.71 115.48 C47.23 116.26 44.23 117.49 42.67 118 C41.1 118.5 39.92 118.38 39.33 118.5 C38.74 118.63 39.47 118.71 39.14 118.75 C38.81 118.79 37.67 118.71 37.33 118.75 C37 118.8 38.14 119 37.14 119 C36.14 119 32.84 118.91 31.33 118.75 C29.82 118.58 29.21 118.33 28.08 118 C26.95 117.66 26.11 117.53 24.56 116.74 C23.01 115.94 20.38 114.44 18.79 113.23 C17.2 112.01 15.66 110.16 15.02 109.46 C14.39 108.76 15.14 109.25 14.98 109.04 C14.81 108.83 14.4 108.75 14.02 108.21 C13.65 107.67 13.02 106.25 12.73 105.79 C12.43 105.33 12.59 106.04 12.26 105.44 C11.93 104.84 11.26 103.65 10.76 102.19 C10.26 100.73 9.55 98.47 9.25 96.67 C8.96 94.86 9 92.28 9 91.36 C9 90.44 9.17 91.81 9.25 91.14 C9.33 90.47 9.17 88.89 9.5 87.33 C9.84 85.78 10.38 83.69 11.26 81.81 C12.14 79.93 9.98 81.25 14.77 76.04 C19.57 70.82 35.76 54.78 40.04 50.52 C44.32 46.26 40.21 50.68 40.46 50.48 C40.71 50.27 41.29 49.48 41.54 49.27 C41.79 49.07 41.54 49.52 41.96 49.23 C42.38 48.93 43.15 48.1 44.04 47.52 C44.93 46.95 45.84 46.35 47.31 45.76 C48.77 45.18 51.28 44.34 52.83 44 C54.39 43.67 56.01 43.79 56.64 43.75" fill="url(#ep-splash-fill-green)" />
+            </g>
+          </g>
+
+          <!-- 幕布边缘：同一条中心线的细描边，骑在揭开前沿前方 -->
+          <g class="startup-splash-edge" stroke-linecap="round" stroke-linejoin="round">
+            <path
+              id="ep-splash-edge-blue"
+              d="M55.75 64.5 C55.67 64.76 55.41 65.03 55.25 66.04 C55.09 67.05 54.22 69.19 54.81 70.56 C55.4 71.93 57.71 73.43 58.79 74.25 C59.86 75.07 60.13 75.12 61.27 75.5 C62.41 75.88 64.09 76.25 65.61 76.5 C67.13 76.75 68.59 77.08 70.4 77 C72.22 76.92 74.85 76.46 76.49 76 C78.13 75.54 79.26 74.83 80.26 74.24 C81.27 73.65 77.97 76.95 82.53 72.47 C87.09 67.99 103.11 52.11 107.64 47.36 C112.18 42.61 109.28 44.82 109.75 43.98 C110.22 43.13 110.27 43.02 110.47 42.28 C110.68 41.53 110.83 40.8 111 39.49 C111.17 38.19 111.54 36.11 111.5 34.45 C111.46 32.78 111 30.78 110.75 29.51 C110.5 28.24 110.47 27.87 110 26.82 C109.53 25.76 108.86 24.37 107.92 23.17 C106.99 21.98 105.34 20.46 104.39 19.64 C103.44 18.82 103.15 18.69 102.21 18.25 C101.27 17.81 100.09 17.33 98.73 17 C97.37 16.67 95.36 16.38 94.04 16.25 C92.71 16.12 91.88 16.17 90.79 16.25 C89.69 16.33 88.84 16.38 87.49 16.76 C86.15 17.14 84 17.88 82.72 18.53 C81.45 19.17 82.6 18.03 79.85 20.65 C77.1 23.27 70.34 31.39 66.23 34.25 C62.12 37.11 57.73 36.89 55.2 37.8 C52.66 38.72 51.7 39.43 51 39.75"
+              stroke="#9EB8F2"
+              stroke-width="1.7"
+              pathLength="1000"
+              stroke-dasharray="90 1000"
+              stroke-dashoffset="37"
+            />
+            <path
+              id="ep-splash-edge-green"
+              d="M71.75 64.25 C71.92 63.49 72.59 60.88 72.75 59.67 C72.91 58.45 73.14 57.84 72.69 56.94 C72.24 56.04 70.98 55.03 70.04 54.29 C69.09 53.55 68.46 53.07 67.02 52.52 C65.58 51.97 63.2 51.3 61.4 51 C59.61 50.7 57.86 50.67 56.26 50.75 C54.66 50.83 53.36 51 51.82 51.5 C50.28 52 52.12 49.1 47 53.75 C41.89 58.4 25.79 74.67 21.13 79.37 C16.46 84.08 19.68 80.86 19 82 C18.33 83.13 17.52 84.71 17.06 86.19 C16.6 87.66 16.39 89.53 16.25 90.85 C16.11 92.17 16.08 92.59 16.25 94.1 C16.42 95.61 17 98.87 17.25 99.94 C17.5 101 17.57 100.1 17.73 100.48 C17.9 100.87 17.91 101.58 18.26 102.26 C18.62 102.95 19.03 103.66 19.86 104.61 C20.68 105.55 22.15 107.11 23.21 107.96 C24.28 108.82 25.36 109.31 26.23 109.73 C27.1 110.15 27.07 110.21 28.41 110.5 C29.75 110.79 32.94 111.33 34.25 111.5 C35.55 111.66 35.13 111.62 36.24 111.5 C37.36 111.38 39.47 111.13 40.93 110.75 C42.4 110.37 43.97 109.73 45.04 109.21 C46.12 108.68 44.61 110.27 47.38 107.62 C50.16 104.97 57.43 96.28 61.7 93.3 C65.96 90.32 70.51 90.63 72.98 89.75 C75.44 88.87 75.91 88.29 76.5 88"
+              stroke="#94D9C2"
+              stroke-width="1.7"
+              pathLength="1000"
+              stroke-dasharray="90 1000"
+              stroke-dashoffset="37"
+            />
+          </g>
+      </svg>
+
       <div class="startup-splash-content">
-        <img class="startup-splash-logo" src="/app-icon.png" alt="" />
         <h1 class="startup-splash-title">EndProtocol</h1>
         <p class="startup-splash-status" id="startup-splash-status"></p>
         <div class="startup-splash-track" id="startup-splash-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="8">
@@ -215,6 +375,181 @@
         if (status) status.textContent = chinese ? "正在启动…" : "Starting…";
         if (progress) progress.setAttribute("aria-label", chinese ? "加载进度" : "Loading");
       })();
+    </script>
+    <script>
+      /*
+        启动过场动画的时间轴驱动。
+
+        硬性约束的落实：
+          * 遮罩扫掠（揭开填充）与细线（幕布边缘）**共用同一条时间轴**，
+            细线是一段骑在揭开前沿上的短弧，横跨「已揭开 / 未揭开」的
+            交界 → 颜色是被连续揭开的，绝不是「线画完 → 线消失 → 色块出现」。
+          * 局部收拢（两块 Logo 沿分离轴反向平移）与揭开**重叠**发生，
+            不是串行的两个阶段。
+          * 末帧 Logo 稳定停留后才交给 React 侧 crossfade 到主界面。
+          * 全部使用 easeOutCubic，无 linear 段。
+
+        时间轴（毫秒）：
+          0    – 1150  核心入场：揭开 + 细线 + 收拢（easeOutCubic）
+          1150 – T    Logo 稳定停留（细线已融入填充）
+          T           交由 startupProgress 淡出（crossfade 到主界面）
+
+        核心入场固定为 1150ms；**总时长 T 只决定末帧停留多久**。
+        配置是异步读到的，若让它影响揭开过程，姗姗来迟的配置就会造成
+        跳变或变速 —— 所以 T 只用于「什么时候结束」。
+      */
+      (function () {
+        var INTRO_MS = 1150;         // 核心入场（固定，不随配置变化）
+        var DEFAULT_MS = 2800;       // 总时长默认值（可被配置覆盖）
+        var SEPARATION = 3;
+        var DASH_MASK = 1000;        // 遮罩：归一化路径长度
+        var LINE_LEN = 90;           // 细线段长度（归一化路径单位）
+        var LINE_LEAD = 8;           // 细线前沿领先揭开前沿的量
+        var BLUE_DELAY = 0;
+        var GREEN_DELAY = 45;
+
+        // 控制器先挂出来，这样 main.tsx 读到配置后可以随时改总时长。
+        //
+        // ⚠️ 总时长是**异步**才拿到的（内联脚本先于 React 执行，配置要等
+        // IPC）。所以 setDuration 必须能追溯生效：改小则剩余时间轴跟着变短，
+        // 改成 0 则立刻隐藏 Logo 并结束动画。
+        var controller = {
+          settled: false,
+          onSettled: null,
+          durationMs: DEFAULT_MS,
+          setDuration: function (ms) {
+            if (typeof ms === "number" && ms >= 0 && ms <= 6000) {
+              this.durationMs = ms;
+              if (typeof syncDuration === "function") syncDuration();
+            }
+          },
+        };
+        window.__endprotocolSplash = controller;
+
+        var maskBlue = document.getElementById("ep-splash-mask-stroke-blue");
+        var maskGreen = document.getElementById("ep-splash-mask-stroke-green");
+        var fillBlue = document.getElementById("ep-splash-fill-blue");
+        var fillGreen = document.getElementById("ep-splash-fill-green");
+        var edgeBlue = document.getElementById("ep-splash-edge-blue");
+        var edgeGreen = document.getElementById("ep-splash-edge-green");
+        if (!maskBlue || !maskGreen || !edgeBlue || !edgeGreen || !fillBlue || !fillGreen) {
+          return;
+        }
+
+        var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+        function easeOutCubic(t) {
+          var x = t < 0 ? 0 : t > 1 ? 1 : t;
+          return 1 - Math.pow(1 - x, 3);
+        }
+
+        function stage(elapsed, delay, introMs) {
+          if (reduced) return elapsed >= introMs ? 1 : 0;
+          return easeOutCubic((elapsed - delay) / introMs);
+        }
+
+        // 两块 Logo 的分离轴（单位向量）：蓝色沿 +轴、绿色沿 -轴，
+        // 于是两块轻微分开再回到互锁位置。
+        var AXIS_X = -0.46726;
+        var AXIS_Y = -0.88412;
+
+        function setOffset(el, x, y) {
+          el.setAttribute(
+            "transform",
+            "translate(" + x.toFixed(3) + " " + y.toFixed(3) + ")"
+          );
+        }
+
+        var settled = false;
+        function markSettled() {
+          if (settled) return;
+          settled = true;
+          controller.settled = true;
+          if (typeof controller.onSettled === "function") {
+            try {
+              controller.onSettled();
+            } catch (e) {}
+          }
+        }
+
+        var markEl = document.querySelector(".startup-splash-mark");
+        var durationDisabled = false;
+
+        // 总时长是**异步**才拿到的（内联脚本先于 React 执行，配置要等 IPC）。
+        // setDuration 必须能追溯生效：改成 0 则立刻隐藏 Logo 并结束动画；
+        // 改成别的值只影响「末帧停留多久」，**不影响核心入场**，
+        // 因此配置姗姗来迟也不会让揭开过程跳变或变速。
+        function syncDuration() {
+          if (controller.durationMs !== 0 || durationDisabled) return;
+          durationDisabled = true;
+          if (markEl) markEl.style.display = "none";
+          markSettled();
+        }
+
+        syncDuration();
+
+        if (!durationDisabled) {
+          var start = performance.now();
+
+          function frame(now) {
+            var elapsed = now - start;
+
+            // 核心入场固定；总时长只决定末帧停留多久。
+            var TOTAL_MS = controller.durationMs;
+
+            var pb = stage(elapsed, BLUE_DELAY, INTRO_MS);
+            var pg = stage(elapsed, GREEN_DELAY, INTRO_MS);
+
+            // 遮罩：dashoffset 1000 → 0，已揭开的区间恰好是 [0, f*1000]。
+            // 描边用圆头帽，圆帽本身多盖住半个线宽，于是揭开的前沿总是
+            // 落在填充层**内部**，颜色是被连续揭开的。
+            maskBlue.style.strokeDashoffset = String(DASH_MASK - pb * DASH_MASK);
+            maskGreen.style.strokeDashoffset = String(DASH_MASK - pg * DASH_MASK);
+
+            // 细线：一段骑在揭开前沿上的短弧（幕布边缘）。
+            // 它的可见区间是 [f*1000 - 14, f*1000 + 30]：
+            //   · f=0 时仍有一段 37 单位的短弧落在 Logo 中心 ——
+            //     第一帧就能看见线从中心冒出来，不会是空帧；
+            //   · 它横跨「已揭开 / 未揭开」的交界，因此就是幕布边缘；
+            //   · 前端 (f*1000 + 37) 始终领先遮罩前沿 (f*1000 + 10.3)。
+            var lineB = LINE_LEN / 2 - LINE_LEAD - pb * DASH_MASK;
+            var lineG = LINE_LEN / 2 - LINE_LEAD - pg * DASH_MASK;
+            edgeBlue.style.strokeDashoffset = String(lineB);
+            edgeGreen.style.strokeDashoffset = String(lineG);
+
+            // 局部收拢：沿分离轴反向平移（位移，不是整体缩放），
+            // 与揭开同步发生并在中途回落 → 「幕布打开 → 轮廓聚合」
+            var t = elapsed / (INTRO_MS * 1.6);
+            var drift = reduced
+              ? 0
+              : Math.sin(Math.min(1, Math.max(0, t)) * Math.PI) * SEPARATION;
+            var ox = AXIS_X * drift;
+            var oy = AXIS_Y * drift;
+            setOffset(fillBlue, ox, oy);
+            setOffset(fillGreen, -ox, -oy);
+            setOffset(maskBlue, ox, oy);
+            setOffset(maskGreen, -ox, -oy);
+            setOffset(edgeBlue, ox, oy);
+            setOffset(edgeGreen, -ox, -oy);
+
+            // 细线随揭开推进逐渐变细并降低不透明度，融入填充层
+            var fade = 1 - Math.min(1, Math.max(0, (elapsed - INTRO_MS * 0.45) / (INTRO_MS * 0.7)));
+            edgeBlue.style.opacity = String(fade);
+            edgeGreen.style.opacity = String(fade);
+            edgeBlue.style.strokeWidth = String(0.5 + fade * 1.2);
+            edgeGreen.style.strokeWidth = String(0.5 + fade * 1.2);
+
+            if (elapsed < TOTAL_MS) {
+              requestAnimationFrame(frame);
+            } else {
+              edgeBlue.style.opacity = "0";
+              edgeGreen.style.opacity = "0";
+              markSettled();
+            }
+          }
+
+          requestAnimationFrame(frame);
+        }      })();
     </script>
     <script>
       // 若前端模块未能在 30 秒内执行（脚本加载/语法错误），由静态兜底给出提示。

@@ -32,6 +32,7 @@
 | 干员列表卡片 / 选择弹窗（实际生效实现） | `src/components/cards/character-list/char-select-modal.tsx` | [cards_character_list.md](reference/frontend/cards_character_list.md) |
 | 卡片自动发现与注册 | `src/components/cards/registry/loader.ts` | [cards_core.md](reference/frontend/cards_core.md) |
 | 应用启动 Splash 与初始数据加载 | `index.html`、`src/utils/startupProgress.ts` | [entry_and_app.md](reference/frontend/entry_and_app.md)、[utils_services_b.md](reference/frontend/utils_services_b.md) |
+| **启动过场动画（遮罩揭示 Logo，可配置时长）** | `src/utils/splashAnimation.ts`（矢量几何）、`src/utils/splashSettings.ts`（时长配置） | [utils_services_b.md](reference/frontend/utils_services_b.md) |
 | 卡片内部配置存取 | `src/utils/cardConfigService.ts`、`commands/card_config.rs` | [utils_services_a.md](reference/frontend/utils_services_a.md)、[card_configuration.md](card_configuration.md) |
 | **机密存储（凭据放 OS 凭据库）** | `src-tauri/src/services/secret_registry.rs`（登记表）、`secret_store.rs`（凭据库）、`commands/config.rs` | [secure_storage.md](secure_storage.md)、[services_others.md](reference/backend/services_others.md) |
 | 系统资源卡片（原子/卡片组、指标配置） | `src/components/cards/system-resource/`、`src/utils/systemResourceService.ts`、`commands/system_resource.rs` | [cards_system_todo.md](reference/frontend/cards_system_todo.md)、[services_others.md](reference/backend/services_others.md) |
@@ -150,7 +151,7 @@
 | [reference/frontend/cards_attendance_domain_spaceship.md](reference/frontend/cards_attendance_domain_spaceship.md) | `attendance/`、`domain-info/`、`spaceship/`、`recruitment/`（公开招募）、`building/`（基地数据） |
 | [reference/frontend/cards_system_todo.md](reference/frontend/cards_system_todo.md) | `system-resource/`、`todo/` 两类新卡片（含 `todoStore`、相关 types/utils/设置分区/`pages/todo.tsx`） |
 | [reference/frontend/utils_services_a.md](reference/frontend/utils_services_a.md) | 账户/配置/**代理**/卡片配置/仪表板/角色/标签页/启动器/**托盘**/**后台任务中心（taskStore、launcherTasks）**等 18 个服务封装（含每个函数对应的命令名） |
-| [reference/frontend/utils_services_b.md](reference/frontend/utils_services_b.md) | 更新、Wiki 解析、图片缓存、技能描述解析、日志、崩溃上报、诊断导出、滚动条、启动进度 |
+| [reference/frontend/utils_services_b.md](reference/frontend/utils_services_b.md) | 更新、Wiki 解析、图片缓存、技能描述解析、日志、崩溃上报、诊断导出、滚动条、启动进度、**启动过场动画几何与配置** |
 | [reference/frontend/ui_components.md](reference/frontend/ui_components.md) | `src/components/ui/` 全部 38 个通用组件（含 `radio-group.tsx`、`remote-thumb.tsx`）+ `primitives`/`icons`/`morph-icon`（含每个组件的 props） |
 | [reference/frontend/types_locales_styles.md](reference/frontend/types_locales_styles.md) | `src/types/*`、`locales/*`（命名空间清单）、`globals.css`（主题变量体系） |
 
@@ -165,7 +166,8 @@
 | `public/` | Vite 静态资源（图标、`app-icon.png`、`assets/skland-logo.svg` 品牌标识、`assets/icons/`（职业/属性/潜力/专精等游戏图标，以及 `assets/icons/sidebar/` 的 9 个反色白色社媒图标，统一 32×32 画布）） |
 | `prom-assets/` | 宣传物料图片（`promotional-cover.html`、`promotional-demo.html` 使用） |
 | `tray-panel.html` | 托盘面板的独立 HTML 入口（对应 `src/tray-panel.tsx`） |
-| `index.html` | 主窗口 HTML 入口 |
+| `index.html` | 主窗口 HTML 入口（含启动过场动画的静态 SVG、内联时间轴驱动与品牌色背景） |
+| `scripts/gen_splash_geometry.py` | 从 `src-tauri/icons/icon.png` 提取启动过场动画的矢量几何（填充轮廓 + 中心线），用 IoU 校验后生成 `src/utils/splashAnimation.ts`；`--check` 只校验不写文件 |
 | `.github/workflows/release.yml` | 发布流水线（Windows / Linux 安装包、Android 按 ABI 拆分的 release APK 与 updater 签名清单；Android 打包前会用 `src-tauri/icons/android/` 覆盖 `tauri android init` 的模板启动图标，打包后断言自适应图标确实生效、每个 APK 只含自己的 ABI 且体积在预算内） |
 | `dist/`、`target/`、`node_modules/` | 构建产物与依赖，**不要阅读** |
 | `src-tauri/gen/schemas/` | Tauri 自动生成的权限 schema，**不要手改** |

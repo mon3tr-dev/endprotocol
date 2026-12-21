@@ -56,9 +56,10 @@ EndProtocol/
 │   │   │   └── <card-name>/       #   13 张卡片（含 locales/、*.meta.json；
 │   │   │                          #   含 system-resource/、todo/、recruitment/、building/）
 │   │   └── *.tsx                  # 弹窗/面板/侧栏/图表等大组件
-│   ├── utils/                     # 36 个服务封装与工具（accountService、
+│   ├── utils/                     # 56 个服务封装与工具（accountService、
 │   │                              #   configService、roleDataService、arknightsDataService、
-│   │                              #   updateService、tabSnapshotService…）
+│   │                              #   updateService、tabSnapshotService、splashAnimation、
+│   │                              #   splashSettings…）
 │   ├── types/                     # TS 类型（card-settings、charDetail、gacha、dashboard、arknights）
 │   ├── locales/{zh,en}/           # 国际化资源
 │   ├── styles/globals.css         # 全局样式与主题变量
