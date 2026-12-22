@@ -16,6 +16,12 @@
  *   `stroke-dashoffset` 扫掠」；描边宽度大于 Logo 带宽，扫掠前沿始终
  *   **落在填充层内部**，颜色是被连续「揭开」的，不是被贴上的。
  *
+ *   ⚠️ 遮罩的 `stroke-dasharray` 必须是 `1000 2000`（亮 1000 + 暗 2000），
+ *   不能是 `1000 1000`：路径长 1000，图案每 2000 单位重复一次，
+ *   `dashoffset=1000` 时下一个 dash 正好落在路径终点上，圆头帽会在
+ *   那一端画出一个楔形色块（外侧两端的闪烁碎片）。间隔拉到 2000 后
+ *   下一个 dash 永远够不到终点，泄漏归零，其它帧行为不变。
+ *
  * - **细线就是幕布边缘**。同一路径再画一段骑在揭开前沿上的短弧，
  *   它横跨「已揭开 / 未揭开」的交界，因此它就是幕布边缘；它跑在中心线上，
  *   所以位于填充层**内部**，收尾时是「变细 + 降不透明度 + 融入填充」，
@@ -103,24 +109,27 @@ export const SPLASH_AXIS_Y = -0.88412;
 /**
  * 启动动画总时长（毫秒）。
  *
- * 建议区间 4–8 秒：**Logo 核心入场固定为 {@link SPLASH_INTRO_MS}**（4000ms），
- * 名称在 {@link SPLASH_NAME_START_MS}（3000ms）开始入场、
- * {@link SPLASH_NAME_MS}（2000ms）后播完；总时长只决定末帧停留多久
+ * 建议区间 3–6 秒：**Logo 核心入场固定为 {@link SPLASH_INTRO_MS}**（3000ms），
+ * 名称在 {@link SPLASH_NAME_START_MS}（2000ms）开始入场、
+ * {@link SPLASH_NAME_MS}（1400ms）后播完；总时长只决定末帧停留多久
  * （Logo 站住 → crossfade 到主界面）。
  *
  * 之所以把两者分开：总时长来自异步读取的配置（内联动画脚本先于 React
  * 执行），若让它影响揭开过程，姗姗来迟的值就会造成跳变或变速。
  */
-export const SPLASH_DURATION_MS = 5200;
+export const SPLASH_DURATION_MS = 3600;
 
 /** Logo 核心入场（线条扫掠 + 填充揭示 + 局部收拢）时长，固定值 */
-export const SPLASH_INTRO_MS = 4000;
+export const SPLASH_INTRO_MS = 3000;
 
 /** 名称入场的开始时刻（早于 Logo 播完，两者重叠 1 秒） */
-export const SPLASH_NAME_START_MS = 3000;
+export const SPLASH_NAME_START_MS = 2000;
 
 /** 名称入场时长 */
-export const SPLASH_NAME_MS = 2000;
+export const SPLASH_NAME_MS = 1400;
+
+/** 细线（幕布边缘）从零长到完整长度所需的时间 */
+export const SPLASH_LINE_GROW_MS = 420;
 
 /** 右下角进度区入场时长 */
 export const SPLASH_HUD_MS = 320;

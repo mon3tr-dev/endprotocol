@@ -413,7 +413,7 @@
 ## `src/utils/splashAnimation.ts`
 **职责**：启动过场动画的品牌标记**矢量几何与时间轴常量**。`index.html` 的内联 SVG/脚本直接使用这些常量（路径数据不便在 HTML 里手写易错，故集中导出）。
 
-**导出**：`SPLASH_BLUE`、`SPLASH_GREEN`、`SPLASH_BLUE_HI`、`SPLASH_GREEN_HI`、`SPLASH_BLUE_LO`、`SPLASH_GREEN_LO`、`SPLASH_BLUE_EDGE`、`SPLASH_GREEN_EDGE`、`SPLASH_SHAPE_BLUE`、`SPLASH_SHAPE_GREEN`、`SPLASH_SPINE_BLUE`、`SPLASH_SPINE_GREEN`、`SPLASH_SPINE_LENGTH_BLUE`、`SPLASH_SPINE_LENGTH_GREEN`、`SPLASH_BAND_WIDTH`、`SPLASH_MASK_WIDTH`、`SPLASH_MASK_BLUR`、`SPLASH_SEPARATION`、`SPLASH_AXIS_X`、`SPLASH_AXIS_Y`、`SPLASH_DURATION_MS`、`SPLASH_INTRO_MS`、`SPLASH_NAME_START_MS`、`SPLASH_NAME_MS`、`SPLASH_HUD_MS`、`SPLASH_HOLD_MS`、`SPLASH_FADE_MS`、`easeOutCubic`、`easeInOutCubic`。
+**导出**：`SPLASH_BLUE`、`SPLASH_GREEN`、`SPLASH_BLUE_HI`、`SPLASH_GREEN_HI`、`SPLASH_BLUE_LO`、`SPLASH_GREEN_LO`、`SPLASH_BLUE_EDGE`、`SPLASH_GREEN_EDGE`、`SPLASH_SHAPE_BLUE`、`SPLASH_SHAPE_GREEN`、`SPLASH_SPINE_BLUE`、`SPLASH_SPINE_GREEN`、`SPLASH_SPINE_LENGTH_BLUE`、`SPLASH_SPINE_LENGTH_GREEN`、`SPLASH_BAND_WIDTH`、`SPLASH_MASK_WIDTH`、`SPLASH_MASK_BLUR`、`SPLASH_SEPARATION`、`SPLASH_AXIS_X`、`SPLASH_AXIS_Y`、`SPLASH_DURATION_MS`、`SPLASH_INTRO_MS`、`SPLASH_NAME_START_MS`、`SPLASH_NAME_MS`、`SPLASH_LINE_GROW_MS`、`SPLASH_HUD_MS`、`SPLASH_HOLD_MS`、`SPLASH_FADE_MS`、`easeOutCubic`、`easeInOutCubic`。
 
 **主要依赖**：无（纯常量与纯函数）。
 
@@ -425,7 +425,7 @@
 | `SPLASH_BLUE_EDGE` / `SPLASH_GREEN_EDGE` | 细线色：同色系提亮，与填充同明度体系，收尾时融入填充 |
 | `SPLASH_MASK_WIDTH` / `SPLASH_MASK_BLUR` | 遮罩描边宽度（比带宽每侧宽 3.2 单位）与羽化半径（2.4 单位） |
 | `SPLASH_AXIS_X` / `SPLASH_AXIS_Y` / `SPLASH_SEPARATION` | 两块 Logo 的分离轴与局部收拢的位移量 |
-| `SPLASH_DURATION_MS` 等 | 时间轴：Logo 核心入场**固定** 4000ms、名称入场 3000ms 起、时长 2000ms、默认总时长 5200ms、右下角进度区入场 320ms、稳定停留 200ms、末帧过渡 750ms |
+| `SPLASH_DURATION_MS` 等 | 时间轴：Logo 核心入场**固定** 3000ms、名称入场 2000ms 起、时长 1400ms、细线从零长到完整 420ms、默认总时长 3600ms、右下角进度区入场 320ms、稳定停留 200ms、末帧过渡 750ms |
 | `easeOutCubic` / `easeInOutCubic` | 缓动函数（动画中只用 `easeOutCubic`，无 linear 段） |
 
 **备注**：路径数据由提取脚本从**真实图标光栅化**后生成并用 IoU 校验（填充轮廓 IoU ≈ 0.975，两半合并 ≈ 0.975；遮罩描边宽度已验证在完全揭开时覆盖 100% 的填充像素）。几何变更时必须重新生成并复核 IoU，不要手工编辑路径字符串。
@@ -444,7 +444,9 @@
 | `saveSplashDuration(value)` | 持久化（写入失败不影响本次启动） |
 | `applySplashDuration(value)` | 把时长写进 `window.__endprotocolSplash`；控制器尚未挂上时返回 `false`，调用方稍后重试 |
 
-**备注**：总时长为 0 时，`index.html` 的动画脚本会隐藏 Logo、名称与进度区并立即置 `settled`，Splash 只剩文案。总时长**只影响末帧停留多久**，核心入场固定为 `SPLASH_INTRO_MS`（4000ms）、名称入场的起点与时长也是固定的 —— 配置是异步读到的，若让它影响揭开过程，姗姗来迟的配置就会造成跳变或变速。`main.tsx` 在第一帧之前读取并应用该配置。
+**备注**：总时长为 0 时，`index.html` 的动画脚本会隐藏 Logo、名称与进度区并立即置 `settled`，Splash 只剩文案。总时长**只影响末帧停留多久**，核心入场固定为 `SPLASH_INTRO_MS`（3000ms）、名称入场的起点与时长也是固定的 —— 配置是异步读到的，若让它影响揭开过程，姗姗来迟的配置就会造成跳变或变速。`main.tsx` 在第一帧之前读取并应用该配置。
+
+⚠️ 遮罩的 `stroke-dasharray` 必须是 **`1000 2000`**（亮 1000 + 暗 2000），不能是 `1000 1000`：路径长 1000，图案每 2000 单位重复一次，`dashoffset=1000` 时下一个 dash 正好落在路径终点上，圆头帽会在那一端画出一个楔形色块（外侧两端的闪烁碎片）。间隔拉到 2000 后下一个 dash 永远够不到终点，泄漏归零，其它帧行为不变。
 
 
 ## `src/utils/crashReporting.ts`

@@ -382,7 +382,7 @@
                 stroke-linejoin="round"
                 stroke-linecap="round"
                 pathLength="1000"
-                stroke-dasharray="1000 1000"
+                stroke-dasharray="1000 2000"
                 stroke-dashoffset="1000"
                 filter="url(#ep-splash-soften)"
               />
@@ -397,7 +397,7 @@
                 stroke-linejoin="round"
                 stroke-linecap="round"
                 pathLength="1000"
-                stroke-dasharray="1000 1000"
+                stroke-dasharray="1000 2000"
                 stroke-dashoffset="1000"
                 filter="url(#ep-splash-soften)"
               />
@@ -422,8 +422,8 @@
               stroke="#9EB8F2"
               stroke-width="1.7"
               pathLength="1000"
-              stroke-dasharray="90 1000"
-              stroke-dashoffset="37"
+              stroke-dasharray="0 1000"
+              stroke-dashoffset="0"
             />
             <path
               id="ep-splash-edge-green"
@@ -431,8 +431,8 @@
               stroke="#94D9C2"
               stroke-width="1.7"
               pathLength="1000"
-              stroke-dasharray="90 1000"
-              stroke-dashoffset="37"
+              stroke-dasharray="0 1000"
+              stroke-dashoffset="0"
             />
           </g>
       </svg>
@@ -514,27 +514,28 @@
           * 全部使用 easeOutCubic，无 linear 段。
 
         时间轴（毫秒）：
-          0    – 4000  Logo 核心入场：揭开 + 细线 + 收拢（easeOutCubic）
-          3000 – 5000  名称入场（**在 Logo 播完之前就开始**，两者重叠）
-          5000 – T     Logo 与名称稳定停留（细线已融入填充）
+          0    – 3000  Logo 核心入场：揭开 + 细线 + 收拢（easeInOutCubic）
+          2000 – 3400  名称入场（**在 Logo 播完之前就开始**，两者重叠）
+          3400 – T     Logo 与名称稳定停留（细线已融入填充）
           T            交由 startupProgress 淡出（crossfade 到主界面）
 
-        Logo 入场固定 4000ms；名称在 3000ms 开始入场、5000ms 播完
-        （也就是名称的 2000ms 入场与 Logo 的最后 1000ms 重叠）。
+        Logo 入场固定 3000ms；名称在 2000ms 开始入场、3400ms 播完
+        （名称的 1400ms 入场与 Logo 的最后 1000ms 重叠）。
         **总时长 T 只决定末帧停留多久**：配置是异步读到的，若让它影响
         揭开过程，姗姗来迟的配置就会造成跳变或变速 —— 所以 T 只用于
         「什么时候结束」。
       */
       (function () {
-        var INTRO_MS = 4000;         // Logo 核心入场（固定，不随配置变化）
-        var NAME_START_MS = 3000;    // 名称入场的开始时刻
-        var NAME_MS = 2000;          // 名称入场时长
-        var DEFAULT_MS = 5200;       // 总时长默认值（可被配置覆盖）
+        var INTRO_MS = 3000;         // Logo 核心入场（固定，不随配置变化）
+        var NAME_START_MS = 2000;    // 名称入场的开始时刻
+        var NAME_MS = 1400;          // 名称入场时长
+        var DEFAULT_MS = 3600;       // 总时长默认值（可被配置覆盖）
         var HUD_MS = 320;            // 右下角进度区入场时长
         var SEPARATION = 3;
         var DASH_MASK = 1000;        // 遮罩：归一化路径长度
         var LINE_LEN = 90;           // 细线段长度（归一化路径单位）
         var LINE_LEAD = 8;           // 细线前沿领先揭开前沿的量
+        var LINE_GROW_MS = 420;      // 细线从零长到 LINE_LEN 所需时间
         var BLUE_DELAY = 0;
         var GREEN_DELAY = 45;
 
@@ -692,13 +693,22 @@
             maskGreen.style.strokeDashoffset = String(DASH_MASK - pg * DASH_MASK);
 
             // 细线：一段骑在揭开前沿上的短弧（幕布边缘）。
-            // 它的可见区间是 [f*1000 - 14, f*1000 + 30]：
-            //   · f=0 时仍有一段 37 单位的短弧落在 Logo 中心 ——
-            //     第一帧就能看见线从中心冒出来，不会是空帧；
+            //
+            // 可见区间是 [f*1000 - BACK, f*1000 + FRONT]：
             //   · 它横跨「已揭开 / 未揭开」的交界，因此就是幕布边缘；
-            //   · 前端 (f*1000 + 37) 始终领先遮罩前沿 (f*1000 + 10.3)。
-            var lineB = LINE_LEN / 2 - LINE_LEAD - pb * DASH_MASK;
-            var lineG = LINE_LEN / 2 - LINE_LEAD - pg * DASH_MASK;
+            //   · 前端始终领先遮罩前沿（遮罩的圆头帽多盖住半个线宽）。
+            //
+            // 入场：线头不是一开始就以固定长度出现，而是**从零长出来**。
+            // 做法是把 dash 的长度也纳入时间轴 —— 起始时 dash 长度为 0
+            // （什么都看不见），随后在最初的一小段时间里长到 LINE_LEN。
+            // 于是「线从 Logo 中心冒出来」是连续的，而不是啪地一下
+            // 蹦出一截线头。
+            var grow = Math.min(1, elapsed / LINE_GROW_MS);
+            var lineLen = LINE_LEN * (reduced ? 1 : easeOutCubic(grow));
+            var lineB = lineLen / 2 - LINE_LEAD - pb * DASH_MASK;
+            var lineG = lineLen / 2 - LINE_LEAD - pg * DASH_MASK;
+            edgeBlue.setAttribute("stroke-dasharray", lineLen + " " + DASH_MASK);
+            edgeGreen.setAttribute("stroke-dasharray", lineLen + " " + DASH_MASK);
             edgeBlue.style.strokeDashoffset = String(lineB);
             edgeGreen.style.strokeDashoffset = String(lineG);
 
