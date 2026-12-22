@@ -1,5 +1,10 @@
 /**
- * 启动过场动画（Splash Screen）的品牌标记几何与时间轴。
+ * 启动过场动画的品牌标记几何与时间轴。
+ *
+ * 画面布局（`index.html` 的样式）：
+ *   - Logo 垂直居中、水平偏左，尺寸 `clamp(168px, 17vw, 232px)`；
+ *   - 右侧是 56px 的大字名称，其**右下角**是小字 `Powered By mon3tr-dev`；
+ *   - **右下角**是进度环 + 百分比 + 加载进度文字。
  *
  * 设计要点（与「线条作为遮罩 / 幕布」的手法一致）：
  *
@@ -104,13 +109,19 @@ export const SPLASH_AXIS_Y = -0.88412;
  * 之所以把两者分开：总时长来自异步读取的配置（内联动画脚本先于 React
  * 执行），若让它影响揭开过程，姗姗来迟的值就会造成跳变或变速。
  */
-export const SPLASH_DURATION_MS = 2800;
+export const SPLASH_DURATION_MS = 2000;
 
 /** 核心入场（线条扫掠 + 填充揭示 + 局部收拢）时长，固定值 */
-export const SPLASH_INTRO_MS = 1150;
+export const SPLASH_INTRO_MS = 1400;
+
+/** 名称入场时长（等核心入场结束后才开始） */
+export const SPLASH_NAME_MS = 350;
+
+/** 右下角进度区入场时长 */
+export const SPLASH_HUD_MS = 320;
 
 /** Logo 稳定停留时长（末帧 → 主界面 crossfade 之前） */
-export const SPLASH_HOLD_MS = 900;
+export const SPLASH_HOLD_MS = 250;
 
 /** 末帧过渡到主界面的 crossfade 时长 */
 export const SPLASH_FADE_MS = 750;

@@ -1,0 +1,25 @@
+feat(splash): redesign the startup screen layout
+
+Slow the animation to 2s and rebuild the splash composition:
+
+- The logo is bigger (clamp(168px, 17vw, 232px)) and sits vertically
+  centred but slightly left of centre (left: 36%), so it stays square and
+  undistorted at any window size.
+- The big "EndProtocol" wordmark moves to the right of the logo, with the
+  small "Powered By mon3tr-dev" line at its bottom-right.
+- The bottom-right corner now carries a progress ring plus the percent and
+  the loading status text. The ring uses an SVG stroke with pathLength="100",
+  so stroke-dashoffset is the percentage directly - the same "stroke being
+  pushed forward" idea the logo reveal uses. At 0% the round line cap would
+  leave a stray dot, so renderProgress hides the stroke via data-empty.
+- The wordmark waits for the logo animation to finish (1400ms) before it
+  enters, then fades up while its letter-spacing tightens from 0.18em to
+  -0.015em. The byline follows 110ms later and the HUD 100ms later. The
+  entrance runs on the same rAF timeline as the reveal, so the ordering
+  between stages is explicit rather than implied by two separate clocks.
+- The core entrance is now 1400ms and the default total duration 2000ms.
+  The configurable duration (2000-4000ms, 0 disables it) still only changes
+  the hold before the crossfade, so a late-arriving config can never make
+  the reveal jump or change speed.
+
+Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>

@@ -39,10 +39,16 @@ declare global {
 }
 
 function renderProgress(status?: string) {
-  const bar = document.getElementById("startup-splash-progress");
-  const progressbar = bar?.parentElement;
-  if (bar) bar.style.width = `${progress}%`;
-  progressbar?.setAttribute("aria-valuenow", String(progress));
+  const bar = document.getElementById("startup-splash-ring-bar");
+  const percent = document.getElementById("startup-splash-percent");
+  if (bar) {
+    // 进度环用 pathLength="100" 归一化，dashoffset 就是「还差多少」
+    bar.style.strokeDashoffset = String(100 - progress);
+    bar.setAttribute("aria-valuenow", String(Math.round(progress)));
+    // 0% 时圆头帽会留下一个小圆点，看起来像脏点 —— 整个藏起来
+    bar.dataset.empty = progress <= 0 ? "true" : "false";
+  }
+  if (percent) percent.textContent = `${Math.round(progress)}%`;
 
   if (status) {
     const statusElement = document.getElementById("startup-splash-status");
