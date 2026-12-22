@@ -465,7 +465,11 @@
       "bg_image_remove": "移除",
       "bg_image_opacity": "图片透明度",
       "bg_blur": "背景磨砂强度",
-      "bg_image_none": "未设置背景图片"
+      "bg_image_none": "未设置背景图片",
+      "splash_duration": "启动动画",
+      "splash_duration_desc": "启动过场动画的时长，设为 0 可关闭。",
+      "splash_duration_value": "{{value}} 毫秒",
+      "splash_duration_off": "已关闭"
     },
     "system_resource": {
       "title": "系统资源卡片",

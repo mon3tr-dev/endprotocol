@@ -24,6 +24,7 @@ import {
   setStartupPhase,
   trackStartupTask,
 } from "@/utils/startupProgress";
+import { applySplashDuration, loadSplashDuration } from "@/utils/splashSettings";
 import { installCrashHandlers } from "@/utils/crashReporting";
 import { loadAccountAvailability } from "@/utils/accountAvailability";
 import { applyWindowEffectsSupport } from "@/utils/platform";
@@ -54,6 +55,23 @@ if (bootErrorPanel) {
 
 // Initialize language and theme from config service before rendering
 setStartupPhase(12, i18n.t("startup.loadingSettings"));
+
+// 启动过场动画的时长可配置（2–4 秒；0 = 关闭）。
+// 总时长只决定「末帧停留多久」，核心入场是固定的，所以配置姗姗来迟
+// 也不会造成跳变或变速 —— 但仍要尽早应用，让 0（关闭）能立刻生效。
+void loadSplashDuration().then((duration) => {
+  if (!applySplashDuration(duration)) {
+    // 控制器还没挂上（极端情况下 index.html 的内联脚本被 CSP 拦了），
+    // 重试几次；都失败就保持默认时长，不影响启动。
+    let attempts = 0;
+    const retry = () => {
+      attempts += 1;
+      if (applySplashDuration(duration) || attempts > 20) return;
+      setTimeout(retry, 50);
+    };
+    retry();
+  }
+});
 // 决定窗口是否需要前端自绘底色（Linux 无系统级磨砂），必须在首屏前生效。
 applyWindowEffectsSupport();
 // Android edge-to-edge：env(safe-area-inset-*) 在 Android WebView 里恒为 0

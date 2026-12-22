@@ -465,7 +465,11 @@
       "bg_image_remove": "Remove",
       "bg_image_opacity": "Image Opacity",
       "bg_blur": "Background Blur",
-      "bg_image_none": "No background image set"
+      "bg_image_none": "No background image set",
+      "splash_duration": "Startup Animation",
+      "splash_duration_desc": "Length of the startup animation. 0 disables it.",
+      "splash_duration_value": "{{value}} ms",
+      "splash_duration_off": "Off"
     },
     "system_resource": {
       "title": "System Resource Card",

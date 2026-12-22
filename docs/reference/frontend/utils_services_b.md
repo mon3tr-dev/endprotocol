@@ -387,7 +387,7 @@
 **备注**：无 Tauri 命令、无 HTTP 端点、无缓存、无日志写入；仅写 `data-ovs` 属性（不再改内联样式）。
 
 ## `src/utils/startupProgress.ts`
-**职责**：管理主窗口 Splash 的首屏启动进度；汇总初始化阶段以及显式跟踪的初始异步任务，并在任务静稳后完成进度动画、淡出静态 Splash。新增 45 秒超时看门狗与失败操作面板（导出诊断日志/打开日志目录/重新加载）。
+**职责**：管理主窗口 Splash 的首屏启动进度；汇总初始化阶段以及显式跟踪的初始异步任务，并在任务静稳后完成进度动画、淡出静态 Splash。新增 45 秒超时看门狗与失败操作面板（导出诊断日志/打开日志目录/重新加载）。淡出时会**等待 `index.html` 的启动动画末帧站住**（`window.__endprotocolSplash.onSettled`）再 crossfade，避免「Logo 还在变形 → 主界面直接跳出来」的割接。
 
 **导出**：`armStartupTimeout`、`setStartupPhase`、`beginStartupTracking`、`trackStartupTask`、`failStartup`、`abortStartup`。
 
@@ -396,15 +396,58 @@
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
 | `STARTUP_TIMEOUT_MS` | startupProgress.ts:3 | 45 秒启动超时 |
+| `SPLASH_CROSSFADE_MS` | startupProgress.ts:9 | 动画末帧 → 主界面的 crossfade 时长（420ms） |
+| `SplashController`（类型） | startupProgress.ts:32 | `window.__endprotocolSplash` 的形状：`settled` / `onSettled` / `durationMs` / `setDuration` |
+| `dismissSplash()`（私有） | startupProgress.ts:104 | 收起 Splash：动画未播完时挂 `onSettled` 等末帧（另有 1.2s 兜底超时），否则立即淡出 |
 | `armStartupTimeout` | startupProgress.ts:117 | 重置并启动 45 秒看门狗；超时后停止跟踪，按 `pendingTasks` 显示未完成请求数或通用卡死提示，并展示 Splash 操作按钮。`main.tsx` 在配置初始化前调用一次，覆盖 `invoke` 永不返回、React 未挂载的卡死场景 |
-| `setStartupPhase` | startupProgress.ts:134 | 启动完成后忽略；单调更新当前进度（最高 94%）并设置本地化状态文案 |
+| `setStartupPhase` | startupProgress.ts:187 | 启动完成后忽略；设置本地化状态文案。**`value`（历史进度值）不再被渲染** —— 右下角的圆环是常转的加载指示器，不显示百分比；保留参数是为了不改调用方（`main.tsx` 等）的签名 |
 | `beginStartupTracking` | startupProgress.ts:140 | React 挂载后开启任务计数，设定加载中/完成文案并重置超时看门狗 |
 | `trackStartupTask` | startupProgress.ts:149 | 统计启动阶段 Promise；任务完成后不吞异常，并重置 650ms 静稳计时 |
 | `finishWhenIdle`（私有） | startupProgress.ts:33 | 无待处理任务且持续静稳 650ms 后设为 100%、清理计时器、淡出并移除 Splash |
+| `renderProgress`（私有） | startupProgress.ts:41 | 只更新右下角的**加载状态文案** —— 那个圆环是常转的加载指示器，不表示具体进度，因此这里不写任何进度数值 |
 | `failStartup` | startupProgress.ts:166 | 关闭启动跟踪并在 Splash 错误面板显示初始化错误与详情 |
 | `abortStartup` | startupProgress.ts:175 | 外部中止（API 熔断）时收起 Splash，让 React 崩溃弹窗可见 |
 
 **备注**：启动进度由 `index.html` 提供纯静态 UI，因此 React 配置初始化之前也不会显示空白页；`showStartupFailure`（私有）把 `#startup-splash-error` 面板解除隐藏，按钮文案来自 `crash.*` i18n 键。超时/失败都不会一直卡住：超时面板可直接导出诊断日志或重新加载；API 熔断时由 `crashReporting` 调用 `abortStartup` 后弹出阻塞提示。
+
+## `src/utils/splashAnimation.ts`
+**职责**：启动过场动画的品牌标记**矢量几何与时间轴常量**。`index.html` 的内联 SVG/脚本直接使用这些常量（路径数据不便在 HTML 里手写易错，故集中导出）。
+
+**导出**：`SPLASH_BLUE`、`SPLASH_GREEN`、`SPLASH_BLUE_HI`、`SPLASH_GREEN_HI`、`SPLASH_BLUE_LO`、`SPLASH_GREEN_LO`、`SPLASH_BLUE_EDGE`、`SPLASH_GREEN_EDGE`、`SPLASH_SHAPE_BLUE`、`SPLASH_SHAPE_GREEN`、`SPLASH_SPINE_BLUE`、`SPLASH_SPINE_GREEN`、`SPLASH_SPINE_LENGTH_BLUE`、`SPLASH_SPINE_LENGTH_GREEN`、`SPLASH_BAND_WIDTH`、`SPLASH_MASK_WIDTH`、`SPLASH_MASK_BLUR`、`SPLASH_SEPARATION`、`SPLASH_AXIS_X`、`SPLASH_AXIS_Y`、`SPLASH_DURATION_MS`、`SPLASH_INTRO_MS`、`SPLASH_NAME_START_MS`、`SPLASH_NAME_MS`、`SPLASH_LINE_GROW_MS`、`SPLASH_HUD_MS`、`SPLASH_HOLD_MS`、`SPLASH_FADE_MS`、`easeOutCubic`、`easeInOutCubic`。
+
+**主要依赖**：无（纯常量与纯函数）。
+
+| 符号 | 说明 |
+| --- | --- |
+| `SPLASH_SHAPE_BLUE` / `SPLASH_SHAPE_GREEN` | Logo 两半的**填充轮廓**（128×128 viewBox 的三次贝塞尔路径），即动画里「被揭开」的那一层 |
+| `SPLASH_SPINE_BLUE` / `SPLASH_SPINE_GREEN` | Logo 两半的**中心线**，遮罩描边与细线共用；起点落在 Logo 中心互锁的一端，揭开因此从中心向外辐射。中心线**不做任何外延**——遮罩描边用圆头帽，圆帽本身就覆盖了楔形断口 |
+| `SPLASH_BLUE` / `SPLASH_GREEN` | 品牌色，采样自 `src-tauri/icons/icon.png`（`#346CE4` / `#20B080`） |
+| `SPLASH_BLUE_EDGE` / `SPLASH_GREEN_EDGE` | 细线色：同色系提亮，与填充同明度体系，收尾时融入填充 |
+| `SPLASH_MASK_WIDTH` / `SPLASH_MASK_BLUR` | 遮罩描边宽度（比带宽每侧宽 3.2 单位）与羽化半径（2.4 单位） |
+| `SPLASH_AXIS_X` / `SPLASH_AXIS_Y` / `SPLASH_SEPARATION` | 两块 Logo 的分离轴与局部收拢的位移量 |
+| `SPLASH_DURATION_MS` 等 | 时间轴：Logo 核心入场**固定** 3000ms、名称入场 2000ms 起、时长 1400ms、细线从零长到完整 420ms、默认总时长 3600ms、右下角进度区入场 320ms、稳定停留 200ms、末帧过渡 750ms |
+| `easeOutCubic` / `easeInOutCubic` | 缓动函数（动画中只用 `easeOutCubic`，无 linear 段） |
+
+**备注**：路径数据由提取脚本从**真实图标光栅化**后生成并用 IoU 校验（填充轮廓 IoU ≈ 0.975，两半合并 ≈ 0.975；遮罩描边宽度已验证在完全揭开时覆盖 100% 的填充像素）。几何变更时必须重新生成并复核 IoU，不要手工编辑路径字符串。
+## `src/utils/splashSettings.ts`
+**职责**：启动过场动画的**可配置项**——总时长（2–4 秒，0 = 关闭动画），持久化到 app config，并应用到 `index.html` 的动画控制器。
+
+**导出**：`SPLASH_DURATION_CONFIG_KEY`、`DEFAULT_SPLASH_DURATION_MS`、`MIN_SPLASH_DURATION_MS`、`MAX_SPLASH_DURATION_MS`、`clampSplashDuration`、`loadSplashDuration`、`saveSplashDuration`、`applySplashDuration`。
+
+**主要依赖**：`@/utils/configService`（`getConfig`/`setConfig`）、`@/utils/splashAnimation`（`SPLASH_DURATION_MS` 默认值）。
+
+| 符号 | 说明 |
+| --- | --- |
+| `SPLASH_DURATION_CONFIG_KEY` | 配置键 `splash_duration_ms`（非机密，走通用 `set_config`） |
+| `clampSplashDuration(value)` | 把任意输入夹到 2000–4000ms；`0`（关闭）单独放行；非法值回落到默认 |
+| `loadSplashDuration()` | 读取已保存的时长；读取失败回落到默认值，**绝不因配置问题卡住启动** |
+| `saveSplashDuration(value)` | 持久化（写入失败不影响本次启动） |
+| `applySplashDuration(value)` | 把时长写进 `window.__endprotocolSplash`；控制器尚未挂上时返回 `false`，调用方稍后重试 |
+
+**备注**：总时长为 0 时，`index.html` 的动画脚本会隐藏 Logo、名称与进度区并立即置 `settled`，Splash 只剩文案。总时长**只影响末帧停留多久**，核心入场固定为 `SPLASH_INTRO_MS`（3000ms）、名称入场的起点与时长也是固定的 —— 配置是异步读到的，若让它影响揭开过程，姗姗来迟的配置就会造成跳变或变速。`main.tsx` 在第一帧之前读取并应用该配置。
+
+⚠️ 遮罩的 `stroke-dasharray` 必须是 **`1000 2000`**（亮 1000 + 暗 2000），不能是 `1000 1000`：路径长 1000，图案每 2000 单位重复一次，`dashoffset=1000` 时下一个 dash 正好落在路径终点上，圆头帽会在那一端画出一个楔形色块（外侧两端的闪烁碎片）。间隔拉到 2000 后下一个 dash 永远够不到终点，泄漏归零，其它帧行为不变。
+
 
 ## `src/utils/crashReporting.ts`
 **职责**：前端崩溃处理中枢（约 407 行）。安装 `error` / `unhandledrejection` 全局监听（先滤掉浏览器的 `ResizeObserver loop` 告警），接收后端 `app:crash` 与 API 熔断 `app:api-health` 事件，维护当前崩溃报告与订阅者；同时提供错因启发式判断、报告文本格式化与上次运行崩溃报告载入。

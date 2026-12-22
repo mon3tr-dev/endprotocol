@@ -77,9 +77,9 @@
 - **DOM 锚点**（供 `settings-nav.tsx` 索引跳转）：`settings-proxy-enable`（总开关）、`settings-proxy-protocol`、`settings-proxy-host`（主机 + 端口）、`settings-proxy-exclude`、`settings-proxy-auth`、`settings-proxy-remote-dns`（SOCKS5 展开区内部）、`settings-proxy-import-system`。**每个锚点都包住整行**（标题 + 控件），不能只挂在标题上——`.settings-anchor-flash` 的 outline 画在锚点元素自身范围里。
 
 ## `src/components/appearance-settings.tsx`
-**职责**：外观设置面板，集中管理主题模式（浅色/深色/跟随系统）、主题色（预设 + 自定义色阶）与窗口背景图（选择/删除/透明度/模糊），并实时写入 CSS 变量与持久化配置。主题色板与应用函数已抽到 `@/utils/theme`（与 `main.tsx`、`theme-switch.tsx`、`tray-panel.tsx` 共用），本文件只保留取色器专用的色彩空间转换。
+**职责**：外观设置面板，集中管理主题模式（浅色/深色/跟随系统）、主题色（预设 + 自定义色阶）、窗口背景图（选择/删除/透明度/模糊）与**启动过场动画时长**，并实时写入 CSS 变量与持久化配置。主题色板与应用函数已抽到 `@/utils/theme`（与 `main.tsx`、`theme-switch.tsx`、`tray-panel.tsx` 共用），本文件只保留取色器专用的色彩空间转换。
 **导出**：`AppearanceSettings`；并 re-export `getAllColors`、`findColorByName`（来自 `@/utils/theme`，兼容旧引用，仓库内仍无调用方）。未导出：`hexToHsl`/`hslToHex`/`hexToRgb`/`rgbToHex`/`hexToHsv`/`hsvToHex`、`useDragArea`、`generateColorScale`、`applyThemeModeLocal`（`applyThemeMode` 的本地别名）、`dispatchThemeChange`。
-**主要依赖**：`react`（含 `createPortal`）、`react-i18next`、`@tauri-apps/api/core`（`isTauri`/`invoke`）、`@tauri-apps/api/event`（`emit`）、`@/components/ui/settings-row`（`SettingsDivider`）、`@/components/ui/slider`（`Slider`）、`@/components/screen-color-picker`（`ScreenColorPicker`）、`@/utils/configService`（`getConfig`/`setConfig`）、`@/utils/theme`（`DEFAULT_GLASS_CLARITY`、`DEFAULT_THEME_COLOR`、`PRESET_COLORS`、`applyGlassClarity`、`applyThemeColor`、`applyThemeMode`、`getAllColors` 及类型 `ThemeColor`/`ThemeMode`）、`@/utils/platform`（`isWindowsPlatform`）、`morphicons/react`（`MorphIcon`）、`lucide`（`Sun`/`Moon`/`Monitor`/`Check`/`Plus`/`Pencil`/`Trash2`/`Pipette`/`ImagePlus`/`X`）。
+**主要依赖**：`react`（含 `createPortal`）、`react-i18next`、`@tauri-apps/api/core`（`isTauri`/`invoke`）、`@tauri-apps/api/event`（`emit`）、`@/components/ui/settings-row`（`SettingsDivider`）、`@/components/ui/slider`（`Slider`）、`@/components/screen-color-picker`（`ScreenColorPicker`）、`@/utils/configService`（`getConfig`/`setConfig`）、`@/utils/theme`（`DEFAULT_GLASS_CLARITY`、`DEFAULT_THEME_COLOR`、`PRESET_COLORS`、`applyGlassClarity`、`applyThemeColor`、`applyThemeMode`、`getAllColors` 及类型 `ThemeColor`/`ThemeMode`）、`@/utils/platform`（`isWindowsPlatform`）、`@/utils/splashSettings`（`DEFAULT_SPLASH_DURATION_MS`、`MAX_SPLASH_DURATION_MS`、`clampSplashDuration`、`loadSplashDuration`、`saveSplashDuration`）、`morphicons/react`（`MorphIcon`）、`lucide`（`Sun`/`Moon`/`Monitor`/`Check`/`Plus`/`Pencil`/`Trash2`/`Pipette`/`ImagePlus`/`X`）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
@@ -102,7 +102,7 @@
 - 47-131 行：六组颜色空间转换纯函数（HSL/RGB/HSV ↔ HEX）。
 - 133-178 行：`useDragArea` 拖拽 hook（用于取色面板）。
 - 180-197 行：`generateColorScale` 色阶生成。
-- 199-239 行：组件状态声明（主题模式/颜色/自定义色、取色器显隐与坐标、Hex/RGB 草稿、编辑中的颜色、右键菜单、屏幕取色开关、背景图路径/预览/透明度/模糊、玻璃清晰度、文件输入 ref）。默认值 `DEFAULT_BG_IMAGE_OPACITY`/`DEFAULT_BG_BLUR` 仍为组件内常量，`DEFAULT_GLASS_CLARITY` 改为从 `@/utils/theme` 导入。
+- 199-239 行：组件状态声明（主题模式/颜色/自定义色、取色器显隐与坐标、Hex/RGB 草稿、编辑中的颜色、右键菜单、屏幕取色开关、背景图路径/预览/透明度/模糊、**启动动画时长**、玻璃清晰度、文件输入 ref）。默认值 `DEFAULT_BG_IMAGE_OPACITY`/`DEFAULT_BG_BLUR` 仍为组件内常量，`DEFAULT_SPLASH_DURATION_MS` 从 `@/utils/splashSettings` 导入，`DEFAULT_GLASS_CLARITY` 改为从 `@/utils/theme` 导入。
 - 241-326 行：取色器交互——`pickerHex` → RGB 草稿同步、`applyHex`、饱和度/亮度与色相拖拽回调、RGB 输入处理、`repositionPicker` 浮层定位（面板按 264×460 预估并做上下翻转）、草稿同步 effect、布局 effect、resize/scroll 监听。
 - 328-386 行：`loadConfig`——并行读取 7 个配置键，应用 CSS 变量，调用 `invoke("read_image_file")` 读取背景图字节并生成 objectURL 写入 `--bg-image`。
 - 388-402 行：监听 window `themeChange`，重新拉取主题配置以保持高亮同步。
@@ -115,6 +115,7 @@
 - 705-736 行：主题模式分段按钮 UI。分段控件的轨道必须带 `self-start`（宽屏再 `sm:self-center` 复位）：外层那行是 `flex flex-col sm:flex-row`，窄屏纵向排列时 `align-items` 回到默认的 `stretch`，带可见底色的轨道会被拉满整行宽、而三个按钮仍是内容宽度——Android 上报的「主题模式版式错乱」就是这个（一条又宽又空的灰条、图标挤在左上角）。
 - 740-1146 行：主题色区块——预设色行、自定义色行与右键菜单入口、新增按钮、取色器 portal（SV 面板、色相条、预览 + Hex 输入、屏幕取色按钮、RGB 输入、名称输入、取消/保存按钮）、自定义色右键菜单 portal、`ScreenColorPicker` portal。
 - 1148-1263 行：背景图区块——隐藏 file input、预览与移除按钮、不透明度滑杆、模糊滑杆、无图时的虚线选择按钮。
+- 背景图区块之后新增「启动动画」区块（`#settings-splash-duration`）：时长滑杆（0–4000ms，步进 100）、当前值文案（0 显示「已关闭」）与重置按钮，写入配置键 `splash_duration_ms`；时长由 `@/utils/splashSettings` 夹取到 2000–4000ms（`0` 表示关闭动画）。
 - 1306-1310 行：文件末尾的 `applyThemeModeLocal` 别名与 `dispatchThemeChange`。
 
 **设置项/能力清单**：
@@ -133,6 +134,7 @@
 | 背景图移除 | `bg_image_path`（置 null） | 预览图右上角 X | 668-678，按钮 1333-1342 |
 | 背景图不透明度（0-1） | `bg_image_opacity` | `Slider` + 重置按钮 | 680-697，UI 1345-1371 |
 | 背景图模糊（0-40px） | `bg_blur` | `Slider` + 重置按钮 | 699-713，UI 1373-1399 |
+| 启动动画时长（0=关闭，3000-6000ms） | `splash_duration_ms` | `Slider` + 重置按钮 + 「已关闭」文案 | `handleSplashDurationChange`，UI 见「启动动画」区块 |
 
 **备注**：
 - `invoke` 命令：`read_image_file`（516，参数 `{ path }`）、`save_background_image`（650，参数 `{ data }`，返回保存路径）、`delete_background_image`（670）。

@@ -157,7 +157,7 @@
 | `FeedImage` / `feedImageThumbnailUrl(image)` | 图片元数据类型与信息流缩略图选择器；优先 `thirdScreen` / `halfScreen` 档，避免列表卡片下载原图 |
 
 ## `src/locales/zh/translation.json`
-**职责**：中文 i18n 资源，共 1437 行、1336 个叶子 key、29 个顶层命名空间；`media_feed_page` 含推荐流、搜索、作者主页、消息中心、收藏、合集、版区 / 话题、网页版评论、创作管理与正文折叠文案。
+**职责**：中文 i18n 资源，共 1443 行、1342 个叶子 key、29 个顶层命名空间；`media_feed_page` 含推荐流、搜索、作者主页、消息中心、收藏、合集、版区 / 话题、网页版评论、创作管理与正文折叠文案。
 **顶层命名空间清单**（这是重点，要完整列出）：
 
 | 命名空间/key 前缀 | 用途 | 大致行号 |
@@ -172,7 +172,7 @@
 | `settings.*` | 设置页总命名空间，`settings.title` :94 | :93 |
 | `settings.general.*` | 通用设置：语言、主题（light/dark/system）、关闭窗口行为、托盘显示用户 | :95 |
 | `settings.game_launch.*` | 游戏启动：取消下载行为、DX11 启动、校验线程数、游戏界面背景（视频/图片）、静默启动命令与启动选项 | :110 |
-| `settings.appearance.*` | 外观：主题模式、主题色、窗口背景透明度/背景图/磨砂（旧「毛玻璃清晰度」已随 Liquid Glass 重构移除） | :119 |
+| `settings.appearance.*` | 外观：主题模式、主题色、窗口背景透明度/背景图/磨砂、**启动动画时长**（`splash_duration` / `splash_duration_desc` / `splash_duration_value` / `splash_duration_off`）（旧「毛玻璃清晰度」已随 Liquid Glass 重构移除） | :119 |
 | `settings.system_resource.*` | 系统资源卡片全局默认值（刷新/单位/显示/精度/布局/阈值/曲线/主题色/默认模板） | :145 |
 | `settings.todo.*` | To-Do 卡片全局默认值（排序/隐藏已完成/优先级/截止时间/颜色/图标） | :170 |
 | `settings.developer.*` | 开发者模式开关与确认警告 | :139 |
@@ -199,11 +199,11 @@
 | `building_page.*` | 基地数据页面（**明日方舟**）：无人机（距补满 `{{time}}`）、宿舍休息、疲劳干员、各设施 `room_*`、`facility_room`/`facility_rooms`/`level_short`（槽位文案）、`facility_not_built`、`hire_refresh_next`/`hire_refresh_ready`、心情/订单/线索、训练室 | :175 |
 | `gamedata_page.*` | 游戏数据页面（**明日方舟**）：主线进度、章节分组 `chapter_type_*`（别传 Side Story / 故事集 Story Collection / 插曲 Intermezzo / 活动 Event）、行内状态 `state_done`/`state_ongoing`、`max_kills`、`medal_progress`、`bp_level`、`relics`（Collectibles）、`bank_invest`（Investments）、`bossrush_name`（Trials for Navigator）、`bossrush_season`（第 N 期 / Season N）、`not_played`（暂无记录） | :214 |
 
-- **与 en/translation.json 的 key 差异**：无。zh 与 en 叶子 key 均为 1336 个，键集合完全一致，且两文件结构逐行对齐（行号一一对应）；`media_feed_page` 共 252 个 key。`media_feed_page.expand_body` / `collapse_body`（zh「展开全文」/「收起全文」，en「Read full post」/「Collapse post」）只给帖子详情正文折叠按钮用。
+- **与 en/translation.json 的 key 差异**：无。zh 与 en 叶子 key 均为 1342 个，键集合完全一致，且两文件结构逐行对齐（行号一一对应）；`media_feed_page` 共 252 个 key。`media_feed_page.expand_body` / `collapse_body`（zh「展开全文」/「收起全文」，en「Read full post」/「Collapse post」）只给帖子详情正文折叠按钮用。
 - **异常（两边共有）**：`settings.update` 内存在重复键 —— `latest_version` 同时出现于 :177 与 :187、`release_date` 同时出现于 :179 与 :188。JSON 解析时后者覆盖前者（zh 实际生效值为 :187 的“远端最新版本”、:188 的“发布日期”；en 同理）。建议后续合并为 `latest_version_remote` 之类的独立键。
 
 ## `src/locales/en/translation.json`
-**职责**：英文 i18n 资源，与 zh 文件同为 1437 行、1336 个叶子 key、29 个顶层命名空间，行号与 zh 完全对应（见上表）。
+**职责**：英文 i18n 资源，与 zh 文件同为 1443 行、1342 个叶子 key、29 个顶层命名空间，行号与 zh 完全对应（见上表）。
 - 主要差异仅在文案语言，个别本地化选择值得注意：`settings.characters.cultivation_talents` zh 为“基建技能”而 en 为 “O.M.V. Dijiang Skills”（帝江号相关译名）；`settings.logs.level_*` en 使用大写日志级别（DEBUG/INFO/WARN/ERROR），`source_frontend/source_backend` 缩写为 FE/BE。
 - 同样存在 `settings.update` 的 `latest_version` / `release_date` 重复键（:177/:187、:179/:188），与 zh 完全一致。
 

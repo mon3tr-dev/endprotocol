@@ -16,6 +16,13 @@ import ScreenColorPicker from "@/components/screen-color-picker";
 import { getConfig, setConfig } from "@/utils/configService";
 import { isWindowsPlatform } from "@/utils/platform";
 import {
+  DEFAULT_SPLASH_DURATION_MS,
+  MAX_SPLASH_DURATION_MS,
+  clampSplashDuration,
+  loadSplashDuration,
+  saveSplashDuration,
+} from "@/utils/splashSettings";
+import {
   DEFAULT_THEME_COLOR,
   PRESET_COLORS,
   applyThemeColor,
@@ -240,6 +247,9 @@ export function AppearanceSettings() {
   const DEFAULT_BG_IMAGE_OPACITY = 0.5;
   const [bgBlur, setBgBlur] = useState(16);
   const DEFAULT_BG_BLUR = 16;
+  const [splashDuration, setSplashDuration] = useState(
+    DEFAULT_SPLASH_DURATION_MS,
+  );
   const bgFileInputRef = useRef<HTMLInputElement>(null);
   const [bgImagePreview, setBgImagePreview] = useState<string | null>(null);
 
@@ -361,6 +371,7 @@ export function AppearanceSettings() {
       const bgBlurVal = savedBgBlur ?? DEFAULT_BG_BLUR;
       setBgBlur(bgBlurVal);
       document.documentElement.style.setProperty("--bg-blur", `${bgBlurVal}px`);
+      setSplashDuration(await loadSplashDuration());
       if (bgPath) {
         try {
           const bytes = await invoke<ArrayBuffer>("read_image_file", {
@@ -565,6 +576,18 @@ export function AppearanceSettings() {
       `${DEFAULT_BG_BLUR}px`,
     );
     await setConfig("bg_blur", DEFAULT_BG_BLUR);
+  }, []);
+
+  // 启动动画时长：0 = 关闭，否则限制在 2–4 秒
+  const handleSplashDurationChange = useCallback(async (value: number) => {
+    const clamped = clampSplashDuration(value);
+    setSplashDuration(clamped);
+    await saveSplashDuration(clamped);
+  }, []);
+
+  const handleSplashDurationReset = useCallback(async () => {
+    setSplashDuration(DEFAULT_SPLASH_DURATION_MS);
+    await saveSplashDuration(DEFAULT_SPLASH_DURATION_MS);
   }, []);
 
   const handleSaveCustom = async () => {
@@ -1261,6 +1284,46 @@ export function AppearanceSettings() {
             </span>
           </button>
         )}
+      </div>
+
+      <SettingsDivider />
+
+      {/* Startup animation */}
+      <div id="settings-splash-duration">
+        <div className="mb-4">
+          <p className="font-medium text-foreground">
+            {t("settings.appearance.splash_duration")}
+          </p>
+          <p className="text-sm text-muted mt-0.5">
+            {t("settings.appearance.splash_duration_desc")}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-4">
+          <Slider
+            min={0}
+            max={MAX_SPLASH_DURATION_MS}
+            step={200}
+            value={[splashDuration]}
+            onValueChange={([value]) => handleSplashDurationChange(value)}
+            aria-label={t("settings.appearance.splash_duration")}
+            className="flex-1"
+          />
+          <span className="w-20 text-center text-sm font-mono text-foreground tabular-nums">
+            {splashDuration === 0
+              ? t("settings.appearance.splash_duration_off")
+              : t("settings.appearance.splash_duration_value", {
+                  value: splashDuration,
+                })}
+          </span>
+          <button
+            onClick={handleSplashDurationReset}
+            disabled={splashDuration === DEFAULT_SPLASH_DURATION_MS}
+            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-separator text-muted hover:text-foreground hover:border-foreground/50 transition-all duration-200 cursor-pointer hover:scale-105 active:scale-95 disabled:opacity-40 disabled:pointer-events-none"
+          >
+            {t("common.reset")}
+          </button>
+        </div>
       </div>
     </div>
   );
