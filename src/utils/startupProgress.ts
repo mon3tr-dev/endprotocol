@@ -12,7 +12,6 @@ const SPLASH_CROSSFADE_MS = 420;
 
 let trackingStartup = false;
 let startupComplete = false;
-let progress = 8;
 let pendingTasks = 0;
 let idleTimer: ReturnType<typeof setTimeout> | undefined;
 let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
@@ -39,17 +38,8 @@ declare global {
 }
 
 function renderProgress(status?: string) {
-  const bar = document.getElementById("startup-splash-ring-bar");
-  const percent = document.getElementById("startup-splash-percent");
-  if (bar) {
-    // 进度环用 pathLength="100" 归一化，dashoffset 就是「还差多少」
-    bar.style.strokeDashoffset = String(100 - progress);
-    bar.setAttribute("aria-valuenow", String(Math.round(progress)));
-    // 0% 时圆头帽会留下一个小圆点，看起来像脏点 —— 整个藏起来
-    bar.dataset.empty = progress <= 0 ? "true" : "false";
-  }
-  if (percent) percent.textContent = `${Math.round(progress)}%`;
-
+  // 右下角的进度环是一个**常转的加载指示器**，不表示具体进度，
+  // 因此这里不写任何进度数值 —— 只有状态文案会变。
   if (status) {
     const statusElement = document.getElementById("startup-splash-status");
     if (statusElement) statusElement.textContent = status;
@@ -109,7 +99,6 @@ function finishWhenIdle() {
 
     startupComplete = true;
     clearStartupTimers();
-    progress = 100;
     renderProgress(readyStatus);
     dismissSplash();
   }, 650);
@@ -195,7 +184,10 @@ export function armStartupTimeout() {
 
 export function setStartupPhase(value: number, status: string) {
   if (startupComplete) return;
-  progress = Math.max(progress, Math.min(94, value));
+  // 右下角的进度环是「常转的加载指示器」，不显示百分比，
+  // 因此这里的 `value`（历史进度值）不再被渲染 —— 保留参数是为了
+  // 不改动调用方（main.tsx 等）的签名。
+  void value;
   renderProgress(status);
 }
 
@@ -212,14 +204,11 @@ export function trackStartupTask<T>(task: Promise<T>): Promise<T> {
   if (!trackingStartup || startupComplete) return task;
 
   pendingTasks += 1;
-  progress = Math.min(92, Math.max(progress, 40) + 5);
   renderProgress();
   if (idleTimer) clearTimeout(idleTimer);
 
   return task.finally(() => {
     pendingTasks = Math.max(0, pendingTasks - 1);
-    progress = Math.min(96, progress + 3);
-    renderProgress();
     finishWhenIdle();
   });
 }

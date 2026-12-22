@@ -103,25 +103,30 @@ export const SPLASH_AXIS_Y = {AXIS_Y};
 /**
  * 启动动画总时长（毫秒）。
  *
- * 建议区间 2–4 秒：**核心入场固定为 {@link SPLASH_INTRO_MS}**，总时长只决定
- * 末帧停留多久（Logo 站住 → crossfade 到主界面）。
+ * 建议区间 4–8 秒：**Logo 核心入场固定为 {@link SPLASH_INTRO_MS}**（4000ms），
+ * 名称在 {@link SPLASH_NAME_START_MS}（3000ms）开始入场、
+ * {@link SPLASH_NAME_MS}（2000ms）后播完；总时长只决定末帧停留多久
+ * （Logo 站住 → crossfade 到主界面）。
  *
  * 之所以把两者分开：总时长来自异步读取的配置（内联动画脚本先于 React
  * 执行），若让它影响揭开过程，姗姗来迟的值就会造成跳变或变速。
  */
-export const SPLASH_DURATION_MS = 2000;
+export const SPLASH_DURATION_MS = 5200;
 
-/** 核心入场（线条扫掠 + 填充揭示 + 局部收拢）时长，固定值 */
-export const SPLASH_INTRO_MS = 1400;
+/** Logo 核心入场（线条扫掠 + 填充揭示 + 局部收拢）时长，固定值 */
+export const SPLASH_INTRO_MS = 4000;
 
-/** 名称入场时长（等核心入场结束后才开始） */
-export const SPLASH_NAME_MS = 350;
+/** 名称入场的开始时刻（早于 Logo 播完，两者重叠 1 秒） */
+export const SPLASH_NAME_START_MS = 3000;
+
+/** 名称入场时长 */
+export const SPLASH_NAME_MS = 2000;
 
 /** 右下角进度区入场时长 */
 export const SPLASH_HUD_MS = 320;
 
 /** Logo 稳定停留时长（末帧 → 主界面 crossfade 之前） */
-export const SPLASH_HOLD_MS = 250;
+export const SPLASH_HOLD_MS = 200;
 
 /** 末帧过渡到主界面的 crossfade 时长 */
 export const SPLASH_FADE_MS = 750;

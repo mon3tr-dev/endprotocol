@@ -134,7 +134,7 @@
 | 背景图移除 | `bg_image_path`（置 null） | 预览图右上角 X | 668-678，按钮 1333-1342 |
 | 背景图不透明度（0-1） | `bg_image_opacity` | `Slider` + 重置按钮 | 680-697，UI 1345-1371 |
 | 背景图模糊（0-40px） | `bg_blur` | `Slider` + 重置按钮 | 699-713，UI 1373-1399 |
-| 启动动画时长（0=关闭，2000-4000ms） | `splash_duration_ms` | `Slider` + 重置按钮 + 「已关闭」文案 | `handleSplashDurationChange`，UI 见「启动动画」区块 |
+| 启动动画时长（0=关闭，4000-8000ms） | `splash_duration_ms` | `Slider` + 重置按钮 + 「已关闭」文案 | `handleSplashDurationChange`，UI 见「启动动画」区块 |
 
 **备注**：
 - `invoke` 命令：`read_image_file`（516，参数 `{ path }`）、`save_background_image`（650，参数 `{ data }`，返回保存路径）、`delete_background_image`（670）。

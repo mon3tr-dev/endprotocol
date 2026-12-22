@@ -241,8 +241,10 @@
       /*
         右下角：进度环 + 进度文字。
 
-        进度环用 SVG 描边（stroke-dasharray / stroke-dashoffset）表示
-        进度，与 Logo 的揭开手法同源：都是「描边被连续推进」。
+        进度环是一个**常转的加载指示器**（spinner），不表示具体进度：
+        一段短弧绕着圆心匀速旋转，靠旋转本身传达「还在加载」。
+        均匀的旋转不是缓动驱动的（它本来就是匀速的），所以用 CSS
+        animation 而不是 JS 时间轴。
       */
       .startup-splash-hud {
         position: absolute;
@@ -251,40 +253,38 @@
         bottom: 36px;
         display: flex;
         align-items: center;
-        gap: 14px;
+        gap: 12px;
         opacity: 0;
       }
+
       .startup-splash-ring {
-        width: 54px;
-        height: 54px;
+        width: 26px;
+        height: 26px;
         flex: none;
-        transform: rotate(-90deg);
+        animation: startup-splash-spin 1.1s linear infinite;
+      }
+
+      @keyframes startup-splash-spin {
+        to { transform: rotate(360deg); }
       }
 
       .startup-splash-ring-track {
         fill: none;
-        stroke: rgba(190, 201, 230, 0.16);
-        stroke-width: 4;
-      }
-
-      .startup-splash-ring-bar {
-        fill: none;
-        stroke: url(#ep-splash-ring-gradient);
-        stroke-width: 4;
-        stroke-linecap: round;
-        /* 环周长 ≈ 2πr；用 pathLength 归一化后 dash 数值就是百分比 */
-        pathLength: 100;
-        stroke-dasharray: 100;
-        stroke-dashoffset: 100;
-        transition: stroke-dashoffset 420ms cubic-bezier(0.33, 1, 0.68, 1);
+        stroke: rgba(190, 201, 230, 0.18);
+        stroke-width: 2.5;
       }
 
       /*
-        进度为 0 时圆头帽仍会留下一个小圆点（那正是「还有一点没画完」的
-        视觉），显得像脏点。0% 时把描边整个藏起来。
+        一段短弧（1/4 圈）绕着圆心转。`stroke-linecap: round` 让弧的两端
+        圆润一些；渐变从品牌蓝过渡到品牌绿。
       */
-      .startup-splash-ring-bar[data-empty="true"] {
-        stroke: none;
+      .startup-splash-ring-bar {
+        fill: none;
+        stroke: url(#ep-splash-ring-gradient);
+        stroke-width: 2.5;
+        stroke-linecap: round;
+        pathLength: 100;
+        stroke-dasharray: 26 74;
       }
 
       .startup-splash-hud-text {
@@ -294,13 +294,6 @@
         gap: 3px;
       }
 
-      .startup-splash-percent {
-        color: #e8edfb;
-        font: 600 18px/1 system-ui, sans-serif;
-        font-variant-numeric: tabular-nums;
-        letter-spacing: 0.01em;
-      }
-
       .startup-splash-status {
         color: #9da8c1;
         font: 12px/1.4 system-ui, sans-serif;
@@ -308,16 +301,13 @@
         max-width: 240px;
       }
 
-      html:not(.dark) .startup-splash-percent {
-        color: #1a1f2c;
-      }
-
       html:not(.dark) .startup-splash-status {
         color: #5c6478;
       }
 
       @media (prefers-reduced-motion: reduce) {
-        #startup-splash, .startup-splash-ring-bar { transition-duration: 0ms; }
+        #startup-splash { transition-duration: 0ms; }
+        .startup-splash-ring { animation-duration: 3s; }
       }
     </style>
     <script>
@@ -462,7 +452,7 @@
       <div class="startup-splash-hud" id="startup-splash-hud">
         <svg
           class="startup-splash-ring"
-          viewBox="0 0 54 54"
+          viewBox="0 0 26 26"
           role="img"
           aria-hidden="true"
           fill="none"
@@ -473,18 +463,16 @@
               <stop offset="1" stop-color="#20B080" />
             </linearGradient>
           </defs>
-          <circle class="startup-splash-ring-track" cx="27" cy="27" r="23" />
+          <circle class="startup-splash-ring-track" cx="13" cy="13" r="10.5" />
           <circle
             id="startup-splash-ring-bar"
             class="startup-splash-ring-bar"
-            cx="27"
-            cy="27"
-            r="23"
-            data-empty="true"
+            cx="13"
+            cy="13"
+            r="10.5"
           />
         </svg>
         <div class="startup-splash-hud-text">
-          <span class="startup-splash-percent" id="startup-splash-percent">0%</span>
           <span class="startup-splash-status" id="startup-splash-status"></span>
         </div>
       </div>
@@ -505,15 +493,11 @@
       (function () {
         var chinese = navigator.language.toLowerCase().startsWith("zh");
         var status = document.getElementById("startup-splash-status");
-        var ring = document.getElementById("startup-splash-ring-bar");
+        var hud = document.getElementById("startup-splash-hud");
         if (status) status.textContent = chinese ? "正在启动…" : "Starting…";
-        if (ring) {
-          ring.setAttribute("role", "progressbar");
-          ring.setAttribute("aria-valuemin", "0");
-          ring.setAttribute("aria-valuemax", "100");
-          ring.setAttribute("aria-valuenow", "0");
-          ring.setAttribute("aria-label", chinese ? "加载进度" : "Loading");
-        }
+        // 进度环只是一个「还在转」的加载指示器，不表示具体进度，
+        // 因此不设 role="progressbar"（那会让读屏软件报一个假的百分比）。
+        if (hud) hud.setAttribute("aria-label", chinese ? "加载中" : "Loading");
       })();
     </script>
     <script>
@@ -530,19 +514,22 @@
           * 全部使用 easeOutCubic，无 linear 段。
 
         时间轴（毫秒）：
-          0    – 1400  核心入场：揭开 + 细线 + 收拢（easeOutCubic）
-          1400 – 1750  名称入场（等 Logo 播完才开始）
-          1750 – T     Logo 与名称稳定停留（细线已融入填充）
+          0    – 4000  Logo 核心入场：揭开 + 细线 + 收拢（easeOutCubic）
+          3000 – 5000  名称入场（**在 Logo 播完之前就开始**，两者重叠）
+          5000 – T     Logo 与名称稳定停留（细线已融入填充）
           T            交由 startupProgress 淡出（crossfade 到主界面）
 
-        核心入场固定为 1400ms；**总时长 T 只决定末帧停留多久**。
-        配置是异步读到的，若让它影响揭开过程，姗姗来迟的配置就会造成
-        跳变或变速 —— 所以 T 只用于「什么时候结束」。
+        Logo 入场固定 4000ms；名称在 3000ms 开始入场、5000ms 播完
+        （也就是名称的 2000ms 入场与 Logo 的最后 1000ms 重叠）。
+        **总时长 T 只决定末帧停留多久**：配置是异步读到的，若让它影响
+        揭开过程，姗姗来迟的配置就会造成跳变或变速 —— 所以 T 只用于
+        「什么时候结束」。
       */
       (function () {
-        var INTRO_MS = 1400;         // 核心入场（固定，不随配置变化）
-        var DEFAULT_MS = 2000;       // 总时长默认值（可被配置覆盖）
-        var NAME_MS = 350;           // 名称入场时长
+        var INTRO_MS = 4000;         // Logo 核心入场（固定，不随配置变化）
+        var NAME_START_MS = 3000;    // 名称入场的开始时刻
+        var NAME_MS = 2000;          // 名称入场时长
+        var DEFAULT_MS = 5200;       // 总时长默认值（可被配置覆盖）
         var HUD_MS = 320;            // 右下角进度区入场时长
         var SEPARATION = 3;
         var DASH_MASK = 1000;        // 遮罩：归一化路径长度
@@ -561,7 +548,7 @@
           onSettled: null,
           durationMs: DEFAULT_MS,
           setDuration: function (ms) {
-            if (typeof ms === "number" && ms >= 0 && ms <= 6000) {
+            if (typeof ms === "number" && ms >= 0 && ms <= 12000) {
               this.durationMs = ms;
               if (typeof syncDuration === "function") syncDuration();
             }
@@ -586,9 +573,26 @@
           return 1 - Math.pow(1 - x, 3);
         }
 
+        /*
+          揭开的缓动。
+
+          `easeOutCubic` 把大部分进度压在前 1/3 的时间里（x=0.33 时就已经
+          到 70%），所以哪怕把入场时长设成 4 秒，Logo 也只用了约 1.5 秒
+          就基本画完了 —— 剩下 2.5 秒是「已经完成的 Logo 干站着」，
+          看起来像卡住。
+
+          揭开用的是 `easeInOutCubic`：起步慢、中段快、收尾慢，位移在
+          整段时间里铺开，看上去才是「一笔画完 4 秒」。名称入场仍用
+          easeOutCubic（它有明确的开始时刻，要利落）。
+        */
+        function easeInOutCubic(t) {
+          var x = t < 0 ? 0 : t > 1 ? 1 : t;
+          return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+        }
+
         function stage(elapsed, delay, introMs) {
           if (reduced) return elapsed >= introMs ? 1 : 0;
-          return easeOutCubic((elapsed - delay) / introMs);
+          return easeInOutCubic((elapsed - delay) / introMs);
         }
 
         // 两块 Logo 的分离轴（单位向量）：蓝色沿 +轴、绿色沿 -轴，
@@ -638,8 +642,9 @@
         /*
           名称与右下角进度区的入场。
 
-          名称**等 Logo 动画播完**（INTRO_MS）才出现，这是用户明确要求的
-          先后关系。
+          名称在 NAME_START_MS（3000ms）开始入场，NAME_MS（2000ms）后播完；
+          Logo 的核心入场是 4000ms —— 所以名称的入场与 Logo 的收尾
+          **重叠 1 秒**，读起来是「Logo 还在收尾，名字已经浮上来」。
 
           入场同样跑在**同一条 rAF 时间轴**上（而不是另起一套 Web
           Animations）：这样整段过场只有一个时钟，阶段之间的先后关系
@@ -647,8 +652,8 @@
 
           入场分三段，读起来像「字被写出来」：
             1. 名称：淡入 + 轻微上移 + 字距收紧（0.18em → 正常）
-            2. 署名：在名称右下角淡入（晚 110ms）
-            3. 右下角进度区：淡入 + 轻微上移（晚 60ms）
+            2. 署名：在名称右下角淡入（晚 150ms）
+            3. 右下角进度区：淡入 + 轻微上移（晚 100ms）
         */
         // 把入场进度写进样式。p ∈ [0,1]
         function applyEntrance(el, p, rise) {
@@ -698,8 +703,10 @@
             edgeGreen.style.strokeDashoffset = String(lineG);
 
             // 局部收拢：沿分离轴反向平移（位移，不是整体缩放），
-            // 与揭开同步发生并在中途回落 → 「幕布打开 → 轮廓聚合」
-            var t = elapsed / (INTRO_MS * 1.6);
+            // 与揭开同步发生并在中途回落 → 「幕布打开 → 轮廓聚合」。
+            // 整段收拢落在 INTRO_MS 之内：Logo 播完时两块已经完全回到
+            // 互锁位置，不会出现「画完了还在轻微晃动」。
+            var t = elapsed / INTRO_MS;
             var drift = reduced
               ? 0
               : Math.sin(Math.min(1, Math.max(0, t)) * Math.PI) * SEPARATION;
@@ -712,20 +719,25 @@
             setOffset(edgeBlue, ox, oy);
             setOffset(edgeGreen, -ox, -oy);
 
-            // 细线随揭开推进逐渐变细并降低不透明度，融入填充层
-            var fade = 1 - Math.min(1, Math.max(0, (elapsed - INTRO_MS * 0.45) / (INTRO_MS * 0.7)));
+            // 细线随揭开推进逐渐变细并降低不透明度，融入填充层。
+            // 在 INTRO_MS（4000ms）之内淡完 —— Logo 播完时细线已经完全
+            // 融入填充，不会拖到后面还在变化。
+            var fade = 1 - Math.min(1, Math.max(0, (elapsed - INTRO_MS * 0.45) / (INTRO_MS * 0.55)));
             edgeBlue.style.opacity = String(fade);
             edgeGreen.style.opacity = String(fade);
             edgeBlue.style.strokeWidth = String(0.5 + fade * 1.2);
             edgeGreen.style.strokeWidth = String(0.5 + fade * 1.2);
 
-            // 名称等 Logo 播完才入场（用户要求的先后关系）。
+            // 名称在 NAME_START_MS（3000ms）开始入场 —— 也就是 Logo 播完
+            // **之前**就开始，两者重叠 1 秒，读起来是「Logo 还在收尾，
+            // 名字已经浮上来了」。
             // 整段入场跑在同一条时间轴上，所以阶段先后是显式的。
-            var nameT = (elapsed - INTRO_MS - 40) / NAME_MS;
+            var nameT = (elapsed - NAME_START_MS) / NAME_MS;
             if (nameT >= 0) {
               applyNameEntrance(nameEl, reduced ? 1 : easeOutCubic(Math.min(1, nameT)));
-              applyEntrance(byEl, reduced ? 1 : easeOutCubic(Math.min(1, (elapsed - INTRO_MS - 150) / NAME_MS)), 6);
-              applyEntrance(hudEl, reduced ? 1 : easeOutCubic(Math.min(1, (elapsed - INTRO_MS - 100) / HUD_MS)), 10);
+              // 署名与右下角进度区比名称稍晚一点
+              applyEntrance(byEl, reduced ? 1 : easeOutCubic(Math.min(1, (elapsed - NAME_START_MS - 150) / NAME_MS)), 6);
+              applyEntrance(hudEl, reduced ? 1 : easeOutCubic(Math.min(1, (elapsed - NAME_START_MS - 100) / HUD_MS)), 10);
             }
 
             if (elapsed < TOTAL_MS) {

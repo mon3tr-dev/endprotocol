@@ -1303,7 +1303,7 @@ export function AppearanceSettings() {
           <Slider
             min={0}
             max={MAX_SPLASH_DURATION_MS}
-            step={100}
+            step={200}
             value={[splashDuration]}
             onValueChange={([value]) => handleSplashDurationChange(value)}
             aria-label={t("settings.appearance.splash_duration")}

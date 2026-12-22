@@ -1,12 +1,13 @@
 /**
  * 启动过场动画（Splash Screen）的可配置项。
  *
- * 总时长允许在 2–4 秒之间调整（对应「短时长、快节奏」但「不要仓促」）。
+ * 总时长允许在 4–8 秒之间调整（Logo 4 秒 + 名称 2 秒 + 停留）。
  * 0 表示关闭启动动画（直接显示主界面）。
  *
  * 注意：总时长**只决定末帧停留多久**；核心入场（线条扫掠 + 填充揭示 +
- * 局部收拢）固定为 `SPLASH_INTRO_MS`，不随配置变化 —— 因为这份配置是
- * 异步读到的，若让它影响揭开过程，姗姗来迟的值就会造成跳变或变速。
+ * 局部收拢）固定为 `SPLASH_INTRO_MS`，名称入场的起点与时长也是固定的
+ * —— 因为这份配置是异步读到的，若让它影响揭开过程，姗姗来迟的值就会
+ * 造成跳变或变速。
  */
 
 import { getConfig, setConfig } from "@/utils/configService";
@@ -19,8 +20,8 @@ export const SPLASH_DURATION_CONFIG_KEY = "splash_duration_ms";
 export const DEFAULT_SPLASH_DURATION_MS = SPLASH_DURATION_MS;
 
 /** 允许的最小 / 最大时长（毫秒） */
-export const MIN_SPLASH_DURATION_MS = 2000;
-export const MAX_SPLASH_DURATION_MS = 4000;
+export const MIN_SPLASH_DURATION_MS = 4000;
+export const MAX_SPLASH_DURATION_MS = 8000;
 
 /** 把任意输入夹到合法区间；0（关闭）单独放行。 */
 export function clampSplashDuration(value: number): number {

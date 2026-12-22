@@ -400,11 +400,11 @@
 | `SplashController`（类型） | startupProgress.ts:32 | `window.__endprotocolSplash` 的形状：`settled` / `onSettled` / `durationMs` / `setDuration` |
 | `dismissSplash()`（私有） | startupProgress.ts:104 | 收起 Splash：动画未播完时挂 `onSettled` 等末帧（另有 1.2s 兜底超时），否则立即淡出 |
 | `armStartupTimeout` | startupProgress.ts:117 | 重置并启动 45 秒看门狗；超时后停止跟踪，按 `pendingTasks` 显示未完成请求数或通用卡死提示，并展示 Splash 操作按钮。`main.tsx` 在配置初始化前调用一次，覆盖 `invoke` 永不返回、React 未挂载的卡死场景 |
-| `setStartupPhase` | startupProgress.ts:134 | 启动完成后忽略；单调更新当前进度（最高 94%）并设置本地化状态文案 |
+| `setStartupPhase` | startupProgress.ts:187 | 启动完成后忽略；设置本地化状态文案。**`value`（历史进度值）不再被渲染** —— 右下角的圆环是常转的加载指示器，不显示百分比；保留参数是为了不改调用方（`main.tsx` 等）的签名 |
 | `beginStartupTracking` | startupProgress.ts:140 | React 挂载后开启任务计数，设定加载中/完成文案并重置超时看门狗 |
 | `trackStartupTask` | startupProgress.ts:149 | 统计启动阶段 Promise；任务完成后不吞异常，并重置 650ms 静稳计时 |
 | `finishWhenIdle`（私有） | startupProgress.ts:33 | 无待处理任务且持续静稳 650ms 后设为 100%、清理计时器、淡出并移除 Splash |
-| `renderProgress`（私有） | startupProgress.ts:41 | 把进度写进右下角的**进度环**（`stroke-dashoffset`，`pathLength="100"` 归一化）与百分比文字；0% 时写 `data-empty="true"` 把圆头帽留下的小圆点藏起来 |
+| `renderProgress`（私有） | startupProgress.ts:41 | 只更新右下角的**加载状态文案** —— 那个圆环是常转的加载指示器，不表示具体进度，因此这里不写任何进度数值 |
 | `failStartup` | startupProgress.ts:166 | 关闭启动跟踪并在 Splash 错误面板显示初始化错误与详情 |
 | `abortStartup` | startupProgress.ts:175 | 外部中止（API 熔断）时收起 Splash，让 React 崩溃弹窗可见 |
 
@@ -413,7 +413,7 @@
 ## `src/utils/splashAnimation.ts`
 **职责**：启动过场动画的品牌标记**矢量几何与时间轴常量**。`index.html` 的内联 SVG/脚本直接使用这些常量（路径数据不便在 HTML 里手写易错，故集中导出）。
 
-**导出**：`SPLASH_BLUE`、`SPLASH_GREEN`、`SPLASH_BLUE_HI`、`SPLASH_GREEN_HI`、`SPLASH_BLUE_LO`、`SPLASH_GREEN_LO`、`SPLASH_BLUE_EDGE`、`SPLASH_GREEN_EDGE`、`SPLASH_SHAPE_BLUE`、`SPLASH_SHAPE_GREEN`、`SPLASH_SPINE_BLUE`、`SPLASH_SPINE_GREEN`、`SPLASH_SPINE_LENGTH_BLUE`、`SPLASH_SPINE_LENGTH_GREEN`、`SPLASH_BAND_WIDTH`、`SPLASH_MASK_WIDTH`、`SPLASH_MASK_BLUR`、`SPLASH_SEPARATION`、`SPLASH_AXIS_X`、`SPLASH_AXIS_Y`、`SPLASH_DURATION_MS`、`SPLASH_INTRO_MS`、`SPLASH_NAME_MS`、`SPLASH_HUD_MS`、`SPLASH_HOLD_MS`、`SPLASH_FADE_MS`、`easeOutCubic`、`easeInOutCubic`。
+**导出**：`SPLASH_BLUE`、`SPLASH_GREEN`、`SPLASH_BLUE_HI`、`SPLASH_GREEN_HI`、`SPLASH_BLUE_LO`、`SPLASH_GREEN_LO`、`SPLASH_BLUE_EDGE`、`SPLASH_GREEN_EDGE`、`SPLASH_SHAPE_BLUE`、`SPLASH_SHAPE_GREEN`、`SPLASH_SPINE_BLUE`、`SPLASH_SPINE_GREEN`、`SPLASH_SPINE_LENGTH_BLUE`、`SPLASH_SPINE_LENGTH_GREEN`、`SPLASH_BAND_WIDTH`、`SPLASH_MASK_WIDTH`、`SPLASH_MASK_BLUR`、`SPLASH_SEPARATION`、`SPLASH_AXIS_X`、`SPLASH_AXIS_Y`、`SPLASH_DURATION_MS`、`SPLASH_INTRO_MS`、`SPLASH_NAME_START_MS`、`SPLASH_NAME_MS`、`SPLASH_HUD_MS`、`SPLASH_HOLD_MS`、`SPLASH_FADE_MS`、`easeOutCubic`、`easeInOutCubic`。
 
 **主要依赖**：无（纯常量与纯函数）。
 
@@ -425,7 +425,7 @@
 | `SPLASH_BLUE_EDGE` / `SPLASH_GREEN_EDGE` | 细线色：同色系提亮，与填充同明度体系，收尾时融入填充 |
 | `SPLASH_MASK_WIDTH` / `SPLASH_MASK_BLUR` | 遮罩描边宽度（比带宽每侧宽 3.2 单位）与羽化半径（2.4 单位） |
 | `SPLASH_AXIS_X` / `SPLASH_AXIS_Y` / `SPLASH_SEPARATION` | 两块 Logo 的分离轴与局部收拢的位移量 |
-| `SPLASH_DURATION_MS` 等 | 时间轴：核心入场**固定** 1400ms、默认总时长 2000ms、名称入场 350ms、右下角进度区入场 320ms、稳定停留 250ms、末帧过渡 750ms |
+| `SPLASH_DURATION_MS` 等 | 时间轴：Logo 核心入场**固定** 4000ms、名称入场 3000ms 起、时长 2000ms、默认总时长 5200ms、右下角进度区入场 320ms、稳定停留 200ms、末帧过渡 750ms |
 | `easeOutCubic` / `easeInOutCubic` | 缓动函数（动画中只用 `easeOutCubic`，无 linear 段） |
 
 **备注**：路径数据由提取脚本从**真实图标光栅化**后生成并用 IoU 校验（填充轮廓 IoU ≈ 0.975，两半合并 ≈ 0.975；遮罩描边宽度已验证在完全揭开时覆盖 100% 的填充像素）。几何变更时必须重新生成并复核 IoU，不要手工编辑路径字符串。
@@ -444,7 +444,7 @@
 | `saveSplashDuration(value)` | 持久化（写入失败不影响本次启动） |
 | `applySplashDuration(value)` | 把时长写进 `window.__endprotocolSplash`；控制器尚未挂上时返回 `false`，调用方稍后重试 |
 
-**备注**：总时长为 0 时，`index.html` 的动画脚本会隐藏 Logo 并立即置 `settled`，Splash 只剩文案与进度条。总时长**只影响末帧停留多久**，核心入场固定为 `SPLASH_INTRO_MS`——配置是异步读到的，若让它影响揭开过程，姗姗来迟的配置就会造成跳变或变速。`main.tsx` 在第一帧之前读取并应用该配置。
+**备注**：总时长为 0 时，`index.html` 的动画脚本会隐藏 Logo、名称与进度区并立即置 `settled`，Splash 只剩文案。总时长**只影响末帧停留多久**，核心入场固定为 `SPLASH_INTRO_MS`（4000ms）、名称入场的起点与时长也是固定的 —— 配置是异步读到的，若让它影响揭开过程，姗姗来迟的配置就会造成跳变或变速。`main.tsx` 在第一帧之前读取并应用该配置。
 
 
 ## `src/utils/crashReporting.ts`
