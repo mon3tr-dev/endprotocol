@@ -670,7 +670,7 @@ function CateTabs({
   );
 }
 
-function LiveBanner({ live }: { live: { liveId: string; name: string } | null }) {
+export function LiveBanner({ live }: { live: { liveId: string; name: string } | null }) {
   const { t } = useTranslation();
   if (!live?.liveId) return null;
   return (

@@ -180,7 +180,7 @@
 | `useCardLayout` / `CardGrid` | 复用 `FeedCard` 与 `useMasonryColumns`，按 2 / 3 / 4 列响应式瀑布流排版 |
 | `GameRailButton` / `MobileGameTabs` / `GameHero` | 游戏切换：桌面左侧栏 + 移动端横向页签；头图使用 `pcBackgroundUrl` / `underlyingGraph` 并叠加游戏图标与简介 |
 | `CateTabs` / `OfficialFilterBar` | 带图标的分区导航；官方分区内容分类过滤条（含「全部」） |
-| `LiveBanner` / `BulletinList` / `BulletinCoverStrip` / `HotTopics` | 推荐分区直播入口、文字公告行、封面公告卡与热门话题胶囊；点击话题通过 `pushView({kind:"tag"})` 进入话题视图 |
+| `LiveBanner` / `BulletinList` / `BulletinCoverStrip` / `HotTopics` | 推荐分区直播入口、文字公告行、封面公告卡与热门话题胶囊；点击话题通过 `pushView({kind:"tag"})` 进入话题视图。`LiveBanner` 为具名导出，首页 `media-feed.tsx` 的直播条直接复用它 |
 | `TagHero` | 话题简介、作品 / 浏览统计、公告与关注按钮；直接使用发现状态里的 `tagInfo`，不再重复拉取 |
 
 视图内游戏栏、页签、分区导航、头图、直播 / 公告 / 热门话题、筛选与排序面板统一使用 `.lg-material` 真模糊玻璃材质，交互状态复用 `.lg-selected` / `.lg-hoverable` / `.lg-glass-interactive` / `.lg-tag` / `.lg-inset`；瀑布流 `FeedCard` 仍用 `.lg-material-flat` 以守住同屏模糊层预算。

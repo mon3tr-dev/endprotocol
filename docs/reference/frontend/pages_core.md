@@ -462,6 +462,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   关注流是**内容**，关系列表是**人**。官方网页版也把它们分成 `/follow` 与
   `/profile/follows` 两个页面。⚠️ 关系列表的主体 uid 是**社区用户 id**，
   不是 imUid —— 后端 `get_skland_relations` 内部先查一次社区 id。
+- **首页直播条复用 `LiveBanner`**：`feedTab !== "follow"` 且 `liveNav.liveId` 存在时，在帖子流上方用 `max-w-4xl` 居中的 `LiveBanner`（来自 `feed-boards-view.tsx`）展示，与版区推荐分区的直播卡保持同一套玻璃材质与排版。向下滚动时直播条以 `grid-template-rows` 过渡收起（`inert` + `aria-hidden`），向上滚动或回到顶部再展开；收起不裁剪卡片外投影（不加 `overflow-hidden`，靠 `opacity` 与位移淡出）。滚动监听挂在 `feedScrollerRef` 上，列表重挂载时重新绑定并复位。
 - **固定账户**：进入页面时先读配置 `feed_pinned_account_id`，固定的那个账户
   在列表里就用它，否则用第一个可用账户（`resolveFeedAccount`）。
   ⚠️ 固定账户被删除时**必须退回第一个** —— 直接返回空串会让页面显示

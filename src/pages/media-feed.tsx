@@ -29,7 +29,7 @@ import { FeedVolumeView } from "@/components/feed/feed-volume-view";
 import { FeedRelationView } from "@/components/feed/feed-relation-view";
 import { FeedSegmented } from "@/components/feed/feed-segmented";
 import { FeedComposeView, FeedCreationsView } from "@/components/feed/feed-discovery-views";
-import { FeedDiscoveryView } from "@/components/feed/feed-boards-view";
+import { FeedDiscoveryView, LiveBanner } from "@/components/feed/feed-boards-view";
 import {
   fetchSklandWebBoards,
   fetchSklandLiveNav,
@@ -448,6 +448,8 @@ export default function MediaFeedPage() {
   const [boardsFailed, setBoardsFailed] = useState(false);
   const [boardsTick, setBoardsTick] = useState(0);
   const [liveNav, setLiveNav] = useState<{ liveId: string; name: string } | null>(null);
+  /** 首页直播条在向下滚动时收起（见下方 scroll-listen effect） */
+  const [liveHidden, setLiveHidden] = useState(false);
   const [bulletins, setBulletins] = useState<FeedBulletin[]>([]);
   useEffect(() => {
     if (!userId) return;
@@ -1174,6 +1176,47 @@ export default function MediaFeedPage() {
       scroller.removeEventListener("touchcancel", resetPull);
     };
   }, [entries.length, gameId, loading, loadFirstPage, userId]);
+
+  /*
+   * 直播条随滚动收起：向下滚隐藏，向上滚或回到顶部再出现。
+   *
+   * 直播条是帖子流滚动容器的兄弟节点（在滚动区之外），固定占一条高度。
+   * 向下浏览时把它收起来，把空间让给帖子；监听挂在真正的滚动容器上，
+   * `entries.length > 0` 让列表重挂载（刷新 / 切分区 / 从内容视图返回）后
+   * 能重新绑到新节点上，同时把收起状态复位。
+   */
+  const liveVisible = feedTab !== "follow" && Boolean(liveNav?.liveId);
+  const liveHideEnabled = liveVisible && !currentView;
+  const hasEntries = entries.length > 0;
+  useEffect(() => {
+    setLiveHidden(false);
+    if (!liveHideEnabled) return;
+    const scroller = feedScrollerRef.current;
+    if (!scroller) return;
+    let lastTop = scroller.scrollTop;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const top = scroller.scrollTop;
+      const delta = top - lastTop;
+      lastTop = top;
+      if (top <= 8) {
+        setLiveHidden(false);
+      } else if (delta > 4) {
+        setLiveHidden(true);
+      } else if (delta < -4) {
+        setLiveHidden(false);
+      }
+    };
+    const schedule = () => {
+      if (!frame) frame = window.requestAnimationFrame(update);
+    };
+    scroller.addEventListener("scroll", schedule, { passive: true });
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      scroller.removeEventListener("scroll", schedule);
+    };
+  }, [liveHideEnabled, feedTab, userId, gameId, hasEntries]);
 
   /**
    * 补一页：沿用同一会话的 listId 与 pageToken。
@@ -1956,7 +1999,25 @@ export default function MediaFeedPage() {
       </aside>
 
       <section className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-      {feedTab !== "follow" && liveNav?.liveId ? <button type="button" onClick={() => openInAppBrowser(`https://act.skland.com/community/live?liveId=${encodeURIComponent(liveNav.liveId)}`)} className="mb-3 flex max-w-md shrink-0 items-center gap-2 rounded-xl border border-primary/30 bg-primary/[0.08] px-3 py-2 text-left text-xs"><span className="rounded bg-primary px-1.5 py-0.5 text-[11px] text-primary-foreground">{t("media_feed_page.live_now")}</span><span className="truncate font-medium text-foreground">{liveNav.name || t("media_feed_page.live_title")}</span></button> : null}
+      {feedTab !== "follow" && liveNav?.liveId ? (
+        <div
+          aria-hidden={liveHidden}
+          inert={liveHidden}
+          className={`mx-auto grid w-full max-w-4xl shrink-0 px-3 transition-[grid-template-rows,opacity] duration-300 ease-out ${
+            liveHidden ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100"
+          }`}
+        >
+          <div className="min-h-0">
+            <div
+              className={`pb-3 pt-1 transition-transform duration-300 ease-out ${
+                liveHidden ? "-translate-y-2" : "translate-y-0"
+              }`}
+            >
+              <LiveBanner live={liveNav} />
+            </div>
+          </div>
+        </div>
+      ) : null}
       {feedTab !== "follow" && bulletins.length > 0 ? <div className="mb-3 flex shrink-0 flex-wrap gap-1.5">{bulletins.slice(0, 3).map((item) => <button type="button" key={item.id} onClick={() => void openNotificationLink(item.link)} className="max-w-full truncate rounded-lg border border-separator/50 bg-foreground/[0.035] px-2.5 py-1.5 text-xs text-foreground hover:border-primary/40">{item.content?.title || `#${item.id}`}</button>)}</div> : null}
 
       <div className="relative min-h-0 flex-1">
