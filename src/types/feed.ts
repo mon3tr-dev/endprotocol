@@ -520,10 +520,23 @@ export function commentDocument(comment: FeedComment): FeedDocument {
           else if (text) runs.push({ kind: "text", text: { text } });
           break;
         }
+        case "at": {
+          const at = ats.get(contentId);
+          if (at?.c) runs.push({ kind: "at", at: { id: at.u ?? "", text: at.c } });
+          else if (text) runs.push({ kind: "text", text: { text } });
+          break;
+        }
         case "emoji": {
+          const asset = String(part.id ?? "");
+          if (asset) { runs.push({ kind: "sticker", sticker: { id: asset, text: asset.split("__").pop() || asset } }); break; }
           const name = String(part.name ?? "");
           if (name) runs.push({ kind: "emoji", emoji: { id: `skland_emoji__${name}`, text: name } });
           else if (text) runs.push({ kind: "text", text: { text } });
+          break;
+        }
+        case "small_emoji": {
+          const name = text.replace(/[\u200b\s]/g, "");
+          if (name) runs.push({ kind: "emoji", emoji: { id: `skland_emoji__${name}`, text: name } });
           break;
         }
         case "sticker": {

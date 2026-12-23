@@ -908,22 +908,45 @@
 | `fetchSklandWebComments` / `fetchSklandWebReplies` / `submitSklandWebComment` | 网页评论分页、楼中楼分页与旧版 format/slices 评论提交 |
 | `setSklandFeedAttitude` / `setSklandCommentLike` / `pinSklandComment` / `deleteSklandComment` / `setSklandUserBlock` / `deleteSklandItem` | 显式状态写操作；不实现未验证的转发或举报 |
 | `searchSklandWeb` / `fetchSklandWebItemSearch` / `fetchSklandWebUserSearch` / `fetchSklandWebTagSearch` | 搜索各分类的类型化入口 |
+| `searchSklandMentionUsers` | 评论 @ 提及候选（`search_skland_mention_users` → `/web/v1/user/search`，空关键词走 `/web/v1/user/rec`）；把 `data.list` 归一为 `{id, nickname, avatar}` |
 | `uploadSklandImage` / `saveSklandCreation` / `fetchSklandCreationItems` / `fetchSklandCreationCounts` / `fetchSklandCreationDetail` | 上传图片与创作管理 IPC |
 | `EMPTY_FEED_DRAFT` / `readLocalDrafts` / `saveLocalDraft` / `deleteLocalDraft` | 本地草稿存储键 `feed_local_drafts_v1`；草稿不会自动上传或发布 |
 | `FeedWriteResult` | `{ok:true}` / `{ok:false,message}`，供 UI 显示失败并按需回滚乐观状态 |
 
 前端命令清单见 [ipc_index.md](../ipc_index.md)，网页端协议见 [`docs/feed_api.md` §15](../../feed_api.md)。
 
+## `src/utils/feedViewCache.ts`
+**职责**：Feed 瀑布流视图的**有界快照缓存**（2026-12 接入）。内容视图是整窗页面，进入帖子详情后底下的瀑布流会卸载；这里在模块级保存离开前最后一份可见数据，返回时同步恢复首屏、已翻页、筛选状态与滚动位置，避免重新请求和逐张补图。
+**导出**：函数 `readFeedViewCache<T>(key)`、`writeFeedViewCache<T>(key, value, weight)`、`deleteFeedViewCache(key)`、`restoreFeedScrollTop(scroller, target)`、`mutateCachedFeedEntries(itemId, mutate)`、`removeCachedFeedEntry(itemId)`。
+**主要依赖**：`@/types/feed`（`FeedEntry`）。**无 IPC / 无网络 / 无持久化**。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `MAX_SNAPSHOTS` / `MAX_TOTAL_ENTRIES` / `MAX_ENTRIES_PER_SNAPSHOT` | feedViewCache.ts:25 / 26 / 27 | 内存上限：最多 **6** 份快照、合计 **260** 权重、单份最多 **120**；`TTL_MS` = **10 分钟** |
+| `snapshots` / `totalWeight`（私有） | :36 / 37 | `Map` 即 LRU 顺序（最旧在前）；`weight` 为该快照持有的帖子/列表条数（+1 基数），任何视角的写入/读取都会刷新顺序 |
+| `readFeedViewCache` | :55 | 命中则移到队尾并返回；超过 TTL 删除并返回 `undefined` |
+| `writeFeedViewCache` | :73 | 写入并修剪。⚠️ 单份 `weight > MAX_ENTRIES_PER_SNAPSHOT` 时**整份丢弃**而不是截断 —— 避免列表与分页游标对不上；修剪循环直到份数/总权重达标 |
+| `deleteFeedViewCache` | :89 | 显式删除（搜索发起/清空/返回时用） |
+| `restoreFeedScrollTop` | :103 | 写回 `scrollTop`，最多补 **2 帧** rAF 重试（仅当 `|scrollTop − target| ≥ 1`），避免卡片高度未测量时被浏览器夹到顶部；`target <= 0` 不动 |
+| `mutateCachedFeedEntries` | :124 | 对所有含 `entries` 的快照按 `item.id` 应用详情回写的互动变更（点赞/收藏/表态等），无命中不改 |
+| `removeCachedFeedEntry` | :144 | 从所有快照移除已删除帖子，并同步扣减 `totalWeight` / `record.weight` |
+
+**备注**：
+- 缓存 key 均带 `userId`：`feed:discovery:boards:<userId>` / `feed:discovery:tag:<userId>:<tagId>` / `feed:profile:<userId>:<authorId>` / `feed:volume:<userId>:<volumeId>` / `feed:collection:<userId>` / `feed:search:<userId>`。
+- 各视图只缓存「离开前已加载且加载完成」的数据；恢复后会跳过首屏请求，并按需在后台刷新次要数据（版区 extras / 话题信息）。图片保持由 `imageCacheManager.holdReferenced()` 单独按视图栈深度 `pin`，本缓存只存 JSON 状态。
+- 搜索快照在**发起新搜索 / 清空关键词 / 从搜索返回**时主动删除，避免下次打开搜索仍停在旧结果而不是热词页。
+
 ## `src/utils/stickerAssets.ts`
 **职责**：把富文本里 `emoji` / `sticker` 行内元素的 **id 解析成真实图片地址**（2026-12 接入）。表情/贴纸以前直接画服务端给的 `text`（「干杯」「加油」）当胶囊，现在显示成套 webp 美术资源。
-**导出**：类型（无）；函数 `loadStickerCatalog()`、`cachedStickerUrl(id)`、`clearStickerCatalog()`、hook `useStickerImage(id)`。
+**导出**：类型 `StickerAsset`（`id` / `url` / `title` / `kind: "emoji" | "sticker"`）；函数 `loadStickerCatalog()`、`loadStickerEntries()`、`cachedStickerUrl(id)`、`clearStickerCatalog()`、hook `useStickerImage(id)`。
 **主要依赖**：浏览器 `fetch`（清单接口）、`@/hooks/useCachedImage`（真正取图）、`@/utils/logger`（`logDebug` / `logError`）。**无 Tauri 命令直调** —— 但本文件能拿到 id 的前提是**后端 `models/feed.rs` 的 `FeedInlineText` 保留了 `id` 字段**，见下方备注第一条。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
 | `STICKER_CATALOG_URL` | stickerAssets.ts:39 | `https://zonai.skland.com/api/v1/sticker-category/list`。**无参、无鉴权、无请求头** |
 | `FAILURE_COOLDOWN_MS` | :48 | 60s。清单在正文/评论里被**每一段**消费，一次断网会导致几十个组件同时重试，冷却期内直接返回已拒绝的 promise |
-| `buildCatalog`（私有） | :88 | 摊平成 `id → cdn + "/" + path`。`data.list`（33 个贴纸分类）与独立的 `data.emoji`（35 个表情）是**并列**两块，都要并进来；`cdn` 按分类各取各的（实测都是 `https://bbs.hycdn.cn/asset/sticker`，但不假设一致）。拼地址用 **`path`**（内容哈希 `e9bd….webp`）而不是 `id` / `name` |
+| `buildEntries`（私有） | :88 | 摊平成带 `title` 与 `kind` 的条目并按 `id` 建地址表。`data.list`（33 个贴纸分类，`kind="sticker"`）与独立的 `data.emoji`（35 个表情，`kind="emoji"`）是**并列**两块，都要并进来；`cdn` 按分类各取各的（实测都是 `https://bbs.hycdn.cn/asset/sticker`，但不假设一致）。拼地址用 **`path`**（内容哈希 `e9bd….webp`）而不是 `id` / `name` |
+| `loadStickerEntries` | :113 | 返回带标题 / 类别的完整清单，供详情评论表情选择器分组展示 |
 | `loadStickerCatalog` | :113 | 首次 `fetch`，之后走模块级 memo；并发消费方合流到同一个 `inflight` promise，只打一次接口；失败按 `failedAt` 进冷却 |
 | `cachedStickerUrl` | :149 | 同步查已加载的清单，返回 `string \| undefined` |
 | `clearStickerCatalog` | :155 | 清空清单 + 合流位 + 冷却（调试 / 换网络后手动重试） |

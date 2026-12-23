@@ -260,6 +260,7 @@ pub fn run() {
             commands::feed_web::block_skland_user,
             commands::feed_web::delete_skland_feed_item,
             commands::feed_web::search_skland_web,
+            commands::feed_web::search_skland_mention_users,
             commands::feed_web::get_skland_user_collection,
             commands::feed_web::get_skland_creation_items,
             commands::feed_web::get_skland_creation_counts,

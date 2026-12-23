@@ -1633,6 +1633,33 @@ html[data-window-radius="self"] {
   transition: box-shadow var(--lg-dur-slow) var(--lg-ease-emphasized);
 }
 
+/* 小浮层（表情/贴纸选择等下拉）：更短的位移+缩放，退出才淡出 */
+@keyframes lg-float-in-sm {
+  from {
+    transform: translateY(6px) scale(0.96);
+  }
+  to {
+    transform: translateY(0) scale(1);
+  }
+}
+.lg-float-in-sm {
+  animation: lg-float-in-sm var(--lg-dur-fast) var(--lg-ease-emphasized);
+}
+@keyframes lg-float-out-sm {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+}
+.lg-float-out-sm {
+  animation: lg-float-out-sm var(--lg-dur-fast) var(--lg-ease-exit) forwards;
+  pointer-events: none;
+}
+
 /* ==================================================================
  * 大图查看器（components/ui/image-viewer.tsx）
  *
@@ -1795,6 +1822,24 @@ html[data-window-radius="self"] {
   animation: flip-out var(--lg-dur-base) var(--lg-ease-exit) forwards;
   transform-origin: center center;
   pointer-events: none;
+}
+
+/*
+ * 详情退场时的底层视图淡入：`.flip-out` 淡出的同一帧开始，两层交叉过渡。
+ * 时长必须与 `.flip-out` 一致（`--lg-dur-base` / `CLOSE_ANIM_MS`）。
+ */
+@keyframes feed-view-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.feed-view-enter {
+  animation: feed-view-enter var(--lg-dur-base) var(--lg-ease-standard)
+    backwards;
 }
 
 /*

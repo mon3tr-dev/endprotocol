@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { GlassButton } from "@/components/ui/glass";
@@ -28,6 +35,12 @@ import {
   type FeedSearchCharacter,
   type FeedSearchPage,
 } from "@/types/feed";
+import {
+  deleteFeedViewCache,
+  readFeedViewCache,
+  restoreFeedScrollTop,
+  writeFeedViewCache,
+} from "@/utils/feedViewCache";
 
 /**
  * 搜索每页条数。
@@ -51,6 +64,17 @@ const LOAD_MORE_MARGIN = "600px";
  * 会打一次签名请求（签名本身就涉及一次设备指纹读取）。
  */
 const SUGGEST_DEBOUNCE = 260;
+
+interface SearchSnapshot {
+  query: string;
+  submitted: string;
+  entries: FeedEntry[];
+  head: FeedSearchPage["head"];
+  hasMore: boolean;
+  pageToken: string;
+  listId: string;
+  scrollTop: number;
+}
 
 export interface FeedSearchViewProps {
   /** 用于取凭据的森空岛账户 userId */
@@ -87,36 +111,89 @@ export function FeedSearchView({
 }: FeedSearchViewProps) {
   const { t } = useTranslation();
 
+  const cacheKey = `feed:search:${userId}`;
+  const restoredRef = useRef<SearchSnapshot | null | undefined>(undefined);
+  if (restoredRef.current === undefined) {
+    restoredRef.current =
+      readFeedViewCache<SearchSnapshot>(cacheKey) ?? null;
+  }
+  const restored = restoredRef.current;
+
   /** 输入框里的文字（未提交） */
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(() => restored?.query ?? "");
   /** 已提交的关键词；空串表示「还没搜」→ 展示热词/联想 */
-  const [submitted, setSubmitted] = useState("");
+  const [submitted, setSubmitted] = useState(() => restored?.submitted ?? "");
 
   const [hot, setHot] = useState<FeedHotKeyword[]>([]);
   const [suggestions, setSuggestions] = useState<string[]>([]);
-  const [results, setResults] = useState<FeedEntry[]>([]);
+  const [results, setResults] = useState<FeedEntry[]>(
+    () => restored?.entries ?? [],
+  );
   /**
    * 顶部聚合区（角色 / 话题 / 横幅）。
    *
    * 只在**第一页**取 —— 翻页请求也带着它，但内容不变，重复渲染没有意义。
    * 换关键词时清空（属于上一次搜索）。见 `runSearch` / `loadMore`。
    */
-  const [head, setHead] = useState<FeedSearchPage["head"]>(undefined);
+  const [head, setHead] = useState<FeedSearchPage["head"]>(
+    () => restored?.head,
+  );
   const [searching, setSearching] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [hasMore, setHasMore] = useState(false);
+  const [hasMore, setHasMore] = useState(() => restored?.hasMore ?? false);
   /** 正在提交互动的那一条（禁用其按钮，防连点） */
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
 
-  const pageTokenRef = useRef("");
-  const listIdRef = useRef("");
+  const pageTokenRef = useRef(restored?.pageToken ?? "");
+  const listIdRef = useRef(restored?.listId ?? "");
   const fetchInFlightRef = useRef(false);
   /** 会话栅栏：改名/重搜时丢弃上一次的迟到结果 */
   const sessionRef = useRef(0);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const loadMoreRef = useRef<() => Promise<void>>(async () => {});
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const scrollTopRef = useRef(restored?.scrollTop ?? 0);
+  const pendingScrollRef = useRef(restored?.scrollTop ?? 0);
+
+  useLayoutEffect(() => {
+    const target = pendingScrollRef.current;
+    if (target <= 0) return;
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    pendingScrollRef.current = 0;
+    restoreFeedScrollTop(scroller, target);
+  }, []);
+
+  // 搜索结果/翻页/输入变化时写回快照，从详情返回时同步恢复。
+  useEffect(() => {
+    if (!submitted) {
+      deleteFeedViewCache(cacheKey);
+      return;
+    }
+    if (searching || failed) return;
+    const snapshot: SearchSnapshot = {
+      query,
+      submitted,
+      entries: results,
+      head,
+      hasMore,
+      pageToken: pageTokenRef.current,
+      listId: listIdRef.current,
+      scrollTop: scrollTopRef.current,
+    };
+    writeFeedViewCache(cacheKey, snapshot, results.length);
+  }, [
+    cacheKey,
+    query,
+    submitted,
+    results,
+    head,
+    hasMore,
+    searching,
+    failed,
+  ]);
 
   /**
    * 进视图时拉热词 + 聚焦输入框。
@@ -175,6 +252,9 @@ export function FeedSearchView({
       listIdRef.current = newSessionId();
       pageTokenRef.current = "";
 
+      deleteFeedViewCache(cacheKey);
+      scrollTopRef.current = 0;
+      scrollRef.current?.scrollTo({ top: 0 });
       setQuery(keyword);
       setSubmitted(keyword);
       setSuggestions([]);
@@ -204,7 +284,7 @@ export function FeedSearchView({
       pageTokenRef.current = page.pageToken;
       setSearching(false);
     },
-    [userId],
+    [cacheKey, userId],
   );
 
   /** 继续翻页（同一会话）。 */
@@ -480,7 +560,13 @@ export function FeedSearchView({
         </form>
       </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto scroll-touch">
+            <div
+              ref={scrollRef}
+              className="min-h-0 flex-1 overflow-y-auto scroll-touch"
+              onScroll={(event) => {
+                scrollTopRef.current = event.currentTarget.scrollTop;
+              }}
+            >
               {/* ---------- 输入中：联想 / 热词 ---------- */}
               {browsing ? (
                 <div className="px-4 py-3 wide:px-6">

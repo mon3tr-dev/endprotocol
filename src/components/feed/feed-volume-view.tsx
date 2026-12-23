@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { EmptyState } from "@/components/ui/empty-state";
@@ -27,9 +34,22 @@ import {
   type FeedEntry,
   type FeedVolumeDetail,
 } from "@/types/feed";
+import {
+  readFeedViewCache,
+  restoreFeedScrollTop,
+  writeFeedViewCache,
+} from "@/utils/feedViewCache";
 
 /** 触底提前量（整窗视图内部滚动）。 */
 const LOAD_MORE_MARGIN = "600px";
+
+interface VolumeSnapshot {
+  detail: FeedVolumeDetail | null;
+  entries: FeedEntry[];
+  itemsHasMore: boolean;
+  itemsToken: string;
+  scrollTop: number;
+}
 
 export interface FeedVolumeViewProps {
   /** 取凭据用的森空岛账户 userId */
@@ -78,24 +98,41 @@ export function FeedVolumeView({
   const compact = useCompactCount();
   const relative = useRelativeTime();
 
-  const [detail, setDetail] = useState<FeedVolumeDetail | null>(null);
+  const cacheKey = `feed:volume:${userId}:${volumeId}`;
+  const restoredRef = useRef<VolumeSnapshot | null | undefined>(undefined);
+  if (restoredRef.current === undefined) {
+    restoredRef.current =
+      readFeedViewCache<VolumeSnapshot>(cacheKey) ?? null;
+  }
+  const restored = restoredRef.current;
+
+  const [detail, setDetail] = useState<FeedVolumeDetail | null>(
+    () => restored?.detail ?? null,
+  );
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailFailed, setDetailFailed] = useState(false);
   /** 合集收藏提交中（禁用按钮防连点） */
   const [collecting, setCollecting] = useState(false);
 
-  const [items, setItems] = useState<FeedEntry[]>([]);
+  const [items, setItems] = useState<FeedEntry[]>(() => restored?.entries ?? []);
   const [itemsLoading, setItemsLoading] = useState(false);
   const [itemsLoadingMore, setItemsLoadingMore] = useState(false);
   const [itemsFailed, setItemsFailed] = useState(false);
-  const [itemsHasMore, setItemsHasMore] = useState(false);
+  const [itemsHasMore, setItemsHasMore] = useState(
+    () => restored?.itemsHasMore ?? false,
+  );
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
 
-  const itemsTokenRef = useRef("");
+  const itemsTokenRef = useRef(restored?.itemsToken ?? "");
   const itemsInFlightRef = useRef(false);
   const itemsSessionRef = useRef(0);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const loadMoreRef = useRef<() => Promise<void>>(async () => {});
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const scrollTopRef = useRef(restored?.scrollTop ?? 0);
+  const pendingScrollRef = useRef(restored?.scrollTop ?? 0);
+  const restoredKeyRef = useRef(restored ? `${userId}:${volumeId}` : null);
+  const currentKey = `${userId}:${volumeId}`;
 
   /* ---------- 头部 ---------- */
   const loadDetail = useCallback(async () => {
@@ -114,8 +151,43 @@ export function FeedVolumeView({
   }, [userId, volumeId]);
 
   useEffect(() => {
+    if (restoredKeyRef.current === currentKey) return;
+    restoredKeyRef.current = null;
     void loadDetail();
-  }, [loadDetail]);
+  }, [currentKey, loadDetail]);
+
+  useLayoutEffect(() => {
+    const target = pendingScrollRef.current;
+    if (target <= 0) return;
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    pendingScrollRef.current = 0;
+    restoreFeedScrollTop(scroller, target);
+  }, []);
+
+  // 头部、条目、收藏态变化时写回快照，从详情返回时同步恢复。
+  useEffect(() => {
+    if (!detail || detailLoading || detailFailed || itemsLoading || itemsFailed) {
+      return;
+    }
+    const snapshot: VolumeSnapshot = {
+      detail,
+      entries: items,
+      itemsHasMore,
+      itemsToken: itemsTokenRef.current,
+      scrollTop: scrollTopRef.current,
+    };
+    writeFeedViewCache(cacheKey, snapshot, items.length);
+  }, [
+    cacheKey,
+    detail,
+    detailLoading,
+    detailFailed,
+    items,
+    itemsLoading,
+    itemsFailed,
+    itemsHasMore,
+  ]);
 
   /* ---------- 条目 ---------- */
   const loadItems = useCallback(async () => {
@@ -150,8 +222,9 @@ export function FeedVolumeView({
   }, [userId, volumeId]);
 
   useEffect(() => {
+    if (restoredKeyRef.current === currentKey) return;
     void loadItems();
-  }, [loadItems]);
+  }, [currentKey, loadItems]);
 
   const loadMore = useCallback(async () => {
     if (!userId || !volumeId || itemsInFlightRef.current || !itemsHasMore) {
@@ -364,7 +437,13 @@ export function FeedVolumeView({
     <div className="relative flex h-full w-full flex-col overflow-hidden">
       <FeedViewHeader title={t("media_feed_page.volume_title")} onBack={onBack} />
 
-      <div className="min-h-0 flex-1 overflow-y-auto scroll-touch">
+      <div
+        ref={scrollRef}
+        className="min-h-0 flex-1 overflow-y-auto scroll-touch"
+        onScroll={(event) => {
+          scrollTopRef.current = event.currentTarget.scrollTop;
+        }}
+      >
         {detailLoading && !volume ? (
           <LoadingBlock label={t("media_feed_page.loading")} minHeight={280} />
         ) : detailFailed || !volume ? (

@@ -135,6 +135,12 @@ pub async fn search_skland_web(state: State<'_, Arc<Mutex<AccountService>>>, use
 }
 
 #[tauri::command]
+pub async fn search_skland_mention_users(state: State<'_, Arc<Mutex<AccountService>>>, user_id: String, keyword: String, page_token: Option<String>, page_size: Option<i32>) -> Result<Value, String> {
+    let (skland, cred, token) = creds!(state, user_id);
+    FeedWebService::search_mention_users(&skland, &cred, &token, &keyword, page_token.as_deref().unwrap_or(""), page_size.unwrap_or(10)).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn get_skland_user_collection(state: State<'_, Arc<Mutex<AccountService>>>, user_id: String, owner_id: String, page_token: Option<String>, page_size: Option<i32>, list_id: Option<String>) -> Result<FeedPage, String> {
     let (skland, cred, token) = creds!(state, user_id);
     FeedWebService::fetch_user_collection(&skland, &cred, &token, &owner_id, page_token.as_deref().unwrap_or(""), page_size.unwrap_or(10), list_id.as_deref()).await.map_err(|e| e.to_string())

@@ -68,6 +68,11 @@ import {
   type FeedView,
 } from "@/types/feed";
 import { cacheManager } from "@/utils/imageCacheManager";
+import {
+  deleteFeedViewCache,
+  mutateCachedFeedEntries,
+  removeCachedFeedEntry,
+} from "@/utils/feedViewCache";
 
 /** 首页推荐流「全部游戏」 */
 const GAME_ALL = 0;
@@ -379,6 +384,57 @@ const VIDEO_QUEUE_MIN = 2;
  * 栈里只存「看什么」，不存「从哪来」——返回键弹栈即回到上一层，
  * 来源天然由栈顺序表达。
  */
+/** 把详情回写的互动增量合并到一条列表/缓存条目上。 */
+function applyEntryPatch(entry: FeedEntry, patch: EntryPatch): FeedEntry {
+  const next: FeedEntry = {
+    ...entry,
+    itemRel: {
+      like: patch.like ?? entry.itemRel.like,
+      collect: patch.collect ?? entry.itemRel.collect,
+    },
+  };
+  if (patch.like !== undefined) {
+    next.itemRts = {
+      ...next.itemRts,
+      liked: String(
+        Math.max(0, toCount(entry.itemRts.liked) + (patch.like ? 1 : -1)),
+      ),
+    };
+  }
+  if (patch.attitudeId !== undefined) {
+    next.itemRel = { ...next.itemRel, like: true };
+    next.itemRts = {
+      ...next.itemRts,
+      liked: String(Math.max(0, toCount(entry.itemRts.liked) + (entry.itemRel.like ? 0 : 1))),
+      attitudes: (next.itemRts.attitudes ?? []).map((a) => ({ ...a, count: String(Math.max(0, Number(a.count) - (entry.itemRel.like && patch.oldAttitudeId === a.id ? 1 : 0) + (a.id === patch.attitudeId ? 1 : 0))) })),
+    };
+  }
+  if (patch.unlike) {
+    next.itemRel = { ...next.itemRel, like: false };
+    next.itemRts = { ...next.itemRts, liked: String(Math.max(0, toCount(entry.itemRts.liked) - (entry.itemRel.like ? 1 : 0))), attitudes: (next.itemRts.attitudes ?? []).map((a) => ({ ...a, count: String(Math.max(0, Number(a.count) - (a.id === patch.oldAttitudeId ? 1 : 0))) })) };
+  }
+  if (patch.collect !== undefined) {
+    next.itemRts = {
+      ...next.itemRts,
+      collected: String(
+        Math.max(
+          0,
+          toCount(entry.itemRts.collected) + (patch.collect ? 1 : -1),
+        ),
+      ),
+    };
+  }
+  if (patch.commentDelta) {
+    next.itemRts = {
+      ...next.itemRts,
+      commented: String(
+        Math.max(0, toCount(entry.itemRts.commented) + patch.commentDelta),
+      ),
+    };
+  }
+  return next;
+}
+
 /**
  * 森空岛首页媒体推送（推荐流）。
  *
@@ -500,6 +556,20 @@ export default function MediaFeedPage() {
    */
   const [viewStack, setViewStack] = useState<FeedView[]>([]);
   const currentView = viewStack[viewStack.length - 1];
+  /**
+   * 顶层详情正在播关闭动画。
+   *
+   * 详情淡出期间仍留在栈顶（定时器到点才 `onBack` 出栈），但外层需要提前
+   * 把它下面那一层挂到背后一起淡入，否则淡出时只露出空背景，看起来像卡了一下。
+   */
+  const [closingDetail, setClosingDetail] = useState(false);
+  const isDetailCrossfading = closingDetail && currentView?.kind === "detail";
+  /** 底层正在显示的视图（详情交叉淡出时是它的上一层，否则就是当前栈顶） */
+  const baseView = isDetailCrossfading
+    ? viewStack[viewStack.length - 2]
+    : currentView;
+  /** 详情单独占一层：关闭动画期间它留在原位，避免重挂载导致淡出被打断 */
+  const detailView = currentView?.kind === "detail" ? currentView : undefined;
   /** 正在提交互动的那一项（禁用其按钮，防连点） */
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
   /**
@@ -586,14 +656,15 @@ export default function MediaFeedPage() {
    */
   const prevViewRef = useRef<FeedView | undefined>(undefined);
   /**
-   * 离开首页帖子流期间被临时按住、不许回收的封面。
+   * 每一层内容视图离开时被临时按住、不许回收的封面（栈，与 `viewStack` 深度对齐）：
+   * 压栈时记录当前视图视口附近的封面，回退到该层时才放开。
    *
    * 数组**存在 ref 里**而不是 state 里：它不参与渲染，改它不该触发重渲染；
    * 用 ref 而不是 effect 局部变量，是因为卸载时（组件被销毁）也要能 unpin。
-   * 只装「本次由 `holdReferenced` 新按下的」路径（已被人 pin 的会被跳过），
+   * 每层只装「本次由 `holdReferenced` 新按下的」路径（已被人 pin 的会被跳过），
    * 这样 `unpin` 时不会误放开头像、卡面之类本该常驻的图。
    */
-  const heldImagesRef = useRef<string[]>([]);
+  const heldImagesStackRef = useRef<string[][]>([]);
   /** 压入一层内容视图（首页帖子流 → 详情 / 搜索 / 主页，或主页 → 详情）。 */
   const pushView = useCallback((view: FeedView) => {
     /*
@@ -610,20 +681,13 @@ export default function MediaFeedPage() {
     if (prevViewRef.current === undefined && sentinel?.isConnected) {
       const scroller = readScrollAncestor(sentinel);
       feedScrollRef.current = scroller ? scroller.scrollTop : null;
-      /*
-       * 同一时刻按住眼前这些封面（见 `holdReferenced`）：读长帖往往超过
-       * 缓存的 20 秒延迟回收窗口，否则退出时第一屏全是被回收过的空块。
-       *
-       * 只在这一下取 —— 深层压栈（主页 → 详情）时首页帖子流的图早已释放，
-       * 被按住的这份必须原封不动地留到回到首页帖子流为止。
-       *
-       * 取之前先把上一份放开：正常流程里回来时那份已经清空，这里纯粹是
-       * 「万一没走到」时的兜底，免得旧的 pin 没人认领、永远不被回收。
-       */
-      const stale = heldImagesRef.current;
-      if (stale.length) cacheManager.unpin(stale);
-      heldImagesRef.current = cacheManager.holdReferenced();
     }
+    /*
+     * 按住眼前这一层正在引用的封面（见 `holdReferenced`）：读长帖/翻主页往往
+     * 超过缓存的 20 秒延迟回收窗口，否则退出时第一屏全是被回收过的空块、得重下。
+     * 每层各记一份，回退到哪一层就放开哪一层对应的那份。
+     */
+    heldImagesStackRef.current.push(cacheManager.holdReferenced());
     setViewStack((prev) => [...prev, view]);
   }, []);
 
@@ -637,12 +701,13 @@ export default function MediaFeedPage() {
    * 还原。那一刻帖子流还没重新挂上，在这里写 `scrollTop` 会被夹到 0。
    */
   const popView = useCallback(() => {
+    setClosingDetail(false);
     setViewStack((prev) => prev.slice(0, -1));
     videoListIdRef.current = "";
   }, []);
 
   /*
-   * 离开首页帖子流期间被按住的封面，回来后（或组件卸载时）统一放开。
+   * 回退时放开已经回到的那一层不再需要的封面（组件卸载时清空整栈）。
    *
    * `unpin` 只是把条目从 `pinned` 里摘掉；对「已经没有引用」的条目它会顺手
    * 排一个 20 秒后的回收（见 `imageCacheManager.unpin`），这是正确的 ——
@@ -656,19 +721,21 @@ export default function MediaFeedPage() {
    * 两条路任一生效就够，且都在下一帧内完成，远早于 20 秒。
    */
   useLayoutEffect(() => {
-    if (currentView) return;
-    const held = heldImagesRef.current;
-    if (held.length === 0) return;
-    heldImagesRef.current = [];
-    cacheManager.unpin(held);
-  }, [currentView]);
+    const stack = heldImagesStackRef.current;
+    while (stack.length > viewStack.length) {
+      const released = stack.pop();
+      if (released && released.length) cacheManager.unpin(released);
+    }
+  }, [viewStack.length]);
 
   /* 组件被销毁时（切页、热更新）也要放开，否则这些条目会一直被保护 */
   useEffect(() => {
     return () => {
-      const held = heldImagesRef.current;
-      heldImagesRef.current = [];
-      if (held.length) cacheManager.unpin(held);
+      const stack = heldImagesStackRef.current;
+      heldImagesStackRef.current = [];
+      for (const held of stack) {
+        if (held.length) cacheManager.unpin(held);
+      }
     };
   }, []);
 
@@ -693,9 +760,9 @@ export default function MediaFeedPage() {
    */
   useLayoutEffect(() => {
     const prevView = prevViewRef.current;
-    prevViewRef.current = currentView;
+    prevViewRef.current = baseView;
 
-    if (currentView) return; // 仍在内容视图里
+    if (baseView) return; // 仍在内容视图里
     if (!prevView) return; // 本来就在首页帖子流
     /* 记到的是 0（离开时就在顶部）或压根没记过：没什么可还原的 */
     const target = feedScrollRef.current;
@@ -707,7 +774,7 @@ export default function MediaFeedPage() {
     const scroller = readScrollAncestor(sentinelRef.current);
     if (!scroller) return;
     settleScrollTop(scroller, target);
-  }, [currentView]);
+  }, [baseView]);
 
   /**
    * 打开某条内容（详情）。
@@ -852,58 +919,12 @@ export default function MediaFeedPage() {
    */
   const handleEntryChanged = useCallback((itemId: string, patch: EntryPatch) => {
     setEntries((prev) =>
-      prev.map((entry) => {
-        if (entry.item.id !== itemId) return entry;
-        const next: FeedEntry = {
-          ...entry,
-          itemRel: {
-            like: patch.like ?? entry.itemRel.like,
-            collect: patch.collect ?? entry.itemRel.collect,
-          },
-        };
-        // 计数只在真正变化时调整（方向已由调用方确认）
-        if (patch.like !== undefined) {
-          next.itemRts = {
-            ...next.itemRts,
-            liked: String(
-              Math.max(0, toCount(entry.itemRts.liked) + (patch.like ? 1 : -1)),
-            ),
-          };
-        }
-        if (patch.attitudeId !== undefined) {
-          next.itemRel = { ...next.itemRel, like: true };
-          next.itemRts = {
-            ...next.itemRts,
-            liked: String(Math.max(0, toCount(entry.itemRts.liked) + (entry.itemRel.like ? 0 : 1))),
-            attitudes: (next.itemRts.attitudes ?? []).map((a) => ({ ...a, count: String(Math.max(0, Number(a.count) - (entry.itemRel.like && patch.oldAttitudeId === a.id ? 1 : 0) + (a.id === patch.attitudeId ? 1 : 0))) })),
-          };
-        }
-        if (patch.unlike) {
-          next.itemRel = { ...next.itemRel, like: false };
-          next.itemRts = { ...next.itemRts, liked: String(Math.max(0, toCount(entry.itemRts.liked) - (entry.itemRel.like ? 1 : 0))), attitudes: (next.itemRts.attitudes ?? []).map((a) => ({ ...a, count: String(Math.max(0, Number(a.count) - (a.id === patch.oldAttitudeId ? 1 : 0))) })) };
-        }
-        if (patch.collect !== undefined) {
-          next.itemRts = {
-            ...next.itemRts,
-            collected: String(
-              Math.max(
-                0,
-                toCount(entry.itemRts.collected) + (patch.collect ? 1 : -1),
-              ),
-            ),
-          };
-        }
-        if (patch.commentDelta) {
-          next.itemRts = {
-            ...next.itemRts,
-            commented: String(
-              Math.max(0, toCount(entry.itemRts.commented) + patch.commentDelta),
-            ),
-          };
-        }
-        return next;
-      }),
+      prev.map((entry) =>
+        entry.item.id === itemId ? applyEntryPatch(entry, patch) : entry,
+      ),
     );
+    // 离开后会被恢复的瀑布流快照也要同步回写，避免返回时显示旧状态
+    mutateCachedFeedEntries(itemId, (entry) => applyEntryPatch(entry, patch));
     // 函数式更新取最新快照：连续回写时不会用旧闭包覆盖外层状态。
     setViewStack((prev) => prev.map((view) => {
         if (view.kind !== "detail" || view.entry.item.id !== itemId) return view;
@@ -1636,9 +1657,8 @@ export default function MediaFeedPage() {
    * - `h-dvh` 又锁到视口高度，会把标题栏那 40 多像素也算进来，底部被裁。
    * `flex-1 min-h-0` 由父级 flex 直接给出精确高度，是唯一稳的解。
    */
-  if (currentView) {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col">
+  const renderView = (currentView: FeedView) => (
+    <>
         {currentView.kind === "detail" ? (
           <FeedDetailView
             /*
@@ -1651,6 +1671,7 @@ export default function MediaFeedPage() {
             entry={currentView.entry}
             userId={userId}
             onBack={popView}
+            onCloseStart={() => setClosingDetail(true)}
             onEntryChanged={handleEntryChanged}
             onOpenAuthor={handleOpenAuthorFromDetail}
             /* 正文 / 评论里的站内帖子链接 → 应用内详情，其余走内置浏览器 */
@@ -1666,6 +1687,7 @@ export default function MediaFeedPage() {
             onEditItem={() => pushView({ kind: "compose", editingId: currentView.entry.item.id, initial: null })}
             onDeletedItem={(deletedId) => {
               sessionSeqRef.current += 1;
+              removeCachedFeedEntry(deletedId);
               setEntries((list) => list.filter((e) => e.item.id !== deletedId));
               setVideoQueue((list) => list.filter((e) => e.item.id !== deletedId));
               setViewStack((stack) => stack.filter((v) => v.kind !== "detail" || v.entry.item.id !== deletedId));
@@ -1696,7 +1718,11 @@ export default function MediaFeedPage() {
              */
             key={`search:${userId}`}
             userId={userId}
-            onBack={popView}
+            onBack={() => {
+              // 从搜索页返回首页时清掉快照：下次打开搜索仍从热词页开始
+              deleteFeedViewCache(`feed:search:${userId}`);
+              popView();
+            }}
             onOpenEntry={handleOpenEntryFromSearch}
             /* 搜索视图交来的是头像**元素**，这里量成矩形（视图内部不关心动画实现） */
             onOpenAuthor={(authorId, avatar) => {
@@ -1764,11 +1790,10 @@ export default function MediaFeedPage() {
             onOpenLink={openNotificationLink}
           />
         ) : null}
-      </div>
-    );
-  }
+    </>
+  );
 
-  return (
+  const homeStream = (
     /* 左侧放导航、筛选与账户功能；右侧只保留内容，避免高 header 挤压首屏。 */
     <div className="flex min-h-0 flex-1 gap-3 p-3 pb-28 sm:gap-4 sm:p-4 lg:p-6 wide:pb-8">
       <aside className="flex min-h-0 w-56 shrink-0 flex-col gap-2 overflow-y-auto sm:w-60 lg:w-60 xl:w-64">
@@ -2177,6 +2202,47 @@ export default function MediaFeedPage() {
       )}
       </div>
       </section>
+    </div>
+  );
+
+  /**
+   * 主层内容：非详情时是当前视图 / 首页；详情打开时主层卸载节省资源，
+   * 直到关闭动画开始才挂载上一层并淡入。
+   */
+  const mainContent = detailView
+    ? isDetailCrossfading
+      ? baseView
+        ? renderView(baseView)
+        : homeStream
+      : null
+    : currentView
+      ? renderView(currentView)
+      : homeStream;
+
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      {mainContent ? (
+        <div
+          key="feed-main-layer"
+          className={[
+            "flex min-h-0 min-w-0 flex-1 flex-col",
+            isDetailCrossfading ? "feed-view-enter" : "",
+          ].join(" ")}
+        >
+          {mainContent}
+        </div>
+      ) : null}
+      {detailView ? (
+        <div
+          key="feed-detail-layer"
+          className={[
+            "flex min-h-0 min-w-0 flex-1 flex-col",
+            isDetailCrossfading ? "absolute inset-0 z-10" : "",
+          ].join(" ")}
+        >
+          {renderView(detailView)}
+        </div>
+      ) : null}
     </div>
   );
 }

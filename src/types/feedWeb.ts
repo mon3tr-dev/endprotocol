@@ -170,6 +170,112 @@ export interface FeedDraft {
   publishedAtTs: string;
   volumeId: string;
 }
+export interface FeedMentionUser {
+  id: string;
+  nickname: string;
+  avatar: string;
+}
+export interface FeedMentionPage {
+  list: FeedMentionUser[];
+  pageToken: string;
+  hasMore: boolean;
+}
+/** 评论区表情选择器里已选中的小表情 / 大贴纸。 */
+export interface FeedCommentExtra {
+  id: string;
+  title: string;
+  kind: "emoji" | "sticker";
+  url?: string;
+}
+export interface FeedCommentMention {
+  uid: string;
+  nickname: string;
+}
+
+/**
+ * 把详情评论输入框的内容序列化成网页版 v1 评论载荷。
+ * - 文本按换行拆段落；`@昵称` 命中已选用户时写成 `at` + `atSlice`。
+ * - 小表情写成 `text` + `textSlice` 的零宽括号文案（服务端按文案识别表情）。
+ * - 大贴纸直接写 `{type:"emoji", id}`，不带 slice。
+ * - 图片进 `imageListSlice`（上传结果）。
+ */
+export function buildWebCommentDraft(options: {
+  parentId: string;
+  level?: 1 | 2;
+  text: string;
+  mentions?: FeedCommentMention[];
+  extras?: FeedCommentExtra[];
+  images?: FeedUploadedImage[];
+}): FeedCommentDraft {
+  const { parentId, level = 1, text, mentions = [], extras = [], images = [] } = options;
+  const data: Record<string, unknown>[] = [];
+  const textSlice: { id: string; c: string }[] = [];
+  const atSlice: { id: string; c: string; u?: string }[] = [];
+  let nextId = 0;
+  const next = () => String(nextId++);
+  const known = mentions
+    .filter((m) => m.uid && m.nickname)
+    .sort((a, b) => b.nickname.length - a.nickname.length);
+
+  for (const line of text.split(/\r?\n/)) {
+    const contents: Record<string, unknown>[] = [];
+    let cursor = 0;
+    while (cursor < line.length) {
+      let hit: { index: number; token: string; mention: FeedCommentMention } | null = null;
+      for (const mention of known) {
+        const token = `@${mention.nickname}`;
+        const index = line.indexOf(token, cursor);
+        if (index < 0) continue;
+        if (!hit || index < hit.index || (index === hit.index && token.length > hit.token.length)) {
+          hit = { index, token, mention };
+        }
+      }
+      if (!hit) {
+        const rest = line.slice(cursor);
+        if (rest) {
+          const id = next();
+          contents.push({ type: "text", contentId: id });
+          textSlice.push({ id, c: rest });
+        }
+        break;
+      }
+      if (hit.index > cursor) {
+        const id = next();
+        contents.push({ type: "text", contentId: id });
+        textSlice.push({ id, c: line.slice(cursor, hit.index) });
+      }
+      const id = next();
+      contents.push({ type: "at", contentId: id });
+      atSlice.push({ id, c: hit.mention.nickname, u: hit.mention.uid });
+      cursor = hit.index + hit.token.length;
+    }
+    data.push({ type: "paragraph", contents });
+  }
+
+  for (const extra of extras) {
+    if (extra.kind === "emoji") {
+      const id = next();
+      const name = extra.title.replace(/^skland_emoji__/, "");
+      data.push({ type: "paragraph", contents: [{ type: "text", contentId: id }] });
+      textSlice.push({ id, c: `[\u200b${name}\u200b]` });
+    } else {
+      data.push({ type: "paragraph", contents: [{ type: "emoji", id: extra.id }] });
+    }
+  }
+  if (data.length === 0) data.push({ type: "paragraph", contents: [] });
+
+  return {
+    parentId,
+    level,
+    text,
+    format: JSON.stringify({ version: 1, data }),
+    textSlice,
+    atSlice,
+    linkSlice: [],
+    images,
+  };
+}
+
 export type FeedReplyRaw = FeedReplyEntry;
 
 /** 将网页评论 meta 映射成统一的评论条目，保留服务端计数与状态。 */

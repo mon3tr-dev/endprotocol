@@ -197,10 +197,10 @@ sign = md5_hex( hmac_hex.as_bytes() )      # 32 位小写 hex
 | `fetch_category_feed` / `fetch_recommend_feed` | 124 / 135 | 普通 / 官方分区走 `GET /web/v2/home/index`（官方带 `contentCategoryId`，页大小限制 1–20，未传时生成 `listId`）；推荐分区（`kind=30`）走 `GET /web/v2/rec/index` |
 | `fetch_tag` / `fetch_tag_feed` / `set_tag_follow` / `fetch_hot_tags` | 144 / 153 / 161 / 166 | 话题详情、`/web/v2/tag/index` 分页流、关注关系与热门标签 |
 | `fetch_web_comments` | 172 | `GET /web/v1/comment/list-by-topic`；支持只看楼主，过滤非公开评论，并允许分页复用 `listId` |
-| `normalize_comment_draft` / `submit_web_comment` | 188 / 252 | 校验并序列化网页旧版 `format` / slices，再 `POST /web/v1/comment/post`；非 App 的 document 格式 |
+| `normalize_comment_draft` / `submit_web_comment` | 188 / 263 | 校验并序列化网页旧版 `format` / slices，再 `POST /web/v1/comment/post`；非 App 的 document 格式。带 `format` 的草稿允许 `text` 为空（仅表情 / @ / 图片），仍校验 500 字与最多 9 张图 |
 | `delete_comment` / `pin_comment` / `set_comment_like` | 260 / 264 / 269 | 评论删除、置顶 / 取消置顶、action 11 点赞 |
 | `set_action` / `set_item_attitude` / `set_user_block` / `delete_item` | 273 / 282 / 296 / 302 | 通用点赞 / 收藏；帖子表态；关系 kind 3/4 拉黑 / 解除；删除作品 |
-| `search_web` / `fetch_user_collection` | 307 / 324 | 用户、话题、攻略、作品搜索及用户收藏列表 |
+| `search_web` / `search_mention_users` / `fetch_user_collection` | 307 / 336 / 352 | 用户、话题、攻略、作品搜索；评论 @ 提及候选（`/web/v1/user/search`，空关键词走 `/web/v1/user/rec`，均 `kind=1`）；用户收藏列表 |
 | `fetch_creation_items` / `creation_counts` / `get_creation_detail` | 334 / 346 / 354 | 已发布 / 审核状态列表、创作计数、编辑前作品详情 |
 | `build_draft_payload` / `build_draft_payload_with` / `save_creation` | 360 / 366 / 433 | 校验创作输入并生成 block-map 文档；新建走 `/web/v2/item/sub`，编辑走 `/web/v2/item/upd` |
 | `upload_image` | 448 | `/web/v1/oss/sts` 获取短时票据，再用 multipart 上传对象存储；Skland 凭据不转发给存储端，上传主机限制为已知域名 |

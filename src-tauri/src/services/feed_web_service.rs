@@ -188,8 +188,13 @@ impl FeedWebService {
     pub fn normalize_comment_draft(draft: &FeedCommentDraft) -> Result<Value, AppError> {
         let text = draft.text.as_str();
         let images: Vec<Value> = draft.images.iter().filter(|img| !img.id.trim().is_empty()).map(|img| json!(img)).collect();
-        if text.trim().is_empty() && images.is_empty() && draft.emojis.is_empty() { return Err(AppError::ValidationError { message: "comment text or image is required".into() }); }
-        if text.chars().count() + draft.emojis.len() > 500 { return Err(AppError::ValidationError { message: "comment exceeds 500 characters".into() }); }
+        let has_format = draft.format.as_deref().is_some_and(|s| !s.trim().is_empty());
+        if has_format {
+            if text.chars().count() > 500 { return Err(AppError::ValidationError { message: "comment exceeds 500 characters".into() }); }
+        } else {
+            if text.trim().is_empty() && images.is_empty() && draft.emojis.is_empty() { return Err(AppError::ValidationError { message: "comment text or image is required".into() }); }
+            if text.chars().count() + draft.emojis.len() > 500 { return Err(AppError::ValidationError { message: "comment exceeds 500 characters".into() }); }
+        }
         let parent = draft.parent_id.trim();
         if parent.is_empty() { return Err(AppError::ValidationError { message: "parent_id must not be empty".into() }); }
         let level = match draft.level {
@@ -213,6 +218,12 @@ impl FeedWebService {
                 || !parsed.get("data").is_some_and(Value::is_array)
             {
                 return Err(AppError::ValidationError { message: "comment format must be version 1 with a data array".into() });
+            }
+            let has_inline = parsed.get("data").and_then(Value::as_array).is_some_and(|blocks| {
+                blocks.iter().any(|block| block.get("contents").and_then(Value::as_array).is_some_and(|contents| !contents.is_empty()))
+            });
+            if !has_inline && images.is_empty() {
+                return Err(AppError::ValidationError { message: "comment text or image is required".into() });
             }
             (raw.to_string(), draft.text_slice.clone(), draft.at_slice.clone(), draft.link_slice.clone())
         } else {
@@ -315,6 +326,23 @@ impl FeedWebService {
             "tag" => ("/web/v1/search/tag", format!("keyword={}&pageSize={}&pageToken={}&listId={}", encoded, size, page_token, list)),
             "guide" => ("/web/v2/search/walkthrough", format!("keyword={}&pageToken={}&pageSize={}&viewKind={}&sortType={}&listId={}", encoded, page_token, size, view_kind, if sort_type == 2 {2} else {1}, list)),
             _ => ("/web/v2/search/item", format!("keyword={}&pageToken={}&pageSize={}&viewKind={}&sortType={}&listId={}", encoded, page_token, size, view_kind, if sort_type == 2 {2} else {1}, list)),
+        };
+        let json = Self::get(skland, cred, token, path, &query).await?;
+        Ok(json.get("data").cloned().unwrap_or(Value::Null))
+    }
+
+    /// @ 提及候选：官方 bundle `/web/v1/user/search`（`kind=1`）与空关键词时的
+    /// `/web/v1/user/rec`（同样 `kind=1`）。关键词上限 15 字，超过直接回空列表。
+    pub async fn search_mention_users(skland: &SklandService, cred: &str, token: &str, keyword: &str, page_token: &str, page_size: i32) -> Result<Value, AppError> {
+        let keyword = keyword.trim();
+        if keyword.chars().count() > 15 {
+            return Ok(json!({"list": [], "pageToken": "", "hasMore": false}));
+        }
+        let size = Self::page_size(page_size).min(20);
+        let (path, query) = if keyword.is_empty() {
+            ("/web/v1/user/rec", format!("kind=1&pageToken={}&pageSize={}", page_token, size))
+        } else {
+            ("/web/v1/user/search", format!("keyword={}&kind=1&pageToken={}&pageSize={}", Self::encode(keyword), page_token, size))
         };
         let json = Self::get(skland, cred, token, path, &query).await?;
         Ok(json.get("data").cloned().unwrap_or(Value::Null))
@@ -518,6 +546,26 @@ mod tests {
         assert!(FeedWebService::normalize_comment_draft(&invalid_level).is_err());
         let empty = FeedCommentDraft { parent_id: "item-42".into(), level: 1, ..Default::default() };
         assert!(FeedWebService::normalize_comment_draft(&empty).is_err());
+    }
+
+    #[test]
+    fn accepts_format_only_comment_with_mentions_and_stickers() {
+        let draft = FeedCommentDraft {
+            parent_id: "item-42".into(),
+            level: 1,
+            text: "@alice hi".into(),
+            format: Some(r#"{"version":1,"data":[{"type":"paragraph","contents":[{"type":"at","contentId":"0"},{"type":"text","contentId":"1"}]},{"type":"paragraph","contents":[{"type":"text","contentId":"2"}]},{"type":"paragraph","contents":[{"type":"emoji","id":"skland_emoji__Wupa_kiss"}]}]}"#.into()),
+            text_slice: vec![json!({"id":"1","c":" hi"}), json!({"id":"2","c":"[\u{200b}比心\u{200b}]"})],
+            at_slice: vec![json!({"id":"0","c":"alice","u":"uid-1"})],
+            ..Default::default()
+        };
+        let payload = FeedWebService::normalize_comment_draft(&draft).unwrap();
+        let comment = &payload["comment"];
+        assert_eq!(comment["atSlice"][0]["u"], "uid-1");
+        let format: Value = serde_json::from_str(comment["format"].as_str().unwrap()).unwrap();
+        assert_eq!(format["data"][0]["contents"][0]["type"], "at");
+        assert_eq!(format["data"][2]["contents"][0]["id"], "skland_emoji__Wupa_kiss");
+        assert_eq!(comment["textSlice"][1]["c"], "[\u{200b}比心\u{200b}]");
     }
 
     #[test]

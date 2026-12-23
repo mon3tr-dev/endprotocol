@@ -17,6 +17,7 @@ import { ChevronLeftIcon, CommentIcon } from "@/components/ui/app-icon";
 import { FeedViewHeader } from "@/components/feed/feed-view-header";
 import { FeedRichParagraphs } from "@/components/feed/feed-rich-text";
 import { FeedCommentImages } from "@/components/feed/feed-comment-images";
+import { FeedCommentComposer } from "@/components/feed/feed-comment-composer";
 import { BookmarkIcon, CheckIcon, HeartIcon, PlusIcon } from "@/components/icons";
 import { useCompactCount, useRelativeTime } from "@/hooks/useFeedFormat";
 import { useStageBackdrop } from "@/hooks/useStageBackdrop";
@@ -36,7 +37,6 @@ import {
   newSessionId,
   setSklandFeedCollect,
   setSklandUserFollow,
-  submitSklandFeedComment,
 } from "@/utils/feedService";
 import { deleteSklandItem, fetchSklandAttitudeConfig, setSklandFeedAttitude } from "@/utils/feedWebService";
 import type { FeedAttitudeOption } from "@/types/feedWeb";
@@ -258,9 +258,8 @@ function FeedNextPreview({
  * 成本**换成「一处实现、两种容器」，两边不会出现「图文能显示态度标签、
  * 视频不能」这种漂移。
  *
- * 内部分两层：
- * - 可滚动区（作者 → 评论列表）
- * - 底部固定的输入框（评论一多输入框就被推出视口，必须钉住）
+ * 内部只有一个可滚动区：作者 → 正文 → 互动 → 热评 → 评论输入框 → 评论列表。
+ * 输入框随内容滚动，紧贴在评论区上方。
  */
 function FeedInfoPanel({
   entry,
@@ -268,6 +267,7 @@ function FeedInfoPanel({
   loading,
   error,
   paragraphs,
+  bodyCollapsible,
   hotComment,
   liked,
   collected,
@@ -283,11 +283,9 @@ function FeedInfoPanel({
   loadingMore,
   onLoadMore,
   tags,
-  commentText,
-  onCommentTextChange,
-  commentBusy,
-  commentError,
-  onSubmitComment,
+  userId,
+  itemId,
+  onCommentPosted,
   onOpenLink,
   onOpenImage,
   commentSort,
@@ -313,6 +311,8 @@ function FeedInfoPanel({
   loading: boolean;
   error: boolean;
   paragraphs: FeedInlineRun[][];
+  /** 正文超长时是否折叠；文字帖（`viewKind=3`）一律不折叠。 */
+  bodyCollapsible: boolean;
   hotComment: FeedCommentEntry | undefined;
   liked: boolean;
   collected: boolean;
@@ -338,11 +338,9 @@ function FeedInfoPanel({
   onLoadMore: () => void;
   /** 话题 / 活动标签（官方页面在正文末尾以小胶囊列出） */
   tags: FeedTag[];
-  commentText: string;
-  onCommentTextChange: (value: string) => void;
-  commentBusy: boolean;
-  commentError: boolean;
-  onSubmitComment: () => void;
+  userId: string;
+  itemId: string;
+  onCommentPosted: () => void;
   onOpenImage?: (image: FeedImage, origin?: DOMRect) => void;
   commentSort: FeedCommentSort;
   onCommentSortChange: (sort: FeedCommentSort) => void;
@@ -662,7 +660,7 @@ function FeedInfoPanel({
                 onOpenLink={onOpenLink}
                 className="flex flex-col gap-1.5"
                 paragraphClassName="text-sm leading-relaxed text-foreground"
-                collapsible
+                collapsible={bodyCollapsible}
                 onOpenImage={onOpenImage}
               />
             ) : null}
@@ -830,6 +828,14 @@ function FeedInfoPanel({
             <FeedCommentImages comment={hotComment.comment} />
           </div>
         ) : null}
+
+        {/* 评论输入：随内容滚动，位于评论区上方；支持表情、图片与 @ 提及 */}
+        <FeedCommentComposer
+          key={itemId}
+          userId={userId}
+          itemId={itemId}
+          onPosted={onCommentPosted}
+        />
 
         {/* 评论列表 */}
         <div className="flex flex-col gap-2">
@@ -1013,47 +1019,6 @@ function FeedInfoPanel({
           )}
         </div>
       </div>
-
-      {/* 评论输入：钉在面板底部，公开发言，提交期间禁用 */}
-      <div className="flex shrink-0 flex-col gap-1.5 border-t border-separator/50 px-4 py-2.5">
-        <textarea
-          value={commentText}
-          onChange={(event) => onCommentTextChange(event.target.value)}
-          placeholder={t("media_feed_page.comment_placeholder")}
-          rows={2}
-          maxLength={500}
-          disabled={commentBusy}
-          className={[
-            "lg-field w-full resize-none rounded-lg px-2.5 py-2 text-sm text-foreground",
-            "placeholder:text-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
-            "disabled:opacity-60",
-          ].join(" ")}
-        />
-        <div className="flex items-center gap-2">
-          {commentError ? (
-            <span className="text-[11px] text-danger">
-              {t("media_feed_page.comment_failed")}
-            </span>
-          ) : (
-            <span className="text-[11px] text-muted/70">
-              {t("media_feed_page.comment_public_notice")}
-            </span>
-          )}
-          <span className="ml-auto text-[11px] text-muted/70">
-            {commentText.length}/500
-          </span>
-          <GlassButton
-            size="sm"
-            variant="primary"
-            isDisabled={commentBusy || !commentText.trim()}
-            onPress={onSubmitComment}
-          >
-            {commentBusy
-              ? t("media_feed_page.comment_submitting")
-              : t("media_feed_page.comment_submit")}
-          </GlassButton>
-        </div>
-      </div>
     </div>
   );
 }
@@ -1063,6 +1028,8 @@ export interface FeedDetailViewProps {
   entry: FeedEntry;
   userId: string;
   onBack: () => void;
+  /** 关闭动画开始时通知外层：让上一层视图在详情淡出的同时挂载并淡入 */
+  onCloseStart?: () => void;
   /** 互动状态变化后通知外层同步列表里的那一项 */
   onEntryChanged: (itemId: string, patch: EntryPatch) => void;
   /**
@@ -1118,6 +1085,7 @@ export function FeedDetailView({
   entry,
   userId,
   onBack,
+  onCloseStart,
   onEntryChanged,
   onOpenLink,
   onOpenAuthor,
@@ -1167,10 +1135,7 @@ export function FeedDetailView({
   const [error, setError] = useState(false);
   /** 点赞/收藏请求进行中（防连点） */
   const [actionBusy, setActionBusy] = useState(false);
-  /** 评论输入与提交状态 */
-  const [commentText, setCommentText] = useState("");
-  const [commentBusy, setCommentBusy] = useState(false);
-  const [commentError, setCommentError] = useState(false);
+  /** 评论输入与提交状态由 [FeedCommentComposer](@/components/feed/feed-comment-composer) 自管 */
   /** 视频帖：评论面板（右侧滑出）是否展开 */
   const [commentsOpen, setCommentsOpen] = useState(false);
   /** 视频帖：悬浮标题栏是否可见（鼠标静止后收起） */
@@ -1351,6 +1316,11 @@ export function FeedDetailView({
     if (!prefersReducedMotion()) {
       closingRef.current = true;
       setClosing(true);
+      /*
+       * 先让外层把上一层视图挂到背后并开始淡入，再等本层淡出播完才出栈。
+       * 两层同帧开始，淡出淡入重叠，避免中间露出空背景。
+       */
+      onCloseStart?.();
       closeTimerRef.current = setTimeout(() => {
         closeTimerRef.current = null;
         onBack();
@@ -1358,7 +1328,7 @@ export function FeedDetailView({
       return;
     }
     onBack();
-  }, [onBack]);
+  }, [onBack, onCloseStart]);
 
   /**
    * 视频画面被点击：**评论区开着时只关评论区**，不暂停视频。
@@ -1399,8 +1369,6 @@ export function FeedDetailView({
     setExpandedThreads(new Set());
     setError(false);
     setLoading(true);
-    setCommentText("");
-    setCommentError(false);
     setCommentsOpen(false);
     setChromeVisible(true);
     setViewerIndex(null);
@@ -1535,75 +1503,28 @@ export function FeedDetailView({
   }, [entry, followBusy, following, userId]);
 
   /**
-   * 发表评论。
+   * 评论提交成功后的刷新。
    *
-   * 成功后把新评论插到列表顶部，并把 `total` +1 —— 不整页重拉（重拉会丢掉
-   * 用户已经翻到的位置，且多一次请求）。文本会立刻公开可见，所以按钮在
-   * 提交期间禁用、失败时保留输入内容让用户重试。
+   * 网页写接口只回 `{code:0}`（不回新评论本体），因此按当前排序静默重拉第一页，
+   * 换回服务端真实 id / 文档；重拉失败时至少把总数 +1，不让评论按钮看起来没反应。
    */
-  const handleSubmitComment = useCallback(async () => {
-    const text = commentText.trim();
-    if (!text || commentBusy || !itemId) return;
-    setCommentBusy(true);
-    setCommentError(false);
-
-    const created = await submitSklandFeedComment(userId, itemId, text);
-    if (!created) {
-      setCommentError(true);
-      setCommentBusy(false);
-      return;
+  const handleCommentPosted = useCallback(async () => {
+    if (!itemId) return;
+    const requestId = commentRequestRef.current;
+    const next = await fetchSklandFeedComments({
+      userId,
+      itemId,
+      sort: commentSort,
+      listId: commentListIdRef.current,
+    });
+    if (next && requestId === commentRequestRef.current) {
+      setComments(commentEntries(next));
+      setCommentPage({ ...next, list: [] });
+    } else if (!next) {
+      setCommentPage((prev) => (prev ? { ...prev, total: prev.total + 1 } : prev));
     }
-
-    // 后端返回的只有 comment 本体，user 用当前登录者信息补不上（没拉过），
-    // 因此这里不伪造 user —— 直接把服务端返回的评论拼进去，用户信息缺失时
-    // 显示为「我」，避免出现空白昵称。
-    setComments((prev) => [
-      {
-        comment: created,
-        user: prev[0]?.user ?? ({
-          id: "",
-          nickname: t("media_feed_page.me"),
-          profile: "",
-          avatarCode: 0,
-          avatar: "",
-          backgroundCode: 0,
-          isCreator: false,
-          status: 1,
-          operationStatus: 30,
-          identity: 1,
-          kind: 1,
-          latestIpLocation: "",
-          moderatorStatus: 4,
-          gender: 0,
-          birthday: "0",
-          hgId: "",
-          creatorIdentifiers: [],
-          scoreInfoList: [],
-        } as FeedCommentEntry["user"]),
-        commentRts: { liked: "0", commented: "0" },
-        commentRelation: { like: false, collect: false },
-        userRelation: {
-          follow: false,
-          fans: false,
-          black: false,
-          blacked: false,
-          blocked: false,
-          fansAtTs: 0,
-        },
-        relatedItemState: { first: false, pinned: false },
-        relatedItemUserState: { like: false },
-        subComments: [],
-      },
-      ...prev,
-    ]);
-    setCommentSort("hot");
-    setCommentPage((prev) =>
-      prev ? { ...prev, total: prev.total + 1 } : prev,
-    );
     onEntryChanged(itemId, { commentDelta: 1 });
-    setCommentText("");
-    setCommentBusy(false);
-  }, [commentBusy, commentText, itemId, onEntryChanged, t, userId]);
+  }, [commentSort, itemId, onEntryChanged, userId]);
 
   const rts = detail?.itemRts ?? entry?.itemRts;
   const paragraphs = useMemo(
@@ -1777,6 +1698,7 @@ export function FeedDetailView({
       loading={loading}
       error={error}
       paragraphs={paragraphs}
+      bodyCollapsible={Number(sourceItem?.viewKind) !== 3}
       hotComment={hotComment}
       liked={liked}
       collected={collected}
@@ -1832,14 +1754,9 @@ export function FeedDetailView({
       repliesLoading={repliesLoading}
       expandedThreads={expandedThreads}
       onToggleThread={(commentId) => void toggleThread(commentId)}
-      commentText={commentText}
-      onCommentTextChange={(value) => {
-        setCommentText(value);
-        if (commentError) setCommentError(false);
-      }}
-      commentBusy={commentBusy}
-      commentError={commentError}
-      onSubmitComment={() => void handleSubmitComment()}
+      userId={userId}
+      itemId={itemId}
+      onCommentPosted={() => void handleCommentPosted()}
       showActions={!isVideo}
       className="h-full"
     />

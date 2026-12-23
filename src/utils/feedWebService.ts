@@ -3,8 +3,8 @@ import { logError } from "@/utils/logger";
 import type { FeedEntry, FeedPage, FeedReplyEntry } from "@/types/feed";
 import type {
   FeedAttitudeOption, FeedBoard, FeedBulletin, FeedCommentDraft, FeedDraft,
-  FeedLiveNav, FeedTagFeedPage, FeedTagInfo, FeedUploadedImage, FeedWebCommentPage,
-  FeedWebSearchPage, FeedWebTagHit, FeedWebUserHit,
+  FeedLiveNav, FeedMentionPage, FeedMentionUser, FeedTagFeedPage, FeedTagInfo,
+  FeedUploadedImage, FeedWebCommentPage, FeedWebSearchPage, FeedWebTagHit, FeedWebUserHit,
 } from "@/types/feedWeb";
 
 /** 网页版 Feed 写读接口封装。读失败返回 null/[]；写经用户确认后返回带原因的失败。 */
@@ -71,6 +71,20 @@ export async function uploadSklandImage(userId: string, dataUrl: string, fileNam
   return read("upload_skland_image", { userId, dataUrl, fileName }, null, "upload image");
 }
 export const fetchSklandWebTagSearch = (options: Omit<Parameters<typeof searchSklandWeb>[0], "tab">) => searchSklandWeb({ ...options, tab: "tag" }) as Promise<FeedWebSearchPage<FeedWebTagHit> | null>;
+
+export async function searchSklandMentionUsers(userId: string, keyword: string, pageToken = "", pageSize = 10): Promise<FeedMentionPage | null> {
+  const data = await read<Record<string, unknown> | null>("search_skland_mention_users", { userId, keyword: keyword.trim(), pageToken, pageSize }, null, "search mention users");
+  if (!data) return null;
+  const rows = Array.isArray(data.list) ? data.list : [];
+  const list: FeedMentionUser[] = rows
+    .map((row) => {
+      const raw = row as Record<string, unknown>;
+      const user = (raw && typeof raw.user === "object" && raw.user ? raw.user : raw) as Record<string, unknown>;
+      return { id: String(user.id ?? user.userId ?? ""), nickname: String(user.nickname ?? ""), avatar: String(user.avatar ?? user.avatarUrl ?? "") };
+    })
+    .filter((user) => user.id && user.nickname);
+  return { list, pageToken: String(data.pageToken ?? ""), hasMore: Boolean(data.hasMore) };
+}
 
 export function fetchSklandUserCollection(userId: string, ownerId: string, pageToken = "", listId?: string): Promise<FeedPage | null> {
   return read("get_skland_user_collection", { userId, ownerId, pageToken, pageSize: 10, listId }, null, "load user favorite items");

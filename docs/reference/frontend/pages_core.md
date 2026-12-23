@@ -411,18 +411,18 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 | `pageTokenRef` / `listIdRef` | media-feed.tsx:498 / 499 | 推荐流翻页游标 / 会话 ID（`newSessionId()` 来自 `feedService`）：**刷新换新、翻页复用** |
 | `sentinelRef` / `feedScrollerRef` | media-feed.tsx:500 / 501 | 虚拟列表末尾的常驻哨兵（供水位与容器尺寸监听）/ 首页 Feed 独立滚动容器 |
 | `sessionSeqRef` | media-feed.tsx:525 | 会话栅栏：刷新/切账户/切分区时 +1。异步回来的旧会话数据据此丢弃，避免新旧列表混在一起、`pageToken` 被写坏 |
-| `feedScrollRef` / `prevViewRef` | media-feed.tsx:524 / 538 | 首页 Feed 列表的滚动位置与「上一帧视图」。进入整窗内容视图时列表滚动区卸载，位置会被浏览器夹到 0；只记录最底层那一次离开，返回时由 layout effect 恢复 |
-| `heldImagesRef` | media-feed.tsx:564 | 离开首页帖子流期间被 `cacheManager.holdReferenced()` 按住（`pin`）的封面路径。**`pushView` 里与滚动位置一起记**；回到首页帖子流（或组件卸载）时由 `useLayoutEffect` / 清理 effect `unpin` 放回正常 LRU 管辖。⚠️ 只存**本次由 `holdReferenced` 新按下的**那些（已被人 pin 的跳过），否则 `unpin` 会把头像、卡面等本该常驻的图错误放开 |
-| `handleEntryChanged` | media-feed.tsx:819 | 互动状态补丁 `{like?, collect?, attitudeId?, unlike?, commentDelta?}`：详情 / 网页评论视图 → 列表的回写通道；同时同步**栈顶的 detail** 与 `videoQueue` |
+| `feedScrollRef` / `prevViewRef` | media-feed.tsx:524 / 538 | 首页 Feed 列表的滚动位置与「上一帧底层视图」（`baseView`，详情交叉淡出时为其上一层）。进入整窗内容视图时列表滚动区卸载，位置会被浏览器夹到 0；只记录最底层那一次离开，返回时由 layout effect 恢复 |
+| `heldImagesStackRef` | media-feed.tsx:653 | 按 `viewStack` 深度保存 `cacheManager.holdReferenced()` 按住（`pin`）的封面路径：每次 `pushView` 压入一组，弹栈时 `useLayoutEffect` 逐层 `unpin`，组件卸载时清理全部剩余组。返回首页或上层瀑布流时视口封面仍处于 pinned 状态，首帧直接命中 `isHeld` 不再重新加载；⚠️ 只存**本次由 `holdReferenced` 新按下的**那些（已被人 pin 的跳过），否则 `unpin` 会把头像、卡面等本该常驻的图错误放开 |
+| `handleEntryChanged` | media-feed.tsx:905 | 互动状态补丁 `{like?, collect?, attitudeId?, unlike?, commentDelta?}`：详情 / 网页评论视图 → 列表的回写通道；用纯函数 `applyEntryPatch` 同步**栈顶的 detail**、`videoQueue`，并通过 `mutateCachedFeedEntries` 回写所有瀑布流快照，避免返回后显示旧点赞/收藏状态 |
 | `handleToggleLike` / `handleToggleCollect` | media-feed.tsx:900 / 917 | 列表内点赞 / 收藏。**显式定向**（传目标状态 `next`，不是 toggle），乐观更新 + 失败严格回滚 |
 | `loadFirstPage` | media-feed.tsx:975 | 首屏 / 刷新：新会话（换 listId）+ 清空旧数据；同时从同一批数据里筛出视频帖填 `videoQueue`，并清掉 `feedScrollRef`。⚠️ 切到「关注」Tab 时改走 `fetchSklandFollowFeed`（**另一个端点**，`list_id` / `pageToken` 都不适用） |
 | `fetchInFlightRef` / `loadMore` | media-feed.tsx:1057 / 1067 | 翻页并发保护（用 ref 不用 state，避免多一轮渲染）/ 翻页（新拉到的视频帖也并入连播队列） |
 | `loadMoreRef` | media-feed.tsx:1149 | 指向最新 `loadMore`（水位监听只建一次，回调通过 ref 调用当前实现） |
 | `handleVideoQueueExhausted` | media-feed.tsx:1265 | 连播队列到底 → 用 `fetchSklandVideoFeed`（游标 `startId` = 队尾 `item.id`）再拉一页，并**并入主列表**（否则「播了一堆，列表里一条都没有」） |
-| `FeedView` / `viewStack` | media-feed.tsx:369 / 472 | 内容视图栈：`detail / search / profile / notifications / collection / volume / relations / boards / tag / web-comments / compose / creations`。空栈 = 首页帖子流，栈顶 = 当前视图 |
+| `FeedView` / `viewStack` | media-feed.tsx:369 / 472 | 内容视图栈：`detail / search / profile / notifications / collection / volume / relations / boards / tag / web-comments / compose / creations`。空栈 = 首页帖子流，栈顶 = 当前视图。详情在渲染上单独占一层，关闭动画期间底层视图同步淡入（`closingDetail` / `isDetailCrossfading`） |
 | `unreadSeqRef` / `unreadOwnerRef` | media-feed.tsx:506 / 513 | 角标的会话栅栏 / 角标当前属于哪个账户。**与 `sessionSeqRef` 分开**：那个管推荐流列表，共用会让「进一次详情」就把列表会话顶掉 |
 | `refreshUnread` | media-feed.tsx:722 | 拉未读角标。⚠️ 用 `unreadTotalCount(count)`（`types/feed.ts`）而**不是** `count.total` —— 后者只统计互动，系统消息/活动通知一条不算，导致「有未读但角标不亮」。失败静默（保持「无角标」而不是留一个过期数字）。**带会话栅栏**：回来时序号变了就整个丢弃（含失败分支），否则切账户时旧响应会把新账号的角标清空 |
-| `pushView` / `popView` / `openEntry` / `openAuthor` | media-feed.tsx:549 / 588 / 669 / 676 | 压栈（**压栈前**存 Feed 列表 `scrollTop` 并按住视口附近封面）/ 弹栈（重置连播会话；滚动还原与 `unpin` 交给 `useLayoutEffect`）/ 打开详情 / 打开主页 |
+| `pushView` / `popView` / `openEntry` / `openAuthor` | media-feed.tsx:549 / 588 / 669 / 676 | 压栈（每次压栈都记录当前视口封面并压入一组 `holdReferenced`；仅从首页帖子流离开时记录 `feedScrollRef`）/ 弹栈（重置连播会话；滚动还原交给 layout effect、逐层 `unpin` 交给 `useLayoutEffect`）/ 打开详情 / 打开主页。详情里的删除回调还会调用 `removeCachedFeedEntry` 同步快照。返回搜索时清除 `feed:search:<userId>` 快照后再弹栈 |
 | `openNotificationLink` | media-feed.tsx:772 | **所有「文本里的链接」的统一落点**（通知、简介、合集简介、正文行内链接）。经 `parseNotificationLink` 归一：站内帖子（`skland://detail?id=` 或 `skland.com/article?id=`）先 `fetchSklandFeedItem` 换完整条目再 `pushView({kind:"detail", origin:null})`，失败退回网页版；其余交给 `openInAppBrowser`。⚠️ 从消息里点进来没有卡片可量，`origin` 传 `null`（退化成淡入） |
 | `replaceTopEntry` | media-feed.tsx:1424 | 连播切下一条（**播完自动切**与**上滑手动切**共用）：**替换栈顶**而不是压栈（否则连播一串会堆几十层，返回要按几十次），并置 `animateIn: false` —— 切条那一帧画面已被上一条的滑动/甩出动画带到位，再播一次打开动画就是「刚滑到位又闪一下」 |
 | `accountOptions` | media-feed.tsx:1342 | 账户下拉选项：`{value, label, icon: <SelectAvatar …/>, hint?}`。**头像走 `icon` 而不是拼进 `label`**；`hint` 只在昵称重复时填 `userId`（多服小号同名时分不清），固定账户则显示「已固定」 |
@@ -538,7 +538,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   `sklandArticleId()` 认出 id、`fetchSklandFeedItem` 换完整条目再压栈，其余 `http(s)`
   才交给内置浏览器。⚠️ `feed-rich-text.tsx` 只透传 href、不认识帖子 id ——
   「id → 详情视图」的换算只有页面层会做（`viewStack` 在这里）。
-  同一渲染组件 `FeedRichParagraphs` 的**正文卡**传了 `collapsible`：正文超过约 8 行（默认 182px，按实际渲染高度而非段数判断）时默认折叠并在卡片底部给「展开全文 / 收起全文」，短正文不折叠也不出按钮。折叠按钮是透明小字、不带额外玻璃层；热评与评论列表不传 `collapsible`，保持全文显示。细节（渐隐只挂在正文视口、键盘聚焦被裁链接自动展开、点收起后按钮回到视口）见 [ui_components.md](ui_components.md) 的 `feed-rich-text.tsx` 一节。
+  同一渲染组件 `FeedRichParagraphs` 的**正文卡**在非文字帖上传了 `collapsible`：正文超过约 8 行（默认 182px，按实际渲染高度而非段数判断）时默认折叠并在卡片底部给「展开全文 / 收起全文」，短正文不折叠也不出按钮。**文字帖（`viewKind=3`）一律不折叠**，不管正文多长（注意文字帖正文可以包含 `image` 块，帖子类型按 `viewKind` 判断而非有无图片）；折叠按钮是透明小字、不带额外玻璃层；热评与评论列表不传 `collapsible`，保持全文显示。细节（渐隐只挂在正文视口、键盘聚焦被裁链接自动展开、点收起后按钮回到视口）见 [ui_components.md](ui_components.md) 的 `feed-rich-text.tsx` 一节。
 - **正文里指向自己的链接会再压一层**：`skland.com/article?id=<当前条目>` 不特判，
   点它会压入一条同样的详情（返回键回来即可）。特判要在页面层比对
   `currentView.entry.item.id`，而正文渲染层拿不到这个上下文，故暂不处理。
@@ -620,10 +620,11 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   - `pushView` 在**压栈前**把 `scrollTop` 量进 `feedScrollRef`（压栈后下一帧 DOM 就没了，届时读到的是 0）；
     只记**最底层**那一次离开（`viewStack.length === 0` 时）—— `详情 → 主页 → 详情` 这种多级压栈期间
     首页帖子流始终不在场，中途再记会记成 0。
-  - 弹栈后由 `useLayoutEffect`（依赖 `currentView`）在**DOM 提交后、绘制前**写回 —— 换成 `useEffect`
+  - 弹栈后（详情为关闭动画开始挂载底层视图时）由 `useLayoutEffect`（依赖 `baseView`）在**DOM 提交后、绘制前**写回 —— 换成 `useEffect`
     会先闪一下顶部再跳回来，正是要修的观感。触发条件是 `prevViewRef`「上一帧有视图、这一帧空了」
     （首次挂载与多级回退的中间步都不会进来），而不是在 `setViewStack` 的 updater 里写标记 ——
     updater 在并发渲染下可能被重放或丢弃，标记写歪就会在无关时刻把页面拽走。
+  - 详情退出做**交叉淡出**：`FeedDetailView` 的 `onCloseStart` 把 `closingDetail` 置真，页面层立即把背底层视图挂到主层并挂 `.feed-view-enter` 淡入，详情自身留在独立层播 `.flip-out` 淡出，定时器到点才出栈；两层同帧启动，中间不再露出空背景。
   - 写入走 `settleScrollTop`：虚拟器保留已测行高，回到列表时按此前总高定位；重新布局或
     字体结算可能改变行高，由 2 帧重试兜住。
   - **同一处还要把封面按住（2026-12）**：位置还原对了、图却全被回收同样是「卡了一下」的观感。

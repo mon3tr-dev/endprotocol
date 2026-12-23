@@ -50,6 +50,7 @@ const FAILURE_COOLDOWN_MS = 60_000;
 /** 清单里的一张图：`path` 是 CDN 上的相对路径（哈希文件名）。 */
 interface StickerCategoryImage {
   id?: string;
+  title?: string;
   path?: string;
 }
 
@@ -67,8 +68,18 @@ interface StickerCatalogPayload {
   };
 }
 
+/** 表情 / 贴纸清单条目：`emoji` 是小表情（标题即服务端文案），其余为大贴纸。 */
+export interface StickerAsset {
+  id: string;
+  url: string;
+  title: string;
+  kind: "emoji" | "sticker";
+}
+
 /** 已解析的清单：`id` → CDN 绝对地址。 */
 let catalog: Map<string, string> | null = null;
+/** 已解析的完整清单（含标题与类别，供评论表情选择器使用）。 */
+let entries: StickerAsset[] | null = null;
 /** 正在进行的请求：并发消费方合流到同一个 promise，只打一次接口。 */
 let inflight: Promise<Map<string, string>> | null = null;
 /** 上次失败的时间戳（0 表示没失败过）。 */
@@ -85,23 +96,23 @@ let failedAt = 0;
  * `id` 是业务标识（`endfield_collab_4__endfield_collab_4_01`），只有前者在
  * CDN 上存在。
  */
-function buildCatalog(payload: StickerCatalogPayload): Map<string, string> {
-  const map = new Map<string, string>();
-  const categories: StickerCategory[] = [];
-  if (payload.data?.list) categories.push(...payload.data.list);
-  if (payload.data?.emoji) categories.push(payload.data.emoji);
-
-  for (const category of categories) {
+function buildEntries(payload: StickerCatalogPayload): StickerAsset[] {
+  const out: StickerAsset[] = [];
+  const push = (category: StickerCategory, kind: StickerAsset["kind"]) => {
     const cdn = (category.cdn ?? "").replace(/\/+$/, "");
-    if (!cdn) continue;
+    if (!cdn) return;
     for (const image of category.images ?? []) {
       const id = image.id ?? "";
       const path = image.path ?? "";
       if (!id || !path) continue;
-      map.set(id, `${cdn}/${path.replace(/^\/+/, "")}`);
+      const title = image.title?.trim() || id.replace(/^skland_emoji__/, "").split("__").pop() || id;
+      out.push({ id, url: `${cdn}/${path.replace(/^\/+/, "")}`, title, kind });
     }
-  }
-  return map;
+  };
+  // 小表情排前面，选择器默认页签先展示表情。
+  if (payload.data?.emoji) push(payload.data.emoji, "emoji");
+  for (const category of payload.data?.list ?? []) push(category, "sticker");
+  return out;
 }
 
 /**
@@ -125,8 +136,10 @@ export function loadStickerCatalog(): Promise<Map<string, string>> {
       return response.json() as Promise<StickerCatalogPayload>;
     })
     .then((payload) => {
-      const next = buildCatalog(payload);
+      const nextEntries = buildEntries(payload);
+      const next = new Map(nextEntries.map((entry) => [entry.id, entry.url]));
       if (next.size === 0) throw new Error("sticker catalog is empty");
+      entries = nextEntries;
       catalog = next;
       failedAt = 0;
       logDebug("Sticker catalog loaded", next.size, "FeedSticker");
@@ -154,8 +167,14 @@ export function cachedStickerUrl(id?: string): string | undefined {
 /** 清空清单缓存（调试 / 切换网络后手动重试）。 */
 export function clearStickerCatalog() {
   catalog = null;
+  entries = null;
   inflight = null;
   failedAt = 0;
+}
+
+/** 取带标题 / 类别 / 图片地址的完整清单（评论表情选择器使用）。 */
+export function loadStickerEntries(): Promise<StickerAsset[]> {
+  return loadStickerCatalog().then(() => entries ?? []);
 }
 
 /**

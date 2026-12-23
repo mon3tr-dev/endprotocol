@@ -5,7 +5,7 @@
 
 ## `src/components/feed/feed-detail-view.tsx`
 **职责**：内容详情**整窗视图**（不是弹窗）。占满 `<main>` 内容区，左上角统一返回键（`FeedViewHeader`）；图文帖走「左媒体 / 右信息」两栏，视频帖走「沉浸式」（媒体铺满 + 浮层按钮 + 右侧滑出评论面板，返回键浮在画面上）。
-**导出**：`FeedDetailView`（props: `entry` / `userId` / `onBack` / `onEntryChanged` / `onOpenLink?` / `onOpenAuthor?` / `videoQueue?` / `onVideoQueueAdvance?` / `onVideoQueueExhausted?` / `origin?` / `animateIn?`）、`EntryPatch`。`origin` 是共享元素打开动画的起点矩形；`animateIn` 缺省 `true`，连播/上滑切过来的那一条传 `false`。`onOpenLink` 是正文/热评/评论里**行内链接**的落点，不传 = 内置浏览器。
+**导出**：`FeedDetailView`（props: `entry` / `userId` / `onBack` / `onCloseStart?` / `onEntryChanged` / `onOpenLink?` / `onOpenAuthor?` / `videoQueue?` / `onVideoQueueAdvance?` / `onVideoQueueExhausted?` / `origin?` / `animateIn?`）、`EntryPatch`。`origin` 是共享元素打开动画的起点矩形；`animateIn` 缺省 `true`，连播/上滑切过来的那一条传 `false`。`onOpenLink` 是正文/热评/评论里**行内链接**的落点，不传 = 内置浏览器。`onCloseStart` 在关闭动画启动时通知页面层提前挂载并淡入背后的瀑布流/上一层视图。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
@@ -20,7 +20,7 @@
 | `likeFeedback` / `collectFeedback` / `followFeedback` | 约 289 | 信息栏三个互动按钮的点击反馈（`useActionFeedback`，见 [entry_and_app.md](entry_and_app.md)）。光环只给视频浮层用，长条按钮上只有图标缩放 |
 | `overlayLikeFeedback` / `overlayCollectFeedback` | 约 783 | 视频浮层两个按钮的反馈，**与信息栏是两套独立状态**：位置互不相干，但 `FeedInfoPanel` 是本组件的子节点，共用一份 phase 会「点浮层、信息栏也跟着弹」 |
 | `FeedNextPreview` | 约 130 | 上滑联播的**下一条预览层**：封面 + 标题 + 作者/点赞/时间，**不挂播放器**（避免「划一下试试」也建一路 HLS）。只有当前是视频帖且有下一条时渲染 |
-| `FeedInfoPanel` | 约 220 | 作者 / 正文 / 互动合计 / 热评 / 评论列表 + 底部固定输入框。**图文帖与视频帖共用一份实现**，只是摆放容器不同。2026-12 起作者行的按钮是**关注 / 已关注**（不再是「主页」），头像与昵称都可点进作者主页；帖子编辑/删除仅作者本人可用，其他作者的内容不渲染管理按钮。话题标签使用独立 `.lg-material` 玻璃胶囊；态度选择器整组使用单层玻璃面板，选项不再各自叠加模糊。正文卡里那行「态度」chip（点赞 / 爱你 / 加油…）已删。评论卡通过 `IntersectionObserver`（`COMMENT_VISIBILITY_MARGIN`）按视口内/外切换 `.lg-material` / `-flat` |
+| `FeedInfoPanel` | 约 220 | 作者 / 正文 / 互动合计 / 热评 / 评论区上方随内容滚动的评论输入框（`FeedCommentComposer`）+ 评论列表。**图文帖与视频帖共用一份实现**，只是摆放容器不同。2026-12 起作者行的按钮是**关注 / 已关注**（不再是「主页」），头像与昵称都可点进作者主页；帖子编辑/删除仅作者本人可用，其他作者的内容不渲染管理按钮。话题标签使用独立 `.lg-material` 玻璃胶囊；态度选择器整组使用单层玻璃面板，选项不再各自叠加模糊。正文卡里那行「态度」chip（点赞 / 爱你 / 加油…）已删。评论卡通过 `IntersectionObserver`（`COMMENT_VISIBILITY_MARGIN`）按视口内/外切换 `.lg-material` / `-flat` |
 | `COMMENT_VISIBILITY_MARGIN` | 约 146 | `"20% 0px"`。评论卡按视口可见性分档的 `IntersectionObserver` 余量：视口内（含余量）给 `.lg-material`，视口外给 `-flat`；见下方档位表 |
 | `FeedDetailViewProps` | 约 703 | `entry`（已收窄为 `FeedEntry`，视图栈保证非空）等，见上 |
 | `FeedDetailView` | 约 757 | 取数（详情 + 第一页评论）、可写点赞/收藏/关注/评论状态、查看器与视频/图文形态切换、连播调度、上滑手势 |
@@ -28,7 +28,7 @@
 | `swipe` | 约 956 | `useFeedSwipeAdvance({enabled, onAdvance})`。`enabled = canAutoAdvance && nextEntry && !commentsOpen`；`onAdvance` 复用 `advanceRef`，与「播完自动切」走同一条路径 |
 | `EntryPatch` | 约 42 | `{like?, collect?, commentDelta?}`：详情视图 → 列表的回写通道 |
 | `stageBackdrop` | 约 1174 | 舞台 mica 底色的 `--stage-*` 变量，由 `useStageBackdrop` 按**第一项媒体**（图或视频封面）算出。铺在**包住顶栏与舞台的那层 div**（约 1329）上，而不是只铺舞台 —— 视频帖的悬浮顶栏与浮层互动数字是舞台的**兄弟节点**，变量铺在舞台上它们读不到，会回落到 `:root` 的浅色兜底，表现就是「视频播放时顶部一条白色渐变条」。舞台那一层（约 1449）仍写一份，值相同。视频帖传 `forceDark` |
-| `FeedInfoPanel.paragraphs` / `.onOpenLink` | 约 282 / 317 | 正文/热评/评论列表统一走 `FeedRichParagraphs`（`feed-rich-text.tsx`），每段是 `FeedInlineRun[][]`，由 `documentRuns` / `commentBodyRuns` 产出；三处渲染都带上 `onOpenLink`（正文约 513、热评约 644、评论约 735）。**只有正文卡带 `collapsible`**（约 516）——超长折叠为约 8 行并给「展开全文 / 收起全文」；热评与评论列表保持全文 |
+| `FeedInfoPanel.paragraphs` / `.onOpenLink` | 约 282 / 317 | 正文/热评/评论列表统一走 `FeedRichParagraphs`（`feed-rich-text.tsx`），每段是 `FeedInlineRun[][]`，由 `documentRuns` / `commentBodyRuns` 产出；三处渲染都带上 `onOpenLink`（正文约 513、热评约 644、评论约 735）。**只有正文卡带 `collapsible={bodyCollapsible}`**（约 516）——非文字帖超长折叠为约 8 行并给「展开全文 / 收起全文」，文字帖（`viewKind=3`）一律不折叠；热评与评论列表保持全文 |
 
 **备注**：
 
@@ -68,7 +68,7 @@
 - **图文帖形态**：`wide:flex-row`，左媒体 `flex-1`、右信息 `wide:w-[380px]`；窄屏上下堆叠（媒体 38dvh + 信息吃剩余）。
 - ⚠️ **两套排布必须是同一份 DOM**（用 `wide:` 类切换），不要写 `wide:hidden` / `wide:flex` 两份兄弟节点 ——
   那会把信息面板和评论列表渲染两次（DOM 翻倍、头像各下载一次）。
-- 信息面板内部分两层：**可滚动区**（作者→评论列表）+ **固定的评论输入框**，否则评论一多输入框会被推出视口。
+- 信息面板内部只有一个**可滚动区**（作者 → 正文 → 互动 → 热评 → 评论输入框 → 评论列表）；评论输入框随内容滚动，位于评论区上方（2026-12 改，原先钉在面板底部）。
 - **玻璃下沉到卡片级，外壳只做版面**（2026-12 修）：信息栏里的每一块内容各自是一张玻璃卡，
   与数据页那种「一叠玻璃卡」同一套语言；**外壳不再是一整片真玻璃**（图文右栏干脆不挂材质，视频面板只挂无模糊的 `-flat` 当底）。
  早先的做法是外壳挂一层 `.lg-material`、内层做纯色叠加（`-row` / `-comment`），省实例数，
@@ -150,14 +150,29 @@
 - `ImageViewer` 是唯一保留的浮层（大图查看器），portal 到 body；
   传进去的必须是**和翻页器同一份** `imageList`（视频封面被剔除后的下标才对得上）。
 - **关闭动画**：`handleClose` 先挂 `.flip-out`（`opacity 1→0` + `scale(0.98)`，
-  `--lg-dur-base` + `--lg-ease-exit`），到点才 `onBack()` 出栈 —— 直接出栈是硬切，画面一帧消失。
-  - ⚠️ **不反向 FLIP 缩回卡片**：详情打开期间列表是卸载的（`media-feed.tsx` 只渲染栈顶一层），
+  `--lg-dur-base` + `--lg-ease-exit`），同时通过 `onCloseStart` 让页面层把上一层视图挂到背后并
+  挂 `.feed-view-enter` 同步淡入（交叉过渡，避免淡出期间只露空背景），到点才 `onBack()` 出栈。
+  - ⚠️ **不反向 FLIP 缩回卡片**：详情打开期间列表是卸载的（`media-feed.tsx` 只渲染活动层），
     缩回卡片原位只会在那儿露出一块空背景，看起来是「缩没了」而不是「回到列表」。
+  - 详情在视图栈里单独占一层，关闭动画期间即使背后挂上了瀑布流也保持在原位置不重挂载，
+    否则 `closing` 状态丢失、淡出会被打断。
   - 这里**可以**动 `opacity`：元素本来就要消失，与 `.viewer-image-in` 同一豁免
     （入场才必须只用 transform，见 `styles/globals.css` 的 backdrop root 约束）。
   - 时序用 `setTimeout`（`CLOSE_ANIM_MS`）而不是 `onAnimationEnd`：元素被外层连带卸载、
     或被 `prefers-reduced-motion` 压成 80ms 时 `animationend` 不可靠，漏一次就永远关不掉。
   - `prefers-reduced-motion` 下**直接出栈**，不留 260ms 的全透明死等；`closingRef` 挡同帧连点。
+
+## `src/components/feed/feed-comment-composer.tsx`
+**职责**：详情页评论输入框（位于评论区上方、随内容滚动），支持小表情 / 大贴纸、图片上传与 @ 提及；提交走网页版 `submit_skland_web_comment`，按 v1 `format` + slices 序列化。
+**导出**：`FeedCommentComposer`（props: `userId` / `itemId` / `onPosted`）。
+
+| 符号 | 说明 |
+|---|---|
+| `detectMentionQuery` | 从光标前文本识别 `@关键词`（关键词最多 15 字），驱动提及候选面板 |
+| `syncMention` / `insertMentionTrigger` / `pickMention` | 输入 `@` 或其按钮唤出候选；选中后写入 `@昵称 ` 并记录 `{uid, nickname}`，提交时由 `buildWebCommentDraft` 转 `atSlice` |
+| `upload` | `readLocalImageFile` + `uploadSklandImage`；仅 png/jpeg/webp/gif、单张 ≤15MB、最多 9 张，结果以缩略图 chip 展示可移除 |
+| `submit` | `buildWebCommentDraft`（文本 / 提及 / 小表情 `[​文案​]` / 大贴纸 `emoji` id / `imageListSlice`）→ `submitSklandWebComment`；成功后清空状态并 `onPosted()` 触发外层刷新 |
+| 表情选择器 | 首次打开 `loadStickerEntries()` 拉清单；页签区分小表情（`data.emoji`）与贴纸（`data.list`），选中的资源以 chip 列在输入框上方 |
 
 ## `src/components/feed/feed-web-comments.tsx`
 **职责**：网页版 Feed 评论页，支持排序、只看楼主、楼中楼翻页、评论点赞、作者置顶、作者删除、回复、表情与图片上传。
@@ -176,12 +191,14 @@
 
 | 符号 | 说明 |
 |---|---|
-| `useDiscovery` | 版区 / 话题流状态：推荐分区（`kind=30`）走 `/web/v2/rec/index`，其他分区走 `/web/v2/home/index`（官方固定 `sortType=2` 并传 `contentCategoryId`，普通分区按 `defaultSortType` / 分段排序）；分页复用 `listId`，竞态用 generation 序号丢弃旧结果；公告 / 直播 / 热门话题随首屏串行追加；点赞 / 收藏乐观更新并失败回滚 |
+| `useDiscovery` | 版区 / 话题流状态：推荐分区（`kind=30`）走 `/web/v2/rec/index`，其他分区走 `/web/v2/home/index`（官方固定 `sortType=2` 并传 `contentCategoryId`，普通分区按 `defaultSortType` / 分段排序）；分页复用 `listId`，竞态用 generation 序号丢弃旧结果；公告 / 直播 / 热门话题随首屏串行追加；点赞 / 收藏乐观更新并失败回滚。支持从 `initial: DiscoverySnapshot` 恢复 entries/hasMore/游标/公告/热门话题/`tagInfo`，记录 `loadedKey`；导出 `reloadExtras` / `reloadTagInfo` / `patchTagInfoFollow` 供返回恢复后后台刷新或乐观关注回写 |
 | `CardStream` | 单列（`max-w-4xl`）`FeedCard layout="stream"` 列表，一行一条；视频 / 图文 / 纯文字沿用推荐流卡片格式，并透传 `attitudeOptions` 展示表态图标 |
 | `GameRailButton` / `MobileGameTabs` / `GameHero` | 游戏切换：桌面左侧栏 + 移动端横向页签；头图使用 `pcBackgroundUrl` / `underlyingGraph` 并叠加游戏图标与简介（不再显示分区名标签） |
 | `CateTabs` / `OfficialFilterBar` | 带图标的分区导航；官方分区内容分类过滤条（含「全部」） |
 | `LiveBanner` / `BulletinList` / `BulletinCoverStrip` / `HotTopics` | 推荐分区直播入口、文字公告行、封面公告卡与热门话题胶囊；点击话题通过 `pushView({kind:"tag"})` 进入话题视图。`LiveBanner` 为具名导出，首页 `media-feed.tsx` 的直播条直接复用它 |
-| `TagHero` | 话题简介、作品 / 浏览统计、公告与关注按钮；直接使用发现状态里的 `tagInfo`，不再重复拉取 |
+| `TagHero` | 话题简介、作品 / 浏览统计、公告与关注按钮；直接使用发现状态里的 `tagInfo`，不再重复拉取；关注切换通过 `onFollowingChange` 同步回父层 `tagInfo`（含失败回滚） |
+
+整窗发现视图在离开（如进入帖子详情）时写入 `DiscoverySnapshot` 快照（key 为 `feed:discovery:boards:<userId>` 或 `feed:discovery:tag:<userId>:<tagId>`，含筛选状态、`attitudeOptions` 与滚动位置）；返回挂载时同步恢复并跳过同请求 key 的初始加载，`useLayoutEffect` 用 `restoreFeedScrollTop` 还原滚动，仅后台调用 `reloadExtras` / 必要时 `reloadTagInfo` 补齐次要数据。
 
 视图内游戏栏、页签、分区导航、头图、直播 / 公告 / 热门话题、筛选与排序面板统一使用 `.lg-material` 真模糊玻璃材质，交互状态复用 `.lg-selected` / `.lg-hoverable` / `.lg-glass-interactive` / `.lg-tag` / `.lg-inset`；`CardStream` 的 `FeedCard` 走 `.lg-material`（与首页推荐流一致）。
 
@@ -194,7 +211,7 @@
 | `FeedCreationsView` | 草稿只保存在本机；远端删除有确认；编辑前取创作详情 |
 
 ## `src/components/feed/feed-rich-text.tsx`
-**职责**：把 `document` / `comment` 富文本的行内元素（`text` / `emoji` / `sticker` / `link` / `at`）渲染成一段可读文字。原先只认 `kind === "text"`，纯表情/贴纸评论会**整条渲染成空**（抓包 263 篇正文里 40 篇如此）。表情与贴纸**显示真实图片**（2026-12 接入，见 `utils_services_b.md` 的 `stickerAssets.ts`）。`FeedRichParagraphs` 另提供可选的**超长折叠**：仅帖子详情正文开启，折叠到固定高度并给「展开全文 / 收起全文」；短正文不折叠、不出按钮。
+**职责**：把 `document` / `comment` 富文本的行内元素（`text` / `emoji` / `sticker` / `link` / `at`）渲染成一段可读文字。原先只认 `kind === "text"`，纯表情/贴纸评论会**整条渲染成空**（抓包 263 篇正文里 40 篇如此）。表情与贴纸**显示真实图片**（2026-12 接入，见 `utils_services_b.md` 的 `stickerAssets.ts`）。`FeedRichParagraphs` 另提供可选的**超长折叠**：仅非文字帖的详情正文开启，折叠到固定高度并给「展开全文 / 收起全文」；文字帖（`viewKind=3`，正文可含 `image` 块）与短正文不折叠、不出按钮。
 **导出**：`FeedInlineRuns`（props: `runs: FeedInlineRun[]` / `onOpenLink?`）、`FeedRichParagraphs`（props: `paragraphs: FeedInlineRun[][]` / `onOpenLink?` / `className?` / `paragraphClassName?` / `collapsible?` / `collapsedHeight?` / `onOpenImage?`）。`onOpenLink` 不传时链接走内置浏览器；`collapsible` 默认 `false`，`collapsedHeight` 默认 182；`onOpenImage` 不传时正文里的插图不可点开。
 
 | 符号 | 位置 | 说明 |
@@ -230,7 +247,7 @@
   与消息中心、简介里的同一类链接共用一条路径）。本文件只渲染、不认识帖子 id，
   所以只把 href 透传出去；不传 `onOpenLink` 时仍是内置浏览器（独立使用不退化）。
 - **正文超长折叠（`collapsible`）**：
-  - **只有详情正文启用**：`feed-detail-view.tsx` 的正文卡传 `collapsible`；热评与评论列表不传，长评论始终全文显示。卡片外层的 `.lg-material` / `lg-material-flat`、渐进玻璃预算与评论的视口分档均不变（折叠按钮是透明小字，不带 `.lg-control`）。
+  - **只有详情正文启用，文字帖例外**：`feed-detail-view.tsx` 的正文卡传 `collapsible={bodyCollapsible}`（`Number(sourceItem?.viewKind) !== 3`），文字帖（`viewKind=3`）不管正文多长都不折叠（其正文可含 `image` 块，类型判断只看 `viewKind`）；热评与评论列表不传，长评论始终全文显示。卡片外层的 `.lg-material` / `lg-material-flat`、渐进玻璃预算与评论的视口分档均不变（折叠按钮是透明小字，不带 `.lg-control`）。
   - **按自然高度判断，不按段数**：外层视口负责 `max-height: collapsedHeight` + `overflow-hidden`，内层 `contentRef` 始终按完整正文排版；`useLayoutEffect` + `ResizeObserver` 量内层的实际高度，超过 `collapsedHeight + 1px` 才判定溢出并渲染按钮/底部渐隐。短帖、恰好不溢出的帖子不会被裁、不出按钮、不加 mask；容器变宽变窄时自动重算（宽到能容纳全文会收起按钮）。
   - **渐隐 mask 只挂在视口层**：卡片宿主本身有 `backdrop-filter`，若把 `mask-image` 加到 `.lg-material` 宿主，Android WebView 上会触发 mask 与 backdrop-filter 同元素失效的坑（见 `globals.css` 的 `.frost-drawer`）。视口本身无背景，只裁切/遮罩正文；折叠态 `mask-image` + `-webkit-mask-image` 由内联样式成对写入。
   - **展开 / 收起**：按钮两端的 `aria-expanded` / `aria-controls` 指向正文视口；文案取 `media_feed_page.expand_body` / `collapse_body`（zh「展开全文 / 收起全文」，en「Read full post / Collapse post」）。展开后无 max-height、无 mask、无 `overflow-hidden`，全文与所有行内链接正常可点/可读；`ChevronDownIcon` 旋转 180°。
@@ -296,7 +313,8 @@
 
 **备注**：
 
-- 视图**挂载即打开、卸载即销毁**：不再需要「关闭时清空」的分支，每次进来都是新实例、状态天然干净。
+- 原先「挂载即打开、卸载即销毁」；现在使用 `feedViewCache.ts` 的 `SearchSnapshot`（key `feed:search:<userId>`）缓存 query/结果/head/分页游标/滚动位置：从结果进入详情再返回同步恢复结果与滚动并跳过重搜。发起新搜索、清空关键词或从搜索返回时主动删除该快照，重新打开仍是热词页。
+- **搜索缓存仅在未提交状态清空**：保存逻辑在 `!submitted` 时删除快照，避免空结果缓存覆盖。
 - `list_id` 语义同推荐流：**一次搜索换新 UUID，翻页复用同一个**；换新的时机搞错会「翻来翻去都是第一页」。
 - 热词 `icon === 2` 是活动/专题，用主色描边区分。
 - 点作者/点内容都是**压栈**（不是「先关搜索再开详情」）—— 返回键逐层回退。
@@ -333,6 +351,7 @@
   - ⚠️ 头像包裹 div 上的 `flip-in-fallback` 会动 `opacity`，但它是**子元素**且里面没有材质，只影响自己那段动画，不会让外壳退化成实色。
 - 统计行**不含「作品数」**：`userRts.pub` 对官方号与普通号都是 0，真实数量接口只给 `hasMore` 翻页。
 - 点赞/收藏在这个视图里维护**自己那份**列表状态：主页的作品与页面级列表不是同一份数据，只转发点击会出现「点了没反应」。
+- **快照恢复**：`ProfileSnapshot`（key `feed:profile:<userId>:<authorId>`）缓存资料中心/作品/合集/当前 Tab/游标/滚动位置；从详情返回时同步恢复并跳过首次资料与作品请求，`useLayoutEffect` 还原滚动；恢复态下作者重置 effect 也按 `restoredAuthorRef` 跳过，避免清空缓存内容。
 - `authorId` 是社区用户 ID，**不是** `share.link` 里的 `imUid`。
 - 有等级（`level > 0`）的游戏才展示 —— 抓包里 `Lv0` 表示「没玩过」。
 - 关注按钮的图标是 morphicons 的**加号 ⇄ 勾**形变（`startContent` 里的 `MorphIcon`，`Plus`/`Check` 来自 `lucide`，`spring="snappy"`）。两个状态必须共用**同一个** `MorphIcon` 实例、只换 `icon` prop —— 若写成 `following ? <Check/> : <Plus/>` 两个不同元素，React 会重挂载，正向/反向形变都会退化成硬切。
@@ -479,6 +498,7 @@
 - **取消收藏是「成功后才移除」**，不是乐观移除：列表里都是已收藏项，乐观移除失败时会「消失又回来」，整列重排两次比等一下更刺眼。失败只回滚按钮状态。
 - 移除后在底部给 `role="status"` 的说明行（`collection_remove_hint`，4 秒自动收起），让用户知道「不是我点错了」。
 - 点赞/收藏在本地维护自己那份列表状态（同作者主页），因为收藏列表与页面级列表不是同一份数据。
+- **快照恢复**：`CollectionSnapshot`（key `feed:collection:<userId>`）缓存已加载条目/翻页游标/游戏筛选/排序/关键词与输入框/滚动位置；返回时同步恢复并跳过首屏请求，`useLayoutEffect` 还原滚动；恢复时保持 `loaded` 为真，避免写回空快照。
 
 ## `src/components/feed/feed-volume-view.tsx`
 **职责**：合集详情**整窗视图**：头区信息卡（封面/标题/简介/条数·浏览·收藏/收藏按钮/作者）+ 条目瀑布流。
@@ -497,6 +517,7 @@
 - 合集简介是 `CollapsibleText`（`lines={3}`）：原来写死 `line-clamp-3` 且**没有展开
   入口**，超过三行的简介等于永久丢失；现在溢出才给「展开 / 收起」，链接同样可点。
 - **头部卡是 `lg-material-flat`**（2026-12 定稿）：实例数上它够格走真玻璃（整页只有这一块，不随翻页增长），但底行的**收藏按钮是 `lg-control`**，其 `::before` 已带一层 backdrop-filter —— 宿主再挂 `.lg-material` 就是两层嵌套模糊，违反 nesting 禁令。`-flat` 是同族材质（少一层实时模糊、实度高 14%），卡片本来就盖着封面图与大字号标题，透不透出壁纸看不出差别。滚动仍在外面那层 `overflow-y-auto`，头部卡自己只挂 `overflow-hidden`（纯裁切不建 backdrop root）。
+- **快照恢复**：`VolumeSnapshot`（key `feed:volume:<userId>:<volumeId>`）缓存头区 `detail`/条目/翻页游标/滚动位置；返回时同步恢复并跳过同 `userId:volumeId` 的详情与条目首屏请求，`useLayoutEffect` 还原滚动；键不一致时清除恢复标记并按正常流程加载。
 
 ## `src/components/ui/account-avatar.tsx`
 **职责**：账户头像组件，图片加载失败时回退为首字母占位符。

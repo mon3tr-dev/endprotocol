@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { EmptyState } from "@/components/ui/empty-state";
@@ -23,9 +30,25 @@ import {
   toMillis,
   type FeedEntry,
 } from "@/types/feed";
+import {
+  readFeedViewCache,
+  restoreFeedScrollTop,
+  writeFeedViewCache,
+} from "@/utils/feedViewCache";
 
 /** 触底提前量（整窗视图内部滚动，与作者主页一致）。 */
 const LOAD_MORE_MARGIN = "600px";
+
+interface CollectionSnapshot {
+  entries: FeedEntry[];
+  hasMore: boolean;
+  pageToken: string;
+  gameFilter: number;
+  sort: CollectionSort;
+  keyword: string;
+  queryInput: string;
+  scrollTop: number;
+}
 
 /**
  * 排序方式。
@@ -77,11 +100,21 @@ export function FeedCollectionView({
 }: FeedCollectionViewProps) {
   const { t } = useTranslation();
 
-  const [items, setItems] = useState<FeedEntry[]>([]);
+  const cacheKey = `feed:collection:${userId}`;
+  const restoredRef = useRef<CollectionSnapshot | null | undefined>(undefined);
+  if (restoredRef.current === undefined) {
+    restoredRef.current =
+      readFeedViewCache<CollectionSnapshot>(cacheKey) ?? null;
+  }
+  const restored = restoredRef.current;
+
+  const [items, setItems] = useState<FeedEntry[]>(() => restored?.entries ?? []);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [hasMore, setHasMore] = useState(false);
+  const [hasMore, setHasMore] = useState(() => restored?.hasMore ?? false);
+  /** 是否已经拿到过一份有效列表（用于避免首屏请求前写入空快照） */
+  const [loaded, setLoaded] = useState(() => Boolean(restored));
   /** 正在提交互动的那一条（禁用其按钮，防连点） */
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
   /** 刚被移出列表的条目，用于在底部给一行说明（几秒后自动消失） */
@@ -89,20 +122,28 @@ export function FeedCollectionView({
 
   /* ---------- 筛选 / 排序 / 搜索（全部在本地做） ---------- */
   /** 游戏筛选：`0` = 全部 */
-  const [gameFilter, setGameFilter] = useState<number>(0);
+  const [gameFilter, setGameFilter] = useState<number>(
+    () => restored?.gameFilter ?? 0,
+  );
   /** 排序：最新 / 最热 */
-  const [sort, setSort] = useState<CollectionSort>("newest");
+  const [sort, setSort] = useState<CollectionSort>(
+    () => restored?.sort ?? "newest",
+  );
   /** 关键词（已提交的那份；输入框是 `queryInput`） */
-  const [keyword, setKeyword] = useState("");
-  const [queryInput, setQueryInput] = useState("");
+  const [keyword, setKeyword] = useState(() => restored?.keyword ?? "");
+  const [queryInput, setQueryInput] = useState(() => restored?.queryInput ?? "");
 
-  const pageTokenRef = useRef("");
+  const pageTokenRef = useRef(restored?.pageToken ?? "");
   const fetchInFlightRef = useRef(false);
   /** 会话栅栏：刷新时丢弃上一次的迟到响应 */
   const sessionRef = useRef(0);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const loadMoreRef = useRef<() => Promise<void>>(async () => {});
   const removedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const scrollTopRef = useRef(restored?.scrollTop ?? 0);
+  const pendingScrollRef = useRef(restored?.scrollTop ?? 0);
+  const restoredUserRef = useRef(restored ? userId : null);
 
   const loadFirstPage = useCallback(async () => {
     if (!userId) return;
@@ -131,12 +172,51 @@ export function FeedCollectionView({
     setItems(page.list);
     setHasMore(page.hasMore);
     pageTokenRef.current = page.pageToken;
+    setLoaded(true);
     setLoading(false);
   }, [userId]);
 
   useEffect(() => {
+    if (restoredUserRef.current === userId) return;
+    restoredUserRef.current = null;
     void loadFirstPage();
-  }, [loadFirstPage]);
+  }, [loadFirstPage, userId]);
+
+  useLayoutEffect(() => {
+    const target = pendingScrollRef.current;
+    if (target <= 0) return;
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    pendingScrollRef.current = 0;
+    restoreFeedScrollTop(scroller, target);
+  }, []);
+
+  // 列表/筛选/排序变化时写回快照，从详情返回时同步恢复。
+  useEffect(() => {
+    if (!loaded || loading || failed) return;
+    const snapshot: CollectionSnapshot = {
+      entries: items,
+      hasMore,
+      pageToken: pageTokenRef.current,
+      gameFilter,
+      sort,
+      keyword,
+      queryInput,
+      scrollTop: scrollTopRef.current,
+    };
+    writeFeedViewCache(cacheKey, snapshot, items.length);
+  }, [
+    cacheKey,
+    loaded,
+    loading,
+    failed,
+    items,
+    hasMore,
+    gameFilter,
+    sort,
+    keyword,
+    queryInput,
+  ]);
 
   const loadMore = useCallback(async () => {
     if (!userId || fetchInFlightRef.current || !hasMore) return;
@@ -460,7 +540,13 @@ export function FeedCollectionView({
         </div>
       ) : null}
 
-      <div className="min-h-0 flex-1 overflow-y-auto scroll-touch">
+      <div
+        ref={scrollRef}
+        className="min-h-0 flex-1 overflow-y-auto scroll-touch"
+        onScroll={(event) => {
+          scrollTopRef.current = event.currentTarget.scrollTop;
+        }}
+      >
         {loading && items.length === 0 ? (
           <LoadingBlock label={t("media_feed_page.loading")} minHeight={320} />
         ) : failed ? (

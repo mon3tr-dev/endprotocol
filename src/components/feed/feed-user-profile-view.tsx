@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Plus } from "lucide";
 import { MorphIcon } from "morphicons/react";
@@ -33,6 +40,11 @@ import {
   type FeedUserCenter,
   type FeedVolumeEntry,
 } from "@/types/feed";
+import {
+  readFeedViewCache,
+  restoreFeedScrollTop,
+  writeFeedViewCache,
+} from "@/utils/feedViewCache";
 
 /**
  * 作品列表每页条数。
@@ -46,6 +58,19 @@ import {
 const USER_ITEMS_PAGE_SIZE = 10;
 /** 触底提前量。弹窗内滚动，不需要整页那种 1.5 屏余量。 */
 const LOAD_MORE_MARGIN = "600px";
+
+interface ProfileSnapshot {
+  center: FeedUserCenter | null;
+  entries: FeedEntry[];
+  hasMore: boolean;
+  pageToken: string;
+  following: boolean;
+  tab: "items" | "volumes";
+  volumes: FeedVolumeEntry[] | null;
+  volumesHasMore: boolean;
+  volumeToken: string;
+  scrollTop: number;
+}
 
 export interface FeedUserProfileViewProps {
   /** 打开谁的首页 */
@@ -121,20 +146,30 @@ export function FeedUserProfileView({
    */
   const avatarFlip = useSharedElementFlip(true, origin);
 
-  const [center, setCenter] = useState<FeedUserCenter | null>(null);
-  const [items, setItems] = useState<FeedEntry[]>([]);
+  const cacheKey = `feed:profile:${userId}:${authorId}`;
+  const restoredRef = useRef<ProfileSnapshot | null | undefined>(undefined);
+  if (restoredRef.current === undefined) {
+    restoredRef.current =
+      readFeedViewCache<ProfileSnapshot>(cacheKey) ?? null;
+  }
+  const restored = restoredRef.current;
+
+  const [center, setCenter] = useState<FeedUserCenter | null>(
+    () => restored?.center ?? null,
+  );
+  const [items, setItems] = useState<FeedEntry[]>(() => restored?.entries ?? []);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [hasMore, setHasMore] = useState(false);
+  const [hasMore, setHasMore] = useState(() => restored?.hasMore ?? false);
   /** 本地关注状态（服务端快照回来后覆盖） */
-  const [following, setFollowing] = useState(false);
+  const [following, setFollowing] = useState(() => restored?.following ?? false);
   /** 关注请求进行中（防连点） */
   const [followBusy, setFollowBusy] = useState(false);
   /** 正在提交互动的那一条（禁用其按钮，防连点） */
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
 
-  const pageTokenRef = useRef("");
+  const pageTokenRef = useRef(restored?.pageToken ?? "");
   const fetchInFlightRef = useRef(false);
   /** 会话栅栏：切换作者时丢弃上一次的迟到响应 */
   const sessionRef = useRef(0);
@@ -146,7 +181,9 @@ export function FeedUserProfileView({
   const loadMoreRef = useRef<() => Promise<void>>(async () => {});
 
   /* ---------- 「作品 / 合集」两个 Tab ---------- */
-  const [tab, setTab] = useState<"items" | "volumes">("items");
+  const [tab, setTab] = useState<"items" | "volumes">(
+    () => restored?.tab ?? "items",
+  );
   /**
    * 合集列表。
    *
@@ -156,11 +193,15 @@ export function FeedUserProfileView({
    * `null` = 还没拉过（首次切过去时触发）；`[]` = 拉过且确实为空。
    * 用 `null` 而不是 `[]` 才能区分「没拉」与「没有」。
    */
-  const [volumes, setVolumes] = useState<FeedVolumeEntry[] | null>(null);
+  const [volumes, setVolumes] = useState<FeedVolumeEntry[] | null>(
+    () => restored?.volumes ?? null,
+  );
   const [volumesLoading, setVolumesLoading] = useState(false);
   const [volumesFailed, setVolumesFailed] = useState(false);
-  const [volumesHasMore, setVolumesHasMore] = useState(false);
-  const volumeTokenRef = useRef("");
+  const [volumesHasMore, setVolumesHasMore] = useState(
+    () => restored?.volumesHasMore ?? false,
+  );
+  const volumeTokenRef = useRef(restored?.volumeToken ?? "");
   const volumesInFlightRef = useRef(false);
   /** 合集网格的触底哨兵（与作品瀑布流那个分开：同一时刻只有一段在场） */
   const volumesSentinelRef = useRef<HTMLDivElement | null>(null);
@@ -174,6 +215,12 @@ export function FeedUserProfileView({
    * 翻不动了。两份数据各有各的会话，互不干扰。
    */
   const volumeSessionRef = useRef(0);
+
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const scrollTopRef = useRef(restored?.scrollTop ?? 0);
+  const pendingScrollRef = useRef(restored?.scrollTop ?? 0);
+  const restoredAuthorRef = useRef(restored ? authorId : null);
+  const skipResetAuthorRef = useRef(restored ? authorId : null);
 
   /**
    * 拉主页 + 第一页作品。
@@ -220,8 +267,52 @@ export function FeedUserProfileView({
   }, [authorId, userId]);
 
   useEffect(() => {
+    if (restoredAuthorRef.current === authorId) return;
+    restoredAuthorRef.current = null;
     void loadProfile();
-  }, [loadProfile]);
+  }, [authorId, loadProfile]);
+
+  useLayoutEffect(() => {
+    const target = pendingScrollRef.current;
+    if (target <= 0) return;
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    pendingScrollRef.current = 0;
+    restoreFeedScrollTop(scroller, target);
+  }, []);
+
+  // 作品/合集/关注态变化时写回快照，从详情返回时同步恢复。
+  useEffect(() => {
+    if (!center || loading || failed) return;
+    const snapshot: ProfileSnapshot = {
+      center,
+      entries: items,
+      hasMore,
+      pageToken: pageTokenRef.current,
+      following,
+      tab,
+      volumes,
+      volumesHasMore,
+      volumeToken: volumeTokenRef.current,
+      scrollTop: scrollTopRef.current,
+    };
+    writeFeedViewCache(
+      cacheKey,
+      snapshot,
+      items.length + (volumes?.length ?? 0),
+    );
+  }, [
+    cacheKey,
+    center,
+    items,
+    hasMore,
+    following,
+    tab,
+    volumes,
+    volumesHasMore,
+    loading,
+    failed,
+  ]);
 
   /**
    * 关闭或切换作者时清空。
@@ -346,6 +437,8 @@ export function FeedUserProfileView({
    * 作者的合集列表 —— 数据错人比空白更糟。
    */
   useEffect(() => {
+    if (skipResetAuthorRef.current === authorId) return;
+    skipResetAuthorRef.current = null;
     setVolumes(null);
     setVolumesFailed(false);
     setVolumesHasMore(false);
@@ -593,7 +686,13 @@ export function FeedUserProfileView({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto scroll-touch">
+      <div
+        ref={scrollRef}
+        className="min-h-0 flex-1 overflow-y-auto scroll-touch"
+        onScroll={(event) => {
+          scrollTopRef.current = event.currentTarget.scrollTop;
+        }}
+      >
         {loading ? (
           <LoadingBlock
             label={t("media_feed_page.loading_profile")}

@@ -1399,6 +1399,7 @@ Tauri 的 `emit` 每次调用就是一次 webview 的 `evaluate_script`：序列
 | `set_skland_comment_like` / `set_skland_feed_attitude` | :101 / :107 | `user_id, comment_id, on`; or `user_id, item_id, attitude_id, on` | `set_comment_like` / `set_item_attitude` | `()` |
 | `block_skland_user` / `delete_skland_feed_item` | :113 / :119 | `user_id, target_user_id, black`; or `user_id, item_id` | `set_user_block` / `delete_item` | `()` |
 | `search_skland_web` | :126 | `user_id, tab, keyword, sort_type?, view_kind?, page_token?, page_size?, list_id?` | `search_web` → item / guide / user / tag endpoints | `Value` |
+| `search_skland_mention_users` | :132 | `user_id, keyword, page_token?, page_size?` | `search_mention_users` → `/web/v1/user/search` / `/web/v1/user/rec`（`kind=1`） | `Value` |
 | `get_skland_user_collection` | :132 | `user_id, owner_id, page_token?, page_size?, list_id?` | `fetch_user_collection` → `/web/v2/action/collected-items` | `FeedPage` |
 | `get_skland_creation_items` / `get_skland_creation_counts` | :138 / :144 | `user_id, audit_status?, view_kind?, page_number?, page_size?`; counts takes `view_kind?` | `/web/v2/creation/item/web-list` | `FeedPage` / `Value` |
 | `get_skland_creation_detail` | :150 | `user_id, item_id` | `get_creation_detail` → `GET /web/v2/item` | `Value` |
@@ -1410,7 +1411,7 @@ Tauri 的 `emit` 每次调用就是一次 webview 的 `evaluate_script`：序列
 
 ## 汇总
 
-- 命令总数：**207 个唯一命令**（含 `feed_web.rs` 25 个；222 处 `#[tauri::command]` 定义含平台 `cfg` 重复项，按名称去重）。IPC 对照见 [ipc_index.md](../ipc_index.md)。
+- 命令总数：**208 个唯一命令**（含 `feed_web.rs` 26 个；223 处 `#[tauri::command]` 定义含平台 `cfg` 重复项，按名称去重）。IPC 对照见 [ipc_index.md](../ipc_index.md)。
 - 事件 emit：`launcher-progress`（launcher.rs）、`download-progress`（updater.rs）。
 - 关键配置键：`account_token_*`（含 `cred`/`token`/`hytoken`/`device_token`/`roles[]`/`user_info`；`roles[]` 内含 `bindingUid` 与 `u8Authorized`）、`selected_account_id`、`card_settings.{card_id}`、`tray_user_info`、`proxy_config`（代理设置，写入后同步刷新全局代理缓存），以及前端侧的 `system_resource_defaults` / `todo_lists` / `todo_defaults`（经 config 命令读写）；相关本地文件：`gacha_avatar_map.json`、`total.json`、`backgrounds/bg.webp`。
 - 主要状态（managed state）：`Arc<std::sync::Mutex<ConfigService>>`（config/tray/proxy 直接用）、`Arc<tokio::sync::Mutex<AccountService>>`（account/attendance/card_config/gacha）、`Arc<GachaService>`、`Arc<GameLauncherService>`（无外层锁，长任务由内部 `write_gate` 串行）、`Arc<std::sync::Mutex<SystemResourceService>>`（见 `lib.rs` 的 `setup`）。

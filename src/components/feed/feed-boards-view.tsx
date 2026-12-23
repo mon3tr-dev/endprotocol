@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import clsx from "clsx";
 import { useTranslation } from "react-i18next";
 
@@ -33,6 +40,11 @@ import type {
   FeedWebTagHit,
 } from "@/types/feedWeb";
 import { FEED_GAME_LABEL_KEY, type FeedEntry, type FeedPage, type FeedView } from "@/types/feed";
+import {
+  readFeedViewCache,
+  restoreFeedScrollTop,
+  writeFeedViewCache,
+} from "@/utils/feedViewCache";
 
 interface CommonProps {
   userId: string;
@@ -119,25 +131,64 @@ interface LoadOptions {
   sortType?: BoardSort;
   contentCategoryId?: number;
   tagId?: string;
+  requestKey?: string;
 }
 
 type DiscoveryPage = Pick<FeedPage, "list" | "pageToken" | "hasMore">;
 
-function useDiscovery(userId: string, mode: "category" | "tag") {
-  const [entries, setEntries] = useState<FeedEntry[]>([]);
+interface DiscoverySnapshot {
+  requestKey: string;
+  entries: FeedEntry[];
+  hasMore: boolean;
+  pageToken: string;
+  listId: string;
+  bulletins: FeedBulletin[];
+  live: { liveId: string; name: string } | null;
+  hotTags: FeedTagInfo[];
+  tagInfo: FeedTagInfo | null;
+  gameId: number;
+  cateId: number | null;
+  sort: BoardSort;
+  tagSort: BoardSort;
+  contentCategoryId: number;
+  attitudeOptions: FeedAttitudeOption[];
+  scrollTop: number;
+}
+
+interface DiscoveryInitial {
+  requestKey?: string;
+  entries?: FeedEntry[];
+  hasMore?: boolean;
+  pageToken?: string;
+  listId?: string;
+  bulletins?: FeedBulletin[];
+  live?: { liveId: string; name: string } | null;
+  hotTags?: FeedTagInfo[];
+  tagInfo?: FeedTagInfo | null;
+}
+
+function useDiscovery(
+  userId: string,
+  mode: "category" | "tag",
+  initial: DiscoveryInitial = {},
+) {
+  const [entries, setEntries] = useState<FeedEntry[]>(() => initial.entries ?? []);
   const [loading, setLoading] = useState(false);
   const [more, setMore] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [hasMore, setHasMore] = useState(false);
+  const [hasMore, setHasMore] = useState(() => initial.hasMore ?? false);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState("");
-  const [bulletins, setBulletins] = useState<FeedBulletin[]>([]);
-  const [live, setLive] = useState<{ liveId: string; name: string } | null>(null);
-  const [hotTags, setHotTags] = useState<FeedTagInfo[]>([]);
-  const [tagInfo, setTagInfo] = useState<FeedTagInfo | null>(null);
-  const token = useRef("");
+  const [bulletins, setBulletins] = useState<FeedBulletin[]>(() => initial.bulletins ?? []);
+  const [live, setLive] = useState<{ liveId: string; name: string } | null>(
+    () => initial.live ?? null,
+  );
+  const [hotTags, setHotTags] = useState<FeedTagInfo[]>(() => initial.hotTags ?? []);
+  const [tagInfo, setTagInfo] = useState<FeedTagInfo | null>(() => initial.tagInfo ?? null);
+  const [loadedKey, setLoadedKey] = useState(() => initial.requestKey ?? "");
+  const token = useRef(initial.pageToken ?? "");
   const generation = useRef(0);
-  const listId = useRef("");
+  const listId = useRef(initial.listId ?? "");
 
   const readHotTags = useCallback(
     async (gameId: number): Promise<FeedTagInfo[]> => {
@@ -161,6 +212,41 @@ function useDiscovery(userId: string, mode: "category" | "tag") {
     [userId],
   );
 
+  const loadCategoryExtras = useCallback(
+    async (seq: number, gameId: number, cateId: number, isRecommend: boolean) => {
+      try {
+        const [listBulletins, nav, tags] = await Promise.all([
+          fetchSklandBulletins(userId, gameId, cateId),
+          isRecommend ? fetchSklandLiveNav(userId) : Promise.resolve(null),
+          isRecommend ? readHotTags(gameId) : Promise.resolve([]),
+        ]);
+        if (seq !== generation.current) return;
+        setBulletins(listBulletins.filter((item) => Boolean(item.link)));
+        setLive(
+          nav?.visible && nav.liveId
+            ? { liveId: nav.liveId, name: nav.name || "" }
+            : null,
+        );
+        setHotTags(tags);
+      } catch {
+        /* 附加块失败时保留已有/空状态，列表本身不受影响 */
+      }
+    },
+    [readHotTags, userId],
+  );
+
+  const loadTagInfo = useCallback(
+    async (seq: number, tagId: string) => {
+      try {
+        const info = await fetchSklandTag(userId, tagId);
+        if (seq === generation.current && info) setTagInfo(info);
+      } catch {
+        /* 话题头部信息属于附加块 */
+      }
+    },
+    [userId],
+  );
+
   const load = useCallback(
     async (options: LoadOptions = {}) => {
       const seq = ++generation.current;
@@ -177,6 +263,7 @@ function useDiscovery(userId: string, mode: "category" | "tag") {
         setLive(null);
         setHotTags([]);
         setTagInfo(null);
+        setLoadedKey("");
       }
 
       try {
@@ -231,24 +318,10 @@ function useDiscovery(userId: string, mode: "category" | "tag") {
           }
           setHasMore(page.hasMore);
           token.current = page.pageToken || "";
+          if (!append) setLoadedKey(options.requestKey ?? "");
 
           if (!append) {
-            const extras = async () => {
-              const [listBulletins, nav, tags] = await Promise.all([
-                fetchSklandBulletins(userId, gameId, cateId),
-                isRecommend ? fetchSklandLiveNav(userId) : Promise.resolve(null),
-                isRecommend ? readHotTags(gameId) : Promise.resolve([]),
-              ]);
-              if (seq !== generation.current) return;
-              setBulletins(listBulletins.filter((item) => Boolean(item.link)));
-              setLive(
-                nav?.visible && nav.liveId
-                  ? { liveId: nav.liveId, name: nav.name || "" }
-                  : null,
-              );
-              setHotTags(tags);
-            };
-            void extras();
+            void loadCategoryExtras(seq, gameId, cateId, isRecommend);
           }
         } else if (mode === "tag") {
           if (!append) listId.current = options.listId ?? crypto.randomUUID();
@@ -276,11 +349,10 @@ function useDiscovery(userId: string, mode: "category" | "tag") {
           }
           setHasMore(page.hasMore);
           token.current = page.pageToken || "";
+          if (!append) setLoadedKey(options.requestKey ?? "");
 
           if (!append) {
-            void fetchSklandTag(userId, tagId).then((info) => {
-              if (seq === generation.current && info) setTagInfo(info);
-            });
+            void loadTagInfo(seq, tagId);
           }
         }
       } catch (cause) {
@@ -295,7 +367,21 @@ function useDiscovery(userId: string, mode: "category" | "tag") {
         }
       }
     },
-    [mode, readHotTags, userId],
+    [loadCategoryExtras, loadTagInfo, mode, userId],
+  );
+
+  const reloadExtras = useCallback(
+    (gameId: number, cateId: number, cateKind: number) => {
+      void loadCategoryExtras(generation.current, gameId, cateId, cateKind === 30);
+    },
+    [loadCategoryExtras],
+  );
+
+  const reloadTagInfo = useCallback(
+    (tagId: string) => {
+      void loadTagInfo(generation.current, tagId);
+    },
+    [loadTagInfo],
   );
 
   const patch = useCallback(
@@ -333,6 +419,13 @@ function useDiscovery(userId: string, mode: "category" | "tag") {
     },
     [busyId, patch, userId],
   );
+  const patchTagInfoFollow = useCallback((follow: boolean) => {
+    setTagInfo((prev) =>
+      prev
+        ? { ...prev, relation: { ...prev.relation, follow } }
+        : prev,
+    );
+  }, []);
   const collect = useCallback(
     async (entry: FeedEntry) => {
       const id = entry.item.id;
@@ -380,9 +473,14 @@ function useDiscovery(userId: string, mode: "category" | "tag") {
     hotTags,
     tagInfo,
     token,
+    listId,
+    loadedKey,
     load,
+    reloadExtras,
+    reloadTagInfo,
     like,
     collect,
+    patchTagInfoFollow,
     busyId,
   };
 }
@@ -869,10 +967,12 @@ function TagHero({
   userId,
   info,
   onOpenLink,
+  onFollowingChange,
 }: {
   userId: string;
   info: FeedTagInfo | null;
   onOpenLink: CommonProps["onOpenLink"];
+  onFollowingChange?: (following: boolean) => void;
 }) {
   const { t } = useTranslation();
   const [following, setFollowing] = useState(false);
@@ -941,9 +1041,11 @@ function TagHero({
             setBusy(true);
             setError("");
             setFollowing(next);
+            onFollowingChange?.(next);
             void setSklandTagFollow(userId, info.tag.id, next).then((result) => {
               if (!result.ok) {
                 setFollowing(!next);
+                onFollowingChange?.(!next);
                 setError(result.message);
               }
               setBusy(false);
@@ -984,27 +1086,53 @@ export function FeedDiscoveryView({
 }: FeedDiscoveryProps) {
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const cacheKey = startTagId
+    ? `feed:discovery:tag:${userId}:${startTagId}`
+    : `feed:discovery:boards:${userId}`;
+  const restoredRef = useRef<DiscoverySnapshot | null | undefined>(undefined);
+  if (restoredRef.current === undefined) {
+    restoredRef.current =
+      readFeedViewCache<DiscoverySnapshot>(cacheKey) ?? null;
+  }
+  const restored = restoredRef.current;
   const [gameId, setGameId] = useState<number>(
-    initialGameId ?? boards[0]?.game.gameId ?? 1,
+    () => restored?.gameId ?? initialGameId ?? boards[0]?.game.gameId ?? 1,
   );
-  const [cateId, setCateId] = useState<number | null>(null);
+  const [cateId, setCateId] = useState<number | null>(
+    () => restored?.cateId ?? null,
+  );
   const [sort, setSort] = useState<BoardSort>(() => {
+    if (restored) return restored.sort;
     if (startTagId) return initialSort ?? 1;
     const firstGame = boards.find((b) => b.game.gameId === initialGameId) ?? boards[0];
     const firstCate = firstGame?.cates[0];
     return firstCate ? cateDefaultSort(firstCate) : initialSort ?? 4;
   });
-  const [tagSort, setTagSort] = useState<BoardSort>(initialSort ?? 1);
-  const [contentCategoryId, setContentCategoryId] = useState(0);
+  const [tagSort, setTagSort] = useState<BoardSort>(
+    () => restored?.tagSort ?? initialSort ?? 1,
+  );
+  const [contentCategoryId, setContentCategoryId] = useState(
+    () => restored?.contentCategoryId ?? 0,
+  );
 
   const board = boards.find((item) => item.game.gameId === gameId) ?? boards[0];
   const cate = board?.cates.find((item) => item.id === cateId) ?? board?.cates[0];
-  const state = useDiscovery(userId, startTagId ? "tag" : "category");
-  const [attitudeOptions, setAttitudeOptions] = useState<FeedAttitudeOption[]>([]);
+  const state = useDiscovery(userId, startTagId ? "tag" : "category", restored ?? undefined);
+  const [attitudeOptions, setAttitudeOptions] = useState<FeedAttitudeOption[]>(
+    () => restored?.attitudeOptions ?? [],
+  );
+  const scrollTopRef = useRef(restored?.scrollTop ?? 0);
+  const pendingScrollRef = useRef(restored?.scrollTop ?? 0);
+  const skipRequestRef = useRef<string | null>(restored?.requestKey ?? null);
+
+  const requestKey = startTagId
+    ? `tag:${startTagId}:${tagSort}`
+    : board && cate
+      ? `cat:${board.game.gameId}:${cate.id}:${cate.kind === 30 ? 4 : cate.kind === 100 ? 2 : sort}:${cate.kind === 100 ? contentCategoryId : 0}`
+      : "";
 
   useEffect(() => {
     let active = true;
-    setAttitudeOptions([]);
     void fetchSklandAttitudeConfig(userId).then((options) => {
       if (active) setAttitudeOptions(options);
     });
@@ -1012,6 +1140,66 @@ export function FeedDiscoveryView({
       active = false;
     };
   }, [userId]);
+
+  useLayoutEffect(() => {
+    const target = pendingScrollRef.current;
+    if (target <= 0) return;
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    pendingScrollRef.current = 0;
+    restoreFeedScrollTop(scroller, target);
+  }, [Boolean(board), startTagId]);
+
+  // 内容变化时写回有界快照：返回同一视图时同步恢复首屏/已翻页/滚动位置。
+  useEffect(() => {
+    if (!state.loadedKey || state.loading || state.failed) return;
+    if (state.loadedKey !== requestKey) return;
+    const snapshot: DiscoverySnapshot = {
+      requestKey,
+      entries: state.entries,
+      hasMore: state.hasMore,
+      pageToken: state.token.current,
+      listId: state.listId.current,
+      bulletins: state.bulletins,
+      live: state.live,
+      hotTags: state.hotTags,
+      tagInfo: state.tagInfo,
+      gameId: board?.game.gameId ?? gameId,
+      cateId: cate?.id ?? cateId,
+      sort,
+      tagSort,
+      contentCategoryId,
+      attitudeOptions,
+      scrollTop: scrollTopRef.current,
+    };
+    writeFeedViewCache(
+      cacheKey,
+      snapshot,
+      snapshot.entries.length + snapshot.bulletins.length + snapshot.hotTags.length,
+    );
+  }, [
+    state.loadedKey,
+    state.loading,
+    state.failed,
+    state.entries,
+    state.hasMore,
+    state.bulletins,
+    state.live,
+    state.hotTags,
+    state.tagInfo,
+    state.token,
+    state.listId,
+    requestKey,
+    cacheKey,
+    board?.game.gameId,
+    cate?.id,
+    gameId,
+    cateId,
+    sort,
+    tagSort,
+    contentCategoryId,
+    attitudeOptions,
+  ]);
 
   const gameNames = useMemo(
     () => new Map(boards.map((item) => [item.game.gameId, item.game.name])),
@@ -1044,6 +1232,11 @@ export function FeedDiscoveryView({
 
   useEffect(() => {
     if (startTagId || !board || !cate) return;
+    if (skipRequestRef.current === requestKey) {
+      state.reloadExtras(board.game.gameId, cate.id, cate.kind);
+      return;
+    }
+    skipRequestRef.current = null;
     void state.load({
       gameId: board.game.gameId,
       cateId: cate.id,
@@ -1051,6 +1244,7 @@ export function FeedDiscoveryView({
       sortType: cate.kind === 30 ? 4 : cate.kind === 100 ? 2 : sort,
       contentCategoryId:
         cate.kind === 100 && contentCategoryId > 0 ? contentCategoryId : undefined,
+      requestKey,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -1065,7 +1259,13 @@ export function FeedDiscoveryView({
 
   useEffect(() => {
     if (!startTagId) return;
-    void state.load({ tagId: String(startTagId), sortType: tagSort });
+    if (skipRequestRef.current === requestKey) {
+      // 快照里已带话题信息就直接用（含关注态），缺失时才补拉
+      if (!state.tagInfo) state.reloadTagInfo(String(startTagId));
+      return;
+    }
+    skipRequestRef.current = null;
+    void state.load({ tagId: String(startTagId), sortType: tagSort, requestKey });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [startTagId, tagSort]);
 
@@ -1077,6 +1277,7 @@ export function FeedDiscoveryView({
     setCateId(nextCate?.id ?? null);
     setSort(cateDefaultSort(nextCate));
     setContentCategoryId(0);
+    scrollTopRef.current = 0;
     scrollRef.current?.scrollTo({ top: 0 });
   };
 
@@ -1090,7 +1291,7 @@ export function FeedDiscoveryView({
 
   const refresh = () => {
     if (startTagId) {
-      void state.load({ tagId: String(startTagId), sortType: tagSort });
+      void state.load({ tagId: String(startTagId), sortType: tagSort, requestKey });
       return;
     }
     if (!board || !cate) {
@@ -1104,6 +1305,7 @@ export function FeedDiscoveryView({
       sortType: cate.kind === 100 ? 2 : cate.kind === 30 ? 4 : sort,
       contentCategoryId:
         cate.kind === 100 && contentCategoryId > 0 ? contentCategoryId : undefined,
+      requestKey,
     });
   };
 
@@ -1274,12 +1476,16 @@ export function FeedDiscoveryView({
         <div
           ref={scrollRef}
           className="min-h-0 flex-1 overflow-y-auto scroll-touch"
+          onScroll={(event) => {
+            scrollTopRef.current = event.currentTarget.scrollTop;
+          }}
         >
           <div className="mx-auto flex w-full max-w-6xl flex-col gap-3 p-3 sm:p-4 wide:p-6">
             <TagHero
               userId={userId}
               info={state.tagInfo}
               onOpenLink={onOpenLink}
+              onFollowingChange={state.patchTagInfoFollow}
             />
             <section className="lg-material flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-separator/50 p-2.5">
               <span className="px-1 text-xs font-semibold text-foreground">
@@ -1366,6 +1572,9 @@ export function FeedDiscoveryView({
         <div
           ref={scrollRef}
           className="min-h-0 min-w-0 flex-1 overflow-y-auto scroll-touch"
+          onScroll={(event) => {
+            scrollTopRef.current = event.currentTarget.scrollTop;
+          }}
         >
           <main className="flex min-w-0 flex-col gap-3">
             <MobileGameTabs

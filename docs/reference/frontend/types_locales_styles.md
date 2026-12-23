@@ -149,6 +149,8 @@
 | `FeedCate` / `FeedBoard` / `FeedBulletin` / `FeedLiveNav` / `FeedAttitudeOption` | 版区、公告、直播入口与帖子表态选项 |
 | `FeedTagStats` / `FeedTagInfo` / `FeedTagFeedPage` | 话题详情、统计与分页流 |
 | `FeedWebCommentPage` / `FeedCommentDraft` / `FeedCommentOrder` | 网页评论原始分页、评论提交草稿与排序 |
+| `FeedMentionUser` / `FeedMentionPage` / `FeedCommentExtra` / `FeedCommentMention` | @ 提及候选、表情选择器条目（`emoji` / `sticker`）与已选提及 |
+| `buildWebCommentDraft(options)` | 详情评论序列化：文本与 `@昵称` 拆段落为 `text` / `at` 内容 + `textSlice` / `atSlice`；小表情写 `[​文案​]`；大贴纸写 `{type:"emoji", id}`；图片进 `imageListSlice`（v1 `format`） |
 | `FeedWebUserHit` / `FeedWebTagHit` / `FeedWebSearchPage<T>` | 搜索命中与分页响应 |
 | `FeedUploadedImage` / `FeedDraft` / `FeedReplyRaw` | 上传图片、创作草稿与回复条目 |
 | `webCommentEntries(rows)` | 将网页版 `{meta, subMetas}` 评论包装为通用 `FeedCommentEntry`，保留网页评论数据 |
@@ -319,6 +321,7 @@
 | `.hls-video-shell:fullscreen` | 约 1348-1380 | HLS 播放器全屏铺满（`100vw × 100vh` + `max-height:none`）。全屏元素进 top layer 后祖先的 `overflow-hidden` / `max-height` 不再约束它，但**自身尺寸仍取原计算值**（推流页外层带 `aspect-ratio` + `max-height:52vh`），不显式铺满就只剩一小块 |
 | `.hls-video-shell input[type=range]` | 同上 | 进度条 / 音量条的原生轨道与滑块统一透明：交互与无障碍语义留给 range，视觉由旁边自绘的 div 承担 |
 | `@keyframes flip-out` / `.flip-out` | 约 1552-1578 | 内容详情视图的**关闭**动画：`opacity 1→0` + `scale(0.98)`，`--lg-dur-base` + `--lg-ease-exit`，`transform-origin: center center`，`pointer-events: none` 防连点。⚠️ fill-mode 是 `forwards`（**退出**动画的豁免，见下条约定）——用 `backwards` 会在动画结束到卸载之间闪回一帧全不透明。**不做反向 FLIP 缩回卡片**：详情打开期间列表是卸载的，缩回去只露出空背景 |
+| `@keyframes feed-view-enter` / `.feed-view-enter` | 约 1600 | 详情关闭时的**底层视图交叉淡入**：`opacity 0→1`，时长/缓动与 `.flip-out` 同步（`--lg-dur-base`）。这是退出过渡的短暂豁免（结束后恢复 `opacity:1`，不长期停留半透明），配合详情淡出避免中间露出空背景；fill-mode 用 `backwards` |
 
 **动效令牌（`:root` 内，「动效令牌」注释块）**：`--lg-dur-fast`(180ms)/`--lg-dur-base`(260ms)/`--lg-dur-press`(340ms)/`--lg-dur-slow`(420ms)/`--lg-dur-page`(500ms) 五档时长——fast 只给颜色/背景等瞬时反馈，press 是 hover 位移与开关滑块的档位；`--lg-ease-standard`(0.2,0,0,1)/`--lg-ease-emphasized`(0.16,1,0.3,1)/`--lg-ease-glide`(0.33,1,0.68,1，位移主力，无过冲)/`--lg-ease-spring`(0.34,1.2,0.64,1，hover/按压缩放这类小反馈)/`--lg-ease-inertia`(0.34,1.4,0.64,1，滑块/拨杆/指示器的位移——过冲必须够明显才有惯性，spring 的 1.2 只有约 4%，49px 的拨杆才弹 2px，肉眼等于没有；实测峰值 inertia 1.053 / spring 1.098)/`--lg-ease-exit`(0.4,0,1,1) 六族缓动；`--lg-shift-1/2/3`(8/16/24px) 位移尺度。`@theme` 另将 Tailwind 的 `--default-transition-duration/timing-function` 指到 press/glide，裸 `transition-*` 不再落回 150ms/ease。全部 keyframes 与 `.animate-*`、`.interactive-hover`/`.card-hover` 等工具类统一引用这些变量；`scale-in` 入场幅度为 `-8px + scale(0.9)`、slow 档、`transform-origin: top center`。**入场动画约定**：只做位移/缩放（transform），**不做淡入**——`opacity` 一旦小于 1，该元素及后代的玻璃在整段动画里都会失效；fill-mode 一律用 `backwards`（`.animate-scale-in` / `.animate-resource-page` / `.animate-list-item` / `.page-transition-*` / `.animate-banner-push-in-*` / `.elapsed-digit` 已统一，`.titlebar-knob-in-*` 原本就是），只有**退出**动画保留 `both`/`forwards`（`.animate-banner-push-out-*` / `.flip-out`）——`both`/`forwards` 会把动画属性永久留在元素上，使它成为 backdrop root 并废掉自身及后代的玻璃（退出动画的元素随即被卸载，代价为零）。理由与实测数据见上「backdrop root 约束」。
 

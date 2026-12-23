@@ -1594,6 +1594,25 @@ POST /web/v1/comment/post
 `POST /web/v1/oss/sts` 取得短时票据，再用票据返回的表单字段向指定 OSS 地址上传；
 不要把 Skland 凭据附到对象存储请求。
 
+行内元素与 slices 的对应关系（来自官方 bundle）：
+
+| 类型 | 段落 `contents` 项 | 对应 slice / 说明 |
+|---|---|---|
+| 纯文本 | `{type:"text", contentId}` | `textSlice: {id, c}`；`contentId` 与 slice `id` 自增匹配 |
+| 小表情（emoji） | `{type:"text", contentId}` | `textSlice` 写入 `[​文案​]`（方括号内带零宽字符 `\u200b`），服务端按文案识别 |
+| 大贴纸（sticker） | `{type:"emoji", id:<贴纸 id>}` | 不带 `contentId` / slice；id 来自 `GET https://zonai.skland.com/api/v1/sticker-category/list`（`data.list` 为贴纸分类，`data.emoji` 为小表情，图片地址 `cdn + "/" + path`） |
+| @ 提及 | `{type:"at", contentId}` | `atSlice: {id, c:<昵称>, u:<用户 id>}` |
+| 图片 | — | 上传结果对象进 `imageListSlice`（最多 9 张；字段 `id` / `url` / `width` / `height` / `size` / `format`） |
+
+@ 提及候选来自 `GET /web/v1/user/search?keyword=&kind=1&pageToken=&pageSize=`；
+空关键词改用 `GET /web/v1/user/rec?kind=1&pageToken=&pageSize=`（官方 bundle 中与
+`/web/v1/user/search` 同一模块，均固定 `kind=1`）。关键词最长 15 字，超出返回空列表。
+
+图片上传结果由 `/web/v1/oss/sts` 票据（`uploadURL` / `method` / `addressURL` / `body`）
+拼 multipart 上传得到，上传主机仅限 `.aliyuncs.com` 或 `bbs.hycdn.cn`；上传后返回
+`{id, url: addressURL, width, height, size, format}`。评论提交允许只含 `format`（纯表情 /
+@ 提及），此时 `text` 可为空，但仍受 500 字与最多 9 张图限制。
+
 | 操作 | 端点 | 请求 |
 |---|---|---|
 | 删除评论 | `POST /web/v1/comment/del` | `{id}` |
@@ -1611,6 +1630,7 @@ POST /web/v1/comment/post
 | 拉黑 / 移除黑名单 | `POST /web/v1/relation/change` | `{kind:3|4, userId}`；与关注/取关的 kind 1/2 分开 |
 | 删除作品 | `POST /web/v1/item/del` | `{id}` |
 | 搜索 | `/web/v2/search/item`、`/web/v2/search/walkthrough`、`/web/v1/search/user`、`/web/v1/search/tag` | item/guide 额外带 `viewKind`、`sortType`；页大小最大 10 |
+| @ 提及候选 | `GET /web/v1/user/search`、`GET /web/v1/user/rec` | 均固定 `kind=1`；带 `keyword` / `pageToken` / `pageSize`（空关键词走 `rec`）；关键词上限 15 字 |
 | 用户收藏内容 | `GET /web/v2/action/collected-items` | `userId`、`pageToken`、`pageSize`、`listId` |
 | 创作列表 / 详情 | `GET /web/v2/creation/item/web-list`、`GET /web/v2/item?id=` | 列表按 `auditStatus` / `viewKind` 过滤 |
 | 新建 / 更新作品 | `POST /web/v2/item/sub` / `POST /web/v2/item/upd` | 新建 / 更新的正文使用编辑器 document block-map 格式，含 `id`、`blockIds`、`blockMap`、`authorMap`、`version` |

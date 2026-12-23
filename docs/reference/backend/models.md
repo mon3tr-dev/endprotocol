@@ -571,7 +571,7 @@ derive 均为 `Serialize, Deserialize, Clone, Debug` + 容器 `rename_all = "cam
 | `FeedBulletin` / `FeedLiveNav` / `FeedAttitudeConfig` | 公告（含 `kind=1` 封面型与 `kind=2` 文字型、封面 / 背景色 / `rank`）、直播入口、帖子表态选项 |
 | `FeedTagDetail` / `FeedTagEntry` / `FeedTagPage` / `FeedTagRts` | 话题详情、话题流及统计 |
 | `FeedWebCommentEntry` / `FeedWebCommentPage` | 网页评论列表；原始 `meta` / `subMetas` 保留为 `Value`，不与 App 评论模型混用 |
-| `FeedCommentDraft` / `FeedCommentEmoji` / `FeedUploadedImage` | 评论写入请求与图片上传结果；正文 `format` / slices 由 service 归一化 |
+| `FeedCommentDraft` / `FeedCommentEmoji` / `FeedUploadedImage` | 评论写入请求与图片上传结果；正文 `format` / slices 由 service 归一化；`format` 存在时允许只带 `atSlice` / 贴纸 / `imageListSlice` 的评论 |
 | `FeedDraftPayload` | 作品编辑器输入：游戏 / 分区 / 分类、tag id、文本文档、图片和发布选项 |
 | `FeedUploadTicket` | `/web/v1/oss/sts` 返回的上传地址、方法与 multipart 字段 |
 | `FeedCreationCounts` / `FeedSimpleResult` | 创作计数与简单 id / 计数响应 |
