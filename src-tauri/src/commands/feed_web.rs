@@ -43,9 +43,15 @@ pub async fn get_skland_attitude_config(state: State<'_, Arc<Mutex<AccountServic
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn get_skland_category_feed(state: State<'_, Arc<Mutex<AccountService>>>, user_id: String, game_id: i32, cate_id: i32, sort_type: Option<i32>, subkind: Option<i32>, page_token: Option<String>, page_size: Option<i32>, list_id: Option<String>) -> Result<FeedPage, String> {
+pub async fn get_skland_category_feed(state: State<'_, Arc<Mutex<AccountService>>>, user_id: String, game_id: i32, cate_id: i32, sort_type: Option<i32>, content_category_id: Option<i32>, page_token: Option<String>, page_size: Option<i32>, list_id: Option<String>) -> Result<FeedPage, String> {
     let (skland, cred, token) = creds!(state, user_id);
-    FeedWebService::fetch_category_feed(&skland, &cred, &token, game_id, cate_id, sort_type.unwrap_or(4), subkind, page_token.as_deref().unwrap_or(""), page_size.unwrap_or(10), list_id.as_deref()).await.map_err(|e| e.to_string())
+    FeedWebService::fetch_category_feed(&skland, &cred, &token, game_id, cate_id, sort_type.unwrap_or(4), content_category_id, page_token.as_deref().unwrap_or(""), page_size.unwrap_or(10), list_id.as_deref()).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn get_skland_web_recommend_feed(state: State<'_, Arc<Mutex<AccountService>>>, user_id: String, game_id: i32, page_token: Option<String>, page_size: Option<i32>, list_id: Option<String>) -> Result<FeedPage, String> {
+    let (skland, cred, token) = creds!(state, user_id);
+    FeedWebService::fetch_recommend_feed(&skland, &cred, &token, game_id, page_token.as_deref().unwrap_or(""), page_size.unwrap_or(10), list_id.as_deref()).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]

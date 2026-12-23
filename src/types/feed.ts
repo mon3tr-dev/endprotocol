@@ -358,7 +358,7 @@ export type FeedView =
   | { kind: "collection" }
   | { kind: "volume"; volumeId: string }
   | { kind: "relations" }
-  | { kind: "boards"; startTagId?: number | null; initialSort?: 1 | 2 | 4 }
+  | { kind: "boards"; startTagId?: number | null; initialSort?: 1 | 2 | 4; initialGameId?: number }
   | { kind: "tag"; tagId: number; origin?: DOMRect | null }
   | { kind: "compose"; editingId?: string | null; initial?: import("@/types/feedWeb").FeedDraft | Record<string, unknown> | null }
   | { kind: "creations" }

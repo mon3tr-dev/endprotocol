@@ -23,11 +23,17 @@ export function fetchSklandWebBoards(userId: string): Promise<FeedBoard[]> { ret
 export function fetchSklandLiveNav(userId: string): Promise<FeedLiveNav | null> { return read("get_skland_live_nav", { userId }, null, "load live nav"); }
 export function fetchSklandBulletins(userId: string, gameId: number, cateId = 0, subkind?: number): Promise<FeedBulletin[]> { return read("get_skland_bulletins", { userId, gameId, cateId, subkind }, [], "load bulletins"); }
 export function fetchSklandAttitudeConfig(userId: string): Promise<FeedAttitudeOption[]> { return read("get_skland_attitude_config", { userId }, [], "load attitude config"); }
-export interface CategoryFeedOptions { userId: string; gameId: number; cateId: number; sortType?: 1 | 2 | 4; subkind?: number; pageToken?: string; pageSize?: number; listId?: string; }
+export interface CategoryFeedOptions { userId: string; gameId: number; cateId: number; sortType?: 1 | 2 | 4; contentCategoryId?: number; pageToken?: string; pageSize?: number; listId?: string; }
 export function fetchSklandCategoryFeed(options: CategoryFeedOptions): Promise<FeedPage | null> {
-  const { userId, gameId, cateId, sortType = 4, subkind, pageToken = "", pageSize = 10, listId } = options;
+  const { userId, gameId, cateId, sortType = 4, contentCategoryId, pageToken = "", pageSize = 10, listId } = options;
   if (!gameId || !cateId) return Promise.resolve(null);
-  return read("get_skland_category_feed", { userId, gameId, cateId, sortType, subkind, pageToken, pageSize, listId }, null, "load category feed");
+  return read("get_skland_category_feed", { userId, gameId, cateId, sortType, contentCategoryId, pageToken, pageSize, listId }, null, "load category feed");
+}
+export interface BoardRecommendFeedOptions { userId: string; gameId: number; pageToken?: string; pageSize?: number; listId?: string; }
+export function fetchSklandBoardRecommendFeed(options: BoardRecommendFeedOptions): Promise<FeedPage | null> {
+  const { userId, gameId, pageToken = "", pageSize = 10, listId } = options;
+  if (!gameId) return Promise.resolve(null);
+  return read("get_skland_web_recommend_feed", { userId, gameId, pageToken, pageSize, listId }, null, "load board recommend feed");
 }
 export async function fetchSklandTag(userId: string, tagId: number | string): Promise<FeedTagInfo | null> { return read("get_skland_tag", { userId, tagId: String(tagId) }, null, "load tag"); }
 export async function fetchSklandTagFeed(options: { userId: string; tagId: string; sortType?: 1 | 2 | 4; pageToken?: string; pageSize?: number; listId?: string }): Promise<FeedTagFeedPage | null> {

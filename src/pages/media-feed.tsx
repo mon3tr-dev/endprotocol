@@ -13,7 +13,7 @@ import { GlassButton, SelectAvatar } from "@/components/ui/glass";
 import { EmptyState } from "@/components/ui/empty-state";
 import { LoadingBlock } from "@/components/ui/loading-block";
 import { PageHeader } from "@/components/ui/page-header";
-import { ChevronDownIcon, RefreshIcon } from "@/components/ui/app-icon";
+import { ChevronDownIcon, ChevronRightIcon, RefreshIcon } from "@/components/ui/app-icon";
 import { BellIcon, BookmarkIcon, EditIcon, SearchIcon, UsersIcon } from "@/components/icons";
 import { FeedWebComments } from "@/components/feed/feed-web-comments";
 import { FeedCard } from "@/components/feed/feed-card";
@@ -28,7 +28,8 @@ import { FeedCollectionView } from "@/components/feed/feed-collection-view";
 import { FeedVolumeView } from "@/components/feed/feed-volume-view";
 import { FeedRelationView } from "@/components/feed/feed-relation-view";
 import { FeedSegmented } from "@/components/feed/feed-segmented";
-import { FeedComposeView, FeedCreationsView, FeedDiscoveryView } from "@/components/feed/feed-discovery-views";
+import { FeedComposeView, FeedCreationsView } from "@/components/feed/feed-discovery-views";
+import { FeedDiscoveryView } from "@/components/feed/feed-boards-view";
 import {
   fetchSklandWebBoards,
   fetchSklandLiveNav,
@@ -443,12 +444,29 @@ export default function MediaFeedPage() {
    */
   const [feedTab, setFeedTab] = useState<"recommend" | "follow">("recommend");
   const [boards, setBoards] = useState<FeedBoard[]>([]);
+  const [boardsLoaded, setBoardsLoaded] = useState(false);
+  const [boardsFailed, setBoardsFailed] = useState(false);
+  const [boardsTick, setBoardsTick] = useState(0);
   const [liveNav, setLiveNav] = useState<{ liveId: string; name: string } | null>(null);
   const [bulletins, setBulletins] = useState<FeedBulletin[]>([]);
   useEffect(() => {
     if (!userId) return;
     let alive = true;
-    void fetchSklandWebBoards(userId).then((list) => { if (alive) setBoards(list); });
+    setBoardsLoaded(false);
+    setBoardsFailed(false);
+    void fetchSklandWebBoards(userId).then((list) => {
+      if (!alive) return;
+      setBoards(list);
+      setBoardsFailed(list.length === 0);
+      setBoardsLoaded(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [userId, boardsTick]);
+  useEffect(() => {
+    if (!userId) return;
+    let alive = true;
     void fetchSklandLiveNav(userId).then((nav) => { if (alive && nav?.visible) setLiveNav({ liveId: nav.liveId, name: nav.name }); });
     void fetchSklandBulletins(userId, gameId, 0).then((list) => { if (alive) setBulletins(list); });
     return () => { alive = false; };
@@ -1612,7 +1630,7 @@ export default function MediaFeedPage() {
           />
         ) : null}
         {currentView.kind === "boards" ? (
-          <FeedDiscoveryView key={`boards:${userId}`} userId={userId} boards={boards} onBack={popView} onOpenEntry={openEntry} onOpenAuthor={(id, avatar) => { const rect = avatar?.getBoundingClientRect(); openAuthor(id, rect && rect.width > 0 ? rect : null); }} onOpenLink={openNotificationLink} pushView={pushView} startTagId={currentView.startTagId} initialSort={currentView.initialSort} />
+          <FeedDiscoveryView key={`boards:${userId}`} userId={userId} boards={boards} boardsLoading={!boardsLoaded} boardsFailed={boardsFailed} onReloadBoards={() => setBoardsTick((tick) => tick + 1)} onBack={popView} onOpenEntry={openEntry} onOpenAuthor={(id, avatar) => { const rect = avatar?.getBoundingClientRect(); openAuthor(id, rect && rect.width > 0 ? rect : null); }} onOpenLink={openNotificationLink} pushView={pushView} startTagId={currentView.startTagId} initialSort={currentView.initialSort} initialGameId={currentView.initialGameId} />
         ) : currentView.kind === "tag" ? (
           <FeedDiscoveryView key={`tag:${currentView.tagId}:${userId}`} userId={userId} boards={boards} onBack={popView} onOpenEntry={openEntry} onOpenAuthor={(id, avatar) => { const rect = avatar?.getBoundingClientRect(); openAuthor(id, rect && rect.width > 0 ? rect : null); }} onOpenLink={openNotificationLink} pushView={pushView} startTagId={currentView.tagId} />
         ) : currentView.kind === "web-comments" ? (
@@ -1909,6 +1927,15 @@ export default function MediaFeedPage() {
               },
             ]}
           />
+          <button
+            type="button"
+            onClick={() => pushView({ kind: "boards" })}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-muted transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+          >
+            <UsersIcon className="h-3.5 w-3.5" />
+            <span className="min-w-0 flex-1 truncate">{t("media_feed_page.tab_boards")}</span>
+            <ChevronRightIcon className="h-3.5 w-3.5 opacity-70" />
+          </button>
         </section>
 
         {feedTab === "recommend" ? (

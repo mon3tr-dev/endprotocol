@@ -388,7 +388,8 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 - `FeedDetailView` + `EntryPatch`（`feed-detail-view.tsx`）
 - **`FeedUserProfileView`**（`feed-user-profile-view.tsx`）—— 作者主页 + 关注
 - **`FeedSearchView`**（`feed-search-view.tsx`）—— 搜索（热词 / 联想 / 结果）
-- **`FeedDiscoveryView` / `FeedComposeView` / `FeedCreationsView`**（`feed-discovery-views.tsx`）—— 版区 / 话题 / 创作管理
+- **`FeedDiscoveryView`**（`feed-boards-view.tsx`）—— 版区 / 话题发现（游戏栏、分区导航、官方筛选、公告 / 直播 / 热门话题、瀑布流）
+- **`FeedComposeView` / `FeedCreationsView`**（`feed-discovery-views.tsx`）—— 创作管理（编辑器 / 草稿 / 已发布 / 审核中）
 - **`FeedWebComments`**（`feed-web-comments.tsx`）—— 网页评论与楼中楼
 
 | 符号 | 位置 | 说明 |
@@ -430,7 +431,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 | `accountMenuOpen` / `accountOptions` | media-feed.tsx:417 / :1423 | 左侧头像/名称下拉菜单收纳创作、作品、版区、消息、收藏、关注/粉丝与账户切换；搜索单独置于其上方 |
 | `attitudeOptions` | media-feed.tsx:415 | 按账户读取表态配置并传给首页 `FeedCard`，用来显示帖子 `itemRts.attitudes` 中非默认态度的缩略贴纸 |
 | `autoAdvanceQueue` | media-feed.tsx:1408 | `videoQueue.length >= VIDEO_QUEUE_MIN ? videoQueue : undefined`，传给详情视图决定是否启用连播 |
-| `feedTab` / `setFeedTab` | media-feed.tsx:419 | 首页数据源：`"recommend"` / `"follow"`；「版区」入口直接压入 `viewStack` 打开 `FeedDiscoveryView`。切到「关注」走独立端点 `/api/v2/feed/index` |
+| `feedTab` / `setFeedTab` | media-feed.tsx:419 | 首页数据源：`"recommend"` / `"follow"`；侧栏「版区」入口与账户菜单都直接压入 `viewStack` 打开 `FeedDiscoveryView`（并传入 `initialGameId`）。切到「关注」走独立端点 `/api/v2/feed/index` |
 | `pinnedUserId` / `setPinnedUserId` | media-feed.tsx:938 | 被固定的 Feed 账户（设置项「Feed 固定账户」）。空串 = 不固定 |
 
 **备注**：

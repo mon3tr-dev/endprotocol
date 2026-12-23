@@ -4,23 +4,56 @@ use serde_json::Value;
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
+pub struct FeedWebImage {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub dark_mode_url: String,
+    #[serde(default, deserialize_with = "de_string_or_number")]
+    pub width: String,
+    #[serde(default, deserialize_with = "de_string_or_number")]
+    pub height: String,
+    #[serde(default, deserialize_with = "de_string_or_number")]
+    pub size: String,
+    #[serde(default)]
+    pub format: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
 pub struct FeedGameCate {
     pub id: i64,
+    #[serde(default)]
+    pub game_id: i64,
     pub name: String,
+    #[serde(default)]
+    pub description: String,
     pub kind: i32,
     pub default_sort_type: i32,
     pub allowed_view_kinds: Vec<i32>,
     pub content_categories: Vec<FeedContentCategory>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub banner_on_off: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub headline_on_off: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub billboard_on_off: Option<bool>,
+    #[serde(default)]
+    pub name_icon: FeedWebImage,
+    #[serde(default)]
+    pub icon: FeedWebImage,
+    #[serde(default)]
+    pub mono_icon: FeedWebImage,
+    /// 官方接口用 `0` / `1` 数字表示开关（不是 bool），统一归一成 bool。
+    #[serde(default, deserialize_with = "de_flag")]
+    pub banner_on_off: bool,
+    #[serde(default, deserialize_with = "de_flag")]
+    pub headline_on_off: bool,
+    #[serde(default, deserialize_with = "de_flag")]
+    pub billboard_on_off: bool,
 }
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
-pub struct FeedContentCategory { pub id: i32, pub name: String }
+pub struct FeedContentCategory {
+    pub id: i32,
+    pub name: String,
+    #[serde(default)]
+    pub icon: FeedWebImage,
+}
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct FeedWebGame {
@@ -33,7 +66,11 @@ pub struct FeedWebGame {
 pub struct FeedWebGameEntry { pub game: crate::models::feed::FeedGame, #[serde(default)] pub cates: Vec<FeedGameCate>, #[serde(default)] pub tag: Value, #[serde(default)] pub quickaccesses: Value }
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
-pub struct FeedBoardResponse { pub list: Vec<FeedWebGameEntry> }
+pub struct FeedBoardResponse {
+    pub list: Vec<FeedWebGameEntry>,
+    #[serde(default)]
+    pub home_tabs: Vec<crate::models::feed::FeedHomeTab>,
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -136,4 +173,81 @@ where D: serde::Deserializer<'de> {
         Some(Value::Number(n)) => n.to_string(),
         _ => String::new(),
     })
+}
+
+/// 兼容官方开关字段的多种形态：`0/1` 数字、`true/false`、`"1"/"true"`。
+fn de_flag<'de, D>(d: D) -> Result<bool, D::Error>
+where D: serde::Deserializer<'de> {
+    Ok(match Option::<Value>::deserialize(d)? {
+        Some(Value::Bool(flag)) => flag,
+        Some(Value::Number(number)) => number
+            .as_i64()
+            .map(|value| value != 0)
+            .or_else(|| number.as_f64().map(|value| value != 0.0))
+            .unwrap_or(false),
+        Some(Value::String(value)) => matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "on" | "yes"
+        ),
+        _ => false,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_numeric_and_boolean_cate_flags() {
+        let numeric: FeedGameCate = serde_json::from_value(serde_json::json!({
+            "id": 14, "gameId": 1, "name": "推荐", "kind": 30,
+            "defaultSortType": 1, "allowedViewKinds": [],
+            "bannerOnOff": 0, "headlineOnOff": 1, "billboardOnOff": 0
+        }))
+        .unwrap();
+        assert!(!numeric.banner_on_off);
+        assert!(numeric.headline_on_off);
+        assert!(!numeric.billboard_on_off);
+
+        let boolean: FeedGameCate = serde_json::from_value(serde_json::json!({
+            "id": 1, "name": "官方", "kind": 100,
+            "bannerOnOff": true, "headlineOnOff": false, "billboardOnOff": "1"
+        }))
+        .unwrap();
+        assert!(boolean.banner_on_off);
+        assert!(!boolean.headline_on_off);
+        assert!(boolean.billboard_on_off);
+    }
+
+    #[test]
+    fn parses_web_game_board_response_with_icons() {
+        let response: FeedBoardResponse = serde_json::from_value(serde_json::json!({
+            "list": [{
+                "game": {
+                    "gameId": 1, "name": "明日方舟",
+                    "iconUrl": "https://example.com/icon.png",
+                    "pcBackgroundUrl": "https://example.com/pc_bg.png",
+                    "underlyingGraph": {"url": "https://example.com/bg.png", "darkModeUrl": "https://example.com/bg_dark.png"}
+                },
+                "cates": [{
+                    "id": 1, "gameId": 1, "name": "官方", "description": "",
+                    "kind": 100, "defaultSortType": 2, "allowedViewKinds": [],
+                    "icon": {"url": "https://example.com/cate.svg", "width": 40, "height": 40},
+                    "monoIcon": {"url": "https://example.com/mono.png", "width": 150, "height": 150},
+                    "contentCategories": [{"id": 1, "name": "资讯", "icon": {"url": "https://example.com/news.png"}}],
+                    "bannerOnOff": 0, "headlineOnOff": 0, "billboardOnOff": 0
+                }]
+            }],
+            "homeTabs": [{"name": "版区", "kind": "GAME"}]
+        }))
+        .unwrap();
+        assert_eq!(response.home_tabs.len(), 1);
+        let game = &response.list[0].game;
+        assert_eq!(game.pc_background_url, "https://example.com/pc_bg.png");
+        assert_eq!(game.underlying_graph.dark_mode_url, "https://example.com/bg_dark.png");
+        let cate = &response.list[0].cates[0];
+        assert_eq!(cate.icon.url, "https://example.com/cate.svg");
+        assert_eq!(cate.icon.width, "40");
+        assert_eq!(cate.content_categories[0].icon.url, "https://example.com/news.png");
+    }
 }

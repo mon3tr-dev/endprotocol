@@ -246,6 +246,7 @@ pub fn run() {
             commands::feed_web::get_skland_bulletins,
             commands::feed_web::get_skland_attitude_config,
             commands::feed_web::get_skland_category_feed,
+            commands::feed_web::get_skland_web_recommend_feed,
             commands::feed_web::get_skland_tag,
             commands::feed_web::get_skland_tag_feed,
             commands::feed_web::follow_skland_tag,

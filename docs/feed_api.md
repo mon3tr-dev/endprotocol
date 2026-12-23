@@ -1548,12 +1548,25 @@ Feed 页的内容（点赞 / 收藏 / 关注态、关注流、消息中心）全
 
 | 功能 | 端点 | 请求 / 备注 |
 |---|---|---|
-| 版区配置 | `GET /web/v1/game` | `data.list[]` 提供 game 与 cates |
-| 版区流 | `GET /web/v2/home/index` | `gameId`、`cateId`、`sortType`、`pageToken`、`pageSize`、`listId`；可选 `subkind` |
-| 话题详情 / 流 | `GET /web/v1/tag?id=` / `GET /web/v2/tag/index` | 话题流以 `tagId`、`sortType`、游标和 `listId` 分页 |
-| 热门话题 | `GET /web/v1/tag/hot/list?gameId=` | 只读 |
+| 版区配置 | `GET /web/v1/game` | `data.list[]` 提供 game 与 cates，顶层 `homeTabs`；游戏 / 分区 / 内容分类含图标与背景图，`bannerOnOff` / `headlineOnOff` / `billboardOnOff` 等开关为 `0/1` 数字，后端统一归一为布尔 |
+| 推荐版区流（`kind=30`） | `GET /web/v2/rec/index` | 只传 `pageSize`、`listId`、`gameId` 与可选 `pageToken`；**不带** `sortType` / `cateId` |
+| 其他分区流 | `GET /web/v2/home/index` | `pageSize`、`sortType`、`listId`、`gameId`、`cateId`、可选 `pageToken`；官方分区（`kind=100`）另传 `contentCategoryId` 且服务端固定 `sortType=2`；其余分区以 `cate.defaultSortType` 为默认排序（`1` 默认/推荐、`2` 最新发布、`4` 最新回复） |
+| 话题详情 / 流 | `GET /web/v1/tag?id=` / `GET /web/v2/tag/index` | 话题流以 `tagId`、`sortType`、游标和 `listId` 分页；话题排序支持 `1` 热门 / `2` 最新发布 |
+| 热门话题 | `GET /web/v1/tag/hot/list?gameId=` | 只读，按所选游戏获取 |
 | 关注 / 取关话题 | `POST /web/v1/tag/relation` | body `{kind:1|2, tagId}` |
-| 公告 / 直播 / 表态配置 | `/web/v1/bulletins/list`、`/web/v1/live/nav`、`/web/v1/action/attitude/conf` | 只读辅助数据 |
+| 公告 / 直播 / 表态配置 | `/web/v1/bulletins/list`、`/web/v1/live/nav`、`/web/v1/action/attitude/conf` | 只读辅助数据；公告只传 `gameId` + `cateId`，仅在明确给出 `subkind` 时才附带 `subkind`（不再发送 `kind=0&subkind=0`） |
+
+版区返回的分区 `kind`：`20` 普通论坛分区、`30` 推荐分区、`100` 官方分区。
+公告列表项 `kind=1` 为无标题封面图类型（`cover` / `appCover` / `backgroundColor`），
+`kind=2` 为带 `title` 的文字公告；版面按 `rank` 升序展示。分区内容分类
+`contentCategories[]` 含 `id`、`name`、`icon`，用于官方分区的筛选条。
+
+端侧材质：版区 / 话题视图的游戏侧栏、移动游戏页签、分区导航、游戏头图、直播条、
+公告列表、热门话题、官方分类筛选、排序条与话题头统一使用 `.lg-material` 真模糊玻璃，
+选中 / hover / 标签底走 `.lg-selected` / `.lg-hoverable` / `.lg-glass-interactive` /
+`.lg-tag` 等统一状态类；瀑布流网格未虚拟化，卡片沿用 `.lg-material-flat` 以守住
+「同屏 `backdrop-filter` ≤ 8」预算（详见 `styles/globals.css` 材质注释）。公告封面横条
+是媒体卡片，不叠模糊层。
 
 ### 15.2 评论读写
 

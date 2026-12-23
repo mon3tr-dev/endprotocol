@@ -903,7 +903,7 @@
 
 | 符号 | 说明 |
 |---|---|
-| `fetchSklandWebBoards` / `fetchSklandCategoryFeed` | 版区配置与游标分页；后者缺少 game / category id 时返回 `null` |
+| `fetchSklandWebBoards` / `fetchSklandCategoryFeed` / `fetchSklandBoardRecommendFeed` | 版区配置、分区流与推荐分区流（`get_skland_web_recommend_feed`）；分区流支持 `contentCategoryId`（官方分区），缺少 game / category id 时返回 `null` |
 | `fetchSklandTag` / `fetchSklandTagFeed` / `fetchSklandHotTags` / `setSklandTagFollow` | 话题详情、话题流、热门话题与显式关注状态写入 |
 | `fetchSklandWebComments` / `fetchSklandWebReplies` / `submitSklandWebComment` | 网页评论分页、楼中楼分页与旧版 format/slices 评论提交 |
 | `setSklandFeedAttitude` / `setSklandCommentLike` / `pinSklandComment` / `deleteSklandComment` / `setSklandUserBlock` / `deleteSklandItem` | 显式状态写操作；不实现未验证的转发或举报 |

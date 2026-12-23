@@ -192,17 +192,19 @@ sign = md5_hex( hmac_hex.as_bytes() )      # 32 位小写 hex
 
 | 方法 | 位置 | 说明 |
 |---|---:|---|
-| `fetch_boards` / `fetch_web_boards` | 51 / 72 | `GET /web/v1/game` → 版区、分类及附属数据 |
-| `fetch_live_nav` / `fetch_bulletins` / `fetch_attitude_config` | 56 / 60 / 66 | 读取直播入口、指定游戏 / 版区公告、表态选项 |
-| `fetch_category_feed` | 75 | `GET /web/v2/home/index`；排序值归一化、页大小限制为 1–20，并在调用方未传时生成 `listId` |
-| `fetch_tag` / `fetch_tag_feed` / `set_tag_follow` / `fetch_hot_tags` | 86 / 95 / 103 / 108 | 话题详情、`/web/v2/tag/index` 分页流、关注关系与热门标签 |
-| `fetch_web_comments` | 114 | `GET /web/v1/comment/list-by-topic`；支持只看楼主，过滤非公开评论，并允许分页复用 `listId` |
-| `normalize_comment_draft` / `submit_web_comment` | 130 / 194 | 校验并序列化网页旧版 `format` / slices，再 `POST /web/v1/comment/post`；非 App 的 document 格式 |
-| `delete_comment` / `pin_comment` / `set_comment_like` | 202 / 206 / 211 | 评论删除、置顶 / 取消置顶、action 11 点赞 |
-| `set_action` / `set_item_attitude` / `set_user_block` / `delete_item` | 215 / 224 / 238 / 244 | 通用点赞 / 收藏；帖子表态；关系 kind 3/4 拉黑 / 解除；删除作品 |
-| `search_web` / `fetch_user_collection` | 249 / 266 | 用户、话题、攻略、作品搜索及用户收藏列表 |
-| `fetch_creation_items` / `creation_counts` / `get_creation_detail` | 276 / 289 / 296 | 已发布 / 审核状态列表、创作计数、编辑前作品详情 |
-| `build_draft_payload` / `build_draft_payload_with` / `save_creation` | 302 / 308 / 375 | 校验创作输入并生成 block-map 文档；新建走 `/web/v2/item/sub`，编辑走 `/web/v2/item/upd` |
-| `upload_image` | 390 | `/web/v1/oss/sts` 获取短时票据，再用 multipart 上传对象存储；Skland 凭据不转发给存储端，上传主机限制为已知域名 |
+| `fetch_boards` / `fetch_web_boards` | 92 / 117 | `GET /web/v1/game` → 版区、分类、图标与附属数据 |
+| `fetch_live_nav` / `fetch_bulletins` / `fetch_attitude_config` | 97 / 101 / 111 | 读取直播入口、指定游戏 / 版区公告（仅显式传入 `subkind` 才附带该参数）、表态选项 |
+| `fetch_category_feed` / `fetch_recommend_feed` | 124 / 135 | 普通 / 官方分区走 `GET /web/v2/home/index`（官方带 `contentCategoryId`，页大小限制 1–20，未传时生成 `listId`）；推荐分区（`kind=30`）走 `GET /web/v2/rec/index` |
+| `fetch_tag` / `fetch_tag_feed` / `set_tag_follow` / `fetch_hot_tags` | 144 / 153 / 161 / 166 | 话题详情、`/web/v2/tag/index` 分页流、关注关系与热门标签 |
+| `fetch_web_comments` | 172 | `GET /web/v1/comment/list-by-topic`；支持只看楼主，过滤非公开评论，并允许分页复用 `listId` |
+| `normalize_comment_draft` / `submit_web_comment` | 188 / 252 | 校验并序列化网页旧版 `format` / slices，再 `POST /web/v1/comment/post`；非 App 的 document 格式 |
+| `delete_comment` / `pin_comment` / `set_comment_like` | 260 / 264 / 269 | 评论删除、置顶 / 取消置顶、action 11 点赞 |
+| `set_action` / `set_item_attitude` / `set_user_block` / `delete_item` | 273 / 282 / 296 / 302 | 通用点赞 / 收藏；帖子表态；关系 kind 3/4 拉黑 / 解除；删除作品 |
+| `search_web` / `fetch_user_collection` | 307 / 324 | 用户、话题、攻略、作品搜索及用户收藏列表 |
+| `fetch_creation_items` / `creation_counts` / `get_creation_detail` | 334 / 346 / 354 | 已发布 / 审核状态列表、创作计数、编辑前作品详情 |
+| `build_draft_payload` / `build_draft_payload_with` / `save_creation` | 360 / 366 / 433 | 校验创作输入并生成 block-map 文档；新建走 `/web/v2/item/sub`，编辑走 `/web/v2/item/upd` |
+| `upload_image` | 448 | `/web/v1/oss/sts` 获取短时票据，再用 multipart 上传对象存储；Skland 凭据不转发给存储端，上传主机限制为已知域名 |
+
+单元测试覆盖分区查询参数（推荐流不带 `sortType` / `cateId`、官方分区带 `contentCategoryId`）与评论 / 创作文档序列化，位于文件末尾 `tests` 模块（524 起）。
 
 **协议边界**：网页版评论使用 `format` JSON 与 `textSlice` 等 slices；作品正文使用 Redocx block-map `document`。`feed_api.md` §15 记录了目前掌握的请求形状；转发 action code、举报接口尚未确认，不在本服务中实现。服务写操作仍需真实账号端到端验证。

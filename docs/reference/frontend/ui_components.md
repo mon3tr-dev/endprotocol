@@ -171,14 +171,25 @@
 | `actions` | 置顶只显示给帖子作者，删除只显示给评论作者 |
 | `upload` / `EmojiPicture` | 用户选图后上传；表情清单图片缓存优先，失败时保留文字占位 |
 
-## `src/components/feed/feed-discovery-views.tsx`
-**职责**：网页版 Feed 发现与创作管理视图，导出 `FeedDiscoveryView`（版区 / 话题）、`FeedComposeView`（文字 / 图文编辑、本地草稿、确认发布）与 `FeedCreationsView`（已发布 / 审核中 / 本地草稿、编辑 / 删除）。
+## `src/components/feed/feed-boards-view.tsx`
+**职责**：网页版版区 / 话题发现视图（从原 `feed-discovery-views.tsx` 拆出并重做），导出 `FeedDiscoveryView`：桌面左侧游戏栏 + 移动端游戏页签、游戏头图与简介、带图标的分区导航、置顶 / 推荐 / 公告条、直播入口、按当前游戏拉取的热门话题、官方分区内容分类筛选、普通分区排序条、话题头图 / 统计 / 关注 / 公告、四列响应式瀑布流 `FeedCard` 与加载更多。
 
 | 符号 | 说明 |
 |---|---|
-| `useDiscovery` | 共用版区、话题与热门标签数据状态；分页沿用同一 `listId`，关注 / 点赞 / 收藏为乐观更新并失败回滚 |
-| `CardGrid` / `useCardLayout` | 发现流继续复用 `FeedCard` 与 `useMasonryColumns` |
-| `TagHeader` | 话题简介、统计、公告与显式关注状态 |
+| `useDiscovery` | 版区 / 话题流状态：推荐分区（`kind=30`）走 `/web/v2/rec/index`，其他分区走 `/web/v2/home/index`（官方固定 `sortType=2` 并传 `contentCategoryId`，普通分区按 `defaultSortType` / 分段排序）；分页复用 `listId`，竞态用 generation 序号丢弃旧结果；公告 / 直播 / 热门话题随首屏串行追加；点赞 / 收藏乐观更新并失败回滚 |
+| `useCardLayout` / `CardGrid` | 复用 `FeedCard` 与 `useMasonryColumns`，按 2 / 3 / 4 列响应式瀑布流排版 |
+| `GameRailButton` / `MobileGameTabs` / `GameHero` | 游戏切换：桌面左侧栏 + 移动端横向页签；头图使用 `pcBackgroundUrl` / `underlyingGraph` 并叠加游戏图标与简介 |
+| `CateTabs` / `OfficialFilterBar` | 带图标的分区导航；官方分区内容分类过滤条（含「全部」） |
+| `LiveBanner` / `BulletinList` / `BulletinCoverStrip` / `HotTopics` | 推荐分区直播入口、文字公告行、封面公告卡与热门话题胶囊；点击话题通过 `pushView({kind:"tag"})` 进入话题视图 |
+| `TagHero` | 话题简介、作品 / 浏览统计、公告与关注按钮；直接使用发现状态里的 `tagInfo`，不再重复拉取 |
+
+视图内游戏栏、页签、分区导航、头图、直播 / 公告 / 热门话题、筛选与排序面板统一使用 `.lg-material` 真模糊玻璃材质，交互状态复用 `.lg-selected` / `.lg-hoverable` / `.lg-glass-interactive` / `.lg-tag` / `.lg-inset`；瀑布流 `FeedCard` 仍用 `.lg-material-flat` 以守住同屏模糊层预算。
+
+## `src/components/feed/feed-discovery-views.tsx`
+**职责**：网页版 Feed 创作管理视图，导出 `FeedComposeView`（文字 / 图文编辑、本地草稿、确认发布）与 `FeedCreationsView`（已发布 / 审核中 / 本地草稿、编辑 / 删除）。版区 / 话题视图已迁至 `feed-boards-view.tsx`。
+
+| 符号 | 说明 |
+|---|---|
 | `FeedComposeView` | 本地自动保存不上传草稿；用户确认后才调用创作发布命令；图像经 WebView 读取后由后端走票据上传 |
 | `FeedCreationsView` | 草稿只保存在本机；远端删除有确认；编辑前取创作详情 |
 

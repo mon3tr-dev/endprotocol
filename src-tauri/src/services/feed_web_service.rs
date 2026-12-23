@@ -48,6 +48,47 @@ impl FeedWebService {
     }
     fn page_size(size: i32) -> i32 { size.clamp(1, WEB_PAGE_SIZE_MAX) }
 
+    /// `/web/v2/home/index` 查询串：官方参数顺序，空游标不发送。
+    fn category_query(
+        game_id: i32,
+        cate_id: i32,
+        sort_type: i32,
+        content_category_id: Option<i32>,
+        page_token: &str,
+        page_size: i32,
+        list_id: &str,
+    ) -> String {
+        let mut query = format!(
+            "pageSize={}&sortType={}&listId={}&gameId={}&cateId={}",
+            Self::page_size(page_size),
+            sort_type,
+            list_id,
+            game_id,
+            cate_id
+        );
+        if let Some(content_id) = content_category_id.filter(|id| *id > 0) {
+            query.push_str(&format!("&contentCategoryId={content_id}"));
+        }
+        if !page_token.is_empty() {
+            query.push_str(&format!("&pageToken={}", Self::encode(page_token)));
+        }
+        query
+    }
+
+    /// `/web/v2/rec/index` 查询串：官方网页版版区「推荐」分区的参数（无 sortType / cateId）。
+    fn recommend_query(game_id: i32, page_token: &str, page_size: i32, list_id: &str) -> String {
+        let mut query = format!(
+            "pageSize={}&listId={}&gameId={}",
+            Self::page_size(page_size),
+            list_id,
+            game_id
+        );
+        if !page_token.is_empty() {
+            query.push_str(&format!("&pageToken={}", Self::encode(page_token)));
+        }
+        query
+    }
+
     pub async fn fetch_boards(skland: &SklandService, cred: &str, token: &str) -> Result<Vec<FeedWebGameEntry>, AppError> {
         let json = Self::get(skland, cred, token, "/web/v1/game", "").await?;
         let response: FeedBoardResponse = Self::parse(&json, "web game")?;
@@ -58,7 +99,11 @@ impl FeedWebService {
         Self::parse(&json, "live/nav")
     }
     pub async fn fetch_bulletins(skland: &SklandService, cred: &str, token: &str, game_id: i32, cate_id: i32, subkind: Option<i32>) -> Result<Vec<FeedBulletin>, AppError> {
-        let query = match subkind { Some(s) => format!("gameId={}&cateId={}&kind=0&subkind={}", game_id, cate_id, s), None => format!("gameId={}&cateId={}&kind=0&subkind=0", game_id, cate_id) };
+        // 无子筛选时与官方一致，只带 gameId / cateId（空参数不要发送）。
+        let mut query = format!("gameId={}&cateId={}", game_id, cate_id);
+        if let Some(sub) = subkind {
+            query.push_str(&format!("&kind=0&subkind={sub}"));
+        }
         let json = Self::get(skland, cred, token, "/web/v1/bulletins/list", &query).await?;
         let r: FeedBulletinResponse = Self::parse(&json, "bulletins/list")?;
         Ok(r.list)
@@ -71,15 +116,28 @@ impl FeedWebService {
 
     pub async fn fetch_web_boards(skland: &SklandService, cred: &str, token: &str) -> Result<Vec<FeedWebGameEntry>, AppError> { Self::fetch_boards(skland, cred, token).await }
 
+    /// 版区普通 / 官方分区流（`/web/v2/home/index`）。
+    ///
+    /// 官方 bundle：`sortType ||= cate.defaultSortType`；官方分区（kind=100）固定
+    /// `sortType=2`（最新发布），内容分类筛选参数是 **`contentCategoryId`**（不是 `subkind`）。
     #[allow(clippy::too_many_arguments)]
-    pub async fn fetch_category_feed(skland: &SklandService, cred: &str, token: &str, game_id: i32, cate_id: i32, sort_type: i32, subkind: Option<i32>, page_token: &str, page_size: i32, list_id: Option<&str>) -> Result<FeedPage, AppError> {
+    pub async fn fetch_category_feed(skland: &SklandService, cred: &str, token: &str, game_id: i32, cate_id: i32, sort_type: i32, content_category_id: Option<i32>, page_token: &str, page_size: i32, list_id: Option<&str>) -> Result<FeedPage, AppError> {
         let sort = match sort_type { 1 | 2 | 4 => sort_type, _ => 4 };
         let list = list_id.map(str::to_string).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        let mut query = format!("pageSize={}&pageToken={}&sortType={}&listId={}&gameId={}&cateId={}", Self::page_size(page_size), page_token, sort, list, game_id, cate_id);
-        if let Some(sub) = subkind { query.push_str(&format!("&subkind={sub}")); }
+        let query = Self::category_query(game_id, cate_id, sort, content_category_id, page_token, page_size, &list);
         log_debug!("FeedWebService::fetch_category_feed query={}", query);
         let json = Self::get(skland, cred, token, "/web/v2/home/index", &query).await?;
         let page = Self::parse(&json, "home/index")?;
+        Ok(page)
+    }
+
+    /// 版区「推荐」分区流（`/web/v2/rec/index`），与官方网页版使用同一端点与参数。
+    pub async fn fetch_recommend_feed(skland: &SklandService, cred: &str, token: &str, game_id: i32, page_token: &str, page_size: i32, list_id: Option<&str>) -> Result<FeedPage, AppError> {
+        let list = list_id.map(str::to_string).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let query = Self::recommend_query(game_id, page_token, page_size, &list);
+        log_debug!("FeedWebService::fetch_recommend_feed query={}", query);
+        let json = Self::get(skland, cred, token, "/web/v2/rec/index", &query).await?;
+        let page = Self::parse(&json, "rec/index")?;
         Ok(page)
     }
 
@@ -460,6 +518,27 @@ mod tests {
         assert!(FeedWebService::normalize_comment_draft(&invalid_level).is_err());
         let empty = FeedCommentDraft { parent_id: "item-42".into(), level: 1, ..Default::default() };
         assert!(FeedWebService::normalize_comment_draft(&empty).is_err());
+    }
+
+    #[test]
+    fn builds_official_board_feed_queries() {
+        let first = FeedWebService::category_query(1, 1, 2, Some(3), "", 10, "list-a");
+        assert_eq!(first, "pageSize=10&sortType=2&listId=list-a&gameId=1&cateId=1&contentCategoryId=3");
+        assert!(!first.contains("subkind"));
+        assert!(!first.contains("pageToken"));
+
+        let next = FeedWebService::category_query(1, 2, 4, None, "abc+=", 5, "list-a");
+        assert!(next.contains("&pageToken=abc%2B%3D"));
+        assert!(!next.contains("contentCategoryId"));
+
+        let recommend = FeedWebService::recommend_query(1, "", 10, "list-r");
+        assert_eq!(recommend, "pageSize=10&listId=list-r&gameId=1");
+        assert!(!recommend.contains("sortType"));
+        assert!(!recommend.contains("cateId"));
+        assert_eq!(
+            FeedWebService::recommend_query(3, "next", 10, "list-r"),
+            "pageSize=10&listId=list-r&gameId=3&pageToken=next"
+        );
     }
 
     #[test]

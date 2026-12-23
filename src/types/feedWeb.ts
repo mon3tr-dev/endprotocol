@@ -1,16 +1,53 @@
 import type { FeedEntry, FeedImage, FeedReplyEntry, FeedUser } from "@/types/feed";
 
 /** 网页版 Feed 扩展类型。字段依据真连返回与官方 bundle。 */
-export interface FeedCate {
+export interface FeedWebImage {
+  url?: string;
+  darkModeUrl?: string;
+  width?: number | string;
+  height?: number | string;
+  size?: number | string;
+  format?: string;
+}
+export interface FeedContentCategory {
   id: number;
   name: string;
+  icon?: FeedWebImage;
+}
+/** 版区分区。`kind`: 20=普通分区 30=推荐 100=官方。
+ *  `bannerOnOff` / `headlineOnOff` / `billboardOnOff` 由后端兼容数字 0/1 与 bool 后统一为 bool。 */
+export interface FeedCate {
+  id: number;
+  gameId?: number;
+  name: string;
+  description?: string;
   kind: number;
   defaultSortType: number;
   allowedViewKinds: number[];
-  contentCategories: { id: number; name: string }[];
+  contentCategories: FeedContentCategory[];
+  nameIcon?: FeedWebImage;
+  icon?: FeedWebImage;
+  monoIcon?: FeedWebImage;
+  bannerOnOff?: boolean;
+  headlineOnOff?: boolean;
+  billboardOnOff?: boolean;
+}
+export interface FeedBoardGame {
+  gameId: number;
+  name: string;
+  iconUrl?: string;
+  backgroundUrl?: string;
+  description?: string;
+  pcIconUrl?: string;
+  pcBackgroundUrl?: string;
+  pcUnderlyingGraphUrl?: string;
+  backgroundStyle?: number;
+  underlyingGraph?: FeedWebImage;
+  tabIconNor?: FeedWebImage;
+  tabIconSel?: FeedWebImage;
 }
 export interface FeedBoard {
-  game: { gameId: number; name: string; iconUrl?: string };
+  game: FeedBoardGame;
   cates: FeedCate[];
 }
 export interface FeedBulletin {
@@ -18,8 +55,19 @@ export interface FeedBulletin {
   kind: number;
   subkind: number;
   rank: number;
+  gameId?: number;
+  cateId?: number;
   link: string;
-  content: { title: string; cover?: { url?: string } | null; appCover?: { url?: string } | null; backgroundColor?: string };
+  createdAtTs?: string;
+  updatedAtTs?: string;
+  content: {
+    title: string;
+    cover?: FeedWebImage | null;
+    appCover?: FeedWebImage | null;
+    backgroundColor?: string;
+    backgroundImage?: FeedWebImage | null;
+    i18nTitle?: unknown;
+  };
 }
 export interface FeedLiveNav {
   visible: boolean;

@@ -487,7 +487,7 @@ derive 均为 `Serialize, Deserialize, Clone, Debug` + 容器 `rename_all = "cam
 | `FeedCommentRts` | feed.rs:699 | 评论的 `liked` / `commented`（字符串） |
 | `FeedComment::text` | feed.rs:691 | 评论正文纯文本（`document.to_text()`） |
 | `FeedReplyEntry` / `FeedReplyPage` | feed.rs:642 / 652 | **楼中楼**（网页版 `comment/list-by-topic`，`parentKind=comment`）：回包是**另一种信封**（`meta` / `subMetas`），正文用旧版 `format` + `textSlice` 表达。两个字段都是 `serde_json::Value` —— **原样透传**，解析在 `src/types/feed.ts` 的 `commentEntries` / `commentDocument`（后端再复制一份解析口径只会带来两套规则） |
-| `FeedGameList` / `FeedGame` / `FeedHomeTab` | feed.rs:734 / 749 / 760 | `GET /api/v1/game`：6 个游戏 + 首页 Tab（FOLLOW/RECOMMEND/GAME） |
+| `FeedGameList` / `FeedGame` / `FeedHomeTab` | feed.rs:734 / 749 / 760 | `GET /api/v1/game`：6 个游戏 + 首页 Tab（FOLLOW/RECOMMEND/GAME）。`FeedGame` 与 Web `/web/v1/game` 共用，扩展了 `tabIconNor` / `tabIconSel` / `pcIconUrl` / `pcBackgroundUrl` / `pcUnderlyingGraphUrl` / `backgroundStyle` / `underlyingGraph`（均带 `default`，App 接口缺省为空） |
 
 ### 关注 / 粉丝列表（第四批新增）
 
@@ -566,8 +566,9 @@ derive 均为 `Serialize, Deserialize, Clone, Debug` + 容器 `rename_all = "cam
 
 | 符号 | 说明 |
 | --- | --- |
-| `FeedGameCate` / `FeedWebGameEntry` / `FeedBoardResponse` | 版区游戏、分区与 `/web/v1/game` 列表响应 |
-| `FeedBulletin` / `FeedLiveNav` / `FeedAttitudeConfig` | 公告、直播入口、帖子表态选项 |
+| `FeedWebImage` / `FeedContentCategory` / `FeedGameCate` | 通用图片（`url` / `darkModeUrl` / 宽高 / 格式）、官方分区内容分类（含 `icon`）与游戏分区；`kind` 区分普通 / 推荐 / 官方，`defaultSortType` 为默认排序，开关字段用 `de_flag` 兼容 `0/1` 数字与布尔 |
+| `FeedWebGame` / `FeedWebGameEntry` / `FeedBoardResponse` | 版区游戏、分区与 `/web/v1/game` 响应（含 `homeTabs`）；模型单测覆盖数字布尔标志与图标字段 |
+| `FeedBulletin` / `FeedLiveNav` / `FeedAttitudeConfig` | 公告（含 `kind=1` 封面型与 `kind=2` 文字型、封面 / 背景色 / `rank`）、直播入口、帖子表态选项 |
 | `FeedTagDetail` / `FeedTagEntry` / `FeedTagPage` / `FeedTagRts` | 话题详情、话题流及统计 |
 | `FeedWebCommentEntry` / `FeedWebCommentPage` | 网页评论列表；原始 `meta` / `subMetas` 保留为 `Value`，不与 App 评论模型混用 |
 | `FeedCommentDraft` / `FeedCommentEmoji` / `FeedUploadedImage` | 评论写入请求与图片上传结果；正文 `format` / slices 由 service 归一化 |

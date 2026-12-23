@@ -1389,7 +1389,8 @@ Tauri 的 `emit` 每次调用就是一次 webview 的 `evaluate_script`：序列
 | `get_skland_live_nav` | :27 | `user_id` | `fetch_live_nav` → `GET /web/v1/live/nav` | `FeedLiveNav` |
 | `get_skland_bulletins` | :33 | `user_id, game_id, cate_id?, subkind?` | `fetch_bulletins` → `/web/v1/bulletins/list` | `Vec<FeedBulletin>` |
 | `get_skland_attitude_config` | :39 | `user_id` | `fetch_attitude_config` → `/web/v1/action/attitude/conf` | `Vec<FeedAttitudeConfig>` |
-| `get_skland_category_feed` | :46 | `user_id, game_id, cate_id, sort_type?, subkind?, page_token?, page_size?, list_id?` | `fetch_category_feed` → `/web/v2/home/index` | `FeedPage` |
+| `get_skland_category_feed` | :46 | `user_id, game_id, cate_id, sort_type?, content_category_id?, page_token?, page_size?, list_id?` | `fetch_category_feed` → `/web/v2/home/index` | `FeedPage` |
+| `get_skland_web_recommend_feed` | :52 | `user_id, game_id, page_token?, page_size?, list_id?` | `fetch_recommend_feed` → `/web/v2/rec/index` | `FeedPage` |
 | `get_skland_tag` / `get_skland_tag_feed` | :52 / :58 | `user_id, tag_id`; feed additionally has sort / cursor / size / list id | `fetch_tag` / `fetch_tag_feed` → `/web/v1/tag`, `/web/v2/tag/index` | `FeedTagDetail` / `FeedTagPage` |
 | `follow_skland_tag` / `get_skland_hot_tags` | :64 / :70 | `user_id, tag_id, on`; or `user_id, game_id?` | `set_tag_follow` / `fetch_hot_tags` → `/web/v1/tag/relation`, `/web/v1/tag/hot/list` | `()` / `Value` |
 | `get_skland_web_comments` | :77 | `user_id, parent_id, parent_kind?, sort_type?, only_poster_id?, page_token?, page_size?, list_id?` | `fetch_web_comments` → `/web/v1/comment/list-by-topic` | `FeedWebCommentPage` |
@@ -1409,7 +1410,7 @@ Tauri 的 `emit` 每次调用就是一次 webview 的 `evaluate_script`：序列
 
 ## 汇总
 
-- 命令总数：**206 个唯一命令**（含 `feed_web.rs` 24 个；221 处 `#[tauri::command]` 定义含平台 `cfg` 重复项，按名称去重）。IPC 对照见 [ipc_index.md](../ipc_index.md)。
+- 命令总数：**207 个唯一命令**（含 `feed_web.rs` 25 个；222 处 `#[tauri::command]` 定义含平台 `cfg` 重复项，按名称去重）。IPC 对照见 [ipc_index.md](../ipc_index.md)。
 - 事件 emit：`launcher-progress`（launcher.rs）、`download-progress`（updater.rs）。
 - 关键配置键：`account_token_*`（含 `cred`/`token`/`hytoken`/`device_token`/`roles[]`/`user_info`；`roles[]` 内含 `bindingUid` 与 `u8Authorized`）、`selected_account_id`、`card_settings.{card_id}`、`tray_user_info`、`proxy_config`（代理设置，写入后同步刷新全局代理缓存），以及前端侧的 `system_resource_defaults` / `todo_lists` / `todo_defaults`（经 config 命令读写）；相关本地文件：`gacha_avatar_map.json`、`total.json`、`backgrounds/bg.webp`。
 - 主要状态（managed state）：`Arc<std::sync::Mutex<ConfigService>>`（config/tray/proxy 直接用）、`Arc<tokio::sync::Mutex<AccountService>>`（account/attendance/card_config/gacha）、`Arc<GachaService>`、`Arc<GameLauncherService>`（无外层锁，长任务由内部 `write_gate` 串行）、`Arc<std::sync::Mutex<SystemResourceService>>`（见 `lib.rs` 的 `setup`）。

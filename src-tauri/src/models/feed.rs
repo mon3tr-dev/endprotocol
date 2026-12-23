@@ -744,7 +744,7 @@ pub struct FeedGameEntry {
     pub game: FeedGame,
 }
 
-/// 游戏基础信息
+/// 游戏基础信息（App `/api/v1/game` 与 Web `/web/v1/game` 共用）
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct FeedGame {
@@ -753,6 +753,15 @@ pub struct FeedGame {
     pub icon_url: String,
     pub background_url: String,
     pub description: String,
+    /// Web 版专有：顶部 Tab 图标（未选中 / 选中）
+    pub tab_icon_nor: crate::models::feed_web::FeedWebImage,
+    pub tab_icon_sel: crate::models::feed_web::FeedWebImage,
+    /// Web 版专有：PC 侧栏 / 版区头图与背景
+    pub pc_icon_url: String,
+    pub pc_background_url: String,
+    pub pc_underlying_graph_url: String,
+    pub background_style: i32,
+    pub underlying_graph: crate::models::feed_web::FeedWebImage,
 }
 
 /// 首页 Tab（关注 / 推荐 / 版区）
