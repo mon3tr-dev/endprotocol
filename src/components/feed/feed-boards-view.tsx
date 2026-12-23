@@ -10,11 +10,10 @@ import { RefreshIcon } from "@/components/ui/app-icon";
 import { FeedCard } from "@/components/feed/feed-card";
 import { FeedSegmented } from "@/components/feed/feed-segmented";
 import { FeedViewHeader } from "@/components/feed/feed-view-header";
-import { useMasonryColumns } from "@/hooks/useMasonryColumns";
-import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { openInAppBrowser } from "@/stores/inAppBrowser";
 import { setSklandFeedCollect, setSklandFeedLike } from "@/utils/feedService";
 import {
+  fetchSklandAttitudeConfig,
   fetchSklandBoardRecommendFeed,
   fetchSklandBulletins,
   fetchSklandCategoryFeed,
@@ -24,8 +23,8 @@ import {
   fetchSklandTagFeed,
   setSklandTagFollow,
 } from "@/utils/feedWebService";
-import { coverAspect } from "@/utils/feedMedia";
 import type {
+  FeedAttitudeOption,
   FeedBoard,
   FeedBulletin,
   FeedCate,
@@ -390,59 +389,39 @@ function useDiscovery(userId: string, mode: "category" | "tag") {
 
 type Discovery = ReturnType<typeof useDiscovery>;
 
-interface CardLayout {
-  columns: { key: string; entry: FeedEntry }[][];
-  grid: string;
-}
-
-function useCardLayout(entries: FeedEntry[]): CardLayout {
-  const isLg = useMediaQuery("(min-width: 1100px)");
-  const isSm = useMediaQuery("(min-width: 640px)");
-  const count = isLg ? 4 : isSm ? 3 : 2;
-  const items = useMemo(
-    () => entries.map((entry) => ({ key: entry.item.id, aspect: coverAspect(entry.item), entry })),
-    [entries],
-  );
-  const columns = useMasonryColumns(items, count);
-  return {
-    columns,
-    grid: count === 4 ? "grid-cols-4" : count === 3 ? "grid-cols-3" : "grid-cols-2",
-  };
-}
-
-function CardGrid({
+function CardStream({
+  entries,
   state,
-  layout,
+  attitudeOptions,
   onOpenEntry,
   onOpenAuthor,
   gameLabel,
 }: {
+  entries: FeedEntry[];
   state: Discovery;
-  layout: CardLayout;
+  attitudeOptions: readonly FeedAttitudeOption[];
   onOpenEntry: CommonProps["onOpenEntry"];
   onOpenAuthor: CommonProps["onOpenAuthor"];
   gameLabel: (id: number) => string;
 }) {
   return (
-    <div className={`grid items-start gap-2.5 ${layout.grid}`}>
-      {layout.columns.map((column, index) => (
-        <div key={index} className="flex min-w-0 flex-col gap-2.5">
-          {column.map(({ key, entry }) => (
-            <FeedCard
-              key={key}
-              entry={entry}
-              busy={state.busyId === entry.item.id}
-              gameLabel={gameLabel(entry.item.gameId)}
-              onToggleLike={state.like}
-              onToggleCollect={state.collect}
-              onOpenAuthor={(id, avatar) => onOpenAuthor(id, avatar)}
-              onOpen={(target, card) => {
-                const cover = card.querySelector<HTMLElement>("[data-feed-cover]");
-                onOpenEntry(target, (cover ?? card).getBoundingClientRect());
-              }}
-            />
-          ))}
-        </div>
+    <div className="mx-auto flex w-full max-w-4xl flex-col gap-3">
+      {entries.map((entry) => (
+        <FeedCard
+          key={entry.item.id}
+          layout="stream"
+          entry={entry}
+          attitudeOptions={attitudeOptions}
+          busy={state.busyId === entry.item.id}
+          gameLabel={gameLabel(entry.item.gameId)}
+          onToggleLike={state.like}
+          onToggleCollect={state.collect}
+          onOpenAuthor={(id, avatar) => onOpenAuthor(id, avatar)}
+          onOpen={(target, card) => {
+            const cover = card.querySelector<HTMLElement>("[data-feed-cover]");
+            onOpenEntry(target, (cover ?? card).getBoundingClientRect());
+          }}
+        />
       ))}
     </div>
   );
@@ -589,11 +568,6 @@ function GameHero({ board, cate }: { board: FeedBoard; cate?: FeedCate }) {
               {game.name}
             </h2>
           </div>
-          {cate ? (
-            <span className="lg-tag ml-auto hidden shrink-0 rounded-full border border-primary/20 px-2.5 py-1 text-[11px] font-medium backdrop-blur-none sm:inline-flex">
-              {cate.name}
-            </span>
-          ) : null}
         </div>
         <p className="line-clamp-2 max-w-2xl text-xs leading-relaxed text-muted sm:text-sm">
           {game.description || cate?.description || t("media_feed_page.board_hero_fallback")}
@@ -1026,7 +1000,18 @@ export function FeedDiscoveryView({
   const board = boards.find((item) => item.game.gameId === gameId) ?? boards[0];
   const cate = board?.cates.find((item) => item.id === cateId) ?? board?.cates[0];
   const state = useDiscovery(userId, startTagId ? "tag" : "category");
-  const layout = useCardLayout(state.entries);
+  const [attitudeOptions, setAttitudeOptions] = useState<FeedAttitudeOption[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    setAttitudeOptions([]);
+    void fetchSklandAttitudeConfig(userId).then((options) => {
+      if (active) setAttitudeOptions(options);
+    });
+    return () => {
+      active = false;
+    };
+  }, [userId]);
 
   const gameNames = useMemo(
     () => new Map(boards.map((item) => [item.game.gameId, item.game.name])),
@@ -1123,7 +1108,7 @@ export function FeedDiscoveryView({
   };
 
   const loadMore = () => {
-    if (state.more || !state.hasMore) return;
+    if (state.more || state.loading || !state.hasMore) return;
     if (startTagId) {
       void state.load({
         tagId: String(startTagId),
@@ -1145,6 +1130,41 @@ export function FeedDiscoveryView({
       append: true,
     });
   };
+
+  const loadMoreRef = useRef(loadMore);
+  loadMoreRef.current = loadMore;
+
+  // 版区 / 话题列表与首页推荐流一致：滚到接近底部自动补页，不提供手动按钮。
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    let frame = 0;
+    const check = () => {
+      frame = 0;
+      const remaining =
+        scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+      if (remaining <= 800) loadMoreRef.current();
+    };
+    const schedule = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(check);
+    };
+    schedule();
+    scroller.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    const content = scroller.firstElementChild;
+    const observer =
+      typeof ResizeObserver !== "undefined" && content
+        ? new ResizeObserver(schedule)
+        : null;
+    if (observer && content) observer.observe(content);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      scroller.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      observer?.disconnect();
+    };
+  }, [Boolean(board), startTagId]);
 
   const openTag = (tagId: number) => {
     pushView({ kind: "tag", tagId, origin: null });
@@ -1218,26 +1238,29 @@ export function FeedDiscoveryView({
         />
       ) : (
         <>
-          <CardGrid
+          <CardStream
+            entries={state.entries}
             state={state}
-            layout={layout}
+            attitudeOptions={attitudeOptions}
             onOpenEntry={onOpenEntry}
             onOpenAuthor={onOpenAuthor}
             gameLabel={gameLabel}
           />
           <div className="mt-4 flex justify-center pb-2">
-            {state.hasMore ? (
-              <GlassButton
-                size="sm"
-                variant="ghost"
-                isLoading={state.more}
-                onPress={loadMore}
+            {state.more ? (
+              <div
+                className="lg-control inline-flex items-center gap-2 rounded-full border border-separator/60 px-4 py-2"
+                role="status"
+                aria-live="polite"
               >
-                {t("media_feed_page.load_more")}
-              </GlassButton>
-            ) : (
+                <RefreshIcon className="lg-spin h-4 w-4 text-primary" />
+                <span className="text-sm font-medium text-foreground">
+                  {t("media_feed_page.loading_more")}
+                </span>
+              </div>
+            ) : !state.hasMore ? (
               <span className="text-xs text-muted">{t("media_feed_page.no_more")}</span>
-            )}
+            ) : null}
           </div>
         </>
       )}
@@ -1323,28 +1346,28 @@ export function FeedDiscoveryView({
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
       {header}
-      <div
-        ref={scrollRef}
-        className="min-h-0 flex-1 overflow-y-auto scroll-touch"
-      >
-        <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-3 p-3 sm:p-4 wide:p-6 md:flex-row md:items-start md:gap-4">
-          <aside className="hidden w-44 shrink-0 md:block">
-            <section className="lg-material sticky top-0 space-y-1 rounded-2xl p-2">
-              <p className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted">
-                {t("media_feed_page.board_games_label")}
-              </p>
-              {boards.map((item) => (
-                <GameRailButton
-                  key={item.game.gameId}
-                  board={item}
-                  active={item.game.gameId === board.game.gameId}
-                  onSelect={() => selectGame(item.game.gameId)}
-                />
-              ))}
-            </section>
-          </aside>
+      <div className="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 gap-3 p-3 sm:p-4 wide:p-6 md:flex-row md:gap-4">
+        <aside className="hidden w-44 shrink-0 md:block">
+          <section className="lg-material space-y-1 rounded-2xl p-2">
+            <p className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted">
+              {t("media_feed_page.board_games_label")}
+            </p>
+            {boards.map((item) => (
+              <GameRailButton
+                key={item.game.gameId}
+                board={item}
+                active={item.game.gameId === board.game.gameId}
+                onSelect={() => selectGame(item.game.gameId)}
+              />
+            ))}
+          </section>
+        </aside>
 
-          <main className="flex min-w-0 flex-1 flex-col gap-3">
+        <div
+          ref={scrollRef}
+          className="min-h-0 min-w-0 flex-1 overflow-y-auto scroll-touch"
+        >
+          <main className="flex min-w-0 flex-col gap-3">
             <MobileGameTabs
               boards={boards}
               activeGameId={board.game.gameId}
