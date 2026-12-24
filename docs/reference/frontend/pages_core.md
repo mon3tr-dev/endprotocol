@@ -530,6 +530,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   **所有 feed 打开后弹窗一样大**，不再随内容比例跳动。
   视频帖走沉浸式形态（媒体铺满 + 浮层点赞/收藏/评论按钮 + 右侧滑出评论面板），
   图文帖走左右两栏（左媒体 / 右作者·正文·互动·热评·评论），窄屏统一上下堆叠。
+  纯文字帖（无媒体）也走左右两栏：左正文与互动、右作者与评论区（`splitBody`），窄屏上下分栏。
 - **正文 / 评论里的行内链接也走 `openNotificationLink`（2026-12 加）**：正文的
   `link` 行内元素（`docs/feed_api.md` §3.2）会被用户粘成
   `https://www.skland.com/article?id=<itemId>`，分享文案与官方活动引导里尤其常见。

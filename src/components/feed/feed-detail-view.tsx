@@ -268,6 +268,7 @@ function FeedInfoPanel({
   error,
   paragraphs,
   bodyCollapsible,
+  splitBody = false,
   hotComment,
   liked,
   collected,
@@ -313,6 +314,8 @@ function FeedInfoPanel({
   paragraphs: FeedInlineRun[][];
   /** 正文超长时是否折叠；文字帖（`viewKind=3`）一律不折叠。 */
   bodyCollapsible: boolean;
+  /** 纯文字帖：左栏正文与互动、右栏作者与评论区（窄屏上下分栏）。 */
+  splitBody?: boolean;
   hotComment: FeedCommentEntry | undefined;
   liked: boolean;
   collected: boolean;
@@ -472,13 +475,8 @@ function FeedInfoPanel({
     return relative(entry.item.latestEditAtTs as string);
   }, [entry.item.createdAtTs, entry.item.latestEditAtTs, relative]);
 
-  return (
-    <div className={`flex min-h-0 min-w-0 flex-col ${className ?? ""}`}>
-      {/* 可滚动区 */}
-      <div
-        ref={scrollRef}
-        className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto scroll-touch px-4 py-3"
-      >
+  const authorSection = (
+    <>
         {/* 作者 —— 整块可点，进作者主页 */}
         {/*
          * # 作者行是真玻璃（`.lg-material`）
@@ -629,7 +627,11 @@ function FeedInfoPanel({
             </GlassButton>
           ) : null}
         </div>
+    </>
+  );
 
+  const bodySection = (
+    <>
         {/*
          * 正文卡 —— 这一张用**真模糊** `.lg-material`。
          *
@@ -643,8 +645,16 @@ function FeedInfoPanel({
          * 还把正文卡撑高了一行。接口仍会回 `attitudes`（见 `types/feed.ts`），
          * 只是不再展示。
          */}
-        {loading || error || paragraphs.length > 0 ? (
+        {loading || error || paragraphs.length > 0 || entry.item.title?.trim() ? (
           <div className="lg-material rounded-xl border border-separator px-3 py-2.5">
+            {!loading && !error && entry.item.title?.trim() ? (
+              <>
+                <h1 className="pb-3 text-xl font-semibold leading-snug text-foreground">
+                  {entry.item.title}
+                </h1>
+                <div className="mb-3 border-t border-separator/50" />
+              </>
+            ) : null}
             {loading ? (
               <LoadingBlock
                 label={t("media_feed_page.loading_detail")}
@@ -691,7 +701,11 @@ function FeedInfoPanel({
             ))}
           </div>
         ) : null}
+    </>
+  );
 
+  const actionsSection = (
+    <>
         {/* 【点赞 / 收藏 / 评论】—— 点赞与收藏是真按钮，由用户显式点击 */}
         {actionError ? <p role="alert" className="rounded-lg bg-danger/10 px-2.5 py-1.5 text-xs text-danger">{actionError}</p> : null}
         {attitudeOpen ? <div role="group" aria-label={t("media_feed_page.attitude_picker_label")} className="lg-material flex flex-wrap items-center gap-1 rounded-xl border border-separator/60 p-2">{attitudeOptions.map((option) => <button key={option.id} type="button" aria-pressed={liked && selectedAttitude === option.id} disabled={actionBusy} onClick={() => onSelectAttitude(option)} className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs transition-colors ${liked && selectedAttitude === option.id ? "bg-primary text-primary-foreground" : "bg-foreground/[0.05] text-foreground hover:bg-primary/15"}`}><span>{option.static ? <RemoteThumb src={option.static} alt="" className="h-6 w-6 object-contain" fallbackClassName="h-6 w-6" /> : null}</span>{option.name}{liked && selectedAttitude === option.id ? " ✓" : ""}</button>)}</div> : null}
@@ -797,7 +811,11 @@ function FeedInfoPanel({
             </span>
           </div>
         ) : null}
+    </>
+  );
 
+  const commentsSection = (
+    <>
         {/*
          * 热门评论 —— 与正文同一档的真模糊卡（`.lg-material`）。
          *
@@ -1018,6 +1036,36 @@ function FeedInfoPanel({
             ))
           )}
         </div>
+    </>
+  );
+
+  const scrollClass =
+    "flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto scroll-touch px-4 py-3";
+
+  if (splitBody) {
+    return (
+      <div className={`flex min-h-0 min-w-0 flex-1 flex-col wide:flex-row ${className ?? ""}`}>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto scroll-touch px-4 py-4">
+          {bodySection}
+          {actionsSection}
+        </div>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col border-separator/50 wide:w-[380px] wide:flex-none wide:border-l">
+          <div ref={scrollRef} className={scrollClass}>
+            {authorSection}
+            {commentsSection}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`flex min-h-0 min-w-0 flex-col ${className ?? ""}`}>
+      <div ref={scrollRef} className={scrollClass}>
+        {authorSection}
+        {bodySection}
+        {actionsSection}
+        {commentsSection}
       </div>
     </div>
   );
@@ -1699,6 +1747,7 @@ export function FeedDetailView({
       error={error}
       paragraphs={paragraphs}
       bodyCollapsible={Number(sourceItem?.viewKind) !== 3}
+      splitBody={!hasMedia}
       hotComment={hotComment}
       liked={liked}
       collected={collected}
@@ -1849,9 +1898,8 @@ export function FeedDetailView({
            *
            * - 视频帖：吃满整块（下面没有信息栏，钉成 38dvh 会留一大片空白）
            * - 图文帖：窄屏固定 38dvh、宽屏 flex-1（信息栏让出右侧 360px）
-           * - **纯文字帖（没有图片也没有视频）**：整块不渲染 —— 否则左边
-           *   会是一大片写着「暂无封面」的黑板，正文却挤在右边。
-           *   `hasMedia` 为假时下面的信息栏自动吃满整个宽度。
+           * - **纯文字帖（没有图片也没有视频）**：媒体舞台不渲染，下面的信息栏
+           *   通过 `splitBody` 切成「左正文 / 右作者与评论」两栏。
            */}
           {hasMedia ? (
             <div
@@ -2074,7 +2122,7 @@ export function FeedDetailView({
 
           {/* 图文帖：右侧（窄屏在下方）常驻信息栏。
               视频帖不渲染它 —— 那份信息放进下面滑出的评论面板。
-              纯文字帖（`hasMedia` 为假）时媒体那块根本不渲染，这里自然吃满宽度。
+              纯文字帖（`hasMedia` 为假）时外层吃满宽度，内部由 `splitBody` 分栏。
 
               # 材质在卡片上，不在这层外壳上
 

@@ -4,7 +4,7 @@
 > 覆盖 `src/components/ui/` 全部 38 个文件（新增 `radio-group.tsx`、`game-badge.tsx`） + `src/components/` 下 3 个基础文件（共 41 个），以及 `src/components/crash-report-host.tsx` 崩溃提示宿主、`src/components/feed/feed-rich-text.tsx` 富文本行内渲染。
 
 ## `src/components/feed/feed-detail-view.tsx`
-**职责**：内容详情**整窗视图**（不是弹窗）。占满 `<main>` 内容区，左上角统一返回键（`FeedViewHeader`）；图文帖走「左媒体 / 右信息」两栏，视频帖走「沉浸式」（媒体铺满 + 浮层按钮 + 右侧滑出评论面板，返回键浮在画面上）。
+**职责**：内容详情**整窗视图**（不是弹窗）。占满 `<main>` 内容区，左上角统一返回键（`FeedViewHeader`）；图文帖走「左媒体 / 右信息」两栏，纯文字帖走「左正文与互动 / 右作者与评论区」两栏（`FeedInfoPanel.splitBody`），视频帖走「沉浸式」（媒体铺满 + 浮层按钮 + 右侧滑出评论面板，返回键浮在画面上）。
 **导出**：`FeedDetailView`（props: `entry` / `userId` / `onBack` / `onCloseStart?` / `onEntryChanged` / `onOpenLink?` / `onOpenAuthor?` / `videoQueue?` / `onVideoQueueAdvance?` / `onVideoQueueExhausted?` / `origin?` / `animateIn?`）、`EntryPatch`。`origin` 是共享元素打开动画的起点矩形；`animateIn` 缺省 `true`，连播/上滑切过来的那一条传 `false`。`onOpenLink` 是正文/热评/评论里**行内链接**的落点，不传 = 内置浏览器。`onCloseStart` 在关闭动画启动时通知页面层提前挂载并淡入背后的瀑布流/上一层视图。
 
 | 符号 | 位置 | 说明 |
@@ -69,6 +69,7 @@
 - ⚠️ **两套排布必须是同一份 DOM**（用 `wide:` 类切换），不要写 `wide:hidden` / `wide:flex` 两份兄弟节点 ——
   那会把信息面板和评论列表渲染两次（DOM 翻倍、头像各下载一次）。
 - 信息面板内部只有一个**可滚动区**（作者 → 正文 → 互动 → 热评 → 评论输入框 → 评论列表）；评论输入框随内容滚动，位于评论区上方（2026-12 改，原先钉在面板底部）。
+- **纯文字帖（`splitBody={!hasMedia}`）**：`FeedInfoPanel` 把各块抽成 `authorSection` / `bodySection` / `actionsSection` / `commentsSection` 四份 JSX 常量复用（不复制组件实例），分栏时左栏独立滚动放正文 + 标签 + 互动操作，右栏固定 `wide:w-[380px]`、独立滚动放作者行 + 热评 + 评论输入框与列表（`scrollRef` 评论视口观察器挂在右栏滚动容器上）；窄屏 `flex-col` 上下分栏。正文卡顶部在非 loading/error 时显示帖子标题（`text-xl` + `border-separator/50` 淡分割线），无标题不占位。
 - **玻璃下沉到卡片级，外壳只做版面**（2026-12 修）：信息栏里的每一块内容各自是一张玻璃卡，
   与数据页那种「一叠玻璃卡」同一套语言；**外壳不再是一整片真玻璃**（图文右栏干脆不挂材质，视频面板只挂无模糊的 `-flat` 当底）。
  早先的做法是外壳挂一层 `.lg-material`、内层做纯色叠加（`-row` / `-comment`），省实例数，
