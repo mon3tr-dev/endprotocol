@@ -1,10 +1,14 @@
-import { lazy, useEffect, useRef } from "react";
+import { lazy, useEffect, useRef, useState } from "react";
 import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import DashboardLayout from "@/layouts/dashboard";
+import OobeFlow from "@/components/oobe-flow";
+import AppGuide from "@/components/app-guide";
 import { getConfig, setConfig } from "@/utils/configService";
+import { OOBE_REPLAY_EVENT } from "@/utils/oobe";
 import { checkAndNotify } from "@/utils/updateService";
 import { ensureTodoLoaded } from "@/stores/todoStore";
+import { setGuidePreviewActive } from "@/stores/guidePreview";
 
 const DashboardPage = lazy(() => import("@/pages/dashboard"));
 const SettingsPage = lazy(() => import("@/pages/settings"));
@@ -73,15 +77,40 @@ function UpdateChecker() {
   return null;
 }
 
-function App() {
+export interface AppProps {
+  /** 首次启动（尚未完成 OOBE）时先渲染引导流程，完成后再挂载主界面。 */
+  needsOobe?: boolean;
+  /** 尚未看过主界面蒙版引导：进入主界面时立即启用示例数据预览。 */
+  needsGuide?: boolean;
+}
+
+function App({ needsOobe = false, needsGuide = false }: AppProps) {
+  const [showOobe, setShowOobe] = useState(needsOobe);
+
+  const handleOobeComplete = () => {
+    if (needsGuide) setGuidePreviewActive(true);
+    setShowOobe(false);
+  };
+
   useEffect(() => {
-    void ensureTodoLoaded();
+    if (!showOobe) void ensureTodoLoaded();
+  }, [showOobe]);
+
+  useEffect(() => {
+    const handleReplayOobe = () => setShowOobe(true);
+    window.addEventListener(OOBE_REPLAY_EVENT, handleReplayOobe);
+    return () => window.removeEventListener(OOBE_REPLAY_EVENT, handleReplayOobe);
   }, []);
+
+  if (showOobe) {
+    return <OobeFlow onComplete={handleOobeComplete} />;
+  }
 
   return (
     <>
       <RouteRestore />
       <UpdateChecker />
+      <AppGuide />
       <Routes>
         <Route
           element={

@@ -2389,6 +2389,7 @@ html[data-window-radius="self"] {
     box-shadow var(--lg-dur-press) var(--lg-ease-standard);
 }
 .card-hover:hover {
+  z-index: 30;
   transform: translateY(-2px) scale(1.02);
   box-shadow: 0 8px 25px color-mix(in oklab, var(--foreground) 8%, transparent);
 }

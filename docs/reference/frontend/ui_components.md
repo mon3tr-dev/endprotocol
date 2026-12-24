@@ -1,7 +1,7 @@
 # 通用 UI 组件库 — 文件功能参考
 
 > 逐文件精读源码生成。行号基于当前工作区版本，仅用于快速定位。
-> 覆盖 `src/components/ui/` 全部 38 个文件（新增 `radio-group.tsx`、`game-badge.tsx`） + `src/components/` 下 3 个基础文件（共 41 个），以及 `src/components/crash-report-host.tsx` 崩溃提示宿主、`src/components/feed/feed-rich-text.tsx` 富文本行内渲染。
+> 覆盖 `src/components/ui/` 全部 39 个文件（新增 `mask-guide.tsx`、`radio-group.tsx`、`game-badge.tsx`） + `src/components/` 下 3 个基础文件（共 42 个），以及 `src/components/crash-report-host.tsx` 崩溃提示宿主、`src/components/feed/feed-rich-text.tsx` 富文本行内渲染。
 
 ## `src/components/feed/feed-detail-view.tsx`
 **职责**：内容详情**整窗视图**（不是弹窗）。占满 `<main>` 内容区，左上角统一返回键（`FeedViewHeader`）；图文帖走「左媒体 / 右信息」两栏，纯文字帖走「左正文与互动 / 右作者与评论区」两栏（`FeedInfoPanel.splitBody`），视频帖走「沉浸式」（媒体铺满 + 浮层按钮 + 右侧滑出评论面板，返回键浮在画面上）。
@@ -986,6 +986,27 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 | `SectionCard` | section-card.tsx:17 | 基于 `GlassCard`，hover 时 `shadow-md + scale 1.01`（**加 `lg:` 前缀** —— 触屏上 hover 会「粘住」，放大的卡片看起来像被按住了）；有 title/actions 才渲染头行。**窄屏：标题区纵向堆叠**（`flex-col sm:flex-row`）—— 标题长时不会把操作按钮挤出卡片；头行/内容区内边距收紧（`px-4 pt-4 pb-2 sm:px-6 sm:pt-6` / `p-4 sm:p-6`） |
 
 **备注**：`padded` 与 `flush` 同时为 true 时以 `flush` 优先（内容 `p-0`，头行仍保留 padding）。
+
+## `src/components/ui/mask-guide.tsx`
+**职责**：通用蒙版高亮引导浮层。通过 `createPortal` 挂到 `document.body`：全屏遮罩阻挡点击，目标区域用超大面积 `box-shadow` 挖空高亮，并附一张带步骤计数、标题、描述与上一步/下一步/跳过按钮的说明浮层；跟随目标位置变化自适应上下翻转并夹在视口内。供 `AppGuide` 使用。
+**导出**：`MaskGuide`（命名导出）、接口 `MaskGuideLabels`、`MaskGuideStep`、`MaskGuideProps`。
+**主要依赖**：`react`（useCallback/useEffect/useLayoutEffect/useRef/useState）、`react-dom`（`createPortal`）、`@/components/ui/glass`（`GlassButton`）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `MaskGuideLabels` | mask-guide.tsx:12-18 | `stepOf`、`skip`、`back`、`next`、`done` 文案 |
+| `MaskGuideStep` | mask-guide.tsx:20-27 | `{ id, target: string \| (() => Element \| null), title, description, icon?, padding? }`（`padding` 默认 8） |
+| `MaskGuideProps` | mask-guide.tsx:29-37 | `{ step, index, total, labels, onBack?, onNext, onSkip }` |
+| `findVisibleTarget` | mask-guide.tsx:59-69 | 目标为函数时取返回值；为选择器时遍历 `querySelectorAll`，返回首个可见的 `HTMLElement`（`isVisibleElement` 校验非零尺寸与非隐藏） |
+| `computeBox` | mask-guide.tsx:78-88 | 将目标视口矩形外扩 `padding` 并夹在视口内（最小留 4px），返回高亮盒或 `null` |
+| `MaskGuide`（export） | mask-guide.tsx:90-265 | 主组件：`update`（:106-129）在挂载/rAF/250ms 定时器/resize/scroll(capture) 时重新计算高亮盒并做字段级去重；`useLayoutEffect` 量取浮层高度；`useEffect` 聚焦浮层并监听键盘（Esc 跳过、右箭头下一步、左箭头上一步） |
+| 渲染 | mask-guide.tsx:189-264 | `fixed inset-0 z-[10040]` 全屏阻挡层 → 有目标时渲染 `z-[10041]` 高亮框（`boxShadow: 0 0 0 9999px rgba(0,0,0,0.58)` 挖空，`rounded-2xl border-2 border-primary/80 transition-[left,top,width,height]`），无目标时退化为 `bg-black/55` 全屏遮罩 → `z-[10042]` 浮层（`lg-material rounded-2xl border border-separator/60 p-4 shadow-2xl`，`role="dialog" aria-modal="true"`），含步骤计数、图标、跳过按钮、标题/描述与 `GlassButton` 返回/下一步（末步显示 `done`） |
+
+**备注**：
+- **层级**：`z-[10040]` / `z-[10041]` / `z-[10042]`，高于常规弹窗与标题栏浮层（`z-[10005]` / `z-[220]`），低于崩溃提示宿主。
+- **定位**：浮层宽度 `clamp(220, 340, viewport.width - 24)`；默认居中，有目标时优先放在目标下方（空间不足或上方更大时翻到上方），再夹到视口边缘（留 12px）。
+- **交互**：全屏层拦截指针事件，引导期间不能操作底层界面；目标自身不接收点击（高亮框 `pointer-events-none`）。
+- **可访问性**：浮层 `tabIndex={-1}` 且步骤切换时 `focus({ preventScroll: true })`；标题通过 `aria-labelledby` 关联；按 Esc 等同跳过。
 
 ## `src/components/ui/select.tsx`
 **职责**：自定义下拉选择器（Portal 定位菜单），提供 `GlassSelect` 与薄封装 `Select`，并把「带头像的选项」收成可复用件 `SelectAvatar`。

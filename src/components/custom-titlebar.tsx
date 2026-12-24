@@ -181,6 +181,7 @@ export const TitlebarBrand = ({
           if (value) setLauncherMode(value as LauncherViewMode);
         }}
         aria-label={t("launcher.view_mode_aria")}
+        data-guide="view-switch"
         className="titlebar-mode-toggle ml-2 relative grid h-7 grid-flow-col auto-cols-fr rounded-full p-[3px]"
         style={
           {
@@ -218,7 +219,12 @@ export const TitlebarBrand = ({
  *
  * 只渲染一份 —— 整页推移时两页同场，两份会出现重复的窗口按钮。
  */
-export const TitlebarControls = () => {
+export interface TitlebarControlsProps {
+  /** 精简模式：隐藏后台任务与消息入口，只保留窗口控制按钮（OOBE 引导使用）。 */
+  minimal?: boolean;
+}
+
+export const TitlebarControls = ({ minimal = false }: TitlebarControlsProps = {}) => {
   const [isMaximized, setIsMaximized] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(() => getUnreadCount());
@@ -385,8 +391,9 @@ export const TitlebarControls = () => {
        * 游戏更新/部署/校验/预下载、切服、抽卡同步、OCR 索引。
        * 消息中心从此只放真正的消息，不再有一条永远在变的进度条。
        */}
-      <BackgroundTasksButton className="mr-1" />
+      {!minimal && <BackgroundTasksButton className="mr-1" />}
 
+      {!minimal && (
       <button
         type="button"
         onClick={() => setInfoOpen(true)}
@@ -403,8 +410,9 @@ export const TitlebarControls = () => {
           </span>
         )}
       </button>
+      )}
 
-      {newMessage && flyoutOpen &&
+      {!minimal && newMessage && flyoutOpen &&
         createPortal(
           <div
             className="lg-regular lg-float-in fixed right-12 top-10 z-[10005] w-[340px] max-w-[calc(100vw-2rem)] rounded-xl p-1"

@@ -1,7 +1,7 @@
 # 对话框与交互组件 — 文件功能参考
 
 > 逐文件精读源码生成。行号基于当前工作区版本，仅用于快速定位。
-> 覆盖 `src/components/` 下 17 个对话框/交互类文件。
+> 覆盖 `src/components/` 下 25 个对话框/交互类文件（含首次启动引导流程、主界面蒙版引导与引导静态示例页）。
 
 ## `src/components/custom-modal.tsx`
 **职责**：应用级 Modal 兼容层，把自研 `GlassModal`（液态玻璃）包装成语义化的头部/主体/底部结构，并保留向后兼容的 `size` 语义。全项目业务弹窗（账户切换、添加卡片、选人、标签页编辑等）均基于此层构建。
@@ -139,7 +139,7 @@
 
 ## `src/components/custom-titlebar.tsx`
 **职责**：自定义标题栏——包含品牌区、数据/游戏视图切换、通知铃铛与消息浮层、窗口最小化/最大化/关闭按钮，并挂载消息抽屉与关闭确认框。拆成**品牌区**与**右侧区**两块，以便整页推移时品牌区随页面走、右侧区固定不动。
-**导出**：`CustomTitlebar`、`TitlebarBrand`、`TitlebarControls`
+**导出**：`CustomTitlebar`、`TitlebarBrand`、`TitlebarControls`、`TitlebarControlsProps`
 **主要依赖**：`react`（`useState/useEffect/useRef/useCallback`）、`react-dom`（`createPortal`）、`react-i18next`、`@tauri-apps/api/core`（`invoke`）、`@tauri-apps/api/window`（`getCurrentWindow`）、`@tauri-apps/api/event`（`listen`）、`@/components/ui/app-icon`（`MinimizeIcon`、`MaximizeIcon`、`RestoreIcon`、`CloseIcon`、`BellIcon`）、`@/components/app-info-drawer`、`@/components/close-confirm-dialog`、`@/utils/messageStore`（`getMessages`、`getUnreadCount`、`hasUrgentUnread`、`subscribeMessages`、`AppMessage`）、`@/components/message-card`、`@/utils/configService`（`getConfig`）、`@/utils/trayService`（`isTrayAvailable`）、`@/stores/launcherMode`（`getLauncherMode`、`setLauncherMode`、`subscribeLauncherMode`、`LauncherViewMode`）、`@/stores/launcherGame`（`getActiveGame`、`subscribeActiveGame`、`getGameSwitchSeq`、`getGameSwitchDirection`、`LauncherGame`）、`@/utils/platform`（`isWindowsPlatform`）、`@/utils/logger`、`@/components/ui/toggle-group`（`ToggleGroup`、`ToggleGroupItem`）、`@/hooks/useSwitchTransition`
 
 **为什么拆两块**：切游戏走**整页推移**（旧页与新页同时在场）。标题栏若整条渲染两份，会出现**重复的窗口控制按钮**；若整条只渲染一份，品牌区（游戏名）又不会跟着页面被推走。所以：品牌区随页面走（两页各一份，`brandOnly`），右侧区（铃铛 + 窗口三键）固定在右上角（只一份，`controlsOnly`）。
@@ -147,7 +147,7 @@
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
 | `TitlebarBrand` | custom-titlebar.tsx:44 | 品牌区：应用图标 + 游戏标题 + **三态**视图切换（数据/游戏/森空岛）。props `game?: LauncherGame`（传了就钉死在那个游戏上，整页推移时旧页要显示旧游戏名；不传则跟随 store）。游戏名换游戏时经 `useSwitchTransition` 播一小段位移（只动 transform，不动 opacity——后者会让元素成为 backdrop root，毁掉自身与后代的玻璃） |
-| `TitlebarControls` | custom-titlebar.tsx:180 | 右侧区：通知铃铛（含未读角标）+ 消息浮层（`createPortal(document.body)`）+ 窗口三键（**仅桌面渲染，`isMobileApp()` 时隐藏**——Android/iOS 没有窗口化概念，应用生命周期由系统管理）+ `<AppInfoDrawer>` + `<CloseConfirmDialog>`。**只渲染一份** |
+| `TitlebarControls` | custom-titlebar.tsx:226 | 右侧区：通知铃铛（含未读角标）+ 消息浮层（`createPortal(document.body)`）+ 窗口三键（**仅桌面渲染，`isMobileApp()` 时隐藏**——Android/iOS 没有窗口化概念，应用生命周期由系统管理）+ `<AppInfoDrawer>` + `<CloseConfirmDialog>`。**只渲染一份**。props `minimal?: boolean`（默认 `false`）：为 `true` 时隐藏 `BackgroundTasksButton`、消息铃铛与新消息浮层（custom-titlebar.tsx:393/395/414），保留窗口三键与关闭确认框，供 OOBE 等无主界面上下文的窗口使用 |
 | `CustomTitlebar` | custom-titlebar.tsx:366 | 组合两者。props `game?`（钉住游戏）、`brandOnly?`（只渲染品牌区）、`controlsOnly?`（只渲染右侧区）、`className?`（外层 class）。`controlsOnly` 时不渲染 pl-5 左内边距与拖拽伸展条：右侧区贴右只占自身宽度，否则整宽的 drag region 会盖住页面层品牌区（模式拨杆点不动） |
 | 局部状态 | — | `TitlebarBrand`：`viewMode`、`followedGame`、`gameSwitch`（`{seq, direction}`）；`TitlebarControls`：`isMaximized`、`infoOpen`、`unreadCount`、`hasUrgent`、`showCloseConfirm`、`trayAvailable`（默认 `true`，由 `isTrayAvailable()` 回填）、`newMessage`、`flyoutOpen`（默认 `true`）；refs：`seenMessageIds`（已展示过的消息 id Set，初始为启动时队列内全部 id）、`flyoutTimer` |
 | `modeItems` / `activeIndex` / `prevIndex` | custom-titlebar.tsx | 视图拨杆的三项（数据/游戏/森空岛）、当前下标、**上一格下标**。后两者分别写进 CSS 变量 `--toggle-index` / `--toggle-from`；`prevIndex` 来自 store 的 `getPreviousLauncherMode()`（不能是组件 ref，原因见备注） |
@@ -167,6 +167,7 @@
 | 渲染块 | custom-titlebar.tsx:205-343 | `titlebar-shell h-11`（**不再挂 `lg-sheet` 实底**，数据模式由布局层的 `.frost-main` 渐变磨砂负责底部过渡，游戏模式不铺磨砂层；拖动区用 `data-tauri-drag-region="deep"`，可点击元素由 Tauri `drag.js` 自动排除，需要禁止拖动的容器才写 `data-tauri-drag-region="false"`）：品牌区（`/app-icon.png` 链扣标 18×18 + 标题，`viewMode === "game"` 显示 `launcher.game_group_${activeGame}`（**跟着当前选中的游戏走**，切游戏时由 `titleRef` 的 WAAPI 动画滑入），否则 `ENDPROTOCOL`）→ `ToggleGroup` 视图切换（234-258，值 `"data"` / `"game"`，写入 `setLauncherMode`）→ 弹性占位 → 铃铛按钮（261-276，未读角标 `99+` 截断，`hasUrgent` 用 `bg-danger`）→ 新消息浮层（278-294，`createPortal(document.body)` + `fixed right-12 top-10 z-[10005]`，内嵌 `MessageCard compact`）→ 窗口三键（296-330）→ `<AppInfoDrawer>`（334）与 `<CloseConfirmDialog>`（335-340） |
 
 **备注**：
+- **`data-guide` 锚点**：标题栏视图切换 `ToggleGroup` 带 `data-guide="view-switch"`（custom-titlebar.tsx:184），供主界面蒙版引导 `AppGuide` 定位。
 - **invoke 命令**：`minimize_window`（custom-titlebar.tsx:154）、`toggle_maximize_window`（162）、`minimize_to_tray`（179、191）、`app_quit`（173、181、193）。
 - **listen 事件**：`tauri://resize`、`tauri://move`、`window-close-requested`（原生窗口关闭且配置为询问时）。
 - 其它事件源：`subscribeMessages`、`subscribeLauncherMode`、`subscribeActiveGame`（均为前端 store 回调，非 Tauri event）。
@@ -535,6 +536,92 @@
 
 ---
 
+## `src/components/oobe-flow.tsx`
+**职责**：首次启动引导（OOBE）的全窗口 5 步流程：欢迎与语言 → 外观（主题模式/主题色） → 连接账户（复用 `AddAccountModal`，允许跳过） → 偏好设置（默认视图/关闭行为/切换账户时刷新） → 完成摘要。样式复用 Liquid Glass 分层（`dashboard-background` / `frost-main` / `dashboard-veil`、`lg-material`、`lg-control`、`lg-inset`、`lg-float-in`）、`TitlebarControls minimal` 窗口三键与 `wide:`/`narrow:` 响应式骨架；完成时写入 OOBE 配置并回调 `onComplete` 进入主界面。
+**导出**：`OobeFlowProps`（`oobe-flow.tsx:74-76`）、默认导出 `OobeFlow`（`oobe-flow.tsx:78`）。
+**主要依赖**：`react`（useState/useEffect/useRef/useCallback）、`react-i18next`（useTranslation）、`morphicons/react`（`MorphIcon`）、`@/components/ui/glass`（`GlassButton`、`GlassSwitch`、`GlassSpinner`、`GlassCard` 等）、`@/components/ui/account-avatar` / `@/components/ui/account-name-line`、`@/components/add-account-modal`（`AddAccountModal`）、`@/components/custom-titlebar`（`TitlebarControls`）、`@/components/language-switch`（`LanguageSwitch`）、`@/components/settings/settings-layout`（`SettingsDivider`）、`@/utils/configService`（`getConfig`、`setConfig`）、`@/utils/accountService`（`getAccounts`）、`@/utils/theme`（`applyThemeColor`、`applyThemeMode`、`DEFAULT_THEME_COLOR`、`PRESET_COLORS` 及类型）、`@/utils/platform`（`isMobileApp`、`isWindowsPlatform`）、`@/utils/trayService`（`isTrayAvailable`）、`@/stores/launcherMode`（`getLauncherMode`、`hydrateLauncherMode`、`setLauncherMode`、`LauncherViewMode`）、`@/utils/oobe`（`completeOobe`）、`@/utils/logger`、`@tauri-apps/api/event`（`emit`）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `STEPS` | oobe-flow.tsx:58-64 | 5 步定义（key `welcome`/`appearance`/`account`/`preferences`/`done` + 图标 `HomeIcon`/`SunIcon`/`AccountIcon`/`SettingsIcon`/`CheckIcon`），驱动左侧步骤栏、进度条与文案 key |
+| `isCloseAction` | oobe-flow.tsx:66-68 | 校验关闭行为值（`ask`/`minimize_to_tray`/`close`） |
+| `dispatchThemeChange` | oobe-flow.tsx:70-72 | 派发 `window` CustomEvent `"themeChange"`，与设置页/主题开关同步 |
+| `OobeFlowProps`（export） | oobe-flow.tsx:74-76 | `{ onComplete: () => void }` |
+| `OobeFlow`（default export） | oobe-flow.tsx:78-880 | 引导主组件，见下表状态与渲染分段 |
+| 核心状态 | oobe-flow.tsx:82-103 | `step`（当前步骤索引）、`isFinishing`、`themeMode`（默认 `system`）、`themeColor`（默认 `DEFAULT_THEME_COLOR`）、`accounts`/`isAccountsLoading`/`isLoginOpen`、`closeAction`（默认 `ask`）、`trayAvailable`、`viewMode`、`refreshOnSwitch`；派生 `supportsTray = !isMobileApp()`、`supportsLauncher = isWindowsPlatform()` |
+| 步骤滚动复位 effect | oobe-flow.tsx:105-107 | `step` 变化时把内容滚动容器滚回顶部 |
+| 主题读取 effect | oobe-flow.tsx:109-127 | 读取 `theme_mode`/`theme_color` 初始化外观步骤状态 |
+| `loadAccounts` | oobe-flow.tsx:129-138 | 调用 `getAccounts()` 拉取账户列表并更新 loading |
+| 账户加载 effect | oobe-flow.tsx:140-142 | 挂载时执行 `loadAccounts()` |
+| 偏好读取 effect | oobe-flow.tsx:144-182 | 并行读取 `close_action`、`refresh_on_account_switch`、`isTrayAvailable()`、`hydrateLauncherMode()`；托盘不可用时把 `minimize_to_tray` 归并为 `close` |
+| `handleThemeModeChange` | oobe-flow.tsx:194-224 | 写入 `theme_mode` → `emit("theme-changed", mode)` → `#root` 淡出/淡入（0.16s）→ `applyThemeMode` → `dispatchThemeChange()`，与 `appearance-settings.tsx` 行为一致 |
+| `handleThemeColorChange` | oobe-flow.tsx:226-262 | `applyThemeColor` + 写入 `theme_color` + `dispatchThemeChange()`，即时预览强调色 |
+| `handleFinish` | oobe-flow.tsx:264-301 | 置 `isFinishing`，`await completeOobe()`（异常记录日志）后调用 `onComplete()` |
+| `renderWelcome` | oobe-flow.tsx:293-337 | 第 1 步：语言选择行（内嵌 `LanguageSwitch` 下拉框，复用现有语言的 i18n 与 `app.language` 持久化）+ 3 张功能卡片（多账户、每日签到、游戏启动器） |
+| `renderAppearance` | oobe-flow.tsx:388-456 | 第 2 步：`system`/`light`/`dark` 三段模式控件 + `PRESET_COLORS` 色板（选中项 `MorphIcon icon={Check}`，自定义色标题回退 `settings.appearance.theme_color_custom`） |
+| `renderAccount` | oobe-flow.tsx:458-541 | 第 3 步：加载中 `GlassSpinner`；空态显示登录/跳过；已有账户列表用 `AccountAvatar` + `AccountNameLine` + 勾选标记，并提供继续添加入口；`AddAccountModal` 加号后自动刷新 |
+| `renderPreferences` | oobe-flow.tsx:543-619 | 第 4 步：默认视图（数据 / 游戏(仅 Windows) / 森空岛）、关闭行为（询问 / 最小化到托盘(仅托盘可用) / 直接退出，托盘不可用时隐藏并提示）、`GlassSwitch` 控制切换账户时刷新 |
+| `renderDone` | oobe-flow.tsx:621-720 | 第 5 步：语言、外观（含主题色圆点）、账户摘要、视图与关闭偏好 4 行汇总 + 提示文案 |
+| 桌面标题栏 | oobe-flow.tsx:764 | `titlebar-shell hidden h-11 wide:block`，品牌 + `<TitlebarControls minimal />`（仅窗口三键，隐藏后台任务与消息铃铛） |
+| 移动顶栏 | oobe-flow.tsx | `mobile-top-bar hidden narrow:block`，仅品牌区 |
+| `AddAccountModal` 挂载 | oobe-flow.tsx:873-879 | `isOpen={isLoginOpen}`，`onAdded` 关闭弹窗后重新 `loadAccounts()` |
+
+**备注**：
+- 无 `invoke`、无 `listen`。Tauri `emit`：`theme-changed`（模式切换时，与 `appearance-settings` 同协议）；window 自定义事件：派发 `themeChange`（主题切换后通知全局同步）。
+- 配置键（经 `@/utils/configService` 读写）：`oobe_completed`、`oobe_version`、`oobe_completed_at`（完成时由 `completeOobe` 写入）；`app.language`、`theme_mode`、`theme_color`、`close_action`、`refresh_on_account_switch`、`launcher_view_mode`（各步骤即时持久化）。
+- i18n 命名空间 `oobe.*`（325 个 key）：步骤标题/描述/导航、欢迎语言与功能卡、账户空态/计数/提示、偏好、完成摘要与按钮（`oobe.actions.start/next/finish`），主界面蒙版引导 `oobe.guide.*`（步骤计数/跳过/返回/下一步/开始使用与 17 个功能页面/视图步骤文案），以及引导静态示例数据 `oobe.sample.*`（236 个 key，见 `guide-sample-page.tsx`）。
+- 主题即时预览流程与 `appearance-settings.tsx` 保持一致：`setConfig` → `emit("theme-changed")` → `#root` 淡出 → `applyThemeMode` → 派发 `themeChange` → 恢复；主题色仅 `applyThemeColor` + 配置 + `themeChange`。
+- 适配约束：桌面与移动骨架用 `wide:`/`narrow:`（按平台而非视口），主内容底部留 `calc(1.25rem + var(--safe-area-bottom, 0px))`；动画用 `lg-float-in`（仅 transform），不在玻璃祖先上叠 blur/opacity。
+- 可访问性/交互：左侧步骤栏与移动进度条可显示已完成步骤；首步隐藏「返回」，末步主按钮为 `oobe.actions.finish` 并在 `isFinishing` 时显示 loading；`handleFinish` 即使配置写入异常仍会进入主界面（仅记录日志）。
+
+## `src/components/app-guide.tsx`
+**职责**：OOBE 完成后首次进入主界面时播放的蒙版高亮引导，**自动切换页面/视图模式**展示全部主要功能。桌面 17 步（Windows；非 Windows 跳过启动器为 16 步）：左侧栏导航 → 仪表板 → 干员 → 蚀刻章 → 签到 → 抽卡 → 待办 → 地区信息 → 帝江号 → 公开招募 → 基地数据 → 游戏数据 → 账户 → 设置 → 视图切换 → 游戏启动器（切到 `game` 模式）→ 森空岛社区（切到 `skland` 模式）；窄屏 14 步：底部导航 + 上述 13 个数据页面。每步由 `spec.route` / `spec.mode` 驱动路由与 `launcherMode` 切换，通过 `MaskGuide` 高亮锚点；完成或跳过后写入 `oobe_guide_completed`，并把路由与视图模式还原为引导开始前的状态。引导开始期间通过 `@/stores/guidePreview` 开启示例数据预览（布局层以 `GuideSamplePage` 替换真实页面，不发起远程请求），关闭/跳过时恢复真实数据。
+**导出**：默认导出 `AppGuide`。
+**主要依赖**：`react`（useCallback/useEffect/useRef/useState）、`react-router-dom`（useLocation/useNavigate）、`react-i18next`（useTranslation）、`@/components/ui/mask-guide`（`MaskGuide`）、`@/components/icons`（17 个步骤图标）、`@/utils/platform`（`isNarrowLayout`/`isWindowsPlatform`）、`@/utils/oobe`（`isOobeGuideCompleted`/`completeOobeGuide`/`OOBE_GUIDE_REPLAY_EVENT`）、`@/stores/launcherMode`（`getLauncherMode`/`setLauncherMode`/`LauncherViewMode`）、`@/stores/guidePreview`（`setGuidePreviewActive`）、`@/utils/logger`。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `GuideSpec` | app-guide.tsx:56-62 | `{ id, selector, route?, mode?, windowsOnly? }`；`route` 为跳转路径，`mode` 为视图模式（默认 `data`） |
+| `DATA_SPECS` | app-guide.tsx:66-80 | 13 个数据页面步骤（仪表板 `/`、干员 `/characters`、蚀刻章 `/medals`、签到 `/attendance`、抽卡 `/gacha`、待办 `/todo`、地区 `/domain`、帝江号 `/spaceship`、公开招募 `/recruitment`、基地 `/building`、游戏数据 `/game-data`、账户 `/account`、设置 `/settings`），目标均为 `[data-guide="page-content"]` |
+| `WIDE_SPECS` | app-guide.tsx:82-93 | 桌面步骤：`navigation`（左侧栏） + `DATA_SPECS` + `view`（标题栏视图切换） + `launcher`（Windows 专属，切 `game` 模式高亮页面内容） + `community`（切 `skland` 模式高亮页面内容） |
+| `NARROW_SPECS` | app-guide.tsx:95-98 | 窄屏步骤：`navigation`（底部导航） + `DATA_SPECS`（不包含视图切换/启动器/社区） |
+| `buildSpecs` | app-guide.tsx:100-103 | 按 `isNarrowLayout()` 选择列表，并过滤非 Windows 的 `windowsOnly` 步骤（`launcher`） |
+| `findVisibleElement` | app-guide.tsx:105-116 | 遍历 `querySelectorAll` 结果，返回首个 `getBoundingClientRect()` 非零且非 `display:none`/`visibility:hidden` 的 `HTMLElement` |
+| `AppGuide`（default export） | app-guide.tsx:118-277 | 主组件 |
+| 初始化 effect | app-guide.tsx:130-161 | 检查 `isOobeGuideCompleted()`；已完成或无步骤时 `setGuidePreviewActive(false)`；未完成则标记 `previewOwnedRef=true`、开启示例预览、保存 `specs` 并复位 `index` |
+| 重播 effect | app-guide.tsx:163-174 | 监听 window `OOBE_GUIDE_REPLAY_EVENT`（`"replayOobeGuide"`）：标记 `previewOwnedRef=true`、开启示例预览，复位 `index=0` 并写入 `buildSpecs()`（若引导已在进行则保留原始记录并从第 1 步重播） |
+| 步骤切换 effect | app-guide.tsx:176-192 | 首次执行记录 `originalRef`（当前路由与 `getLauncherMode()`）；按 `spec.mode` 调用 `setLauncherMode`，按 `spec.route` 调用 `navigate(route, { replace: true })`；路由或模式变化后触发页面切换与目标重绘 |
+| 卸载清理 effect | app-guide.tsx:194-200 | 仅当 `previewOwnedRef` 为真时关闭示例预览（避免 StrictMode 模拟卸载或外部预激活时误关） |
+| `closeGuide` | app-guide.tsx:202-219 | 清空 `specs`；把视图模式与路由还原到 `originalRef`；复位 `previewOwnedRef` 并关闭示例预览；调用 `completeOobeGuide()` 持久化，异常记 `logger.warn(..., "OOBE")` |
+| `handleNext` | app-guide.tsx:221-228 | 非末步时 `index + 1` |
+| 渲染 | app-guide.tsx:230-276 | 无 `specs` 返回 `null`；否则按 `spec.id` 取图标与 `oobe.guide.steps.<id>.title/desc`，渲染 `MaskGuide`（`target` 动态查询可见锚点；末步 `onNext` 与 `onSkip` 均为 `closeGuide`） |
+
+**备注**：
+- 配置键：`oobe_guide_completed`（经 `@/utils/oobe`）；步骤切换中的路由写入会同时触发 `RouteRestore` 更新 `last_route`，关闭引导时恢复原路由并写回。
+- `data-guide` 锚点：`sidebar`/`account-entry`/`settings-entry`（`dashboard-sidebar.tsx`）、`view-switch`（`custom-titlebar.tsx`）、`mobile-nav`（`mobile-bottom-nav.tsx`）、`page-content`（`layouts/dashboard.tsx:452` 森空岛 main、`:748` 数据模式 main、`:500` 游戏模式示例预览容器，以及 `components/game-page.tsx` 游戏模式内容层）。
+- 无 `invoke`/`listen`；i18n 使用 `oobe.guide.*`（17 个步骤 key）；桌面/窄屏切换使用 `isNarrowLayout()`（按平台而非窗口宽度），Windows 判断使用 `isWindowsPlatform()`。
+- 示例数据预览：引导激活时 `guidePreview` store 置为 `true`，`layouts/dashboard.tsx` 的三个前台分支均改为渲染 `GuideSamplePage`（见下节），跳过真实页面挂载、API 请求与轮询；关闭引导后恢复。
+- 页面切换使用 `navigate(..., { replace: true })`，不会在浏览器历史中留下逐页记录；引导期间 `mask-guide` 全屏拦截点击，只能通过提示框的下一步/上一步/跳过或方向键/Esc 操作。
+
+## `src/components/guide-sample-page.tsx`
+**职责**：蒙版引导期间的纯静态示例页面集合。按 `mode`（`data` / `game` / `skland`）与 `pathname` 返回对应示例视图（仪表板、干员、蚀刻章、签到、抽卡、待办、地区、帝江号、公开招募、基地、游戏数据、账户、设置、游戏启动器、森空岛社区）；**不包含任何 effect、service、远程图片或 API 调用**，只使用本地资源与现有玻璃组件，保证引导切换页面流畅。页面中的示例账号/数据文案来自 i18n `oobe.sample.*`。
+**导出**：`GuideSamplePageProps`（接口，guide-sample-page.tsx:33）、默认导出 `GuideSamplePage`（guide-sample-page.tsx:45）。
+**主要依赖**：`react-i18next`（useTranslation）、`clsx`、`@/components/ui/page-header`（`PageHeader`）、`@/components/ui/glass`（`GlassButton`、`GlassCard`、`GlassChip`、`GlassMeter`）、`@/components/icons`（多家图标）、`@/components/ui/app-icon`（`ChevronDownIcon`）、`@/stores/launcherGame`（`LauncherGame` 类型）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `GuideSamplePageProps` | guide-sample-page.tsx:33-37 | `{ mode?: "data" \| "game" \| "skland"; pathname?: string; game?: LauncherGame }` |
+| `GuideSamplePage`（default export） | guide-sample-page.tsx:45-82 | 按 `mode` 优先返回 `SampleGame` / `SampleCommunity`；数据模式按 `pathname` 分发到各示例页，默认 `SampleDashboard` |
+| `SampleBadge` / `SampleNote` | guide-sample-page.tsx:84 / 94 | 示例数据徽标与「无需加载真实数据」说明条（`oobe.sample.badge` / `oobe.sample.note`） |
+| `SampleFrame` / `SampleMeter` / `StatCard` / `SectionPills` | guide-sample-page.tsx:104 / 136 / 146 / 173 | 示例页通用壳（标题、说明、徽标）、进度条、统计卡与胶囊筛选条 |
+| 各示例页组件 | guide-sample-page.tsx:202-1477 | `SampleDashboard`、`SampleCharacters`、`SampleMedals`、`SampleAttendance`、`SampleGacha`、`SampleTodo`、`SampleDomain`、`SampleSpaceship`、`SampleRecruitment`、`SampleBuilding`、`SampleGameData`、`SampleAccount`、`SampleSettings`、`SampleGame`、`SampleCommunity` |
+| `AVATAR_GRADIENTS` / `SAMPLE_MEDALS` / `GACHA_BARS` / `GACHA_RECORDS` / `SAMPLE_TODO_ITEMS` / `SAMPLE_DOMAINS` / `SAMPLE_FACILITIES` / `RECRUIT_SLOTS` / `BASE_FACILITIES` / `GAME_DATA_ENTRIES` / `SAMPLE_POSTS` | guide-sample-page.tsx:193 等 | 本地静态示例数据集/样式常量 |
+
+**备注**：
+- 无 `invoke` / `listen` / 配置读写；仅 `useTranslation` 一个 hook。
+- 本地资源：`/assets/skland-logo.svg`、`/games/endfield.png`、`/games/arknights.png`、`/assets/illustration_background.png`。
+- 由 `layouts/dashboard.tsx` 在 `useGuidePreviewActive()` 为真时渲染（数据/森空岛/游戏三个前台分支），真实页面（含懒加载分包）不会挂载。
+
 ## 覆盖清单与横向要点
 
 | 文件 | 行数 | 导出符号 |
@@ -544,10 +631,13 @@
 | account-switch-modal.tsx | 220 | 默认 `AccountSwitchModal` |
 | add-card-modal.tsx | 234 | `AddCardModal` |
 | app-info-drawer.tsx | 71 | `AppInfoDrawer` |
-| custom-titlebar.tsx | 477 | `CustomTitlebar`、`TitlebarBrand`、`TitlebarControls` |
+| custom-titlebar.tsx | 561 | `CustomTitlebar`、`TitlebarBrand`、`TitlebarControls`、`TitlebarControlsProps` |
+| oobe-flow.tsx | 880 | 默认 `OobeFlow`、`OobeFlowProps` |
+| app-guide.tsx | 277 | 默认 `AppGuide` |
+| guide-sample-page.tsx | 1477 | 默认 `GuideSamplePage`、`GuideSamplePageProps` |
 | game-background-video.tsx | 77 | `GameBackgroundVideo`（命名 + 默认）、`GameBackgroundVideoProps`、`MAX_REBUILDS` |
 | background-tasks.tsx | 440 | `BackgroundTasksButton`、`formatTaskPercent`、`formatTaskEta`、`formatTaskBytes` |
-| game-page.tsx | 374 | `GamePageContent`、`EMPTY_PAGE_DATA`、`fetchPageData`、`getCachedPageData`、`prefetchOtherGame` |
+| game-page.tsx | 379 | `GamePageContent`、`EMPTY_PAGE_DATA`、`fetchPageData`、`getCachedPageData`、`prefetchOtherGame` |
 | endfield-screenshot-gallery.tsx | 1161 | `EndfieldScreenshotGallery` |
 | role-select-modal.tsx | 182 | 默认 `RoleSelectModal` |
 | tab-editor-modal.tsx | 244 | `TabEditorModal` |
@@ -563,8 +653,10 @@
 
 **invoke 命令汇总**：`minimize_window`、`toggle_maximize_window`、`minimize_to_tray`、`app_quit`（custom-titlebar）；`save_selected_roles`（role-select-modal）；`capture_screen`、`finish_screen_pick`（screen-color-picker）。
 
-**listen 事件汇总**：`tauri://resize`、`tauri://move`（均在 custom-titlebar.tsx:138/142）。
+**listen 事件汇总**：`tauri://resize`、`tauri://move`（均在 custom-titlebar.tsx）。
+
+**emit / window 事件汇总**：OOBE 切换外观时 `emit("theme-changed")` 并派发 window `"themeChange"`；`AppGuide` 监听 `"replayOobeGuide"`（`OOBE_GUIDE_REPLAY_EVENT`，由开发者页派发）用于重播引导；`custom-titlebar` 的消息/窗口控制同上。
 
 **window 自定义事件**：监听 `manualRefresh`、派发 `accountChanged`（account-switch-modal）；`messageStore` 另派发 `messagesChanged`（本批文件未直接监听）。
 
-**Portal / 层级**：`AppInfoDrawer` → `document.body`（`z-[200]` / 抽屉 `z-[210]`）；`DashboardFAB` → `document.body`（`z-50`）；`ScreenColorPicker` → `document.body`（`z-[10000]` / 信息条 `z-[10001]`）；`CustomModal` Backdrop 固定 `z-[100]`；标题栏消息浮层 `z-[220]`。
+**Portal / 层级**：`AppInfoDrawer` → `document.body`（`z-[200]` / 抽屉 `z-[210]`）；`MaskGuide` → `document.body`（遮罩 `z-[10040]`、高亮挖空 `z-[10041]`、浮层 `z-[10042]`）；`DashboardFAB` → `document.body`（`z-50`）；`ScreenColorPicker` → `document.body`（`z-[10000]` / 信息条 `z-[10001]`）；`CustomModal` Backdrop 固定 `z-[100]`；标题栏消息浮层 `z-[220]`。

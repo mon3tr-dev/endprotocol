@@ -40,6 +40,8 @@ import {
 import { InAppBrowser } from "@/components/in-app-browser";
 import { GameBackgroundVideo } from "@/components/game-background-video";
 import { GameSwitchRail } from "@/components/game-switch-rail";
+import GuideSamplePage from "@/components/guide-sample-page";
+import { useGuidePreviewActive } from "@/stores/guidePreview";
 import { AppInfoDrawer } from "@/components/app-info-drawer";
 import { BackgroundTasksButton } from "@/components/background-tasks";
 import { BellIcon, ChevronDownIcon } from "@/components/ui/app-icon";
@@ -121,6 +123,7 @@ function DashboardShell({ children }: DashboardLayoutProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [viewMode, setViewMode] = useState(getLauncherMode);
+  const guidePreviewActive = useGuidePreviewActive();
   const [bgMediaMode, setBgMediaMode] = useState<GameBgMode>(getGameBgMode);
   // 公告 / 背景图 / 横幅都跟着"当前游戏"走：切换游戏后重新拉该游戏的内容。
   const [activeGame, setActiveGame] = useState(getActiveGame);
@@ -275,9 +278,11 @@ function DashboardShell({ children }: DashboardLayoutProps) {
   }, [runPush]);
 
   // 预取另一个游戏的数据：第一次切过去时不用等网络，推移动画立刻就能播。
+  // 蒙版引导期间页面全部使用静态示例数据，跳过启动器远程请求。
   useEffect(() => {
+    if (guidePreviewActive) return;
     prefetchOtherGame(activeGame);
-  }, [activeGame]);
+  }, [activeGame, guidePreviewActive]);
 
   // 初次进入（F5 刷新 / 应用启动）：页面数据缓存是模块级 Map，刷新后为空，
   // 而上面的预取只拉「另一个游戏」——当前游戏没人拉，背景与公告就一直空着
@@ -285,11 +290,12 @@ function DashboardShell({ children }: DashboardLayoutProps) {
   // bump 版本号让页面层（pages useMemo）重算出有数据的页。
   const [pageDataVersion, setPageDataVersion] = useState(0);
   useEffect(() => {
+    if (guidePreviewActive) return;
     if (getCachedPageData(activeGame)) return;
     void fetchPageData(activeGame).then(() => {
       setPageDataVersion((v) => v + 1);
     });
-  }, [activeGame, pageDataVersion]);
+  }, [activeGame, pageDataVersion, guidePreviewActive]);
 
   // 渠道变化（切游戏 / 换服）时，若跨了游戏，把游戏选择也跟上。
   useEffect(() => {
@@ -333,7 +339,7 @@ function DashboardShell({ children }: DashboardLayoutProps) {
     sync();
     window.addEventListener("accountChanged", sync);
     return () => window.removeEventListener("accountChanged", sync);
-  }, []);
+  }, [guidePreviewActive]);
 
   const toggleSidebarCollapsed = () => {
     setSidebarCollapsed((prev) => {
@@ -442,8 +448,15 @@ function DashboardShell({ children }: DashboardLayoutProps) {
            * **确定的高度**（而不是依赖 `height:100%` 的百分比解析），
            * 视图内部的滚动区才撑得起来。
            */}
-          <main className="flex flex-1 flex-col overflow-y-auto overflow-x-hidden scroll-touch">
-            <MediaFeedPage />
+          <main
+            data-guide="page-content"
+            className="flex flex-1 flex-col overflow-y-auto overflow-x-hidden scroll-touch"
+          >
+            {guidePreviewActive ? (
+              <GuideSamplePage mode="skland" />
+            ) : (
+              <MediaFeedPage />
+            )}
           </main>
         </div>
 
@@ -453,6 +466,46 @@ function DashboardShell({ children }: DashboardLayoutProps) {
   }
 
   // ========== GAME MODE ==========
+  // 引导预览：只渲染本地静态示例，避免挂载 GamePageContent / ActionPanel 的轮询与状态检测。
+  if (isGameMode && guidePreviewActive) {
+    return (
+      <div className="relative flex flex-col h-screen">
+        <div className="fixed inset-0 z-0" aria-hidden="true">
+          <div
+            className="h-full w-full"
+            style={{
+              backgroundImage: "url('/assets/illustration_background.png')",
+              backgroundRepeat: "no-repeat",
+              backgroundPosition: "center",
+              backgroundSize: "cover",
+            }}
+          />
+          <div className="absolute inset-0 bg-gradient-to-br from-primary/15 via-background/40 to-background/75" />
+          <div className="absolute inset-0 bg-gradient-to-t from-background/60 via-transparent to-background/10" />
+        </div>
+
+        <div className="absolute inset-0 z-20 flex flex-col pointer-events-none">
+          <div className="pointer-events-auto self-end">
+            <CustomTitlebar
+              brandOnly={false}
+              className="relative z-10"
+              controlsOnly
+            />
+          </div>
+        </div>
+
+        <CustomTitlebar game={activeGame} brandOnly className="relative z-10" />
+
+        <div
+          data-guide="page-content"
+          className="relative z-10 flex min-h-0 flex-1 flex-col p-3 sm:p-4 lg:p-8"
+        >
+          <GuideSamplePage mode="game" game={activeGame} />
+        </div>
+      </div>
+    );
+  }
+
   if (isGameMode) {
     return (
       <div className="relative flex flex-col h-screen">
@@ -691,28 +744,35 @@ function DashboardShell({ children }: DashboardLayoutProps) {
           {/* overflow-x-hidden：`overflow-y-auto` 会让 overflow-x 被计算成 auto，
               于是任何超宽内容都会在 <main> 上生出一条横向滚动条。
               `pb-28` 只在窄屏模式（Android 底部导航胶囊）下需要；桌面端用 `wide:pb-8`。 */}
-          <main className="flex-1 overflow-y-auto overflow-x-hidden scroll-touch p-3 sm:p-4 lg:p-8 lg:pt-6 pb-28 wide:pb-8">
+          <main
+            data-guide="page-content"
+            className="flex-1 overflow-y-auto overflow-x-hidden scroll-touch p-3 sm:p-4 lg:p-8 lg:pt-6 pb-28 wide:pb-8"
+          >
             <div
               id="dashboard-main"
               key={location.pathname}
               className="h-full min-h-full"
             >
-              <Suspense
-                fallback={
-                  <div className="flex h-full min-h-[50vh] items-center justify-center">
-                    {/* 路由懒加载兜底：与页面自身的加载态用同一种环，
-                        否则首次切换页面会先闪一个另一种样式的指示器。 */}
-                    <GlassProgressCircle isIndeterminate size="lg" aria-label="Loading">
-                      <GlassProgressCircle.Track>
-                        <GlassProgressCircle.TrackCircle />
-                        <GlassProgressCircle.FillCircle />
-                      </GlassProgressCircle.Track>
-                    </GlassProgressCircle>
-                  </div>
-                }
-              >
-                {children}
-              </Suspense>
+              {guidePreviewActive ? (
+                <GuideSamplePage mode="data" pathname={location.pathname} />
+              ) : (
+                <Suspense
+                  fallback={
+                    <div className="flex h-full min-h-[50vh] items-center justify-center">
+                      {/* 路由懒加载兜底：与页面自身的加载态用同一种环，
+                          否则首次切换页面会先闪一个另一种样式的指示器。 */}
+                      <GlassProgressCircle isIndeterminate size="lg" aria-label="Loading">
+                        <GlassProgressCircle.Track>
+                          <GlassProgressCircle.TrackCircle />
+                          <GlassProgressCircle.FillCircle />
+                        </GlassProgressCircle.Track>
+                      </GlassProgressCircle>
+                    </div>
+                  }
+                >
+                  {children}
+                </Suspense>
+              )}
             </div>
           </main>
 

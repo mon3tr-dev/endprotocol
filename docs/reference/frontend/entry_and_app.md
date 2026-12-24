@@ -3,9 +3,9 @@
 > 逐文件精读源码生成。行号基于当前工作区版本，仅用于快速定位。
 
 ## `src/main.tsx`
-**职责**：主窗口（index.html）的唯一入口。在渲染前从配置服务读取语言与主题并应用（避免闪白/闪黑），随后挂载 React 应用，并在渲染后串行触发卡片注册、启动任务、更新检查、托盘数据拉取等副作用；原生 HTML Splash 覆盖 React 启动与首屏初始数据加载。
+**职责**：主窗口（index.html）的唯一入口。在渲染前从配置服务读取语言、主题、OOBE 完成状态与蒙版引导完成状态并应用（避免闪白/闪黑），随后挂载 React 应用（未完成 OOBE 时以 `needsOobe` 交由 `App` 先渲染引导流程；直接进入主界面但蒙版引导未完成时，渲染前先开启 `guidePreview` 示例数据预览，并以 `needsGuide` 传给 `App`），并在渲染后串行触发卡片注册、启动任务、更新检查（OOBE 期间推迟）、托盘数据拉取等副作用；原生 HTML Splash 覆盖 React 启动与首屏初始数据加载。
 **导出**：（无导出）
-**主要依赖**：`react` / `react-dom/client` / `react-router-dom`（BrowserRouter）、`./App.tsx`、`./provider.tsx`、`./i18n`、`@/styles/globals.css`、`@/utils/configService`、`@/utils/theme`（`DEFAULT_GLASS_CLARITY`、`applyGlassClarity`、`applyThemeColor`、`applyThemeMode`、`resolveThemeColor` 及类型 `ThemeColor`/`ThemeMode`）、`@/cards/startup-service`、`@/components/cards/registry/loader`、`@/utils/overlayScrollbar`、`@/utils/updateService`、`@/utils/logger`、`@/utils/logSettings`（`initLogSettings`）、`@/utils/trayService`（`refreshTrayUserData`）、`@/utils/backgroundSettings`、`@/utils/launcherService`、`@/utils/startupProgress`、`@/utils/splashSettings`（`applySplashDuration`、`loadSplashDuration`）、`@/utils/accountAvailability`（`loadAccountAvailability`）、`@/utils/platform`（`applyWindowEffectsSupport`）。
+**主要依赖**：`react` / `react-dom/client` / `react-router-dom`（BrowserRouter）、`./App.tsx`、`./provider.tsx`、`./i18n`、`@/styles/globals.css`、`@/utils/configService`、`@/utils/theme`（`applyThemeColor`、`applyThemeMode`、`resolveThemeColor` 及类型 `ThemeColor`/`ThemeMode`）、`@/cards/startup-service`、`@/components/cards/registry/loader`、`@/utils/overlayScrollbar`、`@/utils/updateService`、`@/utils/logger`、`@/utils/logSettings`（`initLogSettings`）、`@/utils/trayService`（`refreshTrayUserData`）、`@/utils/backgroundSettings`、`@/utils/launcherService`、`@/utils/startupProgress`、`@/utils/splashSettings`（`applySplashDuration`、`loadSplashDuration`）、`@/utils/accountAvailability`（`loadAccountAvailability`）、`@/utils/platform`（`applyWindowEffectsSupport`）、`@/utils/oobe`（`OOBE_COMPLETED_KEY`、`OOBE_GUIDE_COMPLETED_KEY`）、`@/stores/guidePreview`（`setGuidePreviewActive`）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
@@ -15,15 +15,19 @@
 | `applyWindowEffectsSupport()` | main.tsx:58 | 在 `setStartupPhase(12)` 之后、读配置之前把 `<html data-window-effects="native\|fallback">` 与 `<html data-window-radius="native\|self">` 写定：Windows/macOS 走系统 Acrylic/Vibrancy 与系统圆角，Linux（WebKitGTK）拿不到系统效果，`globals.css` 据此给 `body` 铺不透明底色、并把窗口用 `clip-path` 裁圆（见 [types_locales_styles.md](types_locales_styles.md)） |
 | `armStartupTimeout()` | main.tsx:53 | 配置初始化前启动 45 秒启动看门狗，覆盖 IPC/配置读取永久挂起、React 未挂载的卡死场景 |
 | `syncSilentLaunchConfig` | main.tsx:54 | 完整前端启动时将既有 localStorage 的游戏目录/渠道迁移到 `ConfigService` |
-| 配置读取 + 主题应用 | main.tsx:57-75 | 并行读 `app.language`/`theme_mode`/`theme_color`/`theme_custom_colors` 与 `loadBackgroundSettings()`/`loadAccountAvailability()`/`initLogSettings()`；`resolveThemeColor` 解析色板后依次 `applyThemeColor`、`applyThemeMode`、`applyGlassClarity`（渲染前应用，避免闪白） |
-| `ReactDOM.createRoot(...).render(...)` | main.tsx:80-88 | `StrictMode > BrowserRouter > Provider > App`，挂载到 `#root` |
-| `beginStartupTracking(...)` | main.tsx:89-92 | React 挂载后开始跟踪首屏请求 |
+| 配置读取 + 主题应用 | main.tsx:89-114 | 并行读 `app.language`/`theme_mode`/`theme_color`/`theme_custom_colors`/`oobe_completed`/`oobe_guide_completed` 与 `loadBackgroundSettings()`/`loadAccountAvailability()`/`initLogSettings()`；`resolveThemeColor` 解析色板后依次 `applyThemeColor`、`applyThemeMode`（渲染前应用，避免闪白） |
+| OOBE 门控标志 | main.tsx:118-119 | `needsOobe = savedOobeCompleted !== true`、`needsGuide = savedGuideCompleted !== true`（读取失败或非 `true` 均视为未完成），传给 `<App needsOobe={...} needsGuide={...} />` |
+| 启动前示例预览预激活 | main.tsx:120-122 | `!needsOobe && needsGuide` 时在首帧渲染前调用 `setGuidePreviewActive(true)`，避免真实页面先挂载一轮并请求接口；OOBE 期间不开启（OOBE 账户步骤需要真实账户服务） |
+| `ReactDOM.createRoot(...).render(...)` | main.tsx:126-134 | `StrictMode > BrowserRouter > Provider > App`（传入 `needsOobe` 与 `needsGuide`），挂载到 `#root` |
+| `beginStartupTracking(...)` | main.tsx:122-125 | React 挂载后开始跟踪首屏请求 |
 | 托盘数据刷新 | main.tsx:106-115 | 读 `tray_user_role_id` → `refreshTrayUserData(roleId)`（`@/utils/trayService`），本文件不再直接 `invoke` |
 | `failStartup(...)` 调用 | main.tsx:118 | 初始化配置失败时显示错误详情（第二个参数为 `String(error)`），Splash 错误面板可导出诊断日志/打开日志目录/重载 |
 
 **备注**：
 - 主题逻辑已迁移：本文件原先自定义的 `ThemeMode`/`ThemeColor`/`PRESET_COLORS`/`findColors`/`applyThemeColor`/`applyThemeMode` 全部移到 `@/utils/theme`（见 [utils_services_a.md](utils_services_a.md)），`main.tsx` 只负责读配置并调用这些函数。
-- 初始化读取的配置键：`app.language`、`theme_mode`、`theme_color`、`theme_custom_colors`，并 `loadBackgroundSettings()` 与 `loadAccountAvailability()`（渲染前恢复上一轮的账户不可用状态，让首屏即显示正确状态）；语言未保存时按 `navigator.language` 以 `zh` 开头判定中/英（main.tsx:66）；主题色默认 indigo、主题模式默认 `system`、玻璃清晰度默认 55（均由 `@/utils/theme` 的默认常量兜底）。
+- 初始化读取的配置键：`app.language`、`theme_mode`、`theme_color`、`theme_custom_colors`、`oobe_completed`、`oobe_guide_completed`，并 `loadBackgroundSettings()` 与 `loadAccountAvailability()`（渲染前恢复上一轮的账户不可用状态，让首屏即显示正确状态）；语言未保存时按 `navigator.language` 以 `zh` 开头判定中/英；主题色默认 indigo、主题模式默认 `system`（均由 `@/utils/theme` 的默认常量兜底）。
+- OOBE 门控：`oobe_completed` 不是 `true` 时 `needsOobe=true`，`App` 先渲染 `OobeFlow`（详见 [components_dialogs.md](components_dialogs.md) 与 [utils_services_b.md](utils_services_b.md)），关闭/完成后才挂载主界面；完成时由 `completeOobe()` 写入 `oobe_completed=true`、`oobe_version=1`、`oobe_completed_at`（ISO 时间）。
+- 蒙版引导门控：`oobe_guide_completed` 不是 `true` 时 `needsGuide=true`；首次启动时 `needsOobe=true` 故此时不预激活示例预览，`App.handleOobeComplete` 在离开 OOBE 时再开启预览；若 OOBE 已完成而引导未完成，则由 `main.tsx` 在首帧渲染前预激活预览，布局层直接渲染 `GuideSamplePage`，不请求真实 API。
 - `initLogSettings()` 在渲染前读取 `developer_mode` 与 `log_level`，未开启开发者模式时把前后端日志级别都限制为 INFO 及以上，并注册 `developerModeChange` 监听，后续切换立即生效。
 - 前端启动时另外同步 localStorage 键 `launcher_install_path`、`launcher_channel` 至同名 app config 键，供之后的 `--silent --launch-game` 使用；同步失败经 logger 明确记录。
 - 渲染结构：`StrictMode > BrowserRouter > Provider > App`，挂载到 `#root`（main.tsx:80-88）。
@@ -33,9 +37,9 @@
 - **揭开的缓动是 `easeInOutCubic`**，不是 `easeOutCubic`。`easeOutCubic` 会把大部分进度压在前 1/3 的时间里（x=0.33 时就已到 70%），哪怕把入场时长设成 3 秒，Logo 也只花约 1.2 秒就画完了，剩下 1.8 秒是「画完的 Logo 干站着」，看起来像卡住。`easeInOutCubic` 起步慢、中段快、收尾慢，位移在整段时间里铺开，看上去才是「一笔画完 3 秒」。名称入场仍用 `easeOutCubic`（它有明确的开始时刻，要利落）。
 - **名称与右下角进度区的入场跑在同一条 rAF 时间轴上**（不是另起一套 Web Animations），阶段先后因此是显式的：名称在 **2000ms** 开始入场、**3400ms** 播完（也就是名称的 1400ms 入场与 Logo 的最后 1000ms 重叠，读起来是「Logo 还在收尾，名字已经浮上来了」）；淡入 + 轻微上移 + 字距从 `0.18em` 收紧到 `-0.015em`（读起来像「字被写出来再落定」）；署名比名称晚 150ms 淡入；右下角进度区比名称晚 100ms 淡入 + 上移。
 - **细线（幕布边缘）是从零长出来的**：它的 dash 长度也纳入时间轴，起始为 0（什么都看不见），在最初 420ms 内长到 90 个单位。于是「线从 Logo 中心冒出来」是连续的，而不是啪地一下蹦出一截线头。`startupProgress.ts` 汇总启动任务、仪表板首载、角色数据 IPC 与公告/背景加载，在请求静稳 650ms 后**等动画末帧站住**再淡出 Splash（420ms crossfade）交给 React；初始化配置异常时保留 Splash 并显示错误文案与 `#startup-splash-error` 操作面板（导出诊断日志/打开日志目录/重新加载）；45 秒超时同样停止加载并展示未完成请求数。
-- 渲染后的四个延时副作用：`loadAllCards()` 立即执行注册启动处理器（main.tsx:95），随后 `setTimeout 0` 调用 `CardStartupService.runAll()`（main.tsx:96-98）；`setTimeout 3000` 调用 `checkAndNotify()` 自动检查更新（main.tsx:101-104）；`setTimeout 5000` 读取 `tray_user_role_id`，命中时调用 `refreshTrayUserData(trayRoleId)`（main.tsx:106-115）推送托盘数据。
+- 渲染后的四个延时副作用：`loadAllCards()` 立即执行注册启动处理器（main.tsx:95），随后 `setTimeout 0` 调用 `CardStartupService.runAll()`（main.tsx:96-98）；`setTimeout 3000` 调用 `checkAndNotify()` 自动检查更新（仅在 `!needsOobe` 时执行，main.tsx:133-138；未完成 OOBE 时改由进入主界面后的 `<UpdateChecker>` 触发）；`setTimeout 5000` 读取 `tray_user_role_id`，命中时调用 `refreshTrayUserData(trayRoleId)`（main.tsx:106-115）推送托盘数据。
 - 托盘数据不再在本文件组装：字段映射（含 `accountLevel` 游戏账号等级）全部下沉到 `@/utils/trayService`（main.tsx:16），本文件只在启动后触发一次刷新，因此 `invoke`/`roleDataService`/`getAccounts` 已不再直接出现在此。
-- 魔数：3000（更新检查延迟 ms）、5000（托盘数据拉取延迟 ms）、0（启动任务延迟 ms）；进度/主题色阶键名 50–900 为 Tailwind 风格约定。
+- 魔数：3000（更新检查延迟 ms）、5000（托盘数据拉取延迟 ms）、0（启动任务延迟 ms）；进度/主题色阶键名 50–900 为 Tailwind 风格约定；OOBE 期间不执行启动更新检查，避免引导页背后弹出更新提示。
 - `index.html` 的启动动画遵循 `prefers-reduced-motion`（`reduced` 时揭开直接跳到末帧、不做收拢位移，名称与进度区直接显示；转圈动画放慢到 3s），静态启动文案先按浏览器语言显示，配置读取后切换为应用保存语言。另有 30 秒静态兜底计时器 `window.__endprotocolBootTimer`：若前端模块脚本未执行（加载/语法错误），静态展示「启动超时」与重新加载按钮；`main.tsx` 一旦执行即清除该计时器，改由 `armStartupTimeout` 的 45 秒看门狗接管。
 - `index.html` 的启动动画**核心入场固定 3000ms**，默认总时长 3600ms（可配置 3000–6000ms，0 关闭）**只决定末帧停留多久**。配置是异步读到的（内联脚本先于 React 执行），若让总时长影响揭开过程，姗姗来迟的值就会造成跳变或变速；`setDuration(0)` 则立刻隐藏 Logo、名称与进度区并结束动画（相当于关闭启动动画）。
 - 右下角的加载指示器是一个**纯 CSS 的常转圆环**（`@keyframes startup-splash-spin`，1.1s 匀速无限循环，一段 26/100 的短弧绕圆心旋转），**不表示具体进度**，因此既没有百分比读数，也不设 `role="progressbar"`（那会让读屏软件报一个假的百分比）。匀速旋转本就不是缓动驱动的，所以用 CSS animation 而不是 JS 时间轴。
@@ -43,32 +47,37 @@
 - `index.html` 末尾另有一个**模块求值阶段**的早期错误监听（捕获阶段 `error` + `unhandledrejection`）：`main.tsx` 之前抛出的错误（例如 vendor chunk 的 `Cannot set properties of undefined (setting 'Activity')`、资源加载失败）此时 `installCrashHandlers` 还没装上，界面只会停在「正在启动…」；该监听把首个未捕获错误（含 `file:line:col` 或失败的资源 URL）直接写进 `#startup-splash-error-detail` 并把状态文案改为「启动失败」，同时隐藏导出/打开日志按钮（此时后端尚未就绪）。`main.tsx` 把 `__endprotocolBootTimer` 置为 `undefined` 后该监听立即失效，不会与 React 侧崩溃弹窗重复报告。
 
 ## `src/App.tsx`
-**职责**：定义应用的路由表（11 条顶层路由，全部包在 `DashboardLayout` 中），并初始化待办列表/每日重置调度；同时挂载路由恢复（记住/还原 `last_route`）与更新检查副作用。各页面通过 `React.lazy` + 动态 `import()` 按路由分包加载（页面加载态由 `DashboardLayout` 内的 `Suspense` 承载）。
-**导出**：`export default App`（App.tsx:143）。
-**主要依赖**：`react`（lazy/useEffect/useRef）、`react-router-dom`（Route/Routes/useLocation/useNavigate）、动态导入的页面组件 `@/pages/{dashboard,settings,developer,account,characters,medals,attendance,gacha-records,todo,domain,spaceship}`、`@/layouts/dashboard`、`@/utils/configService`（getConfig/setConfig）、`@/utils/updateService`（checkAndNotify）、`@/stores/todoStore`（ensureTodoLoaded）。
+**职责**：定义应用的路由表（全部包在 `DashboardLayout` 中），并初始化待办列表/每日重置调度；同时挂载路由恢复（记住/还原 `last_route`）与更新检查副作用。首次启动且未完成 OOBE 时（`needsOobe`）先单独渲染 `OobeFlow` 全窗口引导，完成后才挂载 `RouteRestore`/`UpdateChecker`/`AppGuide`/`Routes` 与待办初始化；引导未完成时（`needsGuide`）在 OOBE 完成切回主界面前先开启 `guidePreview` 示例预览；`AppGuide` 在主界面首次进入时播放一次蒙版高亮引导；`App` 同时监听 `OOBE_REPLAY_EVENT`（`replayOobe`），供开发者页重新进入 OOBE。各页面通过 `React.lazy` + 动态 `import()` 按路由分包加载（页面加载态由 `DashboardLayout` 内的 `Suspense` 承载）。
+**导出**：`AppProps`（App.tsx:80-85）、`export default App`（App.tsx:87-232）。
+**主要依赖**：`react`（lazy/useState/useEffect/useRef）、`react-router-dom`（Route/Routes/useLocation/useNavigate）、动态导入的页面组件 `@/pages/{dashboard,settings,developer,account,characters,medals,attendance,gacha-records,todo,domain,spaceship}`、`@/layouts/dashboard`、`@/components/oobe-flow`（`OobeFlow`）、`@/components/app-guide`（`AppGuide`）、`@/utils/configService`（getConfig/setConfig）、`@/utils/oobe`（`OOBE_REPLAY_EVENT`）、`@/utils/updateService`（checkAndNotify）、`@/stores/todoStore`（ensureTodoLoaded）、`@/stores/guidePreview`（setGuidePreviewActive）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `ROUTES` | App.tsx:21 | 白名单路由数组 `["/", "/settings", "/account", "/characters", "/medals", "/attendance", "/gacha", "/todo", "/domain", "/spaceship", "/recruitment", "/building", "/game-data", "/media-feed", "/developer"]`，用于校验可恢复路径 |
-| `DashboardPage`/`SettingsPage`/`DeveloperPage`/`AccountPage`/`CharactersPage`/`MedalsPage`/`AttendancePage`/`GachaRecordsPage`/`TodoPage`/`DomainPage` | App.tsx:9-18 | 由 `React.lazy(() => import("@/pages/..."))` 创建的路由级懒加载组件，仅在访问对应路由时拉取分包 |
-| `RouteRestore` | App.tsx:21-42 | 无 UI 组件。首次 effect 读取 `last_route`，若在白名单内且与当前路径不同则 `navigate(savedPath, { replace: true })`；`restored` ref 防止恢复前就覆盖保存；路径变化后写回 `setConfig("last_route", pathname)` |
-| `UpdateChecker` | App.tsx:44-54 | 无 UI 组件。用 `notified` ref 保证 `checkAndNotify()` 仅执行一次 |
-| `App` 初始化 effect | App.tsx:57-59 | 调用 `ensureTodoLoaded()`，使每日列表在启动时可补做当天到期的重置 |
-| `App`（default） | App.tsx:56-141 | 渲染 `<RouteRestore/>`、`<UpdateChecker/>` 与 `<Routes>` |
-| 路由 `/` | App.tsx:66-73 | `DashboardLayout` 包 `DashboardPage` |
-| 路由 `/settings` | App.tsx:74-81 | `DashboardLayout` 包 `SettingsPage` |
-| 路由 `/account` | App.tsx:82-89 | `DashboardLayout` 包 `AccountPage` |
-| 路由 `/characters` | App.tsx:90-97 | `DashboardLayout` 包 `CharactersPage` |
-| 路由 `/medals` | App.tsx:98-105 | `DashboardLayout` 包 `MedalsPage` |
-| 路由 `/attendance` | App.tsx:106-113 | `DashboardLayout` 包 `AttendancePage` |
-| 路由 `/gacha` | App.tsx:114-121 | `DashboardLayout` 包 `GachaRecordsPage` |
-| 路由 `/todo` | App.tsx:122-129 | `DashboardLayout` 包 `TodoPage`（`@/pages/todo`） |
-| 路由 `/domain` | App.tsx | `DashboardLayout` 包 `DomainPage`（`@/pages/domain`，区域信息独立页面） |
-| 路由 `/spaceship` | App.tsx | `DashboardLayout` 包 `SpaceshipPage`（`@/pages/spaceship`，帝江号独立页面） |
-| 路由 `/recruitment` | App.tsx | `DashboardLayout` 包 `RecruitmentPage`（`@/pages/recruitment`，公开招募独立页面，仅明日方舟） |
-| 路由 `/building` | App.tsx | `DashboardLayout` 包 `BuildingPage`（`@/pages/building`，基地数据独立页面，仅明日方舟） |
-| 路由 `/game-data` | App.tsx | `DashboardLayout` 包 `GameDataPage`（`@/pages/game-data`，游戏数据独立页面，仅明日方舟；页面专属、无卡片） |
-| 路由 `/developer` | App.tsx:130-137 | `DashboardLayout` 包 `DeveloperPage` |
+| `ROUTES` | App.tsx:27-42 | 白名单路由数组 `["/", "/settings", "/account", "/characters", "/medals", "/attendance", "/gacha", "/todo", "/domain", "/spaceship", "/recruitment", "/building", "/game-data", "/media-feed", "/developer"]`，用于校验可恢复路径 |
+| `DashboardPage`/`SettingsPage`/`DeveloperPage`/`AccountPage`/`CharactersPage`/`MedalsPage`/`AttendancePage`/`GachaRecordsPage`/`TodoPage`/`DomainPage` | App.tsx:12-25 | 由 `React.lazy(() => import("@/pages/..."))` 创建的路由级懒加载组件，仅在访问对应路由时拉取分包 |
+| `RouteRestore` | App.tsx:44-65 | 无 UI 组件。首次 effect 读取 `last_route`，若在白名单内且与当前路径不同则 `navigate(savedPath, { replace: true })`；`restored` ref 防止恢复前就覆盖保存；路径变化后写回 `setConfig("last_route", pathname)` |
+| `UpdateChecker` | App.tsx:67-77 | 无 UI 组件。用 `notified` ref 保证 `checkAndNotify()` 仅执行一次 |
+| `AppProps`（export） | App.tsx:80-85 | `{ needsOobe?: boolean; needsGuide?: boolean }`——未完成 OOBE / 未完成蒙版引导标记，默认均为 `false` |
+| `App` 初始化 effect | App.tsx:87-89 | `showOobe` 为假时调用 `ensureTodoLoaded()`，使每日列表在启动时可补做当天到期的重置；OOBE 期间不触发 |
+| `App` OOBE 重播 effect | App.tsx:91-95 | 监听 window `OOBE_REPLAY_EVENT`（`"replayOobe"`），收到后 `setShowOobe(true)` 直接重新渲染 `OobeFlow`；完成后经 `onComplete` 返回原路由（`last_route` 保留） |
+| `handleOobeComplete` | App.tsx:90-93 | 离开 OOBE 时若 `needsGuide` 为真先 `setGuidePreviewActive(true)`，再 `setShowOobe(false)`，保证主界面首帧即使用示例数据预览 |
+| `App` OOBE 分支 | App.tsx:105-107 | `showOobe` 由 `needsOobe` 初始化；为真时返回 `<OobeFlow onComplete={handleOobeComplete} />`，不挂载路由/布局/更新检查 |
+| `AppGuide` 挂载 | App.tsx:113 | 主界面首次进入时渲染蒙版高亮引导（读取 `oobe_guide_completed`；桌面 17 步、非 Windows 16 步、窄屏 14 步，引导中开启 `guidePreview` 示例预览、自动切换页面与视图模式，结束/跳过后还原原始路由与模式并关闭预览），完成后不再出现；另监听 `replayOobeGuide` 事件可手动重播 |
+| `App`（default） | App.tsx:87-232 | 渲染 `<RouteRestore/>`、`<UpdateChecker/>`、`<AppGuide/>` 与 `<Routes>`；`<UpdateChecker>` 位于 `App.tsx:112` |
+| 路由 `/` | App.tsx:107-114 | `DashboardLayout` 包 `DashboardPage` |
+| 路由 `/settings` | App.tsx:115-122 | `DashboardLayout` 包 `SettingsPage` |
+| 路由 `/account` | App.tsx:123-130 | `DashboardLayout` 包 `AccountPage` |
+| 路由 `/characters` | App.tsx:131-138 | `DashboardLayout` 包 `CharactersPage` |
+| 路由 `/medals` | App.tsx:139-146 | `DashboardLayout` 包 `MedalsPage` |
+| 路由 `/attendance` | App.tsx:147-154 | `DashboardLayout` 包 `AttendancePage` |
+| 路由 `/gacha` | App.tsx:155-162 | `DashboardLayout` 包 `GachaRecordsPage` |
+| 路由 `/todo` | App.tsx:163-170 | `DashboardLayout` 包 `TodoPage`（`@/pages/todo`） |
+| 路由 `/domain` | App.tsx:171-178 | `DashboardLayout` 包 `DomainPage`（`@/pages/domain`，区域信息独立页面） |
+| 路由 `/spaceship` | App.tsx:179-186 | `DashboardLayout` 包 `SpaceshipPage`（`@/pages/spaceship`，帝江号独立页面） |
+| 路由 `/recruitment` | App.tsx:187-194 | `DashboardLayout` 包 `RecruitmentPage`（`@/pages/recruitment`，公开招募独立页面，仅明日方舟） |
+| 路由 `/building` | App.tsx:195-202 | `DashboardLayout` 包 `BuildingPage`（`@/pages/building`，基地数据独立页面，仅明日方舟） |
+| 路由 `/game-data` | App.tsx:203-210 | `DashboardLayout` 包 `GameDataPage`（`@/pages/game-data`，游戏数据独立页面，仅明日方舟；页面专属、无卡片） |
+| 路由 `/developer` | App.tsx:211-218 | `DashboardLayout` 包 `DeveloperPage` |
 
 **备注**：
 - 路由表（path → 页面）：`/`→dashboard、`/settings`→settings、`/account`→account、`/characters`→characters、`/medals`→medals、`/attendance`→attendance、`/gacha`→gacha-records、`/todo`→todo、`/domain`→domain、`/spaceship`→spaceship、`/recruitment`→recruitment、`/building`→building、`/game-data`→game-data、`/media-feed`→media-feed、`/developer`→developer；无 404/通配路由。
@@ -481,6 +490,25 @@
 **备注**：入口按钮（`game-action-panel.tsx`，渠道指示下方）与图库本体（`game-page.tsx` 挂载）不在同一棵子树，所以用 store 通信。
 
 ⚠️ **不能让组件再存一份 `isOpen`**：图库自己 `setIsOpen(false)` 之后，store 的 `close()` 仍会 `emit()`；若订阅回调是「打开图库」，就会把刚关掉的图库立刻打开回来 —— 表现为**点一次关不掉、必须点两次**（第二次仅因 store 里已是 `false`、`close` 提前 return 才生效）。因此图库侧用 `useSyncExternalStore(subscribeScreenshotGallery, getScreenshotGalleryOpen)` 派生，关闭只调 `closeScreenshotGallery()`。
+
+## `src/stores/guidePreview.ts`
+**职责**：蒙版引导是否正在使用静态示例数据的模块级瞬态 store。引导会依次切换全部主要页面；开启期间由布局层把真实页面替换为 `GuideSamplePage`，并让账户服务返回示例账户，避免触发远程接口、轮询与重型列表渲染导致卡顿。**不持久化**，默认 `false`。
+**导出**：`isGuidePreviewActive`（guidePreview.ts:17）、`setGuidePreviewActive`（guidePreview.ts:21）、`subscribeGuidePreview`（guidePreview.ts:27）、`useGuidePreviewActive`（guidePreview.ts:34）。
+**主要依赖**：`react`（`useSyncExternalStore`）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `active` | guidePreview.ts:10 | 模块级布尔开关，初始 `false` |
+| `listeners` / `emit` | guidePreview.ts:11 / 13-15 | 订阅者集合与通知函数 |
+| `isGuidePreviewActive` | guidePreview.ts:17-19 | 读取当前是否处于引导示例预览 |
+| `setGuidePreviewActive` | guidePreview.ts:21-25 | 设置开关；值未变化则跳过通知 |
+| `subscribeGuidePreview` | guidePreview.ts:27-32 | 注册监听并返回退订函数，供 `useSyncExternalStore` 使用 |
+| `useGuidePreviewActive` | guidePreview.ts:34-40 | React hook，订阅并返回当前预览状态 |
+
+**备注**：
+- 写入方：`main.tsx`（引导未完成且直接进入主界面时首帧渲染前预激活）、`App.tsx`（离开 OOBE 时若引导未完成则激活）、`components/app-guide.tsx`（引导初始化/重播时激活，初始化发现已完成时关闭，完成/跳过照常及卸载且由自己持有预览时关闭）。
+- 读取方：`layouts/dashboard.tsx`（替换数据/森空岛/游戏页面并跳过启动器数据请求）、`components/dashboard-sidebar.tsx`（引导期间显示全部导航、禁用不支持页面重定向、账户切换时同步示例账户）、`utils/accountService.ts`（`getAccounts`/`getSklandAccounts`/`refreshAccounts`/`getSelectedAccount` 返回本地示例数据）。
+- 不写入配置；重播引导期间同样激活，关闭后立即恢复真实页面与账户数据。
 
 ## `src/stores/launcherMode.ts`
 **职责**：三组模块级可订阅 store：视图模式（**data/game/skland**，localStorage + 后端配置双持久化）、背景媒体（内存态）、背景模式（video/image，localStorage 持久化）。`skland` 是森空岛媒体推送前台，由标题栏三态拨杆进入，**不进侧栏 nav**。

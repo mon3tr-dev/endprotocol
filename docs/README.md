@@ -32,6 +32,7 @@
 | 干员列表卡片 / 选择弹窗（实际生效实现） | `src/components/cards/character-list/char-select-modal.tsx` | [cards_character_list.md](reference/frontend/cards_character_list.md) |
 | 卡片自动发现与注册 | `src/components/cards/registry/loader.ts` | [cards_core.md](reference/frontend/cards_core.md) |
 | 应用启动 Splash 与初始数据加载 | `index.html`、`src/utils/startupProgress.ts` | [entry_and_app.md](reference/frontend/entry_and_app.md)、[utils_services_b.md](reference/frontend/utils_services_b.md) |
+| **首次启动引导（OOBE）与蒙版引导** | 语言（下拉框） → 外观 → 账户 → 偏好 → 完成 5 步引导，完成后写入 `oobe_completed` / `oobe_version` / `oobe_completed_at`；随后主界面首次进入时播放蒙版高亮引导：自动切换页面依次展示仪表板、干员、蚀刻章、签到、抽卡、待办、地区、帝江号、公开招募、基地、游戏数据、账户、设置，以及视图切换、游戏启动器、森空岛社区（桌面 17 步 / 窄屏 14 步），看完或跳过写入 `oobe_guide_completed`；**引导/重播期间通过 `guidePreview` store 启用静态示例数据**，布局三个前台均渲染 `GuideSamplePage`、账户服务返回本地示例账户，不挂载真实页面、不请求远程 API；开发者页提供「重新播放」按钮，分别派发 `replayOobe` / `replayOobeGuide` 窗口事件重播 OOBE 与蒙版引导 | `src/components/oobe-flow.tsx`、`src/components/ui/mask-guide.tsx`、`src/components/app-guide.tsx`、`src/components/guide-sample-page.tsx`、`src/stores/guidePreview.ts`、`src/utils/oobe.ts`、`src/utils/accountService.ts`、`src/layouts/dashboard.tsx`、`src/components/dashboard-sidebar.tsx`、`src/App.tsx`、`src/main.tsx`、`src/pages/developer.tsx` | [components_dialogs.md](reference/frontend/components_dialogs.md)、[ui_components.md](reference/frontend/ui_components.md)、[utils_services_a.md](reference/frontend/utils_services_a.md)、[utils_services_b.md](reference/frontend/utils_services_b.md)、[entry_and_app.md](reference/frontend/entry_and_app.md)、[pages_core.md](reference/frontend/pages_core.md)、[components_sidebar_charts.md](reference/frontend/components_sidebar_charts.md)、[pages_settings_developer.md](reference/frontend/pages_settings_developer.md) |
 | **启动过场动画（遮罩揭示 Logo，可配置时长）** | `src/utils/splashAnimation.ts`（矢量几何）、`src/utils/splashSettings.ts`（时长配置） | [utils_services_b.md](reference/frontend/utils_services_b.md) |
 | 卡片内部配置存取 | `src/utils/cardConfigService.ts`、`commands/card_config.rs` | [utils_services_a.md](reference/frontend/utils_services_a.md)、[card_configuration.md](card_configuration.md) |
 | **机密存储（凭据放 OS 凭据库）** | `src-tauri/src/services/secret_registry.rs`（登记表）、`secret_store.rs`（凭据库）、`commands/config.rs` | [secure_storage.md](secure_storage.md)、[services_others.md](reference/backend/services_others.md) |
@@ -136,23 +137,23 @@
 
 | 文件 | 覆盖范围 |
 | --- | --- |
-| [reference/frontend/entry_and_app.md](reference/frontend/entry_and_app.md) | `main.tsx`、`App.tsx`（路由表）、`provider.tsx`、`i18n.ts`、`tray-panel.tsx`、`stores/`、`hooks/`、`lib/`、`config/site.ts`、`cards/startup-service.ts` |
+| [reference/frontend/entry_and_app.md](reference/frontend/entry_and_app.md) | `main.tsx`、`App.tsx`（路由表与 OOBE/蒙版引导门控）、`provider.tsx`、`i18n.ts`、`tray-panel.tsx`、`stores/`（含 `guidePreview.ts`）、`hooks/`、`lib/`、`config/site.ts`、`cards/startup-service.ts` |
 | [reference/frontend/pages_core.md](reference/frontend/pages_core.md) | `layouts/*`、`pages/dashboard.tsx`、`attendance.tsx`、`medals.tsx`、`domain.tsx`（区域信息独立页面）、`spaceship.tsx`（帝江号独立页面）、`recruitment.tsx`（公开招募独立页面）、`building.tsx`（基地数据独立页面）、`game-data.tsx`（游戏数据独立页面） |
 | [reference/frontend/pages_account.md](reference/frontend/pages_account.md) | `pages/account.tsx`（约 3600 行） |
 | [reference/frontend/pages_settings_developer.md](reference/frontend/pages_settings_developer.md) | `pages/settings.tsx`（设置项清单）、`pages/developer.tsx` |
 | [reference/frontend/pages_game_data.md](reference/frontend/pages_game_data.md) | `pages/characters.tsx`、`gacha-records.tsx` |
-| [reference/frontend/components_dialogs.md](reference/frontend/components_dialogs.md) | 17 个弹窗与交互组件（标题栏、**后台任务面板**、模态框、标签页、取色器、分页、游戏右侧社媒栏、游戏切换栏…） |
+| [reference/frontend/components_dialogs.md](reference/frontend/components_dialogs.md) | 25 个弹窗与交互组件（**OOBE 引导流程**、**主界面蒙版引导**、**引导静态示例页 `guide-sample-page.tsx`**、标题栏、**后台任务面板**、模态框、标签页、取色器、分页、游戏右侧社媒栏、游戏切换栏…） |
 | [reference/frontend/components_settings_panels.md](reference/frontend/components_settings_panels.md) | `appearance-settings`（能力清单）、语言/主题切换、启动器设置、内嵌浏览器、托盘面板、更新弹窗 |
 | [reference/frontend/components_game_action_panel.md](reference/frontend/components_game_action_panel.md) | `game-action-panel.tsx`（约 2400 行） |
-| [reference/frontend/components_sidebar_charts.md](reference/frontend/components_sidebar_charts.md) | `dashboard-sidebar.tsx`（约 1700 行）、两个抽卡图表组件 |
+| [reference/frontend/components_sidebar_charts.md](reference/frontend/components_sidebar_charts.md) | `dashboard-sidebar.tsx`（约 2550 行）、两个抽卡图表组件 |
 | [reference/frontend/cards_core.md](reference/frontend/cards_core.md) | 卡片 `registry/`、`base/`、`card-container.tsx`、右键菜单、`_template/` |
 | [reference/frontend/cards_character_list.md](reference/frontend/cards_character_list.md) | `character-list/`（含约 3300 行的 `char-select-modal.tsx`，**冻结件**：Liquid Glass 重构中内部未动） |
 | [reference/frontend/cards_account_achievement.md](reference/frontend/cards_account_achievement.md) | `account-info/`、`account-progress/`、`achievement/` |
 | [reference/frontend/cards_attendance_domain_spaceship.md](reference/frontend/cards_attendance_domain_spaceship.md) | `attendance/`、`domain-info/`、`spaceship/`、`recruitment/`（公开招募）、`building/`（基地数据） |
 | [reference/frontend/cards_system_todo.md](reference/frontend/cards_system_todo.md) | `system-resource/`、`todo/` 两类新卡片（含 `todoStore`、相关 types/utils/设置分区/`pages/todo.tsx`） |
 | [reference/frontend/utils_services_a.md](reference/frontend/utils_services_a.md) | 账户/配置/**代理**/卡片配置/仪表板/角色/标签页/启动器/**托盘**/**后台任务中心（taskStore、launcherTasks）**等 18 个服务封装（含每个函数对应的命令名） |
-| [reference/frontend/utils_services_b.md](reference/frontend/utils_services_b.md) | 更新、Wiki 解析、图片缓存、技能描述解析、日志、崩溃上报、诊断导出、滚动条、启动进度、**启动过场动画几何与配置**、Feed 视图快照缓存（`feedViewCache.ts`，有界 LRU/TTL） |
-| [reference/frontend/ui_components.md](reference/frontend/ui_components.md) | `src/components/ui/` 全部 38 个通用组件（含 `radio-group.tsx`、`remote-thumb.tsx`）+ `primitives`/`icons`/`morph-icon`（含每个组件的 props） |
+| [reference/frontend/utils_services_b.md](reference/frontend/utils_services_b.md) | 更新、Wiki 解析、图片缓存、技能描述解析、日志、崩溃上报、诊断导出、滚动条、启动进度、**首次启动引导状态（OOBE）**、**启动过场动画几何与配置**、Feed 视图快照缓存（`feedViewCache.ts`，有界 LRU/TTL） |
+| [reference/frontend/ui_components.md](reference/frontend/ui_components.md) | `src/components/ui/` 全部 39 个通用组件（含 `mask-guide.tsx`、`radio-group.tsx`、`remote-thumb.tsx`）+ `primitives`/`icons`/`morph-icon`（含每个组件的 props） |
 | [reference/frontend/types_locales_styles.md](reference/frontend/types_locales_styles.md) | `src/types/*`、`locales/*`（命名空间清单）、`globals.css`（主题变量体系） |
 
 ---

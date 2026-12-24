@@ -20,6 +20,7 @@ import { setLogLevel as applyLogLevel } from "@/utils/logSettings";
 import { invoke } from "@tauri-apps/api/core";
 import { logError } from "@/utils/logger";
 import { exportDiagnostics, revealDiagnostics } from "@/utils/diagnostics";
+import { OOBE_GUIDE_REPLAY_EVENT, OOBE_REPLAY_EVENT } from "@/utils/oobe";
 import { pushGlobalAlert } from "@/components/ui/global-alert";
 import { MorphIcon } from "morphicons/react";
 import { FileText, Settings } from "lucide";
@@ -471,6 +472,14 @@ export default function DeveloperPage() {
     }
   };
 
+  const handleReplayOobe = () => {
+    window.dispatchEvent(new CustomEvent(OOBE_REPLAY_EVENT));
+  };
+
+  const handleReplayOobeGuide = () => {
+    window.dispatchEvent(new CustomEvent(OOBE_GUIDE_REPLAY_EVENT));
+  };
+
   const truncateMessage = (msg: string): string => {
     if (msg.length > MAX_MESSAGE_LENGTH) {
       return msg.slice(0, MAX_MESSAGE_LENGTH) + "...";
@@ -488,6 +497,42 @@ export default function DeveloperPage() {
       </div>
 
       <div className="grid grid-cols-1 gap-6">
+        <GlassCard id="developer-guide" className="p-4 sm:p-6 border border-separator/90 overflow-hidden">
+          <h2 className="text-lg font-semibold mb-6 flex items-center gap-2">
+            <span className="w-1 h-5 bg-primary rounded-full" />
+            {t("settings.developer.guide_title")}
+          </h2>
+          <div className="space-y-6">
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0 flex-1">
+                <p className="font-medium text-foreground">
+                  {t("settings.developer.oobe_title")}
+                </p>
+                <p className="text-sm text-muted mt-0.5">
+                  {t("settings.developer.oobe_desc")}
+                </p>
+              </div>
+              <GlassButton variant="outline" size="sm" onPress={handleReplayOobe} className="shrink-0">
+                {t("settings.developer.replay")}
+              </GlassButton>
+            </div>
+            <div className="h-px bg-separator w-full" />
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0 flex-1">
+                <p className="font-medium text-foreground">
+                  {t("settings.developer.mask_guide_title")}
+                </p>
+                <p className="text-sm text-muted mt-0.5">
+                  {t("settings.developer.mask_guide_desc")}
+                </p>
+              </div>
+              <GlassButton variant="outline" size="sm" onPress={handleReplayOobeGuide} className="shrink-0">
+                {t("settings.developer.replay")}
+              </GlassButton>
+            </div>
+          </div>
+        </GlassCard>
+
         {/* Image Cache Settings */}
         <GlassCard id="developer-cache" className="p-4 sm:p-6 border border-separator/90 overflow-hidden">
           <h2 className="text-lg font-semibold mb-6 flex items-center gap-2">

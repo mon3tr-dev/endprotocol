@@ -133,86 +133,90 @@
 - 非持久化展示项：远端版本徽标、版本四宫格、发布日期、identifier、License、20 条开源致谢（内联数组）、2 条特别鸣谢（Xel-Launcher / Better-Endfield，内联数组，说明文案走 i18n）、GitHub/License 外链、「检查更新」与「更新到 vX」按钮。
 
 ## `src/pages/developer.tsx`
-**文件职责**：应用「开发者」路由页（`/developer`）。自上而下提供三块能力：图片缓存调优（模式/容量/统计/逐项浏览）、网络请求录制与会话回放（启动停止、分页读取、请求/响应详情）、前后端合并日志查看器（来源与级别过滤、日志级别调整、轮询刷新）。
-**导出**：`export default function DeveloperPage()`（developer.tsx:142），仅此一个导出；其余接口/常量/辅助函数均为模块内私有。
-**主要依赖**：`react-i18next`、`@/components/ui/glass`（GlassButton/GlassCard/GlassLabel/GlassMeter/GlassNumberField/GlassSelect/GlassSkeleton/GlassSwitch/GlassTable）、`react`（useState/useEffect/useRef/useMemo/useCallback）、`@/utils/configService`（`getConfig`/`setConfig`）、`@/utils/imageCacheManager`（`cacheManager`、`CacheMode`）、`@tauri-apps/plugin-opener`（`revealItemInDir`）、`@/utils/logger`（`logger`、`LogEntry`、`LogLevel`、`parseLogLevel`、`logError`）、`@/utils/logSettings`（`setLogLevel`）、`@tauri-apps/api/core`（`invoke`）、`morphicons/react`（`MorphIcon`）、`lucide`（`FileText`、`Settings`）。
+**文件职责**：应用「开发者」路由页（`/developer`）。自上而下提供四块能力：引导与首次启动回放（重新播放 OOBE / 蒙版引导）、图片缓存调优（模式/容量/统计/逐项浏览）、网络请求录制与会话回放（启动停止、分页读取、请求/响应详情）、前后端合并日志查看器（来源与级别过滤、日志级别调整、轮询刷新）。
+**导出**：`export default function DeveloperPage()`（developer.tsx:144），仅此一个导出；其余接口/常量/辅助函数均为模块内私有。
+**主要依赖**：`react-i18next`、`@/components/ui/glass`（GlassButton/GlassCard/GlassLabel/GlassMeter/GlassNumberField/GlassSelect/GlassSkeleton/GlassSwitch/GlassTable）、`react`（useState/useEffect/useRef/useMemo/useCallback）、`@/utils/configService`（`getConfig`/`setConfig`）、`@/utils/imageCacheManager`（`cacheManager`、`CacheMode`）、`@tauri-apps/plugin-opener`（`revealItemInDir`）、`@/utils/logger`（`logger`、`LogEntry`、`LogLevel`、`parseLogLevel`、`logError`）、`@/utils/logSettings`（`setLogLevel`）、`@tauri-apps/api/core`（`invoke`）、`@/utils/oobe`（`OOBE_REPLAY_EVENT`、`OOBE_GUIDE_REPLAY_EVENT`）、`morphicons/react`（`MorphIcon`）、`lucide`（`FileText`、`Settings`）。
 
 ### 内部结构总览
 | 区间 | 内容 |
 | --- | --- |
-| developer.tsx:1-20 | import 区 |
-| developer.tsx:22-65 | 录制相关类型：`CaptureBody`、`CaptureEntry`、`CaptureSession`、`CaptureStatusInfo`、`CapturePage` |
-| developer.tsx:67-68 | 常量 `CAPTURE_PAGE_SIZE = 100`、`MAX_BODY_VIEW = 50000` |
-| developer.tsx:70-95 | 模块级辅助：`formatBytes`、`formatBodyText`（JSON 美化 + 截断 + base64 标注） |
-| developer.tsx:97-130 | 日志级别样式映射：`LOG_LEVEL_NAMES`、`LEVEL_BADGE_BG`、`LEVEL_TEXT`、`LEVEL_BG_SOFT`、`LEVEL_BORDER` |
-| developer.tsx:132-136 | `MAX_VISIBLE_LOGS = 500`、`MAX_MESSAGE_LENGTH = 300`、类型 `LogFilter` / `LogLevelFilter` |
-| developer.tsx:142-171 | `DeveloperPage` state：缓存、日志过滤与级别、录制会话与详情、`cacheEntries` useMemo |
-| developer.tsx:169-283 | 录制相关 handler：`refreshCapture`、`loadCaptureEntries`、`handleCaptureStart/Stop`、`handleViewSession`、`handleCloseSession`、`handleDeleteSession`、`handleOpenCaptureDir`、`handleAutoStartChange` |
-| developer.tsx:285-296 | 两个录制 effect：初始化（刷新 + 读 `capture_autostart`）、录制中每 2s 轮询状态 |
-| developer.tsx:298-326 | 缓存与日志级别配置加载 effect：读 `cache_mode`/`cache_max_entries`/`cache_max_size_mb`/`log_level` 并 `cacheManager.configure` |
-| developer.tsx:328-371 | `fetchBackendLogs`（invoke 拉后端日志、按 timestamp 去重、超量裁剪）与 3s 轮询 effect |
-| developer.tsx:373-383 | 日志容器贴近底部时自动滚底 effect |
-| developer.tsx:385-403 | `filteredLogs` useMemo：合并前后端 → 按来源/级别过滤 → 按时间排序 → 取末 500 条 |
-| developer.tsx:405-449 | 缓存与日志操作：`handleCacheModeChange`、`handleCacheMaxEntriesChange`、`handleCacheMaxSizeMBChange`、`refreshCacheStats`、`cleanInactive`、`clearLogs`、`handleLogLevelChange` |
-| developer.tsx:451-456 | `truncateMessage`：超 300 字符截断加省略号 |
-| developer.tsx:458-465 | 页头（`settings.developer.title` + `settings.developer.enable_desc`） |
-| developer.tsx:467-663 | 图片缓存卡 `#developer-cache`：骨架屏；模式开关；manual 模式下条数/容量输入；统计/清理；缓存明细表折叠 |
-| developer.tsx:665-1055 | 网络录制卡 `#developer-capture`：标题与开始/停止/目录/刷新按钮；功能说明；启动自动录制开关；错误提示；状态条；会话表；会话内条目表；单条详情面板 |
-| developer.tsx:1056-1185 | 日志卡 `#developer-logs`：标题与导出诊断/刷新/清除；日志级别选择 1084-1104；来源 tabs 1106-1130；级别过滤 chips 1132-1155；日志列表 1157-1207 |
+| developer.tsx:1-26 | import 区 |
+| developer.tsx:28-71 | 录制相关类型：`CaptureBody`、`CaptureEntry`、`CaptureSession`、`CaptureStatusInfo`、`CapturePage` |
+| developer.tsx:73-74 | 常量 `CAPTURE_PAGE_SIZE = 100`、`MAX_BODY_VIEW = 50000` |
+| developer.tsx:76-101 | 模块级辅助：`formatBytes`、`formatBodyText`（JSON 美化 + 截断 + base64 标注） |
+| developer.tsx:103-136 | 日志级别样式映射：`LOG_LEVEL_NAMES`、`LEVEL_BADGE_BG`、`LEVEL_TEXT`、`LEVEL_BG_SOFT`、`LEVEL_BORDER` |
+| developer.tsx:138-142 | `MAX_VISIBLE_LOGS = 500`、`MAX_MESSAGE_LENGTH = 300`、类型 `LogFilter` / `LogLevelFilter` |
+| developer.tsx:144-175 | `DeveloperPage` state：缓存、日志过滤与级别、录制会话与详情、`cacheEntries` useMemo |
+| developer.tsx:177-288 | 录制相关 handler：`refreshCapture`、`loadCaptureEntries`、`handleCaptureStart/Stop`、`handleViewSession`、`handleCloseSession`、`handleDeleteSession`、`handleOpenCaptureDir`、`handleAutoStartChange` |
+| developer.tsx:290-301 | 两个录制 effect：初始化（刷新 + 读 `capture_autostart`）、录制中每 2s 轮询状态 |
+| developer.tsx:303-328 | 缓存与日志级别配置加载 effect：读 `cache_mode`/`cache_max_entries`/`cache_max_size_mb`/`log_level` 并 `cacheManager.configure` |
+| developer.tsx:330-373 | `fetchBackendLogs`（invoke 拉后端日志、按 timestamp 去重、超量裁剪）与 3s 轮询 effect |
+| developer.tsx:375-385 | 日志容器贴近底部时自动滚底 effect |
+| developer.tsx:387-405 | `filteredLogs` useMemo：合并前后端 → 按来源/级别过滤 → 按时间排序 → 取末 500 条 |
+| developer.tsx:407-451 | 缓存与日志操作：`handleCacheModeChange`、`handleCacheMaxEntriesChange`、`handleCacheMaxSizeMBChange`、`refreshCacheStats`、`cleanInactive`、`clearLogs`、`handleLogLevelChange` |
+| developer.tsx:453-488 | 导出诊断、引导回放与 `truncateMessage`：`handleExportDiagnostics`、`handleReplayOobe`、`handleReplayOobeGuide`、`truncateMessage` |
+| developer.tsx:490-497 | 页头（`settings.developer.title` + `settings.developer.enable_desc`） |
+| developer.tsx:500-536 | 引导卡 `#developer-guide`：两行「重新播放」按钮，分别派发 `replayOobe` / `replayOobeGuide` 窗口事件 |
+| developer.tsx:537-731 | 图片缓存卡 `#developer-cache`：骨架屏；模式开关；manual 模式下条数/容量输入；统计/清理；缓存明细表折叠 |
+| developer.tsx:734-1100 | 网络录制卡 `#developer-capture`：标题与开始/停止/目录/刷新按钮；功能说明；启动自动录制开关；错误提示；状态条；会话表；会话内条目表；单条详情面板 |
+| developer.tsx:1103-1265 | 日志卡 `#developer-logs`：标题与导出诊断/刷新/清除；日志级别选择；来源 tabs；级别过滤 chips；日志列表 |
 
 ### 组件与函数清单
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `CaptureBody`（interface） | developer.tsx:22-27 | 请求/响应体：`encoding`/`size`/`truncated`/`data` |
-| `CaptureEntry`（interface） | developer.tsx:29-42 | 单条请求记录：index、timestamp、method、url、请求头/体、status、响应头/体、duration_ms、error、note |
-| `CaptureSession`（interface） | developer.tsx:44-52 | 录制会话：id、起止时间、status、count、size_bytes、path |
-| `CaptureStatusInfo`（interface） | developer.tsx:54-60 | 录制状态：recording、session_id、started_at、count、size_bytes |
-| `CapturePage`（interface） | developer.tsx:62-65 | 分页结果：`total` + `entries` |
-| `CAPTURE_PAGE_SIZE` | developer.tsx:67 | `100`，每页读取条数 |
-| `MAX_BODY_VIEW` | developer.tsx:68 | `50000`，详情面板正文字节上限 |
-| `formatBytes` | developer.tsx:70-74 | B / KB / MB 三档格式化 |
-| `formatBodyText` | developer.tsx:76-95 | note 兜底、base64 标注为 `[binary]`、JSON pretty-print、超长截断与 truncated 标注 |
-| `LOG_LEVEL_NAMES` | developer.tsx:97-102 | `LogLevel` → 显示名 DEBUG/INFO/WARN/ERROR |
-| `LEVEL_BADGE_BG` | developer.tsx:104-109 | 级别徽标底色（bg-secondary/success/warning/danger） |
-| `LEVEL_TEXT` | developer.tsx:111-116 | 级别文字色 |
-| `LEVEL_BG_SOFT` | developer.tsx:118-123 | 级别浅底色（`/15` 透明度） |
-| `LEVEL_BORDER` | developer.tsx:125-130 | 级别过滤 chip 边框色 |
-| `MAX_VISIBLE_LOGS` / `MAX_MESSAGE_LENGTH` | developer.tsx:132-133 | `500`（列表上限）/ `300`（单条消息截断长度） |
-| `LogFilter` / `LogLevelFilter`（type） | developer.tsx:135-136 | `"all" \| "frontend" \| "backend"`；`LogLevel \| "all"` |
-| `DeveloperPage`（default） | developer.tsx:142 | 页面根组件 |
-| `logLevel` / `setLogLevelState` | developer.tsx:154 | 当前日志级别（开发者模式内可调，默认 DEBUG） |
-| `cacheEntries`（useMemo） | developer.tsx:161 | 依赖 `cacheStats` 重算 `cacheManager.getEntries()` |
-| `refreshCapture` | developer.tsx:169-180 | 并行 `capture_status` + `capture_list_sessions`，失败静默（非 Tauri 环境） |
-| `loadCaptureEntries` | developer.tsx:182-200 | `capture_read_entries`（offset/limit=100），按 `replace` 决定覆盖或追加，失败写 `captureError` |
-| `handleCaptureStart` | developer.tsx:202-214 | `capture_start` 后刷新状态 |
-| `handleCaptureStop` | developer.tsx:216-231 | `capture_stop` 后刷新状态；若正在浏览该会话则重载第一页 |
-| `handleViewSession` | developer.tsx:233-239 | 进入会话浏览，清空后加载首页 |
-| `handleCloseSession` | developer.tsx:241-246 | 退出会话浏览并清空条目/选中项 |
-| `handleDeleteSession` | developer.tsx:248-260 | `capture_delete_session`；删除的是当前会话则先关闭，再刷新 |
-| `handleOpenCaptureDir` | developer.tsx:262-270 | `capture_dir` 取目录后 `revealItemInDir` 在文件管理器中显示 |
-| `handleAutoStartChange` | developer.tsx:272-280 | 写配置 `capture_autostart`，失败回滚入 `captureError` |
-| 初始化/轮询 effect | developer.tsx:282-293 | 挂载刷新录制状态并读 `capture_autostart`；`recording` 时每 2000ms 轮询 |
-| 缓存与日志级别配置加载 effect | developer.tsx:298-326 | 读四键（回退 smart/200/100/DEBUG）→ `cacheManager.configure` → 刷新统计 |
-| `fetchBackendLogs` | developer.tsx:328-365 | `get_backend_logs` → level 字符串映射 → 按 timestamp 去重累入 `backendLogsRef`，超过 `MAX_VISIBLE_LOGS*2` 裁剪并重建去重集合 → 递增 `displayKey` 触发重渲染 |
-| 后端日志轮询 effect | developer.tsx:367-371 | 立即拉取一次，之后每 3000ms |
-| 自动滚底 effect | developer.tsx:373-383 | 距底部 <80px 时 `requestAnimationFrame` 滚到底 |
-| `filteredLogs`（useMemo） | developer.tsx:385-403 | 前端 `logger.getLogs()` + `backendLogsRef` 合并 → 来源/级别过滤 → timestamp 升序 → 末 500 条 |
-| `handleCacheModeChange` | developer.tsx:405-410 | `cacheManager.configure({mode})` + 写 `cache_mode` + 刷新统计 |
-| `handleCacheMaxEntriesChange` | developer.tsx:412-418 | 夹取 10–5000 → configure + 写 `cache_max_entries` |
-| `handleCacheMaxSizeMBChange` | developer.tsx:420-426 | 夹取 10–10000 → configure + 写 `cache_max_size_mb` |
-| `refreshCacheStats` | developer.tsx:428-430 | 重取 `cacheManager.getStats()` |
-| `cleanInactive` | developer.tsx:432-435 | `cacheManager.evictInactive()` 后刷新统计 |
-| `clearLogs` | developer.tsx:437-442 | 清前端日志 + 空置后端缓存与去重集合 + 递增 `displayKey` |
-| `handleLogLevelChange` | developer.tsx:444-449 | `parseLogLevel` → 本地 state → `logSettings.setLogLevel`（持久化 `log_level` 并同步前后端）→ 递增 `displayKey` |
-| `handleExportDiagnostics` | developer.tsx:451-478 | `exportDiagnostics("Developer log export")` → `revealDiagnostics(path)` → 成功/失败 `pushGlobalAlert` |
-| `truncateMessage` | developer.tsx:480-485 | 消息超 300 字符截断 |
+| `CaptureBody`（interface） | developer.tsx:28-33 | 请求/响应体：`encoding`/`size`/`truncated`/`data` |
+| `CaptureEntry`（interface） | developer.tsx:35-48 | 单条请求记录：index、timestamp、method、url、请求头/体、status、响应头/体、duration_ms、error、note |
+| `CaptureSession`（interface） | developer.tsx:50-58 | 录制会话：id、起止时间、status、count、size_bytes、path |
+| `CaptureStatusInfo`（interface） | developer.tsx:60-66 | 录制状态：recording、session_id、started_at、count、size_bytes |
+| `CapturePage`（interface） | developer.tsx:68-71 | 分页结果：`total` + `entries` |
+| `CAPTURE_PAGE_SIZE` | developer.tsx:73 | `100`，每页读取条数 |
+| `MAX_BODY_VIEW` | developer.tsx:74 | `50000`，详情面板正文字节上限 |
+| `formatBytes` | developer.tsx:76-80 | B / KB / MB 三档格式化 |
+| `formatBodyText` | developer.tsx:82-101 | note 兜底、base64 标注为 `[binary]`、JSON pretty-print、超长截断与 truncated 标注 |
+| `LOG_LEVEL_NAMES` | developer.tsx:103-108 | `LogLevel` → 显示名 DEBUG/INFO/WARN/ERROR |
+| `LEVEL_BADGE_BG` | developer.tsx:110-115 | 级别徽标底色（bg-secondary/success/warning/danger） |
+| `LEVEL_TEXT` | developer.tsx:117-122 | 级别文字色 |
+| `LEVEL_BG_SOFT` | developer.tsx:124-129 | 级别浅底色（`/15` 透明度） |
+| `LEVEL_BORDER` | developer.tsx:131-136 | 级别过滤 chip 边框色 |
+| `MAX_VISIBLE_LOGS` / `MAX_MESSAGE_LENGTH` | developer.tsx:138-139 | `500`（列表上限）/ `300`（单条消息截断长度） |
+| `LogFilter` / `LogLevelFilter`（type） | developer.tsx:141-142 | `"all" \| "frontend" \| "backend"`；`LogLevel \| "all"` |
+| `DeveloperPage`（default） | developer.tsx:144 | 页面根组件 |
+| `logLevel` / `setLogLevelState` | developer.tsx:156 | 当前日志级别（开发者模式内可调，默认 DEBUG） |
+| `cacheEntries`（useMemo） | developer.tsx:163 | 依赖 `cacheStats` 重算 `cacheManager.getEntries()` |
+| `refreshCapture` | developer.tsx:177-188 | 并行 `capture_status` + `capture_list_sessions`，失败静默（非 Tauri 环境） |
+| `loadCaptureEntries` | developer.tsx:190-208 | `capture_read_entries`（offset/limit=100），按 `replace` 决定覆盖或追加，失败写 `captureError` |
+| `handleCaptureStart` | developer.tsx:210-222 | `capture_start` 后刷新状态 |
+| `handleCaptureStop` | developer.tsx:224-239 | `capture_stop` 后刷新状态；若正在浏览该会话则重载第一页 |
+| `handleViewSession` | developer.tsx:241-247 | 进入会话浏览，清空后加载首页 |
+| `handleCloseSession` | developer.tsx:249-254 | 退出会话浏览并清空条目/选中项 |
+| `handleDeleteSession` | developer.tsx:256-268 | `capture_delete_session`；删除的是当前会话则先关闭，再刷新 |
+| `handleOpenCaptureDir` | developer.tsx:270-278 | `capture_dir` 取目录后 `revealItemInDir` 在文件管理器中显示 |
+| `handleAutoStartChange` | developer.tsx:280-288 | 写配置 `capture_autostart`，失败回滚入 `captureError` |
+| 初始化/轮询 effect | developer.tsx:290-301 | 挂载刷新录制状态并读 `capture_autostart`；`recording` 时每 2000ms 轮询 |
+| 缓存与日志级别配置加载 effect | developer.tsx:303-328 | 读四键（回退 smart/200/100/DEBUG）→ `cacheManager.configure` → 刷新统计 |
+| `fetchBackendLogs` | developer.tsx:330-367 | `get_backend_logs` → level 字符串映射 → 按 timestamp 去重累入 `backendLogsRef`，超过 `MAX_VISIBLE_LOGS*2` 裁剪并重建去重集合 → 递增 `displayKey` 触发重渲染 |
+| 后端日志轮询 effect | developer.tsx:369-373 | 立即拉取一次，之后每 3000ms |
+| 自动滚底 effect | developer.tsx:375-385 | 距底部 <80px 时 `requestAnimationFrame` 滚到底 |
+| `filteredLogs`（useMemo） | developer.tsx:387-405 | 前端 `logger.getLogs()` + `backendLogsRef` 合并 → 来源/级别过滤 → timestamp 升序 → 末 500 条 |
+| `handleCacheModeChange` | developer.tsx:407-412 | `cacheManager.configure({mode})` + 写 `cache_mode` + 刷新统计 |
+| `handleCacheMaxEntriesChange` | developer.tsx:414-420 | 夹取 10–5000 → configure + 写 `cache_max_entries` |
+| `handleCacheMaxSizeMBChange` | developer.tsx:422-428 | 夹取 10–10000 → configure + 写 `cache_max_size_mb` |
+| `refreshCacheStats` | developer.tsx:430-432 | 重取 `cacheManager.getStats()` |
+| `cleanInactive` | developer.tsx:434-437 | `cacheManager.evictInactive()` 后刷新统计 |
+| `clearLogs` | developer.tsx:439-444 | 清前端日志 + 空置后端缓存与去重集合 + 递增 `displayKey` |
+| `handleLogLevelChange` | developer.tsx:446-451 | `parseLogLevel` → 本地 state → `logSettings.setLogLevel`（持久化 `log_level` 并同步前后端）→ 递增 `displayKey` |
+| `handleExportDiagnostics` | developer.tsx:453-473 | `exportDiagnostics("Developer log export")` → `revealDiagnostics(path)` → 成功/失败 `pushGlobalAlert` |
+| `handleReplayOobe` | developer.tsx:475-477 | 派发 window `OOBE_REPLAY_EVENT`（`"replayOobe"`），`App` 收到后重新渲染 `OobeFlow` |
+| `handleReplayOobeGuide` | developer.tsx:479-481 | 派发 window `OOBE_GUIDE_REPLAY_EVENT`（`"replayOobeGuide"`），`AppGuide` 收到后从第 1 步重新播放蒙版引导 |
+| `truncateMessage` | developer.tsx:483-488 | 消息超 300 字符截断 |
 
 **备注**：
 - **invoke 命令名（全部）**：`capture_status`、`capture_list_sessions`、`capture_read_entries`（参数 `id`/`offset`/`limit`）、`capture_start`、`capture_stop`、`capture_delete_session`（参数 `id`）、`capture_dir`、`get_backend_logs`；日志级别变更经 `@/utils/logSettings` 间接 invoke `set_log_level`。
 - **诊断导出**：日志卡「导出诊断日志」经 `@/utils/diagnostics`（`export_diagnostics`）打包前后端日志、崩溃报告与系统信息，成功后用 `revealItemInDir` 定位 zip；失败通过 `pushGlobalAlert` 提示。
 - **配置键**：`capture_autostart`、`cache_mode`、`cache_max_entries`、`cache_max_size_mb`、`log_level`。缓存参数同步下发给 `cacheManager.configure`，改完立即刷新 `getStats()`；`log_level` 经 `logSettings.setLogLevel` 持久化并同步到后端 `set_log_level`。
-- **i18n key 前缀**：`settings.cache.*`（title/mode/mode_smart_desc/mode_manual_desc/max_entries*/max_size_mb*/current_cache/clean_inactive/entries_count/size_usage/cached_resources/filename/size/status/status_pinned/status_active/status_inactive/open_file_location/no_cached）、`settings.logs.title`、`settings.developer.title`、`settings.developer.enable_desc`、`common.refresh`。
-- **未走 i18n 的文案**：网络录制整卡（标题、按钮、说明、表头、详情面板，:650-1016）与日志卡的清除按钮、tabs、级别 chips、空态（:1031-1131）均使用 `i18n.language === "zh"` 三元硬编码中英双语，未接入翻译资源。
-- **DOM 锚点 id**：`developer-cache`、`developer-capture`、`developer-logs`。
+- **引导回放**：`#developer-guide` 卡提供两个动作按钮，仅派发窗口事件，不改写 `oobe_completed` / `oobe_guide_completed`；OOBE 重播结束后回到原页面（`last_route` 不变），蒙版引导重播结束/跳过时 `AppGuide` 会把路由与视图模式还原到开始前（当前开发者页）。
+- **i18n key 前缀**：`settings.cache.*`（title/mode/mode_smart_desc/mode_manual_desc/max_entries*/max_size_mb*/current_cache/clean_inactive/entries_count/size_usage/cached_resources/filename/size/status/status_pinned/status_active/status_inactive/open_file_location/no_cached）、`settings.logs.title`、`settings.developer.title`、`settings.developer.enable_desc`、`settings.developer.guide_title`、`settings.developer.oobe_title`、`settings.developer.oobe_desc`、`settings.developer.mask_guide_title`、`settings.developer.mask_guide_desc`、`settings.developer.replay`、`common.refresh`。
+- **未走 i18n 的文案**：网络录制整卡（标题、按钮、说明、表头、详情面板，:742-1084）与日志卡的清除按钮、tabs、级别 chips、空态（:1125-1212）均使用 `i18n.language === "zh"` 三元硬编码中英双语，未接入翻译资源。
+- **DOM 锚点 id**：`developer-guide`、`developer-cache`、`developer-capture`、`developer-logs`。
 - **轮询周期**：录制状态 2000ms（仅 `recording` 时）、后端日志 3000ms；常量 100（分页）、50000（正文上限）、500（日志条数）、300（消息截断）。
-- **外部交互**：`revealItemInDir` 用于打开缓存文件（:618）与录制会话文件（:826）所在目录；缓存明细行点击、会话行的浏览/目录/删除、条目行选中展开详情均为内联事件。
+- **外部交互**：`revealItemInDir` 用于打开缓存文件（:701）与录制会话文件（:909）所在目录；缓存明细行点击、会话行的浏览/目录/删除、条目行选中展开详情均为内联事件。

@@ -28,6 +28,8 @@ import { applySplashDuration, loadSplashDuration } from "@/utils/splashSettings"
 import { installCrashHandlers } from "@/utils/crashReporting";
 import { loadAccountAvailability } from "@/utils/accountAvailability";
 import { applyWindowEffectsSupport } from "@/utils/platform";
+import { OOBE_COMPLETED_KEY, OOBE_GUIDE_COMPLETED_KEY } from "@/utils/oobe";
+import { setGuidePreviewActive } from "@/stores/guidePreview";
 import { syncSafeAreaInsets } from "@/utils/safeArea";
 import {
   applyThemeColor,
@@ -89,10 +91,19 @@ Promise.all([
   getConfig<ThemeMode>("theme_mode"),
   getConfig<string>("theme_color"),
   getConfig<ThemeColor[]>("theme_custom_colors"),
+  getConfig<boolean>(OOBE_COMPLETED_KEY),
+  getConfig<boolean>(OOBE_GUIDE_COMPLETED_KEY),
   loadBackgroundSettings(),
   loadAccountAvailability(),
   initLogSettings(),
-]).then(([savedLang, savedMode, savedColor, savedCustom]) => {
+]).then(([
+  savedLang,
+  savedMode,
+  savedColor,
+  savedCustom,
+  savedOobeCompleted,
+  savedGuideCompleted,
+]) => {
   const lng = savedLang || (navigator.language.startsWith("zh") ? "zh" : "en");
   setInitialLanguage(lng);
   setStartupPhase(30, i18n.t("startup.loadingData"));
@@ -104,13 +115,19 @@ Promise.all([
 
   initOverlayScrollbar();
 
+  const needsOobe = savedOobeCompleted !== true;
+  const needsGuide = savedGuideCompleted !== true;
+  // 已进入主界面但蒙版引导未完成：在首帧渲染前就切到示例数据预览，
+  // 避免真实页面先挂载一轮并触发接口请求。
+  if (!needsOobe && needsGuide) setGuidePreviewActive(true);
+
   logger.info("Tauri interop ready", "Main");
 
   ReactDOM.createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
       <BrowserRouter>
         <Provider>
-          <App />
+          <App needsOobe={needsOobe} needsGuide={needsGuide} />
         </Provider>
       </BrowserRouter>
     </React.StrictMode>,
@@ -126,10 +143,12 @@ Promise.all([
     void trackStartupTask(CardStartupService.runAll());
   }, 0);
 
-  // Auto-check for updates on startup
-  setTimeout(() => {
-    checkAndNotify();
-  }, 3000);
+  // Auto-check for updates on startup (deferred to UpdateChecker after OOBE)
+  if (!needsOobe) {
+    setTimeout(() => {
+      checkAndNotify();
+    }, 3000);
+  }
 
   // Fetch tray user data on startup
   setTimeout(async () => {

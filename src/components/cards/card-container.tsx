@@ -1100,10 +1100,10 @@ export function CardContainer({
         className={
           isNarrow
             ? ""
-            : "-mr-[42px] overflow-x-auto overflow-y-visible pr-8"
+            : "-mr-[42px] overflow-x-auto overflow-y-visible pt-2 pl-2 pr-8"
         }
         data-no-ovs={isNarrow ? undefined : ""}
-        style={isNarrow ? undefined : { paddingBottom: 6 }}
+        style={isNarrow ? undefined : { paddingBottom: 8 }}
       >
         <div
           ref={gridAreaRef}

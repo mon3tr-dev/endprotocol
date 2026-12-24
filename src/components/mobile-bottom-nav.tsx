@@ -79,6 +79,7 @@ export function MobileBottomNav({ game }: MobileBottomNavProps) {
 
   return (
     <nav
+      data-guide="mobile-nav"
       className="mobile-bottom-nav hidden narrow:block"
       aria-label={t("sidebar.title", "主导航")}
     >

@@ -195,7 +195,10 @@ export function GamePageContent({ game, data }: GamePageProps) {
       {game === "endfield" && <EndfieldScreenshotGallery />}
 
       {/* Content layer */}
-      <div className="relative z-10 flex-1 flex flex-col p-3 sm:p-4 lg:p-8">
+      <div
+        data-guide="page-content"
+        className="relative z-10 flex-1 flex flex-col p-3 sm:p-4 lg:p-8"
+      >
         {/* Spacer */}
         <div className="flex-1" />
 

@@ -9,7 +9,7 @@ import { MorphIcon } from "morphicons/react";
 import { ChevronDown, Check } from "lucide";
 
 // SVG flag components
-const USFlag = () => (
+export const USFlag = () => (
   <svg
     className="w-6 h-4 rounded-sm"
     viewBox="0 0 36 24"
@@ -25,7 +25,7 @@ const USFlag = () => (
   </svg>
 );
 
-const CNFlag = () => (
+export const CNFlag = () => (
   <svg
     className="w-6 h-4 rounded-sm"
     viewBox="0 0 36 24"

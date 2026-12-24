@@ -6,12 +6,13 @@
 ## `src/utils/accountService.ts`
 **职责**：封装森空岛/游戏账户相关的全部 Tauri IPC 调用（登录、登出、刷新、扫码、验证码、选中账户、凭证刷新），并定义账户相关的 TS 类型。是前端访问账户后端的唯一入口层。
 **导出**：类型 `GameId`、`Account`、`SklandAccount`、`SklandGameScore`、`SklandPendant`、`SklandBackground`、`SklandUserStats`、`SklandGameInfo`、`SklandUserInfo`、`RoleDisplayInfo`、`LoginRequest`、`LoginResult`、`RefreshResult`、`SendCodeRequest`、`CodeLoginRequest`、`ScanLoginInfo`、`ScanStatus`；函数 `getAccounts`、`getSklandAccounts`、`saveSklandAccount`、`getSklandAccountRoles`、`getSklandUserInfo`、`getSklandUserInfoByCred`、`getSklandGames`、`addAccount`、`logoutAccount`、`batchLogout`、`refreshAccounts`、`sendVerificationCode`、`addAccountByCode`、`genScanLogin`、`scanStatus`、`addAccountByScan`、`saveSelectedRoles`、`getSelectedAccount`、`setSelectedAccount`、`checkAndRefreshCred`、`applyApiHealthSnapshot`；别名常量 `refreshAccountData`、`batchLogoutAccounts`。
-**主要依赖**：`@tauri-apps/api/core` 的 `invoke`、`./logger` 的 `logger` / `logError`、`./startupProgress` 的 `trackStartupTask`、`./accountAvailability`（`clearAccountUnavailable` / `setAccountUnavailable` / `reasonFromApiKind`）、`./crashReporting` 的类型 `ApiHealthSnapshot`。
+**主要依赖**：`@tauri-apps/api/core` 的 `invoke`、`./logger` 的 `logger` / `logError`、`./startupProgress` 的 `trackStartupTask`、`./accountAvailability`（`clearAccountUnavailable` / `setAccountUnavailable` / `reasonFromApiKind`）、`./crashReporting` 的类型 `ApiHealthSnapshot`、`@/stores/guidePreview`（`isGuidePreviewActive`）、`@/i18n`（`i18n`，读取 `oobe.sample.account.name`）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `getAccounts` | accountService.ts:211 | invoke `get_accounts`，无参，返回 `Account[]`；启动 Splash 跟踪期间计入初始任务；成功且非空时 `clearAccountUnavailable()`，失败 `logError` + `setAccountUnavailable("unknown")` 后返回 `[]`（**不阻塞进入应用**） |
-| `getSklandAccounts` | accountService.ts:223 | invoke `get_skland_accounts`，无参，返回 `SklandAccount[]`；失败返回 `[]` |
+| `getGuideSampleAccount`（私有） | accountService.ts:273-282 | 构造蒙版引导示例账户：`id: "guide-sample-account"`、`avatar: ""`、昵称 `i18n.t("oobe.sample.account.name")`、等级 60、服务器 `"1"`、状态 `"online"`；**故意不带 `game` 字段**，让侧栏/游戏支持判断在引导期间视为全部页面可用 |
+| `getAccounts` | accountService.ts:284-293 | 蒙版引导预览期间（`isGuidePreviewActive()`）直接返回 `[getGuideSampleAccount()]`，不调用 IPC；否则 invoke `get_accounts`，无参，返回 `Account[]`；启动 Splash 跟踪期间计入初始任务；成功且非空时 `clearAccountUnavailable()`，失败 `logError` + `setAccountUnavailable("unknown")` 后返回 `[]`（**不阻塞进入应用**） |
+| `getSklandAccounts` | accountService.ts:295-310 | 蒙版引导预览期间返回本地示例森空岛账户（`userId: "900000001"`、昵称 `oobe.sample.account.name`、`gameRoleCount: 2`、空头像），不调用 IPC；否则 invoke `get_skland_accounts`，无参，返回 `SklandAccount[]`；失败返回 `[]` |
 | `saveSklandAccount` | accountService.ts:232 | invoke `save_skland_account`，参数 `{cred, token, userId}`，返回 `boolean`；失败返回 `false` |
 | `getSklandAccountRoles` | accountService.ts:245 | invoke `get_skland_account_roles`，参数 `{userId}`，返回 `LoginResult`；失败返回 `{success:false, errorMessage:String(error)}` |
 | `getSklandUserInfo` | accountService.ts:259 | invoke `get_skland_user_info`，参数 `{userId}`，返回 `SklandUserInfo`；**无 try/catch，错误向上抛** |
@@ -20,7 +21,7 @@
 | `addAccount` | accountService.ts:281 | invoke `add_account`，参数 `{loginRequest}`（手机号+密码+可选 `expectedUserId`），返回 `LoginResult`；成功时 `clearAccountUnavailable()`；失败返回 `{success:false, errorMessage, account:undefined}` |
 | `logoutAccount` | accountService.ts:302 | invoke `logout_account`，参数 `{accountId, keepDeviceToken}`（默认 `true`，保留设备认证跳过新设备验证），返回 `boolean`；失败返回 `false` |
 | `batchLogout` | accountService.ts:319 | invoke `batch_logout`，参数 `{accountIds}`，返回 `boolean`；失败返回 `false` |
-| `refreshAccounts` | accountService.ts:332 | invoke `refresh_accounts`，无参，返回 `RefreshResult`；成功且非空时 `clearAccountUnavailable()`，失败 `setAccountUnavailable("unknown")` 并返回 `{success:false, errorMessage, accounts:[], refreshTime:当前ISO时间}` |
+| `refreshAccounts` | accountService.ts:414-432 | 蒙版引导预览期间直接返回 `{success:true, accounts:[getGuideSampleAccount()], refreshTime:当前ISO时间}`，不调用 IPC；否则 invoke `refresh_accounts`，无参，返回 `RefreshResult`；成功且非空时 `clearAccountUnavailable()`，失败 `setAccountUnavailable("unknown")` 并返回 `{success:false, errorMessage, accounts:[], refreshTime:当前ISO时间}` |
 | `refreshAccountData` | accountService.ts:350 | `refreshAccounts` 的别名导出（旧命名兼容），非独立实现 |
 | `batchLogoutAccounts` | accountService.ts:351 | `batchLogout` 的别名导出（旧命名兼容），非独立实现 |
 | `sendVerificationCode` | accountService.ts:358 | invoke `send_verification_code`，参数 `{request}`（`SendCodeRequest`），返回 `boolean`；失败返回 `false` |
@@ -30,7 +31,7 @@
 | `addAccountByScan` | accountService.ts:420 | invoke `add_account_by_scan`，参数 `{scanCode, expectedUserId}`（后者为 `null` 时不校验账户），返回 `LoginResult`；成功时 `clearAccountUnavailable()`；失败记录日志并返回 `{success:false, errorMessage}`。**重新登录时传目标 userId：后端校验登录账户是否一致，不一致返回 `ACCOUNT_MISMATCH:<实际userId>` 且不落盘凭证** |
 | `applyApiHealthSnapshot` | accountService.ts:447 | `applyApiHealthSnapshot(snapshot)`：`blocked` 时用 `reasonFromApiKind` 把熔断原因写入账户不可用状态（账户页启动时经 `invoke("get_api_health")` 兜底调用） |
 | `saveSelectedRoles` | accountService.ts:480 | invoke `save_selected_roles`，参数 `{cred, token, userId, selectedRoles}`，返回 `Account[]`（创建的账户列表）；失败记录日志后**重新 throw** |
-| `getSelectedAccount` | accountService.ts:498 | invoke `get_selected_account`，无参，返回 `string \| null`（当前选中账户 ID）；启动 Splash 跟踪期间计入初始任务；失败记录日志并返回 `null` |
+| `getSelectedAccount` | accountService.ts:590-598 | 蒙版引导预览期间返回 `"guide-sample-account"`，不调用 IPC；否则 invoke `get_selected_account`，无参，返回 `string \| null`（当前选中账户 ID）；启动 Splash 跟踪期间计入初始任务；失败记录日志并返回 `null` |
 | `setSelectedAccount` | accountService.ts:512 | invoke `set_selected_account`，参数 `{accountId}`，返回 `boolean`；失败返回 `false` |
 | `checkAndRefreshCred` | accountService.ts:526 | invoke `check_and_refresh_cred`，参数 `{userId}`，返回 `[cred, token] \| null`（`null` 表示无需刷新）；失败记录日志后**重新 throw** |
 | `deleteSklandAccount` | accountService.ts（新增） | invoke `delete_skland_account`，参数 `{userId}`，返回 `boolean`（账号不存在为 `false`）；**彻底删除**父账户 + 全部角色 + 全部凭据，与 `logoutAccount`（只解绑单角色）不同 |
@@ -52,6 +53,7 @@
 - 缓存策略：无前端缓存，每次调用直接 IPC；森空岛游戏列表的缓存由后端负责（`getSklandGames` 的 `force` 参数控制强制刷新）。
 - 错误处理不统一：`getSklandUserInfo`、`getSklandGames` 不捕获错误；`saveSelectedRoles`、`checkAndRefreshCred` 记录日志后 rethrow；其余函数均吞掉错误并返回空值/false。
 - 账户可用性：`getAccounts`/`refreshAccounts`/三个登录入口在成功时清除不可用状态，失败时标记（详见 `src/utils/accountAvailability.ts`）。
+- 蒙版引导示例预览：`isGuidePreviewActive()` 为真时，`getAccounts`、`getSklandAccounts`、`refreshAccounts`、`getSelectedAccount` 在进入 `invoke` 前返回本地示例数据（分别见 :285、:296、:415、:591），避免引导展示页面时触发账户接口；预览关闭后下次调用自动恢复真实 IPC。
 
 ## `src/utils/configService.ts`
 **职责**：通用键值配置读写层，封装 Tauri `get_config`/`set_config`/`remove_config`/`get_all_configs`/`get_secret_storage_status`，并在 Tauri 调用失败时自动降级到浏览器 `localStorage`（开发环境兜底）。

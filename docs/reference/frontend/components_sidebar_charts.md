@@ -3,9 +3,9 @@
 > 逐文件精读源码生成。行号基于当前工作区版本，仅用于快速定位。
 
 ## `src/components/dashboard-sidebar.tsx`
-**职责**：应用左侧全局侧边栏——展示当前选中账户卡片、可拖拽排序的主导航（仪表板/角色/勋章/出勤/抽卡/To-Do/区域/帝江号，换位带 FLIP 滑动动画）、仪表板多标签页列表（增删改、右键菜单、折叠、拖拽换位带动画）、底部功能入口与主题/语言切换；同时内含一个被硬关闭的命令面板式搜索模块。**主导航按当前账户的游戏过滤**：选中明日方舟账户时，终末地独占的页面（角色/勋章/区域/帝江号）整体不显示，只留两个游戏都支持的入口（仪表板/签到/抽卡/待办）。
+**职责**：应用左侧全局侧边栏——展示当前选中账户卡片、可拖拽排序的主导航（仪表板/角色/勋章/出勤/抽卡/To-Do/区域/帝江号，换位带 FLIP 滑动动画）、仪表板多标签页列表（增删改、右键菜单、折叠、拖拽换位带动画）、底部功能入口与主题/语言切换；同时内含一个被硬关闭的命令面板式搜索模块。**主导航按当前账户的游戏过滤**：选中明日方舟账户时，终末地独占的页面（角色/勋章/区域/帝江号）整体不显示，只留两个游戏都支持的入口（仪表板/签到/抽卡/待办）。蒙版引导预览期间（`useGuidePreviewActive()` 为真）显示示例账户与全部导航项，并跳过「当前页面不被账户游戏支持」的重定向。
 **导出**：`Sidebar`（唯一导出，命名导出，无 default）
-**主要依赖**：`react-router-dom`（`Link`/`useLocation`/`useNavigate`）、`react-dom` 的 `createPortal`、`react-i18next` 的 `useTranslation`、`clsx`、`@/components/ui/glass`（`GlassKbd`、`GlassSkeleton`）、`@/components/icons`（14 个图标）、`@/components/theme-switch`、`@/components/language-switch`、`@/components/ui/account-avatar`、`@/components/ui/app-icon`（`ChevronDownIcon`/`ChevronLeftIcon`/`ChevronRightIcon`/`SwitchIcon`）、`./account-switch-modal`、`@/components/cards/card-context-menu`、`@/components/tab-editor-modal`、`@/components/ui/confirm-dialog`、`@/utils/accountService`、`@/utils/configService`、`@/utils/tabService`、`@/utils/tabIcons`、`@/utils/tabSnapshotService`（`runDashboardLeaveHandler` / `deleteTabSnapshotFile`）、`@/hooks/useFlipList`、`@/utils/imageCacheManager`、`@/utils/logger`、`@/config/site`、**`@/config/gameSupport`（`isNavVisible`/`NAV_ROUTES`/`pageSupportsGame`）**、`@/types`（`resolveServerLabel`）、`@/types/dashboard`（`DashboardTab`）
+**主要依赖**：`react-router-dom`（`Link`/`useLocation`/`useNavigate`）、`react-dom` 的 `createPortal`、`react-i18next` 的 `useTranslation`、`clsx`、`@/components/ui/glass`（`GlassKbd`、`GlassSkeleton`）、`@/components/icons`（14 个图标）、`@/components/theme-switch`、`@/components/language-switch`、`@/components/ui/account-avatar`、`@/components/ui/app-icon`（`ChevronDownIcon`/`ChevronLeftIcon`/`ChevronRightIcon`/`SwitchIcon`）、`./account-switch-modal`、`@/components/cards/card-context-menu`、`@/components/tab-editor-modal`、`@/components/ui/confirm-dialog`、`@/utils/accountService`、`@/utils/configService`、`@/utils/tabService`、`@/utils/tabIcons`、`@/utils/tabSnapshotService`（`runDashboardLeaveHandler` / `deleteTabSnapshotFile`）、`@/hooks/useFlipList`、`@/utils/imageCacheManager`、`@/utils/logger`、`@/config/site`、**`@/config/gameSupport`（`isNavVisible`/`NAV_ROUTES`/`pageSupportsGame`）**、`@/types`（`resolveServerLabel`）、`@/types/dashboard`（`DashboardTab`）、`@/stores/guidePreview`（`useGuidePreviewActive`）
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
@@ -14,12 +14,13 @@
 | `NavKey` | dashboard-sidebar.tsx:95 | 联合类型：`"dashboard" \| "characters" \| "medals" \| "attendance" \| "gacha" \| "todo" \| "domain" \| "spaceship" \| "recruitment" \| "building" \| "gamedata"` |
 | `NAV_KEYS` | dashboard-sidebar.tsx:97 | 默认导航顺序数组（11 项，含 `/domain` 区域信息与 `/spaceship` 帝江号页，以及 `/recruitment` 公开招募、`/building` 基地数据、`/game-data` 游戏数据——三者仅明日方舟账户可见），作为 `navOrder` 初值 |
 | `GripHandle` | dashboard-sidebar.tsx:106 | 六点拖拽手柄按钮（内联 SVG）。props：`onPointerDown`（必需）、`onDragEnd?`、`isDragging?`；`pointerUp`/`click` 均 `preventDefault+stopPropagation`，hover 时才显示。**窄屏隐藏（`hidden lg:block`）** —— 拖拽换位依赖 `onMouseEnter` 越过另一项触发交换，触屏上 mouseenter 不触发，手柄显示出来也换不了位 |
-| `Sidebar` | dashboard-sidebar.tsx:145 | 主组件，约 145-2270 行，见下方内部结构 |
+| `Sidebar` | dashboard-sidebar.tsx:193 附近 | 主组件，全文件约 2550 行，见下方内部结构 |
 | `handleNavClick` | dashboard-sidebar.tsx:291 | 导航点击守卫：`preventDefault` → await `runDashboardLeaveHandler()`（当前若停在仪表盘标签页则先截图）→ `navigate(href)` → `onNavigate?.()`。用于除「仪表盘父节点」「子标签」外的全部导航项与底部入口 |
 | `useFlipList(navListRef, navOrder)` | dashboard-sidebar.tsx:302 | 主导航列表换位 FLIP 动画（260ms） |
 | `currentNavKey` | dashboard-sidebar.tsx:359 | 由 `location.pathname` 反查的导航键（`NAV_ROUTES` 反查，`useMemo` 缓存） |
-| `locationBlocked` | dashboard-sidebar.tsx:369 | 当前页面是否不被当前账户的游戏支持 |
-| `visibleNavOrder` | dashboard-sidebar.tsx:1069 | **实际渲染的导航顺序**：`navOrder.filter(key => isNavVisible(key, currentGame))`。明日方舟账户下只剩 仪表盘/签到/抽卡/待办 |
+| `locationBlocked` | dashboard-sidebar.tsx:394-396 | 当前页面是否不被当前账户的游戏支持；`guidePreviewActive` 为真时恒为 `false`，且重定向 effect（397-407）在预览期间直接 return |
+| `currentGame` | dashboard-sidebar.tsx:1127 | `guidePreviewActive ? undefined : selectedAccount?.game`；预览期间不过滤导航（全部页面可见），关闭预览后恢复按真实账户过滤 |
+| `visibleNavOrder` | dashboard-sidebar.tsx:1128-1131 | **实际渲染的导航顺序**：`navOrder.filter(key => isNavVisible(key, currentGame))`。明日方舟账户下只剩 仪表盘/签到/抽卡/待办；预览期间为全部导航项 |
 | `useFlipList(tabsListRef, tabIds)` | dashboard-sidebar.tsx:303 | 仪表板标签列表换位 FLIP 动画（220ms） |
 
 **内部结构**（行号为当前工作区快照，改动后以源码为准）：
@@ -36,7 +37,7 @@
 - **309-325 行**：加载标签页（`getAllTabs` + `getActiveTabId`），并监听 `tabsChanged`、`accountChanged` 两个 window 事件重载。
 - **328-336 行**：监听 `themeChange` → `themeChangeKey++`，用于渲染起点强制重挂 `<aside>`。
 - **340-366 行**：读取配置 `developer_mode`、`sidebar_collapsed` 初始化状态；监听 `developerModeChange`（CustomEvent，`detail.enabled`）。
-- **369-460 行**：选中账户加载与同步——`Promise.all([getSelectedAccount(), getAccounts()])` 并按 id 匹配；订阅 `accountAvailability` 状态并在账户数据不可用时置 `accountUnavailable`（侧边栏显示「账号不可用 / 重新登录」并跳转 `/account`）；监听 `accountChanged`（重读配置 `refresh_on_account_switch`）、`manualRefresh`（`detail.count` 上限 5，置骨架屏 300ms 后复位）。
+- **369-460 行**：选中账户加载与同步——`Promise.all([getSelectedAccount(), getAccounts()])` 并按 id 匹配；订阅 `accountAvailability` 状态并在账户数据不可用时置 `accountUnavailable`（侧边栏显示「账号不可用 / 重新登录」并跳转 `/account`）；监听 `accountChanged`（重读配置 `refresh_on_account_switch`）、`manualRefresh`（`detail.count` 上限 5，置骨架屏 300ms 后复位）。409-432 行的 effect 依赖 `guidePreviewActive`：预览开启时加载示例账户，关闭后重新加载真实账户。
 - **463-810 行**：`getAllSearchableContent`（`useMemo`，依赖 `t`/`i18n.language`）——硬编码的可检索条目表（导航项、仪表板块、设置块、开发者项），每条含中英双语 title/description/category 与可选 `elementId`。
 - **813-1017 行**：`searchResults` 匹配（当前语言 → 备选语言，标注 `matchedLang`/`matchedText`）、`Cmd/Ctrl+K` 聚焦、点击外部/滚动关闭、键盘导航、选中项 `scrollIntoView`、`handleSelectResult`、`highlightMatch`。
 - **1019-1043 行**：`bottomItems`（`useMemo`）——账户项固定；`developerMode` 为真时插入开发者项；最后追加设置项。
@@ -63,6 +64,8 @@
   - 监听：`window "tabsChanged"`(319)、`window "accountChanged"`(320, ~410)、`window "themeChange"`(332)、`window "developerModeChange"`(362)、`window "manualRefresh"`(~430)、`window "pointerup"`(272, 284)、`document "keydown"`/`"mousedown"`、`window "scroll"` capture（搜索区）。
   - 派发：`window.dispatchEvent(accountChanged)`（子标签点击）、`window.dispatchEvent(tabsChanged)`（删除/保存标签页）、`window.dispatchEvent(dashboardOpenSelector)`（父节点点击，1497）。
 - **配置键（configService）**：读 `sidebar_nav_order`(~215)、`developer_mode`(~341)、`sidebar_collapsed`(~350)、`refresh_on_account_switch`(~415)；写 `sidebar_nav_order`(252)、`sidebar_collapsed`（折叠按钮）。（整条侧边栏的折叠状态 `sidebar_rail_collapsed` 由外层布局 `layouts/dashboard.tsx` 读写，本文件不涉及。）
+- **`data-guide` 锚点**：`<aside data-guide="sidebar">`（约 :1135）、账户卡片外层 `data-guide="account-entry"`、底部导航 `item.href === "/settings"` 时 `data-guide="settings-entry"`，供主界面蒙版引导 `AppGuide` 定位高亮。
+- **蒙版引导预览**：`guidePreviewActive` 为真时，`locationBlocked` 恒为 `false`、重定向跳过、`currentGame` 为 `undefined`（导航不过滤）；账户数据经 `accountService` 返回示例账户，关闭引导后 effect 重载真实账户。
 - **Props 清单**：`Sidebar` 的 `onNavigate?`（默认 `{}`）、`collapsed`（默认 `false`）、`onToggleCollapsed?`。
 - **异常/注意点**：① 搜索 UI 被 `{false && ...}` 永久隐藏，但其状态、4 个键盘/鼠标 effect 与约 500 行 JSX 仍保留在文件中（属死代码）。② `handleManualRefresh` 中 `void expectedAccountCount` 为规避 lint 的占位。③ `highlightMatch` 用带 `g` 标志的正则做 `.test()`，`lastIndex` 有状态残留风险。④ ~~`location.pathname === ""` 永不命中~~ 已修复：与父节点高亮统一为 `pathname === "/" && !sidebarActiveTab`。⑤ `startNavDrag`/`startTabDrag` 注册的 `pointerup` 监听只在触发后移除，拖拽中途卸载组件会短暂泄漏。⑥ FLIP 动画与 `grid-template-rows` 展开折叠并存：换位只改顺序（高度不变），折叠展开只改容器（keys 不变），互不干扰；`prefers-reduced-motion` 下 FLIP 自动跳过。
 
@@ -98,6 +101,7 @@
 - **下游联动**：`DashboardFAB` 与 `BackToTopFab` 都靠「胶囊高度」抬高自己让位（`bottom: calc(... + var(--safe-area-bottom))`），胶囊变高后要让位值一起调。62px 时胶囊顶边 = 安全区 + 8px + 62px，`DashboardFAB` 取 `5.5rem`，实测与胶囊间距 18dp；`BackToTopFab` 的 `7rem` 仍有余量。
 
 **备注**：
+- **`data-guide` 锚点**：根 `<nav data-guide="mobile-nav">`（:82），供窄屏主界面蒙版引导 `AppGuide` 定位；「我的」入口按 `button:last-of-type` 选中。
 - **为什么只放 5 格**：再多就会挤（每格不足 64px，低于 44px 的可点区域下限），而且高频入口本来就只有这几个；次级工具入口收进顶栏的「更多工具」顶部抽屉（矩阵显示）。
 - **游戏过滤的两套「游戏」不要混淆**：`game` prop 传的是**当前选中账户**的游戏（`endfield` / `arknights`，决定哪些页面可用），与 `stores/launcherGame` 的「当前启动器游戏页」不是一回事。布局层 `layouts/dashboard.tsx` 用 `getSelectedAccount()` + `getAccounts()` 取到它。
 - **invoke 命令**：本文件 0 个直接 `invoke`；账户数据由布局层取好后传入。

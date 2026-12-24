@@ -66,6 +66,7 @@ import { confirmDialog } from "@/components/ui/confirm-dialog";
 import type { DashboardTab } from "@/types/dashboard";
 import { isNavVisible, NAV_ROUTES, pageSupportsGame } from "@/config/gameSupport";
 import logger from "@/utils/logger";
+import { useGuidePreviewActive } from "@/stores/guidePreview";
 
 interface SearchResult {
   id: string;
@@ -189,6 +190,7 @@ export const Sidebar = ({
 
   // 选中账户状态
   const [selectedAccount, setSelectedAccount] = useState<Account | null>(null);
+  const guidePreviewActive = useGuidePreviewActive();
   usePinImages(
     useMemo(
       () => (selectedAccount?.avatar ? [selectedAccount.avatar] : []),
@@ -389,11 +391,11 @@ export const Sidebar = ({
       ) ?? "",
     [location.pathname],
   );
-  const locationBlocked = !pageSupportsGame(
-    currentNavKey,
-    selectedAccount?.game,
-  );
+  const locationBlocked =
+    !guidePreviewActive &&
+    !pageSupportsGame(currentNavKey, selectedAccount?.game);
   useEffect(() => {
+    if (guidePreviewActive) return;
     if (!locationBlocked) return;
     // 账户尚未加载完（game 为空）时视为支持，避免启动期间误跳。
     if (!selectedAccount) return;
@@ -402,7 +404,32 @@ export const Sidebar = ({
       "Sidebar",
     );
     navigate("/");
-  }, [locationBlocked, selectedAccount, location.pathname, navigate]);
+  }, [locationBlocked, selectedAccount, location.pathname, navigate, guidePreviewActive]);
+
+  // 蒙版引导开启/结束时切换侧栏账户：开启时显示示例账户，关闭后恢复真实账户。
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const [selectedId, accounts] = await Promise.all([
+          getSelectedAccount(),
+          getAccounts(),
+        ]);
+        if (!active) return;
+        const account = selectedId
+          ? accounts.find((acc) => acc.id === selectedId) ?? null
+          : null;
+        if (account || guidePreviewActive) {
+          setSelectedAccount(account);
+        }
+      } catch (error) {
+        logger.error("Failed to reload selected account: " + error, "Sidebar");
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [guidePreviewActive]);
 
   // 监听开发者模式变化
   useEffect(() => {
@@ -1097,7 +1124,7 @@ export const Sidebar = ({
   // 当前账户的游戏决定了侧边栏能显示哪些导航项：
   // 明日方舟账户下，依赖终末地 card/detail 的页面（干员/勋章/区域/帝江号）整体隐藏，
   // 只留下两个游戏都支持的入口（仪表盘/签到/抽卡/待办）。账户未选中时不过滤。
-  const currentGame = selectedAccount?.game;
+  const currentGame = guidePreviewActive ? undefined : selectedAccount?.game;
   const visibleNavOrder = useMemo(
     () => navOrder.filter((key) => isNavVisible(key, currentGame)),
     [navOrder, currentGame],
@@ -1105,9 +1132,14 @@ export const Sidebar = ({
 
   return (
     <>
-      <aside key={themeChangeKey} className="w-full h-full flex flex-col">
+      <aside
+        key={themeChangeKey}
+        data-guide="sidebar"
+        className="w-full h-full flex flex-col"
+      >
         {/* Selected Account Display */}
         <div
+          data-guide="account-entry"
           className={clsx(
             "transition-all duration-300 ease-out",
             collapsed ? "px-[7px] py-2" : "px-3 py-2",
@@ -2421,6 +2453,7 @@ export const Sidebar = ({
                 <Link
                   key={item.href}
                   to={item.href}
+                  data-guide={item.href === "/settings" ? "settings-entry" : undefined}
                   onClick={(e) => void handleNavClick(e, item.href)}
                   title={collapsed ? item.label : undefined}
                   className={clsx(

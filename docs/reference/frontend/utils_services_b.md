@@ -1025,3 +1025,26 @@
 - ⚠️ **`enableWorker: false` 不能省**：自定义协议 + worker 的组合在部分 WebView 版本上取不到数据（worker 内的 fetch 不受页面协议注册影响），表现为「能加载但永远没画面」。
 - ⚠️ **`PROXY_ORIGIN` 的形态与平台强相关**：写成 `skland-media://` 时 WebView2 根本不拦截，请求直接失败、后端连一条 `[media-proxy]` 日志都没有。这是早期"推流页视频放不出来"的根因。
 - 只代理视频、**不代理图片**：图片走 `<img>` 的 no-cors 加载不受 CORS 限制，而 hls.js 用 XHR 拉 m3u8 会被 CORS 拦下。
+
+## `src/utils/oobe.ts`
+**职责**：首次启动引导（OOBE）与主界面蒙版引导的完成状态读写封装：通过 `ConfigService` 读写 `oobe_completed` 与 `oobe_guide_completed`，并提供版本号与完成时间写入；读取失败按「未完成 / 未看过」处理。
+**导出**：常量 `OOBE_COMPLETED_KEY`、`OOBE_VERSION_KEY`、`OOBE_COMPLETED_AT_KEY`、`OOBE_GUIDE_COMPLETED_KEY`、`OOBE_VERSION`、`OOBE_REPLAY_EVENT`、`OOBE_GUIDE_REPLAY_EVENT`；函数 `isOobeCompleted()`、`completeOobe()`、`isOobeGuideCompleted()`、`completeOobeGuide()`。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `OOBE_COMPLETED_KEY` | oobe.ts:4 | `"oobe_completed"`，当前是否已完成引导的布尔配置键 |
+| `OOBE_VERSION_KEY` | oobe.ts:5 | `"oobe_version"`，引导流程版本键 |
+| `OOBE_COMPLETED_AT_KEY` | oobe.ts:6 | `"oobe_completed_at"`，完成时间（ISO 8601）键 |
+| `OOBE_GUIDE_COMPLETED_KEY` | oobe.ts:7 | `"oobe_guide_completed"`，主界面蒙版引导是否已看完/跳过的布尔配置键 |
+| `OOBE_VERSION` | oobe.ts:8 | 当前 OOBE 版本号 `1` |
+| `OOBE_REPLAY_EVENT` | oobe.ts:9 | `"replayOobe"`，window 自定义事件名：开发者页派发，`App` 监听后重新进入 `OobeFlow` |
+| `OOBE_GUIDE_REPLAY_EVENT` | oobe.ts:10 | `"replayOobeGuide"`，window 自定义事件名：开发者页派发，`AppGuide` 监听后重新播放蒙版引导 |
+| `isOobeCompleted()` | oobe.ts:13-20 | `await getConfig<boolean>(OOBE_COMPLETED_KEY) === true`；异常经 `logger.warn("Failed to read OOBE state", error, "OOBE")` 记录并返回 `false` |
+| `completeOobe()` | oobe.ts:23-27 | 依次写入 `oobe_completed=true`、`oobe_version=OOBE_VERSION`、`oobe_completed_at=new Date().toISOString()` |
+| `isOobeGuideCompleted()` | oobe.ts:30-37 | `await getConfig<boolean>(OOBE_GUIDE_COMPLETED_KEY) === true`；异常经 `logger.warn("Failed to read OOBE guide state", error, "OOBE")` 记录并返回 `false` |
+| `completeOobeGuide()` | oobe.ts:40-42 | 写入 `oobe_guide_completed=true` |
+
+**备注**：
+- 无 `invoke`（经 `@/utils/configService` 的 `getConfig`/`setConfig`）、无 Tauri 事件、无 HTTP 端点。
+- 配置键：`oobe_completed`、`oobe_version`、`oobe_completed_at`、`oobe_guide_completed`（`app_config.json`）。`main.tsx` 启动时以 `oobe_completed !== true` 判定 `needsOobe`；`OobeFlow` 完成时调用 `completeOobe()`；主界面 `AppGuide` 在引导看完或跳过时调用 `completeOobeGuide()`。
+- 重播：开发者页派发 `OOBE_REPLAY_EVENT` / `OOBE_GUIDE_REPLAY_EVENT`；重播不改写完成标记，`AppGuide` 重播结束时会再次调用 `completeOobeGuide()`，OOBE 重播结束时由 `OobeFlow` 调用 `completeOobe()` 刷新完成时间。

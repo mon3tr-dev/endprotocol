@@ -517,7 +517,13 @@
       "warning_title": "启用开发者模式？",
       "warning_body": "开发者模式提供高级调试工具和配置功能。这些功能仅用于故障排查和开发目的。请谨慎操作。",
       "warning_confirm": "启用",
-      "warning_cancel": "取消"
+      "warning_cancel": "取消",
+      "guide_title": "引导与首次启动",
+      "oobe_title": "OOBE 首次启动引导",
+      "oobe_desc": "重新体验 5 步首次启动设置流程，完成后回到当前页面。",
+      "mask_guide_title": "蒙版功能引导",
+      "mask_guide_desc": "重新体验自动切换页面与视图的多步功能引导。",
+      "replay": "重新播放"
     },
     "update_channel": {
       "title": "更新通道",
@@ -1464,5 +1470,424 @@
     "goto": "第 {{index}} 张",
     "loading": "加载中…",
     "failed": "图片加载失败"
+  },
+  "oobe": {
+    "rail_title": "设置向导",
+    "rail_label": "首次启动引导步骤",
+    "step_of": "第 {{current}} 步 / 共 {{total}} 步",
+    "actions": {
+      "start": "开始设置",
+      "next": "下一步",
+      "finish": "进入 EndProtocol"
+    },
+    "steps": {
+      "welcome": {
+        "title": "欢迎使用 EndProtocol",
+        "desc": "先完成几步基础设置，即可开始管理你的森空岛账户与游戏数据。",
+        "nav": "欢迎",
+        "nav_desc": "语言与功能介绍"
+      },
+      "appearance": {
+        "title": "选择外观",
+        "desc": "挑选主题模式和主题色，效果会立即应用到整个界面，之后可随时调整。",
+        "nav": "外观",
+        "nav_desc": "主题模式与主题色"
+      },
+      "account": {
+        "title": "连接你的账户",
+        "desc": "登录森空岛账户，获取角色、签到、抽卡等数据；这一步可以跳过，稍后再添加。",
+        "nav": "账户",
+        "nav_desc": "登录森空岛账户"
+      },
+      "preferences": {
+        "title": "偏好设置",
+        "desc": "选择默认视图、关闭窗口行为和刷新策略，之后都可以在设置中修改。",
+        "nav": "偏好",
+        "nav_desc": "默认视图与窗口行为"
+      },
+      "done": {
+        "title": "一切就绪",
+        "desc": "以下是你的当前选择，随时可以在设置中重新调整。",
+        "nav": "完成",
+        "nav_desc": "确认并开始使用"
+      }
+    },
+    "welcome": {
+      "language_label": "界面语言",
+      "language_desc": "选择你更习惯使用的语言，之后可以在设置中随时切换。",
+      "feature_label": "你可以用它做什么",
+      "feature_accounts_title": "多账户与角色",
+      "feature_accounts_desc": "统一管理森空岛账户，以及终末地、明日方舟的角色。",
+      "feature_daily_title": "签到与游戏数据",
+      "feature_daily_desc": "每日签到、抽卡记录、干员数据与蚀刻章一目了然。",
+      "feature_launcher_title": "游戏与社区",
+      "feature_launcher_desc": "桌面端支持游戏启动器，并可随时浏览森空岛媒体推送。"
+    },
+    "account": {
+      "empty_title": "尚未登录账户",
+      "empty_desc": "使用密码、验证码或扫码登录森空岛账户，登录后可直接绑定游戏角色。",
+      "login": "登录森空岛账户",
+      "skip": "暂时跳过",
+      "add_another": "继续添加",
+      "connected_count": "已连接角色：{{count}}",
+      "tip": "角色绑定、抽卡授权等内容，稍后可在「账户」页继续调整。"
+    },
+    "preferences": {
+      "default_view": "默认视图",
+      "default_view_desc": "启动后默认显示的界面，可随时在标题栏切换。"
+    },
+    "done": {
+      "language": "界面语言",
+      "appearance": "外观",
+      "account": "账户",
+      "preferences": "偏好",
+      "account_none": "暂未登录账户",
+      "tip": "接下来，你可以在仪表板添加卡片、在「账户」页管理角色，或从标题栏切换到森空岛与启动器界面。"
+    },
+    "guide": {
+      "step_of": "引导 {{current}} / {{total}}",
+      "skip": "跳过引导",
+      "back": "上一步",
+      "next": "下一步",
+      "done": "开始使用",
+      "steps": {
+        "navigation": {
+          "title": "这里是导航入口",
+          "desc": "左侧栏集中了各功能页面入口；接下来会自动切换页面，带你快速浏览主要功能。移动端对应底部导航栏。"
+        },
+        "dashboard": {
+          "title": "仪表板",
+          "desc": "集中展示多标签页与可自定义卡片，可自由添加、排序和切换常用数据。"
+        },
+        "characters": {
+          "title": "干员数据",
+          "desc": "浏览终末地干员列表，查看属性、技能、装备与培养信息。"
+        },
+        "medals": {
+          "title": "蚀刻章",
+          "desc": "按分类查看已获得的蚀刻章与收集进度。"
+        },
+        "attendance": {
+          "title": "每日签到",
+          "desc": "一键完成森空岛每日签到，并查看各角色的签到状态。"
+        },
+        "gacha": {
+          "title": "抽卡记录",
+          "desc": "统计抽卡历史与出货概率，支持按卡池查看详细记录。"
+        },
+        "todo": {
+          "title": "待办事项",
+          "desc": "管理待办清单，支持分组、优先级、截止时间与颜色标记。"
+        },
+        "domain": {
+          "title": "地区信息",
+          "desc": "查看终末地各地区的探索与收集进度。"
+        },
+        "spaceship": {
+          "title": "帝江号",
+          "desc": "查看帝江号设施、生产与舱室状态。"
+        },
+        "recruitment": {
+          "title": "公开招募",
+          "desc": "查看明日方舟公开招募栏位、刷新次数与剩余时间。"
+        },
+        "building": {
+          "title": "基地数据",
+          "desc": "监控明日方舟基建无人机、干员疲劳与设施产出。"
+        },
+        "gamedata": {
+          "title": "游戏数据",
+          "desc": "查看明日方舟主线进度、活动、藏品与奖章等统计。"
+        },
+        "account": {
+          "title": "账户与角色管理",
+          "desc": "在这里管理森空岛账户、角色绑定与登录状态，也可以随时切换账户。"
+        },
+        "settings": {
+          "title": "随时调整设置",
+          "desc": "在「设置」中可修改主题、语言、启动器、更新通道与通知等选项。"
+        },
+        "view": {
+          "title": "切换使用场景",
+          "desc": "通过标题栏的视图切换，可在数据、游戏启动器与森空岛社区之间快速切换。"
+        },
+        "launcher": {
+          "title": "游戏启动器",
+          "desc": "在「游戏」视图中安装、更新、校验并启动游戏，同时查看公告与游戏背景。"
+        },
+        "community": {
+          "title": "森空岛社区",
+          "desc": "切换到「森空岛」视图，浏览媒体推送、版区话题与社区互动内容。"
+        }
+      }
+    },
+    "sample": {
+      "badge": "示例数据",
+      "note": "引导预览使用填充示例数据，不会请求接口或修改你的账户。",
+      "level": "Lv.{{level}}",
+      "dashboard": {
+        "desc": "查看今日签到、资源与待办概览。",
+        "tab_1": "今日概览",
+        "tab_2": "账号卡片",
+        "tab_3": "快捷入口",
+        "account_name": "示例管理员",
+        "account_server": "官服",
+        "account_level": "Lv.60",
+        "stamina_title": "理智",
+        "stamina_value": "240 / 240",
+        "sign_title": "今日签到",
+        "sign_value": "已签到",
+        "sign_desc": "2 个角色已完成签到",
+        "gacha_title": "抽卡记录",
+        "gacha_value": "128 抽",
+        "gacha_desc": "六星 4 次 · 平均 32 抽",
+        "todo_title": "待办事项",
+        "todo_value": "3 项",
+        "todo_desc": "今日到期 1 项"
+      },
+      "characters": {
+        "desc": "查看干员属性、技能、装备与培养进度。",
+        "filter_all": "全部干员",
+        "filter_owned": "已拥有",
+        "stat_rarity": "稀有度",
+        "stat_power": "战力",
+        "progress": "培养进度",
+        "name_1": "佩丽卡",
+        "name_2": "陈千语",
+        "name_3": "狼卫",
+        "name_4": "艾维文娜",
+        "name_5": "秋栗",
+        "name_6": "安洁莉娜",
+        "class_1": "术师",
+        "class_2": "近卫",
+        "class_3": "先锋",
+        "class_4": "辅助",
+        "class_5": "重装"
+      },
+      "medals": {
+        "desc": "按分类查看已获得的蚀刻章与收集进度。",
+        "progress": "已获得 {{owned}} / {{total}}",
+        "group_1": "主线历程",
+        "group_2": "探索收集",
+        "group_3": "活动挑战",
+        "name_1": "初入塔卫二",
+        "name_2": "荒原行者",
+        "name_3": "协议先锋",
+        "name_4": "工业之心",
+        "name_5": "生态记录者",
+        "name_6": "挑战者"
+      },
+      "attendance": {
+        "desc": "一键完成每日签到，查看各角色签到状态。",
+        "action": "一键签到",
+        "month": "本月签到",
+        "month_value": "已签 18 天",
+        "role_1": "终末地 · 示例管理员",
+        "role_2": "明日方舟 · 示例管理员",
+        "status_done": "今日已签到",
+        "status_todo": "待签到",
+        "points": "今日获得 {{value}} 积分",
+        "reward": "第 {{day}} 天",
+        "reward_claim": "可领取",
+        "reward_claimed": "已领取"
+      },
+      "gacha": {
+        "desc": "统计抽卡历史与出货概率，按卡池查看详细记录。",
+        "total": "总抽数",
+        "total_value": "128",
+        "six": "6 星出货",
+        "six_value": "4",
+        "avg": "平均出货",
+        "avg_value": "32 抽",
+        "rate": "6 星概率",
+        "rate_value": "3.13%",
+        "chart": "近期出货走势",
+        "pool_1": "限定寻访 · 示例卡池",
+        "pool_2": "常驻寻访",
+        "pool_3": "武器寻访",
+        "record_1": "6 星 · 佩丽卡",
+        "record_2": "5 星 · 陈千语",
+        "record_3": "4 星 · 基础装备",
+        "pull": "第 {{count}} 抽"
+      },
+      "todo": {
+        "desc": "管理待办清单，支持分组、优先级、截止时间与颜色标记。",
+        "action": "新建待办",
+        "list_1": "日常任务",
+        "list_2": "版本活动",
+        "list_3": "养成计划",
+        "item_1": "完成每日签到",
+        "item_2": "清理基建无人机",
+        "item_3": "领取周常奖励",
+        "item_4": "刷取芯片材料",
+        "item_5": "整理抽卡计划",
+        "due_today": "今天 20:00",
+        "due_tomorrow": "明天",
+        "priority_high": "高优先级",
+        "priority_normal": "普通"
+      },
+      "domain": {
+        "desc": "查看终末地各地区的探索与收集进度。",
+        "region_1": "四号谷地",
+        "region_2": "武陵城",
+        "region_3": "塔卫二荒原",
+        "explore": "探索度",
+        "chest": "宝箱",
+        "puzzle": "谜题",
+        "collected": "{{current}} / {{total}}"
+      },
+      "spaceship": {
+        "desc": "查看帝江号设施、生产与舱室状态。",
+        "facility_1": "总控中枢",
+        "facility_2": "制造舱",
+        "facility_3": "种植舱",
+        "facility_4": "会客室",
+        "status_running": "运行中",
+        "status_producing": "生产中",
+        "status_idle": "空闲",
+        "power": "电力负载 {{value}}%",
+        "progress": "生产进度 {{value}}%",
+        "queue": "队列 {{current}} / {{total}}"
+      },
+      "recruitment": {
+        "desc": "查看明日方舟公开招募栏位、刷新次数与剩余时间。",
+        "slot_1": "栏位 1",
+        "slot_2": "栏位 2",
+        "slot_3": "栏位 3",
+        "slot_4": "栏位 4",
+        "tag_senior": "资深干员",
+        "tag_guard": "近卫",
+        "tag_survival": "生存",
+        "tag_caster": "术师",
+        "tag_crowd": "群攻",
+        "tag_heal": "治疗",
+        "remaining": "剩余时间 05:32:18",
+        "refresh": "刷新次数 3 / 3",
+        "action": "立即招募",
+        "running": "招募中",
+        "idle": "空闲栏位"
+      },
+      "building": {
+        "desc": "监控明日方舟基建无人机、干员疲劳与设施产出。",
+        "drones": "无人机",
+        "drones_value": "180 / 200",
+        "power": "电力",
+        "power_value": "1350 / 1800",
+        "fatigue": "平均疲劳",
+        "fatigue_value": "18%",
+        "facility_1": "贸易站",
+        "facility_2": "制造站",
+        "facility_3": "发电站",
+        "facility_4": "宿舍",
+        "product_1": "龙门币",
+        "product_2": "作战记录",
+        "product_3": "赤金",
+        "product_4": "无人机",
+        "status_working": "工作中",
+        "status_full": "已满仓",
+        "output": "产出 {{value}}/h"
+      },
+      "gamedata": {
+        "desc": "查看明日方舟主线进度、活动、藏品与奖章等统计。",
+        "level": "玩家等级",
+        "level_value": "120",
+        "story": "主线进度",
+        "story_value": "14-21",
+        "operators": "干员数量",
+        "operators_value": "268",
+        "skin": "时装数量",
+        "skin_value": "76",
+        "chapter": "章节完成度",
+        "event": "活动完成度",
+        "collection": "藏品收集",
+        "medal": "奖章完成",
+        "entry_1": "主线 · 第 14 章",
+        "entry_2": "插曲 · 孤星",
+        "entry_3": "别传 · 长夜临光",
+        "entry_4": "剿灭作战 · 长期委托",
+        "complete": "已完成 {{value}}%"
+      },
+      "account": {
+        "desc": "管理森空岛账户、角色绑定与登录状态，也可以切换账户。",
+        "action_add": "添加账户",
+        "action_manage": "角色管理",
+        "skland": "森空岛账户",
+        "name": "示例管理员",
+        "status_online": "在线",
+        "uid": "UID {{uid}}",
+        "server": "官服",
+        "role_endfield": "终末地角色",
+        "role_arknights": "明日方舟角色",
+        "role_done": "已绑定",
+        "level_value": "Lv.{{level}}"
+      },
+      "settings": {
+        "desc": "调整外观、语言、启动器、更新通道与通知等选项。",
+        "nav_1": "通用",
+        "nav_2": "外观",
+        "nav_3": "启动器",
+        "nav_4": "通知",
+        "nav_5": "更新",
+        "nav_6": "关于",
+        "theme": "主题模式",
+        "theme_value": "跟随系统",
+        "language": "界面语言",
+        "language_value": "简体中文",
+        "close": "关闭窗口行为",
+        "close_value": "最小化到托盘",
+        "refresh": "自动刷新",
+        "refresh_value": "每 30 分钟",
+        "channel": "更新通道",
+        "channel_value": "稳定版",
+        "start": "启动时默认视图",
+        "start_value": "数据"
+      },
+      "game": {
+        "notice_title": "官方公告",
+        "notice_tab_1": "公告",
+        "notice_tab_2": "活动",
+        "notice_tab_3": "新闻",
+        "notice_1": "版本更新维护公告",
+        "notice_date_1": "12-24",
+        "notice_2": "限时活动现已开启",
+        "notice_date_2": "12-22",
+        "notice_3": "开发者通讯 · 第 12 期",
+        "notice_date_3": "12-20",
+        "banner_title": "全新区域「武陵城」现已开放",
+        "banner_desc": "探索新增地图、剧情与挑战内容。",
+        "launch": "启动游戏",
+        "path": "游戏目录",
+        "path_value": "D:/Games/Endfield",
+        "version": "当前版本",
+        "version_value": "1.8.2",
+        "installed": "已安装 · 可启动",
+        "side_1": "官网",
+        "side_2": "微博",
+        "side_3": "Bilibili",
+        "side_4": "微信公众号"
+      },
+      "community": {
+        "recommend": "推荐",
+        "follow": "关注",
+        "boards": "版区",
+        "live": "直播中 · 版本前瞻特别节目",
+        "composer": "友善交流，理性讨论…",
+        "post_1_author": "示例官方",
+        "post_1_title": "版本前瞻内容汇总",
+        "post_1_body": "新角色、新区域与限时活动一览，欢迎留言讨论。",
+        "post_2_author": "示例玩家",
+        "post_2_title": "今天的基建产出一图流",
+        "post_2_body": "贸易站与制造站的排班思路分享，附收益对比。",
+        "post_3_author": "示例攻略组",
+        "post_3_title": "新手开荒路线参考",
+        "post_3_body": "从前期资源分配到队伍成型，一张图看懂开荒节奏。",
+        "likes": "{{count}} 赞",
+        "comments": "{{count}} 评论",
+        "board_1": "综合讨论",
+        "board_2": "攻略交流",
+        "board_3": "同人创作",
+        "board_4": "反馈建议"
+      }
+    }
   }
 }

@@ -9,6 +9,8 @@
 - `data`：侧边栏 + 可滚动内容区，包裹所有业务页面；
 - `skland`：森空岛媒体推送整页（直接渲染 `pages/media-feed.tsx`）。
 
+**蒙版引导示例预览**：当 `useGuidePreviewActive()` 为真时，三个前台都改为渲染 `GuideSamplePage`（数据模式按当前 `location.pathname` 分发、森空岛模式 `mode="skland"`、游戏模式 `mode="game"` 且使用本地背景图与标题栏控件），不挂载真实页面/懒加载分包、不执行启动器公告与背景请求。
+
 同时负责加载背景媒体与公告数据、在游戏/数据模式间挂起与恢复内置浏览器；非 Windows 平台固定使用 data 模式且不请求启动器公告/背景。
 
 ⚠️ **`skland` 分支不渲染 `Sidebar`**（推流页需要整窗宽度：详情左栏 46% + 右栏评论并排，侧栏再占 288px 会明显拥挤），
@@ -21,14 +23,14 @@
 
 **主要依赖**：
 - 项目内：`@/components/custom-titlebar`（`CustomTitlebar`）、`@/components/dashboard-sidebar`（`Sidebar`）、`@/components/in-app-browser`（`InAppBrowser`）、`@/components/game-action-panel`（`GameActionPanel`）、`@/components/game-sidebar-rail`（`GameSidebarRail`，游戏模式右侧官方社媒栏）、`@/stores/launcherMode`（模式、背景媒体与 `game_bg_mode` 的可订阅 store，含 `setGameBgMode`）、`@/stores/inAppBrowser`（`openInAppBrowser`/`suspendInAppBrowser`/`resumeInAppBrowser`）、`@/utils/launcherService`（`getNoticeContent`/`getBackgroundImage` 与 `GameChannel`/`BannerItem`/`AnnouncementItem`/`SidebarItem` 类型）、`@/utils/platform`（`isWindowsPlatform`）、`@/utils/startupProgress`（`trackStartupTask`）。
-- 项目内（续）：`@/components/ui/glass`（`GlassProgressCircle`，作为懒加载页面的 `Suspense` 兜底——与页面自身的加载态用同一种环）、`@/utils/configService`（`getConfig`/`setConfig`，读写侧边栏折叠状态）。
+- 项目内（续）：`@/components/ui/glass`（`GlassProgressCircle`，作为懒加载页面的 `Suspense` 兜底——与页面自身的加载态用同一种环）、`@/utils/configService`（`getConfig`/`setConfig`，读写侧边栏折叠状态）、`@/components/guide-sample-page`（`GuideSamplePage`，引导期间静态示例页）、`@/stores/guidePreview`（`useGuidePreviewActive`，读取预览开关）。
 - 第三方：`react`（`useState`/`useEffect`/`useRef`/`Suspense`）、`react-router-dom`（`useLocation`）、`clsx`、`react-i18next`（`useTranslation`）、`morphicons/react`（`MorphIcon`）、`lucide`（`ChevronLeft`/`ChevronRight`/`Video`/`Image as ImageIcon`）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
 | `DashboardLayoutProps` | dashboard.tsx:56-58 | 接口，仅含 `children: React.ReactNode` |
 | `DashboardLayout` | dashboard.tsx:60 | 页面外壳组件：见下方「内部结构」 |
-| `DashboardShell` | dashboard.tsx:~115 | 内部组件（未导出）：真正的三前台外壳（森空岛 / 游戏 / 数据三个 early-return 分支都在这里）。**不含** `InAppBrowser` |
+| `DashboardShell` | dashboard.tsx:118 | 内部组件（未导出）：真正的三前台外壳（森空岛 / 游戏 / 数据三个 early-return 分支都在这里）。**不含** `InAppBrowser` |
 | `MobileTopBar` | dashboard.tsx:~672 | 内部组件（未导出）：**窄屏顶栏**——左侧**下拉箭头**（打开「更多工具」顶部抽屉，箭头方向与展开方向一致）、居中标题 `ENDPROTOCOL`、右侧铃铛（消息中心，与桌面标题栏同一个入口）。props `onOpenDrawer: () => void` |
 | `MORE_TOOLS` | dashboard.tsx:~740 | 「更多工具」矩阵的次级入口表：干员/蚀刻章/地区/帝江号/公开招募/基地/游戏数据/设置/开发者，每项 `{ key, path, labelKey, Icon }`，顺序即网格顺序 |
 | `MobileMoreTools` | dashboard.tsx:~772 | 内部组件（未导出）：顶部抽屉内容的**矩阵（网格）**——`grid grid-cols-4` 排列「图标 + 短标签」，全宽贴顶；按 `isNavVisible` 与当前账户游戏过滤（开发者入口仅开发者模式开启时出现）；点击先 `runDashboardLeaveHandler()`（标签页截图）再跳转并关抽屉。**滚动链路**：调用方容器必须是 `flex flex-col`（`flex-1 min-h-0 overflow-hidden`），本层用 `flex-1 min-h-0 overflow-y-auto` 才能从抽屉的 `max-h-[85dvh]` 分到受限高度并真正滚动 —— 块级父容器下 `flex-1`/`h-full` 都解析成 auto，工具一多就会被裁掉而滚不动 |
@@ -37,9 +39,14 @@
 | `BG_SWITCH_HIDE_DELAY` | dashboard.tsx:614 | 离开触发区后 300ms 收起 |
 | `BG_MODE_OPTIONS` | dashboard.tsx:616-631 | 两个选项：`video`（`Video`）、`image`（`ImageIcon`），标签键 `settings.game_launch.bg_media_video` / `bg_media_image` |
 | `GameBackgroundSwitch` | dashboard.tsx:637-735 | 内部组件（未导出）：游戏界面顶部中央的背景模式悬浮切换器；props `mode: GameBgMode`、`media: LauncherBgMedia`；监听 window `mousemove` 控制浮出/收起动画，点击图标调用 `setGameBgMode`（与设置页共用 store），`video_url`/`image_url` 缺失的选项禁用；激活态按当前游戏可用的媒体回退（如无视频时显示图片激活），全局模式偏好不变 |
+| `guidePreviewActive` | dashboard.tsx:126 | `useGuidePreviewActive()` 返回值；引导预览期间跳过启动器预取/初次拉取、账户游戏同步并在三个前台分支替换为 `GuideSamplePage` |
 
 **内部结构**：
 - 1-52 行：导入与常量（`STORAGE_KEY_CHANNEL` 已随「按游戏分区」改造移除，渠道改由 `readGameChannel(game)` 读 `launcher_channel[_arknights]`）。
+- 126 行：`guidePreviewActive = useGuidePreviewActive()`；282-285 行 `prefetchOtherGame` 效果与 292-298 行初次补拉效果均在预览期间直接 return；321-342 行账户/游戏同步 effect 依赖 `guidePreviewActive`，预览关闭后刷新真实账户。
+- 451-460 行：森空岛前台 `<main data-guide="page-content">` 在预览时渲染 `<GuideSamplePage mode="skland" />`，否则渲染 `<MediaFeedPage />`。
+- 468-507 行：游戏前台预览分支（`isGameMode && guidePreviewActive`）使用 `illustration_background.png` 与渐变本地背景、标题栏品牌区 + 右侧仅控件覆盖层、`data-guide="page-content"` 容器与 `<GuideSamplePage mode="game" game={activeGame} />`，不挂 `GamePageContent` / `GameActionPanel` / `GameSwitchRail` / 截图图库。
+- 747-758 行：数据模式 `<main data-guide="page-content">` 下方 `#dashboard-main` 在预览时渲染 `<GuideSamplePage mode="data" pathname={location.pathname} />`，否则渲染 `Suspense + children`；`831-838` 行为导出 `DashboardLayout`（页面调用链未变）。
 - 54 行：旧键名注释（仅用于把历史选择迁移到按游戏分区的键上）。
 - 60-83 行：组件声明与全部状态：`location`(useLocation)、`mobileOpen`（移动端抽屉开关）、`sidebarCollapsed`（桌面端侧边栏折叠为窄轨，初始 `false`）、`viewMode`（初始 `getLauncherMode()`）、`bgMediaMode`（初始 `getGameBgMode`）、`activeGame`（当前选中的游戏，初始 `getActiveGame()`）、`channel`（按游戏分区读取的 `GameChannel`，初始 `readGameChannel(getActiveGame())`）。
 - 95-118 行：**整页推移**的状态：`push`（`PushState`：出栈页 / 入栈页 / 方向）、`pushProgress`（动画进度 0→1）、`pushRafRef`（rAF 句柄）、`pushProgressRef`。
@@ -60,6 +67,7 @@
 - 往上切：方向相反。
 - 每页是一个绝对定位的整屏容器（`transform: translateY(...)`），背景、横幅、公告、操作面板、标题栏品牌区都在这一页里，跟着一起被推走。
 - **只动 transform，不做淡入**：元素 opacity < 1 会让它成为 backdrop root，自身与后代的 backdrop-filter 当场失效，玻璃退化成半透明色块（globals.css「动效系统」的硬约束）。
+- **引导锚点**：`layouts/dashboard.tsx` 的森空岛与数据模式 `<main>`（`452` / `748` 行）、游戏示例预览容器（`500` 行）以及 `components/game-page.tsx` 的游戏内容层均带 `data-guide="page-content"`，供 `AppGuide` 在自动切换页面/视图模式后高亮内容区。
 - **数据必须先于动画到位**：后台拉公告/背景要走 HTTP，耗时不可控，所以按游戏缓存 + 预取另一个游戏（见 `components/game-page.tsx`）。
 
 **标题栏拆两半**（避免重复窗口按钮）：标题栏整条渲染两份会出现**重复的窗口控制按钮**，整条只渲染一份则品牌区（游戏名）不会跟着页面走。所以 `TitlebarBrand` 随页面走（两页各一份，`brandOnly`），`TitlebarControls`（铃铛 + 窗口三键）固定在右上角（只一份，`controlsOnly`）。
@@ -107,7 +115,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 - 浏览器仍是**普通覆盖层、不是 portal**；原生子 Webview 永远画在 DOM 之上，`z-index` 对它无效，所以 z 只决定工具栏 / loading 这些 DOM 部分与其它弹层的先后，`measureBounds` 量矩形时也仍以工具栏下沿为 y 的下限。
 
 **备注**：
-- **invoke 命令**：本文件无直接 `invoke(...)`；间接经 `launcherService` 调用 `launcher_get_notice_content`（公告 + Banner + 右侧栏）与 `launcher_get_background_image`（背景）。
+- **invoke 命令**：本文件无直接 `invoke(...)`；间接经 `launcherService` 调用 `launcher_get_notice_content`（公告 + Banner + 右侧栏）与 `launcher_get_background_image`（背景）。蒙版引导预览期间跳过 `prefetchOtherGame` 与初次 `fetchPageData`，不请求上述启动器接口。
 - 路由：作为所有业务路由的外层包裹（`App.tsx` 中 `/`、`/settings`、`/account`、`/characters`、`/medals`、`/attendance`、`/gacha`、`/developer` 均包在 `DashboardLayout` 内）。
 - 平台限制：游戏启动器页面分支和公告/背景 IPC 仅在 Windows 启用；`launcherMode` store 在其他平台始终返回 data 模式。
 - 移动端（Android/iOS）：标题栏经 globals.css 的 `.titlebar-shell` 让出顶部安全区（高度 = 44px + `env(safe-area-inset-top)`，磨砂带 `--lg-frost-titlebar-h` 同步延伸），抽屉与底部导航条各让出对应 inset。**窄屏模式用 `MobileTopBar` + `MobileBottomNav` 替代桌面标题栏与侧边栏**（见上方 DATA MODE 说明）——判据是**操作系统而非视口宽度**（`isNarrowLayout()`，仅 Android）：桌面窗口拖窄不会切过去，否则窗口会失去拖动区与关闭按钮；`index.html` 的 viewport 带 `viewport-fit=cover`（安全区 insets 生效的前提）。
