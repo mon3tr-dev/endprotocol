@@ -60,3 +60,61 @@ _probe
 _tools
 # 临时诊断产物（本地预览 html/png，不进版本管理）
 .tmp/
+
+# --------------------------------------------------------------------------
+# AI Agent / 助手本地状态与临时产物（只忽略本地文件，不碰正式文档）
+# 团队共享的 AGENTS.md、docs/、.claude/settings.local.json 等已跟踪文件不受影响。
+# --------------------------------------------------------------------------
+# WorkBuddy / CodeBuddy（含本项目记忆目录）
+.workbuddy-ai/
+.workbuddy/
+.codebuddy/
+.codebuddy-ide/
+
+# Claude Code（保留已跟踪的 settings.local.json，仅忽略会话/记忆/调试缓存）
+.claude/projects/
+.claude/memory/
+.claude/shell-snapshots/
+.claude/todos/
+.claude/statsig/
+.claude/debug/
+CLAUDE.local.md
+AGENTS.local.md
+
+# Cursor / Windsurf / Roo / Cline / Gemini CLI / Aider / OpenCode / Continue
+.cursor/*
+!.cursor/rules/
+.windsurf/
+.roo/
+.cline/
+.gemini/
+.aider*
+.opencode/
+.continue/
+
+# 常见本地会话、草稿与诊断输出
+.agent-sessions/
+.session/
+.traces/
+clipboard-images/
+
+# 临时文件与本地构建/测试缓存
+.temp/
+tmp/
+scratch/
+*.bak
+*.orig
+*.rej
+*.tmp
+*.py[cod]
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage/
+.env
+.env.local
+.env.*.local
+playwright-report/
+test-results/
