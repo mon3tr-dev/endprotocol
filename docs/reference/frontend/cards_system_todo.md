@@ -123,7 +123,7 @@
 
 ## `src/components/cards/todo/index.tsx`
 **职责**：To-Do 卡片内联视图。展示图标/标题/进度环/逾期角标、事项勾选与快速添加/删除；监听 `cardAction` 处理右键菜单动作（编辑、在页面打开、重命名、复制、排序、隐藏已完成、清除已完成、颜色图标、删除列表）。
-**导出**：`export default TodoCard`。
+**导出**：`export default TodoCard`（:209）；另导出纯展示视图 `TodoCardView`（:45，接口 `TodoCardViewProps` :32，props `{ list, draft, undoVisible?, onDraftChange, onAdd, onToggleItem, onDeleteItem, onOpenEdit, onOpenPage, onUndo }`，含进度环与条目列表渲染，不挂载 `TodoModal`/`TodoListSettingsModal`、不写 store，操作全部走回调）。
 **主要依赖**：`@/stores/todoStore`、`@/types/card-settings`、`./quick-add`、`./todo-modal`、`./list-settings-modal`、`@/utils/cardConfigService`、`@/components/ui/confirm-dialog`、`react-router-dom` 的 `useNavigate`。
 
 **备注**：

@@ -41,6 +41,7 @@ import { InAppBrowser } from "@/components/in-app-browser";
 import { GameBackgroundVideo } from "@/components/game-background-video";
 import { GameSwitchRail } from "@/components/game-switch-rail";
 import GuideSamplePage from "@/components/guide-sample-page";
+import { guideSnapshot } from "@/data/guideSnapshot";
 import { useGuidePreviewActive } from "@/stores/guidePreview";
 import { AppInfoDrawer } from "@/components/app-info-drawer";
 import { BackgroundTasksButton } from "@/components/background-tasks";
@@ -474,7 +475,7 @@ function DashboardShell({ children }: DashboardLayoutProps) {
           <div
             className="h-full w-full"
             style={{
-              backgroundImage: "url('/assets/illustration_background.png')",
+              backgroundImage: `url('${guideSnapshot.launcher[activeGame]?.backgroundUrl || "/assets/illustration_background.png"}')`,
               backgroundRepeat: "no-repeat",
               backgroundPosition: "center",
               backgroundSize: "cover",

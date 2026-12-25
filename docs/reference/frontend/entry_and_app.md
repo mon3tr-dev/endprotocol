@@ -492,7 +492,7 @@
 ⚠️ **不能让组件再存一份 `isOpen`**：图库自己 `setIsOpen(false)` 之后，store 的 `close()` 仍会 `emit()`；若订阅回调是「打开图库」，就会把刚关掉的图库立刻打开回来 —— 表现为**点一次关不掉、必须点两次**（第二次仅因 store 里已是 `false`、`close` 提前 return 才生效）。因此图库侧用 `useSyncExternalStore(subscribeScreenshotGallery, getScreenshotGalleryOpen)` 派生，关闭只调 `closeScreenshotGallery()`。
 
 ## `src/stores/guidePreview.ts`
-**职责**：蒙版引导是否正在使用静态示例数据的模块级瞬态 store。引导会依次切换全部主要页面；开启期间由布局层把真实页面替换为 `GuideSamplePage`，并让账户服务返回示例账户，避免触发远程接口、轮询与重型列表渲染导致卡顿。**不持久化**，默认 `false`。
+**职责**：蒙版引导是否正在使用静态示例数据的模块级瞬态 store。引导会依次切换全部主要页面；开启期间由布局层把真实页面替换为 `GuideSamplePage`，并让账户服务、标签服务返回离线快照数据，避免触发远程接口、轮询与重型列表渲染导致卡顿。**不持久化**，默认 `false`。
 **导出**：`isGuidePreviewActive`（guidePreview.ts:17）、`setGuidePreviewActive`（guidePreview.ts:21）、`subscribeGuidePreview`（guidePreview.ts:27）、`useGuidePreviewActive`（guidePreview.ts:34）。
 **主要依赖**：`react`（`useSyncExternalStore`）。
 
@@ -507,8 +507,35 @@
 
 **备注**：
 - 写入方：`main.tsx`（引导未完成且直接进入主界面时首帧渲染前预激活）、`App.tsx`（离开 OOBE 时若引导未完成则激活）、`components/app-guide.tsx`（引导初始化/重播时激活，初始化发现已完成时关闭，完成/跳过照常及卸载且由自己持有预览时关闭）。
-- 读取方：`layouts/dashboard.tsx`（替换数据/森空岛/游戏页面并跳过启动器数据请求）、`components/dashboard-sidebar.tsx`（引导期间显示全部导航、禁用不支持页面重定向、账户切换时同步示例账户）、`utils/accountService.ts`（`getAccounts`/`getSklandAccounts`/`refreshAccounts`/`getSelectedAccount` 返回本地示例数据）。
+- 读取方：`layouts/dashboard.tsx`（替换数据/森空岛/游戏页面并跳过启动器数据请求）、`components/dashboard-sidebar.tsx`（引导期间显示全部导航、禁用不支持页面重定向、账户切换时同步示例账户）、`utils/accountService.ts`（`getAccounts`/`getSklandAccounts`/`refreshAccounts`/`getSelectedAccount` 返回快照账户，`setSelectedAccount` 不写配置）、`utils/tabService.ts`（标签读取返回快照、写入 no-op）、`cards/startup-service.ts`（`runAll` 跳过自动签到）。
 - 不写入配置；重播引导期间同样激活，关闭后立即恢复真实页面与账户数据。
+
+## `src/data/guideSnapshot.ts`
+**职责**：蒙版引导静态模板的**内置离线快照**模块。数据来自 `guide-snapshot.json`（由 `scripts/export-guide-snapshot.py` 从真实本地缓存导出并经假名化脱敏：虚构昵称、同位数合成 roleId/userId/UID、通用标签名、无 ID 头像文件名），图片已落盘到 `public/assets/guide-snapshot/{ak-avatars,avatars,covers,illustrations,items,launcher,medals}` 并以 `/assets/guide-snapshot/...` Web 路径引用；运行时由 `Img` / `RemoteThumb` / `imageCacheManager` 直通浏览器加载，不访问远程 API、不写配置。仅被引导预览链路（`guide-sample/*` 模板、`accountService`/`tabService` 的 `isGuidePreviewActive()` 分支、`layouts/dashboard.tsx` 游戏预览背景）静态引用。
+**导出**：`guideSnapshot`（:276 常量）、类型 `GuideCharacter` / `GuideCalendarEntry` / `GuideResourceInfo` / `GuideAttendanceData` / `GuideArknightsInfo` / `GuideGachaDataset` / `GuideLauncherGameData` / `GuideSnapshot`；辅助函数 `getGuideAccounts`（:304）、`getGuideSklandAccounts`（:308）、`getGuideSelectedAccountId`（:312）、`getGuideAllTabs`（:316）、`getGuideActiveTabId`（:320）、`getGuideRole(roleId)`（:324）。
+**主要依赖**：`./guide-snapshot.json`（静态 import，不经过 `invoke`）及 `@/utils/accountService` / `@/types/*` 等纯类型。
+
+| 快照顶层字段 | 内容 |
+| --- | --- |
+| `meta.capturedAtMs` | 快照采集时间戳（模板内 `GUIDE_NOW_MS`，所有倒计时/时间差以此为固定基准，不跳秒） |
+| `accounts` / `selectedAccountId` / `sklandAccounts` / `accountGroups` | 脱敏后的角色账户、默认选中角色、森空岛账户与已绑定/未绑定角色分组（供账户页与侧栏服务分流） |
+| `dashboard` | 仪表板 `tabs` 与 `activeTabId`（模板标题用 tab 名与图标） |
+| `endfield` | `base`（账户信息）、`progress`（理智/日常/周常/通行证）、`chars`（干员列表）、`medals`（全部蚀刻章）、`displayMedals`（展示蜂窝 10 枚）、`domains`（两个区域与据点）、`spaceShipRooms`（帝江号舱室） |
+| `arknights` / `attendance` / `gacha` / `todo` / `launcher` / `preferences` | 明日方舟多角色 `byRoleId`（`recruitmentRoleId`/`buildingRoleId`/`gameDataRoleId`）、多角色签到 `byRoleId`（`defaultRoleId`/`autoSignRoleIds`）、抽卡数据集 `byRoleId`（`defaultRoleId`）、待办列表、两个游戏的启动器数据（`backgroundUrl`/`banners`/`categories`/`sidebars`/`playtimeSeconds`）、主题与偏好快照 |
+
+## `scripts/export-guide-snapshot.py`
+一次性离线导出脚本（开发工具，不进应用运行时）：从应用本地配置与角色数据缓存读取真实账户、角色详情、签到、抽卡、待办、启动器元数据等，脱敏后写出 `src/data/guide-snapshot.json`，并把用到的头像/立绘/蚀刻章/横幅/物品图标下载或拷贝压缩为 webp 存入 `public/assets/guide-snapshot/`。
+
+**内置双层脱敏与硬门禁**（`desensitize_personal_data` + `verify_sanitized`，在写出前强制执行）：
+- **不读取凭证**：只读非敏感配置项与缓存，`clean_tree` 过滤 `token`/`cred`/`cookie`/`secret`/`password` 等敏感键（`secretary`/`u8Authorized` 白名单放行），绝不读 OS 凭据库 / `secrets.enc`。
+- **角色 ID / UID 假名化**：按原位数映射为同长度合成数字 ID（如 8 位 → `10000001`，9 位 → `100000001`，10 位 → `1000000001`），同步替换 `id`/`roleId`/`uid`/`selectedAccountId`/`defaultRoleId`/`autoSignRoleIds`/`byRoleId` 字典键等全部引用位置，跨表关联保持一致。
+- **森空岛 `userId` 假名化**：同位数映射为 `9` 开头合成 ID（如 `9000001`/`9000002`），同步替换 `accounts`/`sklandAccounts`/`accountGroups` 中的 `userId`。
+- **玩家昵称假名化**：按 `#` 前的基础昵称归组映射到干员名称池 `NICKNAME_ALIAS_POOL`（`Mon3tr`/`凯尔希`/`能天使`/`德克萨斯`/`银灰`/`陈`；**`pool[0]` 即默认用户假名 `Mon3tr`**，映射默认主账户/森空岛账户的昵称，如 `Mon3tr`、`Mon3tr#2048`），带 `#` 的编号替换为合成后缀；覆盖 `nickname`、`endfield.base.name`、`arknights.*.status.name`。武器名、蚀刻章名、卡池名、公告标题等其余游戏公共数据保持不变。
+- **干员别名配套头像**：`apply_operator_avatars` 把上述干员名账户/森空岛/角色/终末地 base/明日方舟 role 的头像字段统一替换为对应干员方形头像（按 `OPERATOR_ALIAS_CHAR_IDS` 的 charId 经 `ak_avatar_url` 拉取并压缩为本地 `ak-avatars/akav-<charId>-*.webp`，复用 `src/types/arknights.ts` 同款官方头像地址规则；其中默认用户 `Mon3tr` 对应 `char_4179_monstr`），原始真实玩家头像文件在孤儿清理阶段被删除，不再随包分发。
+- **文件名去 ID**：头像导出 hint 使用序号（`skland-avatar-0`/`ak-role-avatar-0` 等），`desensitize_personal_data` 还会把任何含原始 ID 的头像路径原地改名为 `role-avatar-N.webp` / `skland-avatar-N.webp` 并全局更新引用。
+- **仪表板标签去个人化**：tab `id`（用户 UUID）改为 `guide-tab-01` 等，`name` 改为 `综合概览` 等通用名称，`tags` 清空。
+- **Dashboard 展示干员补充 `endfield.showcaseChars`（祀）**：Dashboard 原生干员列表卡固定展示「祀、庄方宜、洁尔佩塔」，其中「祀」不在源账号已拥有列表中，因此不混入真实的 `endfield.chars`（27 人），而是经 `build_si_showcase_char(pipeline)` 生成后放入独立的 `endfield.showcaseChars` 数组。祀的数据取自森空岛公开 wiki（`itemId=2338`）：`document.extraInfo.illustration` 全身立绘经主体居中裁剪（`_save_cropped_webp`）压缩为本地 `illustrations/*.webp`，`brief.cover` 半身像与方形裁剪头像压缩为 `avatars/*.webp`，稀有度 `6`/`rarity_6`、职业 `profession_supporter`（辅助）、属性 `char_property_cryst`（寒冷）、武器类型「双手剑」均与本地图标文件一致。只使用公开 CDN URL（无签名请求、不读凭据），文件全部注册进 `pipeline.used_paths`，且在 `verify_sanitized` 之前写入以便统一校验。
+- **`verify_sanitized` 硬门禁**：除原有的敏感键、本地路径、手机号、图片缺失检查外，额外对 JSON 序列化结果与全部 `.webp` 文件名做原始昵称子串（不区分大小写）与原始数字 ID（数字边界正则）扫描，一旦发现任何泄露立即抛错拒绝写出。
 
 ## `src/stores/launcherMode.ts`
 **职责**：三组模块级可订阅 store：视图模式（**data/game/skland**，localStorage + 后端配置双持久化）、背景媒体（内存态）、背景模式（video/image，localStorage 持久化）。`skland` 是森空岛媒体推送前台，由标题栏三态拨杆进入，**不进侧栏 nav**。
@@ -569,7 +596,7 @@
 ## `src/cards/startup-service.ts`
 **职责**：卡片启动任务服务（单例对象）：登记各卡片类型的启动处理器、管理「自动签到用户」名单与「卡片—用户」映射（均持久化到配置服务），启动时并行跑签到任务并对外广播任务状态。
 **导出**：`CardStartupService`（startup-service.ts:25）。
-**主要依赖**：`@/utils/configService`（getConfig/setConfig）、`@/utils/logger`（logInfo/logError）。
+**主要依赖**：`@/utils/configService`（getConfig/setConfig）、`@/utils/logger`（logInfo/logError）、`@/stores/guidePreview`（`isGuidePreviewActive`）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
@@ -591,7 +618,7 @@
 | `CardStartupService.updateUserMapping` | startup-service.ts:68-81 | 先把 cardId 从所有 roleId 下移除（空数组删键），再把 cardId 加入 `newRoleId`（`undefined` 表示解绑），最后写回 |
 | `CardStartupService.removeCardFromMapping` | startup-service.ts:83-90 | 从所有 roleId 下移除该 cardId 并清理空项 |
 | `CardStartupService.getCardIdsByUser` | startup-service.ts:92-95 | 返回 roleId 对应的 cardId 数组（默认 `[]`） |
-| `CardStartupService.runAll` | startup-service.ts:183 | 取 `card_auto_sign_users`，为空直接返回；`Promise.all` 并行执行 `"attendance"`。**handler 缺失时走内置兜底**（动态 import `accountService` + `attendanceService` 自行分流签到），因此**即使没有任何签到卡片也能自动签到**；无处理器才置 `error`；否则 `running` → 执行 → `done`/`error`，每步 `notifyStatusChange` |
+| `CardStartupService.runAll` | startup-service.ts:142 | **蒙版引导预览期间（`isGuidePreviewActive()`）立即记日志并返回，绝不触发真实签到/远程 API**；否则取 `card_auto_sign_users`，为空直接返回；`Promise.all` 并行执行 `"attendance"`。**handler 缺失时走内置兜底**（动态 import `accountService` + `attendanceService` 自行分流签到），因此**即使没有任何签到卡片也能自动签到**；无处理器才置 `error`；否则 `running` → 执行 → `done`/`error`，每步 `notifyStatusChange` |
 | `CardStartupService.getTaskStatus` | startup-service.ts:129-131 | 读单个 roleId 的任务状态 |
 | `CardStartupService.subscribe` | startup-service.ts:133-141 | 按 roleId 注册状态监听（Set 去重），返回退订函数 |
 

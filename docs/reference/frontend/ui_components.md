@@ -988,23 +988,27 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 **备注**：`padded` 与 `flush` 同时为 true 时以 `flush` 优先（内容 `p-0`，头行仍保留 padding）。
 
 ## `src/components/ui/mask-guide.tsx`
-**职责**：通用蒙版高亮引导浮层。通过 `createPortal` 挂到 `document.body`：全屏遮罩阻挡点击，目标区域用超大面积 `box-shadow` 挖空高亮，并附一张带步骤计数、标题、描述与上一步/下一步/跳过按钮的说明浮层；跟随目标位置变化自适应上下翻转并夹在视口内。供 `AppGuide` 使用。
-**导出**：`MaskGuide`（命名导出）、接口 `MaskGuideLabels`、`MaskGuideStep`、`MaskGuideProps`。
+**职责**：通用蒙版高亮引导浮层。通过 `createPortal` 挂到 `document.body`：全屏遮罩阻挡点击，目标区域用超大面积 `box-shadow` 挖空高亮，并附一张带步骤计数、标题、描述与上一步/下一步/跳过按钮的说明浮层；支持 `placement` 指定相对方位（含四角内部停靠），`auto` 时自适应上下/左右避让并夹在视口内。供 `AppGuide` 使用。
+**导出**：`MaskGuide`（命名导出）、类型 `MaskGuidePlacement`、接口 `MaskGuideLabels`、`MaskGuideStep`、`MaskGuideProps`。
 **主要依赖**：`react`（useCallback/useEffect/useLayoutEffect/useRef/useState）、`react-dom`（`createPortal`）、`@/components/ui/glass`（`GlassButton`）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
 | `MaskGuideLabels` | mask-guide.tsx:12-18 | `stepOf`、`skip`、`back`、`next`、`done` 文案 |
-| `MaskGuideStep` | mask-guide.tsx:20-27 | `{ id, target: string \| (() => Element \| null), title, description, icon?, padding? }`（`padding` 默认 8） |
-| `MaskGuideProps` | mask-guide.tsx:29-37 | `{ step, index, total, labels, onBack?, onNext, onSkip }` |
-| `findVisibleTarget` | mask-guide.tsx:59-69 | 目标为函数时取返回值；为选择器时遍历 `querySelectorAll`，返回首个可见的 `HTMLElement`（`isVisibleElement` 校验非零尺寸与非隐藏） |
-| `computeBox` | mask-guide.tsx:78-88 | 将目标视口矩形外扩 `padding` 并夹在视口内（最小留 4px），返回高亮盒或 `null` |
-| `MaskGuide`（export） | mask-guide.tsx:90-265 | 主组件：`update`（:106-129）在挂载/rAF/250ms 定时器/resize/scroll(capture) 时重新计算高亮盒并做字段级去重；`useLayoutEffect` 量取浮层高度；`useEffect` 聚焦浮层并监听键盘（Esc 跳过、右箭头下一步、左箭头上一步） |
-| 渲染 | mask-guide.tsx:189-264 | `fixed inset-0 z-[10040]` 全屏阻挡层 → 有目标时渲染 `z-[10041]` 高亮框（`boxShadow: 0 0 0 9999px rgba(0,0,0,0.58)` 挖空，`rounded-2xl border-2 border-primary/80 transition-[left,top,width,height]`），无目标时退化为 `bg-black/55` 全屏遮罩 → `z-[10042]` 浮层（`lg-material rounded-2xl border border-separator/60 p-4 shadow-2xl`，`role="dialog" aria-modal="true"`），含步骤计数、图标、跳过按钮、标题/描述与 `GlassButton` 返回/下一步（末步显示 `done`） |
+| `MaskGuidePlacement` | mask-guide.tsx:20-29 | `"auto" \| "top" \| "bottom" \| "left" \| "right" \| "top-left" \| "top-right" \| "bottom-left" \| "bottom-right"` |
+| `MaskGuideStep` | mask-guide.tsx:31-40 | `{ id, target: string \| (() => Element \| null), title, description, icon?, padding?, placement? }`（`padding` 默认 8，`placement` 默认 `"auto"`） |
+| `MaskGuideProps` | mask-guide.tsx:42-50 | `{ step, index, total, labels, onBack?, onNext, onSkip }` |
+| `findVisibleTarget` | mask-guide.tsx:72-82 | 目标为函数时取返回值；为选择器时遍历 `querySelectorAll`，返回首个可见的 `HTMLElement`（`isVisibleElement` 校验非零尺寸与非隐藏） |
+| `computeBox` | mask-guide.tsx:91-101 | 将目标视口矩形外扩 `padding` 并夹在视口内（最小留 4px），返回高亮盒或 `null` |
+| `MaskGuide`（export） | mask-guide.tsx:103-364 | 主组件：`update` 在挂载/rAF/250ms 定时器/resize/scroll(capture) 时重新计算高亮盒并做字段级去重；`useLayoutEffect` 量取浮层高度；`useEffect` 聚焦浮层并监听键盘（Esc 跳过、右箭头下一步、左箭头上一步） |
+| 浮层定位与渲染 | mask-guide.tsx:183-362 | 按 `placement` 计算 `tooltipX/Y` 后渲染：`fixed inset-0 z-[10040]` 全屏阻挡层 → 有目标时渲染 `z-[10041]` 高亮框（`boxShadow: 0 0 0 9999px rgba(0,0,0,0.58)` 挖空，`rounded-2xl border-2 border-primary/80 transition-[left,top,width,height]`），无目标时退化为 `bg-black/55` 全屏遮罩 → `z-[10042]` 浮层（`lg-material rounded-2xl border border-separator/60 p-4 shadow-2xl`，`role="dialog" aria-modal="true"`） |
 
 **备注**：
 - **层级**：`z-[10040]` / `z-[10041]` / `z-[10042]`，高于常规弹窗与标题栏浮层（`z-[10005]` / `z-[220]`），低于崩溃提示宿主。
-- **定位**：浮层宽度 `clamp(220, 340, viewport.width - 24)`；默认居中，有目标时优先放在目标下方（空间不足或上方更大时翻到上方），再夹到视口边缘（留 12px）。
+- **定位**：浮层宽度 `clamp(220, 340, viewport.width - 24)`，视口安全边距 `margin = 12`、间距 `gap = 14`。
+  - `placement` 含 `-`（四个对角方位）：调用 `placeInsideCorner`，把浮层放在目标矩形**内部对应角**（内缩 `inset = 20px`）并夹回视口；`box` 为 `null` 时以整个视口为基准。
+  - `placement` 为 `top/bottom/left/right`：按「首选方位 → `bottom` → `top` → `right` → `left`」顺序挑选第一个在视口内完整放下的方位（`candidates[k].fits`）。
+  - `placement === "auto"`：无目标时居中；目标为高/宽占比超大区域（`height >= 60%` 视口高或面积 ≥ 55% 视口面积）时自动 `placeInsideCorner("bottom-right")`（不压住页头标题与右上角按钮）；普通目标按上下剩余空间放到目标上方或下方并居中。
 - **交互**：全屏层拦截指针事件，引导期间不能操作底层界面；目标自身不接收点击（高亮框 `pointer-events-none`）。
 - **可访问性**：浮层 `tabIndex={-1}` 且步骤切换时 `focus({ preventScroll: true })`；标题通过 `aria-labelledby` 关联；按 Esc 等同跳过。
 
@@ -1237,8 +1241,8 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
 | `LOAD_ROOT_MARGIN` | remote-thumb.tsx 约 13 | `"400px"`：进入视口外扩 400px 才开始下载，与 `utils/imageLoader.tsx` 的 `Img` 取同一量级 |
-| `initialSnapshot(src)` | remote-thumb.tsx:39 | 首次渲染的同步快照 `{ url, decoded }`：要求 `cacheManager.isHeld`（被 pin 或仍被引用，即视口缓冲带内）且 `peek` 命中，才返回 URL 并置 `decoded=true`；否则返回空、走原有的「进缓冲带再加载」。`blob:`/`data:` 地址不在 `cacheManager` 里（它只管远程地址），`isHeld` 恒 false，行为不变 |
-| `RemoteThumb` | remote-thumb.tsx:104 | props：`src?`（远程地址，空则直接渲染占位）、`alt`（占位字母与 aria-label）、`className?`（尺寸/圆角，占位与图片共用）、`fallbackClassName?`（占位块追加样式）、`showLoadingText?`（加载中是否显示「正在加载…」文案） |
+| `initialSnapshot(src)` | remote-thumb.tsx:43-49 | 首次渲染的同步快照 `{ url, decoded }`：先经 `isBundledAsset`（:39-41，`/` 开头且非 `//`）把 `public/` 内置路径原样返回（`decoded: true`）；否则要求 `cacheManager.isHeld`（被 pin 或仍被引用，即视口缓冲带内）且 `peek` 命中，才返回 URL 并置 `decoded=true`；否则返回空、走原有的「进缓冲带再加载」 |
+| `RemoteThumb` | remote-thumb.tsx:108 | props：`src?`（远程地址，空则直接渲染占位）、`alt`（占位字母与 aria-label）、`className?`（尺寸/圆角，占位与图片共用）、`fallbackClassName?`（占位块追加样式）、`showLoadingText?`（加载中是否显示「正在加载…」文案）；加载 effect（:161 起）对 `/assets/...` 内置资源直接短路置 `resolvedSrc`/`decoded`/`armed`，不进入 `cacheManager` |
 | `attachRoot` | remote-thumb.tsx:148 | 回调 ref：占位块与 `<img>` 两个形态共用，节点互换时把新节点重新挂到同一个 `IntersectionObserver` 上 |
 | `armed` | remote-thumb.tsx:138 | 是否已进入缓冲带开始加载。⚠️ 加载态必须用它而不是 `!showImage && src`，否则视口外几百个占位块全都跑 `animate-spin` |
 | `showLetter` | remote-thumb.tsx:313 | `!src \|\| failed`：首字母只给「真的没图」，未加载与加载中都不画 |

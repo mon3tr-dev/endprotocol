@@ -4,7 +4,7 @@
 
 ## `src/components/cards/character-list/index.tsx`
 **职责**：干员列表卡片（card id = `character_list`）的卡片本体。读取卡片配置与干员数据，按 `displayMode` 渲染 1/2/3 个干员槽位，点击卡片或槽位打开 `CharSelectModal` 选人，并内嵌一个「更改账号」弹窗。
-**导出**：`export default function CharacterListCard({ roleId, cardId, isEditMode }: BaseCardProps)`（第 52 行）—— 由 `registry/loader.ts` 通过 `import.meta.glob('../*/index.tsx')` 自动注册。
+**导出**：`export default function CharacterListCard({ roleId, cardId, isEditMode }: BaseCardProps)`（:226）—— 由 `registry/loader.ts` 通过 `import.meta.glob('../*/index.tsx')` 自动注册；另导出纯展示视图 `CharacterListCardView`（:62，接口 `CharacterListCardViewProps` :54，props `{ characters, slotCount, gridCols, isEditMode?, onOpenSelect }`，含 `renderCharSlot` 与稀有度色条原逻辑，无 effect/弹窗，`onOpenSelect` 由容器接到 `CharSelectModal` 或引导 noop）。
 **主要依赖**：`GlassButton/GlassCard/GlassProgressCircle`（ui/glass）、`CharSelectModal`（./char-select-modal）、`useCardData`（../base/use-card-data）、`roleDataService.getFullCharDetail`、`CardConfigService`、`useImageRequest/usePinImages`（imageCacheManager）、`Img`（imageLoader）、`getAccounts`（accountService）、`CustomModal*`、`resolveServerLabel`、`useTranslation`。
 
 | 符号 | 位置 | 说明 |

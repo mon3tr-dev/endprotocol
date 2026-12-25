@@ -362,6 +362,11 @@ class ImageCacheManager {
     if (path.startsWith("blob:") || path.startsWith("data:")) {
       return path;
     }
+    // Web 公共目录（`public/` 打包后的 `/assets/...`）直接由浏览器按 URL 加载，
+    // 不走 `read_image_file` 本地磁盘 IPC（传 Web 路径给后端也读不到文件）。
+    if (path.startsWith("/") && !path.startsWith("//")) {
+      return path;
+    }
     if (path.startsWith("http://") || path.startsWith("https://")) {
       return this.loadRemote(path);
     }

@@ -139,6 +139,181 @@ async function fetchAccountProgress(roleId: string): Promise<ProgressData> {
   };
 }
 
+export interface AccountProgressCardViewProps {
+  data: ProgressData | null;
+  account?: Account | null;
+  nowMs: number;
+  onOpenAccountSelect: () => void;
+}
+
+export function AccountProgressCardView({
+  data,
+  account,
+  nowMs,
+  onOpenAccountSelect,
+}: AccountProgressCardViewProps) {
+  const { t } = useTranslation();
+
+  const curStamina = Number(data?.dungeon?.curStamina) || 0;
+  const maxStamina = Number(data?.dungeon?.maxStamina) || 0;
+  const maxTsSec = Math.round(Number(data?.dungeon?.maxTs) || 0);
+
+  // 恢复节奏随数据源而定：终末地 432 秒/点，明日方舟 360 秒/点
+  const REFILL_INTERVAL =
+    data?.dungeon?.refillInterval ?? ENDFIELD_AP_REFILL_SECONDS;
+
+  const { liveStamina, refillCountdown, recoverCountdown, isStaminaFull } = useMemo(() => {
+    if (maxStamina <= 0 || maxTsSec <= 0) {
+      return {
+        liveStamina: curStamina,
+        refillCountdown: "",
+        recoverCountdown: "",
+        isStaminaFull: maxStamina > 0 && curStamina >= maxStamina,
+      };
+    }
+    const nowSec = nowMs / 1000;
+    const unitsBelowMax = (maxTsSec - nowSec) / REFILL_INTERVAL;
+    let live = Math.floor(maxStamina - unitsBelowMax);
+    if (live < 0) live = 0;
+    if (live > maxStamina) live = maxStamina;
+
+    if (live >= maxStamina) {
+      return { liveStamina: live, refillCountdown: "", recoverCountdown: "", isStaminaFull: true };
+    }
+
+    const nextRefillTs = maxTsSec - (maxStamina - live - 1) * REFILL_INTERVAL;
+    const refillCd = formatRecoverCountdownFromSec(nextRefillTs - nowSec);
+    const fullCountdownSec = Math.max(0, maxTsSec - nowSec);
+    const fullCd = formatRecoverCountdownFromSec(fullCountdownSec);
+    return { liveStamina: live, refillCountdown: refillCd, recoverCountdown: fullCd, isStaminaFull: false };
+  }, [curStamina, maxStamina, maxTsSec, nowMs, REFILL_INTERVAL]);
+
+  const bpCur = data?.bpSystem?.curLevel ?? 0;
+  const bpMax = data?.bpSystem?.maxLevel ?? 0;
+
+  const dailyCur = data?.dailyMission?.dailyActivation ?? 0;
+  const dailyMax = data?.dailyMission?.maxDailyActivation ?? 0;
+
+  const weeklyCur = data?.weeklyMission?.score ?? 0;
+  const weeklyMax = data?.weeklyMission?.total ?? 0;
+
+  // 第三根条按游戏切换内容：明日方舟没有通行证等级，改显示剿灭作战进度
+  const isArknights = data?.variant === "arknights";
+  const campaignCur = data?.campaign?.current ?? 0;
+  const campaignMax = data?.campaign?.total ?? 0;
+
+  const barSections = [
+    {
+      label: t("card:account_progress_daily"),
+      value: `${dailyCur}/${dailyMax}`,
+      suffix: "",
+      percent: dailyMax > 0 ? dailyCur / dailyMax : 0,
+    },
+    {
+      label: t("card:account_progress_weekly"),
+      value: `${weeklyCur}/${weeklyMax}`,
+      suffix: "",
+      percent: weeklyMax > 0 ? weeklyCur / weeklyMax : 0,
+    },
+    isArknights
+      ? {
+          label: t("card:account_progress_campaign"),
+          value: `${campaignCur}/${campaignMax}`,
+          suffix: "",
+          percent: campaignMax > 0 ? campaignCur / campaignMax : 0,
+        }
+      : {
+          label: t("card:account_progress_bp"),
+          value: bpMax > 0 ? `${bpCur}/${bpMax}` : `${bpCur}`,
+          suffix: "",
+          percent: bpMax > 0 ? bpCur / bpMax : 0,
+        },
+  ];
+
+
+  return (
+    <>
+      <GlassCard className="p-2.5  border border-separator/90 h-full w-full select-none rounded-[10px] overflow-hidden flex flex-col">
+        <div className="flex items-center justify-between gap-2 min-w-0 mb-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <AccountAvatar
+              src={account?.avatar ?? ""}
+              alt={account?.nickname ?? ""}
+              size="sm"
+              className="rounded-md border border-separator shrink-0"
+            />
+            <span className="text-xs font-semibold text-foreground truncate">
+              <AccountNameLine game={account?.game}>
+                {account?.nickname || t("common.unknown")}
+              </AccountNameLine>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenAccountSelect}
+            title={t("card:account_progress_switch_account")}
+            aria-label={t("card:account_progress_switch_account")}
+            className="shrink-0 w-5 h-5 flex items-center justify-center rounded-md text-muted hover:text-foreground lg-hoverable transition-colors"
+          >
+            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="1.5">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
+            </svg>
+          </button>
+        </div>
+
+        <div className="flex-1 flex items-stretch gap-3 min-h-0">
+          <div className="w-24 shrink-0 flex flex-col items-center justify-center gap-1 border-r border-separator/60 pr-3">
+            <span className="text-[10px] text-muted">{t("card:account_progress_stamina")}</span>
+            <span className="text-xl font-bold text-foreground font-mono leading-none">
+              {liveStamina}
+              <span className="text-[11px] font-normal text-muted">/{maxStamina}</span>
+            </span>
+            <span className="flex flex-col items-center gap-0.5 text-center leading-tight">
+              {isStaminaFull ? (
+                <span className="text-[10px] text-muted">{t("card:account_progress_full")}</span>
+              ) : (
+                <>
+                  <span className="text-[9px] text-muted">
+                    {t("card:account_progress_recover_in")}: {recoverCountdown}
+                  </span>
+                  <span className="text-[9px] text-muted">
+                    {t("card:account_progress_next_refill")}: {refillCountdown}
+                  </span>
+                </>
+              )}
+            </span>
+          </div>
+
+          <div className="flex-1 min-w-0 flex flex-col justify-center gap-2.5 py-0.5">
+            {barSections.map((s, idx) => (
+              <div key={idx} className="flex items-center gap-2">
+                <span className="w-14 shrink-0 text-[10px] text-muted truncate">{s.label}</span>
+                <GlassMeter
+                  aria-label={s.label}
+                  value={Math.min(100, Math.max(0, Math.round(s.percent * 100)))}
+                  className="flex-1 min-w-0"
+                >
+                  <GlassMeter.Track className="lg-inset">
+                    <GlassMeter.Fill className="bg-gradient-to-r from-primary/70 to-primary" />
+                  </GlassMeter.Track>
+                </GlassMeter>
+                <span className="w-12 shrink-0 text-right text-[11px] text-foreground font-mono truncate">
+                  {s.value}
+                </span>
+                {s.suffix && (
+                  <span className="shrink-0 text-[9px] text-muted truncate max-w-[50px] text-right">
+                    {s.suffix}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      </GlassCard>
+    </>
+  );
+}
+
 export default function AccountProgressCard({
   roleId: defaultRoleId,
   cardId,
@@ -227,87 +402,11 @@ export default function AccountProgressCard({
     [accounts, effectiveRoleId],
   );
 
-  const curStamina = Number(data?.dungeon?.curStamina) || 0;
-  const maxStamina = Number(data?.dungeon?.maxStamina) || 0;
-  const maxTsSec = Math.round(Number(data?.dungeon?.maxTs) || 0);
-
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
-
-  // 恢复节奏随数据源而定：终末地 432 秒/点，明日方舟 360 秒/点
-  const REFILL_INTERVAL =
-    data?.dungeon?.refillInterval ?? ENDFIELD_AP_REFILL_SECONDS;
-
-  const { liveStamina, refillCountdown, recoverCountdown, isStaminaFull } = useMemo(() => {
-    if (maxStamina <= 0 || maxTsSec <= 0) {
-      return {
-        liveStamina: curStamina,
-        refillCountdown: "",
-        recoverCountdown: "",
-        isStaminaFull: maxStamina > 0 && curStamina >= maxStamina,
-      };
-    }
-    const nowSec = now / 1000;
-    const unitsBelowMax = (maxTsSec - nowSec) / REFILL_INTERVAL;
-    let live = Math.floor(maxStamina - unitsBelowMax);
-    if (live < 0) live = 0;
-    if (live > maxStamina) live = maxStamina;
-
-    if (live >= maxStamina) {
-      return { liveStamina: live, refillCountdown: "", recoverCountdown: "", isStaminaFull: true };
-    }
-
-    const nextRefillTs = maxTsSec - (maxStamina - live - 1) * REFILL_INTERVAL;
-    const refillCd = formatRecoverCountdownFromSec(nextRefillTs - nowSec);
-    const fullCountdownSec = Math.max(0, maxTsSec - nowSec);
-    const fullCd = formatRecoverCountdownFromSec(fullCountdownSec);
-    return { liveStamina: live, refillCountdown: refillCd, recoverCountdown: fullCd, isStaminaFull: false };
-  }, [curStamina, maxStamina, maxTsSec, now, REFILL_INTERVAL]);
-
-  const bpCur = data?.bpSystem?.curLevel ?? 0;
-  const bpMax = data?.bpSystem?.maxLevel ?? 0;
-
-  const dailyCur = data?.dailyMission?.dailyActivation ?? 0;
-  const dailyMax = data?.dailyMission?.maxDailyActivation ?? 0;
-
-  const weeklyCur = data?.weeklyMission?.score ?? 0;
-  const weeklyMax = data?.weeklyMission?.total ?? 0;
-
-  // 第三根条按游戏切换内容：明日方舟没有通行证等级，改显示剿灭作战进度
-  const isArknights = data?.variant === "arknights";
-  const campaignCur = data?.campaign?.current ?? 0;
-  const campaignMax = data?.campaign?.total ?? 0;
-
-  const barSections = [
-    {
-      label: t("card:account_progress_daily"),
-      value: `${dailyCur}/${dailyMax}`,
-      suffix: "",
-      percent: dailyMax > 0 ? dailyCur / dailyMax : 0,
-    },
-    {
-      label: t("card:account_progress_weekly"),
-      value: `${weeklyCur}/${weeklyMax}`,
-      suffix: "",
-      percent: weeklyMax > 0 ? weeklyCur / weeklyMax : 0,
-    },
-    isArknights
-      ? {
-          label: t("card:account_progress_campaign"),
-          value: `${campaignCur}/${campaignMax}`,
-          suffix: "",
-          percent: campaignMax > 0 ? campaignCur / campaignMax : 0,
-        }
-      : {
-          label: t("card:account_progress_bp"),
-          value: bpMax > 0 ? `${bpCur}/${bpMax}` : `${bpCur}`,
-          suffix: "",
-          percent: bpMax > 0 ? bpCur / bpMax : 0,
-        },
-  ];
 
   if (isLoading) {
     return (
@@ -324,83 +423,12 @@ export default function AccountProgressCard({
 
   return (
     <>
-      <GlassCard className="p-2.5  border border-separator/90 h-full w-full select-none rounded-[10px] overflow-hidden flex flex-col">
-        <div className="flex items-center justify-between gap-2 min-w-0 mb-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <AccountAvatar
-              src={currentAccount?.avatar ?? ""}
-              alt={currentAccount?.nickname ?? ""}
-              size="sm"
-              className="rounded-md border border-separator shrink-0"
-            />
-            <span className="text-xs font-semibold text-foreground truncate">
-              <AccountNameLine game={currentAccount?.game}>
-                {currentAccount?.nickname || t("common.unknown")}
-              </AccountNameLine>
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={openAccountSelect}
-            title={t("card:account_progress_switch_account")}
-            aria-label={t("card:account_progress_switch_account")}
-            className="shrink-0 w-5 h-5 flex items-center justify-center rounded-md text-muted hover:text-foreground lg-hoverable transition-colors"
-          >
-            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="1.5">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
-            </svg>
-          </button>
-        </div>
-
-        <div className="flex-1 flex items-stretch gap-3 min-h-0">
-          <div className="w-24 shrink-0 flex flex-col items-center justify-center gap-1 border-r border-separator/60 pr-3">
-            <span className="text-[10px] text-muted">{t("card:account_progress_stamina")}</span>
-            <span className="text-xl font-bold text-foreground font-mono leading-none">
-              {liveStamina}
-              <span className="text-[11px] font-normal text-muted">/{maxStamina}</span>
-            </span>
-            <span className="flex flex-col items-center gap-0.5 text-center leading-tight">
-              {isStaminaFull ? (
-                <span className="text-[10px] text-muted">{t("card:account_progress_full")}</span>
-              ) : (
-                <>
-                  <span className="text-[9px] text-muted">
-                    {t("card:account_progress_recover_in")}: {recoverCountdown}
-                  </span>
-                  <span className="text-[9px] text-muted">
-                    {t("card:account_progress_next_refill")}: {refillCountdown}
-                  </span>
-                </>
-              )}
-            </span>
-          </div>
-
-          <div className="flex-1 min-w-0 flex flex-col justify-center gap-2.5 py-0.5">
-            {barSections.map((s, idx) => (
-              <div key={idx} className="flex items-center gap-2">
-                <span className="w-14 shrink-0 text-[10px] text-muted truncate">{s.label}</span>
-                <GlassMeter
-                  aria-label={s.label}
-                  value={Math.min(100, Math.max(0, Math.round(s.percent * 100)))}
-                  className="flex-1 min-w-0"
-                >
-                  <GlassMeter.Track className="lg-inset">
-                    <GlassMeter.Fill className="bg-gradient-to-r from-primary/70 to-primary" />
-                  </GlassMeter.Track>
-                </GlassMeter>
-                <span className="w-12 shrink-0 text-right text-[11px] text-foreground font-mono truncate">
-                  {s.value}
-                </span>
-                {s.suffix && (
-                  <span className="shrink-0 text-[9px] text-muted truncate max-w-[50px] text-right">
-                    {s.suffix}
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      </GlassCard>
+      <AccountProgressCardView
+        data={data}
+        account={currentAccount}
+        nowMs={now}
+        onOpenAccountSelect={openAccountSelect}
+      />
 
       <CustomModal
         isOpen={isRoleSelectOpen}
@@ -454,6 +482,7 @@ export default function AccountProgressCard({
           </GlassButton>
         </CustomModalFooter>
       </CustomModal>
+
     </>
   );
 }

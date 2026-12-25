@@ -146,7 +146,7 @@
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
 | `CacheMode` | imageCacheManager.ts:4 | 类型：`"smart" \| "manual"`（smart 不限条数、靠引用计数 + pin 驱动驱逐，另有 `SMART_MAX_SIZE_MB=256` **内存**上限兜底；manual 按 `maxEntries`/`maxSizeMB` 受限） |
-| `cacheManager` | imageCacheManager.ts:740 | 单例。内部方法与 IPC：`getCacheDir`:285 → `invoke("get_image_cache_dir")`（Promise 缓存）；`load`:360 → 本地路径 `invoke("read_image_file", {path})` 转 Blob/`URL.createObjectURL`，`blob:`/`data:` 直接透传，`http(s)://` 转 `loadRemote`；`loadRemote`:396 → `invoke("download_image", {url, cacheDir, subDir:""})` + `invoke("read_image_file")`。另有 `configure`/`getConfig`/`getStats`/`getEntries`/`request`/`release`/`pin`/`unpin`/`holdReferenced`/`isHeld`/`loadMultiple`/`evictInactive` 及私有 `store`:335（统一登记 + 按位图记账）/`evictOne`/`evictFor`/`scheduleEviction`（20s 延迟回收） |
+| `cacheManager` | imageCacheManager.ts:740 | 单例。内部方法与 IPC：`getCacheDir`:285 → `invoke("get_image_cache_dir")`（Promise 缓存）；`load` → 本地路径 `invoke("read_image_file", {path})` 转 Blob/`URL.createObjectURL`，`blob:`/`data:` 直接透传，`/` 开头且非 `//` 的 Web 公共目录资源（如 `/assets/guide-snapshot/...`）直接按 URL 透传给浏览器（不走磁盘 IPC），`http(s)://` 转 `loadRemote`；`loadRemote`:396 → `invoke("download_image", {url, cacheDir, subDir:""})` + `invoke("read_image_file")`。另有 `configure`/`getConfig`/`getStats`/`getEntries`/`request`/`release`/`pin`/`unpin`/`holdReferenced`/`isHeld`/`loadMultiple`/`evictInactive` 及私有 `store`:335（统一登记 + 按位图记账）/`evictOne`/`evictFor`/`scheduleEviction`（20s 延迟回收） |
 | `prefetch(urls)` | imageCacheManager.ts:496 | **预热**：把尚未在内存/在途/冷却期内的地址排进下载队列。**不持有引用**（不 `request`），失败静默忽略 —— 只让磁盘/内存缓存先有货，滚出视野后照常 LRU 驱逐。⚠️ 它**会**把图读成 Blob 并记账（按位图尺寸），只是不解码显示 |
 | `isCached(path)` | :520 | 同步判断是否已在内存（blob 就绪）。`RemoteThumb`/`useCachedImage` 用它跳过「加载中」态，已缓存时不闪转圈 |
 | `peek(path)` | :538 | 同步取出内存里的 blob URL（无则 `undefined`），顺带 `cancelEviction` + `touch`。**给首帧用**：`RemoteThumb` 拿它做 `useState` 惰性初值，网格重挂载时第一帧就画真图，不必等 effect |
@@ -188,7 +188,7 @@
 **备注**：invoke 命令仅三个：`get_image_cache_dir`、`read_image_file`（参数 `path`，返回**原始字节** `ArrayBuffer` —— `store()` 正是直接拿它解析尺寸，零额外 IPC）、`download_image`（参数 `url`/`cacheDir`/`subDir`，返回本地路径）。磁盘缓存目录由后端命令决定，前端不感知具体路径。无 HTTP 直连（远程图一律经后端下载）；错误仅 `console.error`（`getCacheDir` 内，:288），不写日志文件。
 
 ## `src/utils/imageLoader.tsx`
-**职责**：懒加载图片组件 `Img`（共 86 行）。用 `IntersectionObserver`（rootMargin 400px 预取）延迟触发 `cacheManager.load`，未就绪时渲染占位 div，同时持有缓存引用防止 blob URL 被回收。
+**职责**：懒加载图片组件 `Img`。用 `IntersectionObserver`（rootMargin 400px 预取）延迟触发 `cacheManager.load`，未就绪时渲染占位 div，同时持有缓存引用防止 blob URL 被回收；对 `public/` 内置资源（`/` 开头且非 `//`）直接首帧渲染、跳过磁盘/远程缓存。
 
 **导出**：组件 `Img`。
 
@@ -196,7 +196,8 @@
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `Img` | imageLoader.tsx:14 | props：`src` + `ImgHTMLAttributes` + `transparentPlaceholder?`。流程：`cacheManager.request([src])` → 建 `IntersectionObserver` 观察占位节点（IO 不可用则立即加载）→ 相交后 `cacheManager.load(src)` → `setResolvedSrc` → 渲染 `<img>`；卸载时 `disconnect` + `release([src])`。加载失败保持占位不报错 |
+| `isBundledAsset(src)`（私有） | imageLoader.tsx:14-16 | `src.startsWith("/") && !src.startsWith("//")`，识别 `public/` 打包后的 `/assets/...` 静态路径 |
+| `Img` | imageLoader.tsx:18 | props：`src` + `ImgHTMLAttributes` + `transparentPlaceholder?`。`resolvedSrc` 惰性初值在内置资源时直接取 `src`；effect 中内置资源直接 `setResolvedSrc(src)` 后 return，其余走 `cacheManager.request([src])` → `IntersectionObserver`（IO 不可用则立即加载）→ `cacheManager.load(src)` → `setResolvedSrc` → 渲染 `<img>`；卸载时 `disconnect` + `release([src])`。加载失败保持占位不报错 |
 
 **备注**：无 Tauri 命令直调、无 HTTP 端点（全部委托给 `cacheManager`）；无缓存目录与日志写入。占位样式：默认 `bg-default-200 animate-pulse`，`transparentPlaceholder` 时 `bg-transparent`（:76–79）。
 

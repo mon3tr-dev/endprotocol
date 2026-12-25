@@ -11,6 +11,10 @@ interface ImgProps extends React.ImgHTMLAttributes<HTMLImageElement> {
  * 图片组件：通过 IntersectionObserver 实现懒加载。
  * 图片进入视口附近（rootMargin 预取范围）才触发实际加载/下载缓存。
  */
+function isBundledAsset(src: string): boolean {
+  return src.startsWith("/") && !src.startsWith("//");
+}
+
 export function Img({
   src,
   className,
@@ -18,11 +22,21 @@ export function Img({
   transparentPlaceholder = false,
   ...props
 }: ImgProps) {
-  const [resolvedSrc, setResolvedSrc] = useState("");
+  // `public/` 内置静态资源由 WebView 直接按 URL 加载，首帧即可渲染，无需走磁盘/下载缓存 IPC。
+  const [resolvedSrc, setResolvedSrc] = useState(() =>
+    isBundledAsset(src) ? src : "",
+  );
   const placeholderRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!src) return;
+    if (isBundledAsset(src)) {
+      setResolvedSrc(src);
+      return;
+    }
+    if (!src) {
+      setResolvedSrc("");
+      return;
+    }
     let cancelled = false;
 
     // 持有缓存引用：防止已挂载图片的 blob URL 被缓存回收（revoke）导致图片失效

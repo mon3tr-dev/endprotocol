@@ -8,7 +8,11 @@ import {
 } from "./accountAvailability";
 import type { ApiHealthSnapshot } from "./crashReporting";
 import { isGuidePreviewActive } from "@/stores/guidePreview";
-import i18n from "@/i18n";
+import {
+  getGuideAccounts,
+  getGuideSelectedAccountId,
+  getGuideSklandAccounts,
+} from "@/data/guideSnapshot";
 
 /**
  * 角色所属游戏。
@@ -268,21 +272,8 @@ export interface ScanStatus {
  * `applyApiHealthSnapshot`（后端熔断已解除）、重新登录成功或显式重试驱动。
  * @returns 账户列表
  */
-const GUIDE_SAMPLE_ACCOUNT_ID = "guide-sample-account";
-
-function getGuideSampleAccount(): Account {
-  return {
-    id: GUIDE_SAMPLE_ACCOUNT_ID,
-    avatar: "",
-    nickname: i18n.t("oobe.sample.account.name"),
-    level: 60,
-    server: "1",
-    status: "online",
-  };
-}
-
 export async function getAccounts(): Promise<Account[]> {
-  if (isGuidePreviewActive()) return [getGuideSampleAccount()];
+  if (isGuidePreviewActive()) return getGuideAccounts();
   try {
     return await trackStartupTask(invoke<Account[]>('get_accounts'));
   } catch (error) {
@@ -293,16 +284,7 @@ export async function getAccounts(): Promise<Account[]> {
 }
 
 export async function getSklandAccounts(): Promise<SklandAccount[]> {
-  if (isGuidePreviewActive()) {
-    return [
-      {
-        userId: "900000001",
-        gameRoleCount: 2,
-        nickname: i18n.t("oobe.sample.account.name"),
-        avatar: "",
-      },
-    ];
-  }
+  if (isGuidePreviewActive()) return getGuideSklandAccounts();
   try {
     return await invoke('get_skland_accounts');
   } catch (error) {
@@ -415,7 +397,7 @@ export async function refreshAccounts(): Promise<RefreshResult> {
   if (isGuidePreviewActive()) {
     return {
       success: true,
-      accounts: [getGuideSampleAccount()],
+      accounts: getGuideAccounts(),
       refreshTime: new Date().toISOString(),
     };
   }
@@ -588,7 +570,7 @@ export async function saveSelectedRoles(
  * @returns 选中的账户 ID
  */
 export async function getSelectedAccount(): Promise<string | null> {
-  if (isGuidePreviewActive()) return GUIDE_SAMPLE_ACCOUNT_ID;
+  if (isGuidePreviewActive()) return getGuideSelectedAccountId();
   try {
     return await trackStartupTask(invoke<string | null>('get_selected_account'));
   } catch (error) {
@@ -603,6 +585,8 @@ export async function getSelectedAccount(): Promise<string | null> {
  * @returns 是否成功
  */
 export async function setSelectedAccount(accountId: string): Promise<boolean> {
+  // 引导预览使用本地快照账户，不能把临时切换写进真实配置。
+  if (isGuidePreviewActive()) return true;
   try {
     return await invoke('set_selected_account', { accountId });
   } catch (error) {

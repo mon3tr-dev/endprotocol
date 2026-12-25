@@ -17,6 +17,17 @@ export interface MaskGuideLabels {
   done: string;
 }
 
+export type MaskGuidePlacement =
+  | "auto"
+  | "top"
+  | "bottom"
+  | "left"
+  | "right"
+  | "top-left"
+  | "top-right"
+  | "bottom-left"
+  | "bottom-right";
+
 export interface MaskGuideStep {
   id: string;
   target: string | (() => Element | null);
@@ -24,6 +35,8 @@ export interface MaskGuideStep {
   description: string;
   icon?: ReactNode;
   padding?: number;
+  /** 说明浮层相对高亮框的摆放方位；`auto` 自动避让，超大目标默认停靠右下角避免盖住页头。 */
+  placement?: MaskGuidePlacement;
 }
 
 export interface MaskGuideProps {
@@ -170,18 +183,104 @@ export function MaskGuide({
 
   const tooltipWidth = Math.max(220, Math.min(340, viewport.width - 24));
   const gap = 14;
+  const margin = 12;
+  const placement: MaskGuidePlacement = step.placement ?? "auto";
+
+  const clampX = (x: number) =>
+    Math.max(margin, Math.min(x, viewport.width - tooltipWidth - margin));
+  const clampY = (y: number) =>
+    Math.max(margin, Math.min(y, viewport.height - tooltipHeight - margin));
 
   let tooltipX = (viewport.width - tooltipWidth) / 2;
-  let tooltipY = Math.max(12, (viewport.height - tooltipHeight) / 2);
+  let tooltipY = Math.max(margin, (viewport.height - tooltipHeight) / 2);
 
-  if (box) {
-    const spaceBelow = viewport.height - (box.top + box.height);
-    const spaceAbove = box.top;
-    const placeBelow = spaceBelow >= tooltipHeight + gap || spaceBelow >= spaceAbove;
-    tooltipY = placeBelow ? box.top + box.height + gap : box.top - gap - tooltipHeight;
-    tooltipY = Math.max(12, Math.min(tooltipY, viewport.height - tooltipHeight - 12));
-    tooltipX = box.left + box.width / 2 - tooltipWidth / 2;
-    tooltipX = Math.max(12, Math.min(tooltipX, viewport.width - tooltipWidth - 12));
+  const placeInsideCorner = (
+    corner: "top-left" | "top-right" | "bottom-left" | "bottom-right",
+  ) => {
+    const base = box ?? {
+      left: 0,
+      top: 0,
+      width: viewport.width,
+      height: viewport.height,
+    };
+    const inset = 20;
+    tooltipX =
+      corner === "top-left" || corner === "bottom-left"
+        ? base.left + inset
+        : base.left + base.width - tooltipWidth - inset;
+    tooltipY =
+      corner === "top-left" || corner === "top-right"
+        ? base.top + inset
+        : base.top + base.height - tooltipHeight - inset;
+    tooltipX = clampX(tooltipX);
+    tooltipY = clampY(tooltipY);
+  };
+
+  if (placement.includes("-")) {
+    placeInsideCorner(
+      placement as "top-left" | "top-right" | "bottom-left" | "bottom-right",
+    );
+  } else if (
+    box &&
+    (placement === "top" ||
+      placement === "bottom" ||
+      placement === "left" ||
+      placement === "right")
+  ) {
+    const candidates: Record<
+      "top" | "bottom" | "left" | "right",
+      { x: number; y: number; fits: boolean }
+    > = {
+      top: {
+        x: box.left + box.width / 2 - tooltipWidth / 2,
+        y: box.top - gap - tooltipHeight,
+        fits: box.top - gap - tooltipHeight >= margin,
+      },
+      bottom: {
+        x: box.left + box.width / 2 - tooltipWidth / 2,
+        y: box.top + box.height + gap,
+        fits: box.top + box.height + gap + tooltipHeight <= viewport.height - margin,
+      },
+      left: {
+        x: box.left - gap - tooltipWidth,
+        y: box.top + box.height / 2 - tooltipHeight / 2,
+        fits: box.left - gap - tooltipWidth >= margin,
+      },
+      right: {
+        x: box.left + box.width + gap,
+        y: box.top + box.height / 2 - tooltipHeight / 2,
+        fits:
+          box.left + box.width + gap + tooltipWidth <=
+          viewport.width - margin,
+      },
+    };
+    const order = [
+      placement,
+      ...(["bottom", "top", "right", "left"].filter((p) => p !== placement) as Array<
+        "top" | "bottom" | "left" | "right"
+      >),
+    ];
+    const chosenKey = order.find((k) => candidates[k].fits) ?? "bottom";
+    tooltipX = clampX(candidates[chosenKey].x);
+    tooltipY = clampY(candidates[chosenKey].y);
+  } else if (box) {
+    const oversized =
+      box.height >= viewport.height * 0.6 ||
+      (box.width * box.height) / (viewport.width * viewport.height) >= 0.55;
+    if (oversized) {
+      // 页面级大区域：停靠右下角，避免压住页头标题与右上角操作按钮。
+      placeInsideCorner("bottom-right");
+    } else {
+      const spaceBelow = viewport.height - (box.top + box.height);
+      const spaceAbove = box.top;
+      const placeBelow =
+        spaceBelow >= tooltipHeight + gap || spaceBelow >= spaceAbove;
+      tooltipY = placeBelow
+        ? box.top + box.height + gap
+        : box.top - gap - tooltipHeight;
+      tooltipY = clampY(tooltipY);
+      tooltipX = clampX(box.left + box.width / 2 - tooltipWidth / 2);
+    }
   }
 
   const isLast = index >= total - 1;

@@ -45,7 +45,7 @@
 - 1-52 行：导入与常量（`STORAGE_KEY_CHANNEL` 已随「按游戏分区」改造移除，渠道改由 `readGameChannel(game)` 读 `launcher_channel[_arknights]`）。
 - 126 行：`guidePreviewActive = useGuidePreviewActive()`；282-285 行 `prefetchOtherGame` 效果与 292-298 行初次补拉效果均在预览期间直接 return；321-342 行账户/游戏同步 effect 依赖 `guidePreviewActive`，预览关闭后刷新真实账户。
 - 451-460 行：森空岛前台 `<main data-guide="page-content">` 在预览时渲染 `<GuideSamplePage mode="skland" />`，否则渲染 `<MediaFeedPage />`。
-- 468-507 行：游戏前台预览分支（`isGameMode && guidePreviewActive`）使用 `illustration_background.png` 与渐变本地背景、标题栏品牌区 + 右侧仅控件覆盖层、`data-guide="page-content"` 容器与 `<GuideSamplePage mode="game" game={activeGame} />`，不挂 `GamePageContent` / `GameActionPanel` / `GameSwitchRail` / 截图图库。
+- 游戏前台预览分支（`isGameMode && guidePreviewActive`）：背景优先使用离线快照中的真实游戏主视觉 `guideSnapshot.launcher[activeGame]?.backgroundUrl`（本地 `/assets/guide-snapshot/launcher/...`，缺失时回退 `illustration_background.png`）+ 渐变遮罩、标题栏品牌区 + 右侧仅控件覆盖层、`data-guide="page-content"` 容器与 `<GuideSamplePage mode="game" game={activeGame} />`，不挂 `GamePageContent` / `GameActionPanel` / `GameSwitchRail` / 截图图库。
 - 747-758 行：数据模式 `<main data-guide="page-content">` 下方 `#dashboard-main` 在预览时渲染 `<GuideSamplePage mode="data" pathname={location.pathname} />`，否则渲染 `Suspense + children`；`831-838` 行为导出 `DashboardLayout`（页面调用链未变）。
 - 54 行：旧键名注释（仅用于把历史选择迁移到按游戏分区的键上）。
 - 60-83 行：组件声明与全部状态：`location`(useLocation)、`mobileOpen`（移动端抽屉开关）、`sidebarCollapsed`（桌面端侧边栏折叠为窄轨，初始 `false`）、`viewMode`（初始 `getLauncherMode()`）、`bgMediaMode`（初始 `getGameBgMode`）、`activeGame`（当前选中的游戏，初始 `getActiveGame()`）、`channel`（按游戏分区读取的 `GameChannel`，初始 `readGameChannel(getActiveGame())`）。

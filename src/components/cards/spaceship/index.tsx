@@ -40,6 +40,136 @@ import {
 
 export type { SpaceShipRoom, SpaceShipRoomChar };
 
+export interface SpaceshipCardViewProps {
+  sortedRooms: SpaceShipRoom[];
+  resolveChar: (shipCharId: string | undefined, roomChar: SpaceShipRoomChar) => StationedCharView;
+  account?: Account | null;
+  isEditMode?: boolean;
+  onOpenAccountSelect: () => void;
+  onOpenRoomDetail: (index: number) => void;
+}
+
+export function SpaceshipCardView({
+  sortedRooms,
+  resolveChar,
+  account,
+  isEditMode = false,
+  onOpenAccountSelect,
+  onOpenRoomDetail,
+}: SpaceshipCardViewProps) {
+  const { t } = useTranslation();
+
+  const renderRoomName = (type: number | undefined) => {
+    const meta = getRoomMeta(type);
+    return meta ? t(`card:spaceship_room_${meta.key}`) : t("card:spaceship_room_unknown");
+  };
+
+  return (
+    <>
+      <GlassCard className="p-2.5  border border-separator/90 h-full w-full select-none rounded-[10px] overflow-hidden flex flex-col">
+        <div className="flex items-center justify-between gap-2 min-w-0 mb-1.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <AccountAvatar
+              src={account?.avatar ?? ""}
+              alt={account?.nickname ?? ""}
+              size="sm"
+              className="rounded-md border border-separator shrink-0"
+            />
+            <div className="min-w-0">
+              <span className="block text-xs font-semibold text-foreground truncate">
+                {t("card:spaceship_title")}
+              </span>
+              <span className="block text-[10px] text-muted truncate">
+                {account?.nickname ? (
+                  <AccountNameLine game={account.game}>
+                    {account.nickname}
+                  </AccountNameLine>
+                ) : null}
+                {account?.nickname ? " · " : ""}
+                {t("card:spaceship_rooms_count", { n: sortedRooms.length })}
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenAccountSelect}
+            title={t("card:spaceship_switch_account")}
+            aria-label={t("card:spaceship_switch_account")}
+            className="shrink-0 w-5 h-5 flex items-center justify-center rounded-md text-muted hover:text-foreground lg-hoverable transition-colors"
+          >
+            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="1.5">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
+            </svg>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 min-h-0 flex-1 content-start overflow-y-auto pr-0.5">
+          {sortedRooms.map((room, idx) => {
+            const meta = getRoomMeta(room.type);
+            const chars = (room.chars || []).map((c) => resolveChar(c.charId, c));
+            return (
+              <div
+                key={`${room.type}-${idx}`}
+                className="rounded-lg bg-default-50/40 border border-separator/60 px-2 py-1.5 cursor-pointer transition-all hover:border-primary/50 lg-hoverable-soft/70"
+                onClick={() => {
+                  if (isEditMode) return;
+                  onOpenRoomDetail(idx);
+                }}
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="shrink-0" aria-hidden>
+                    <CardIcon iconKey={meta?.icon ?? "help"} size={14} />
+                  </span>
+                  <span className="text-[11px] font-semibold text-foreground truncate min-w-0">
+                    {renderRoomName(room.type)}
+                  </span>
+                  <span className="ml-auto shrink-0 text-[9px] text-muted font-mono">
+                    Lv.{room.level ?? "--"}
+                  </span>
+                </div>
+
+                {chars.length > 0 ? (
+                  <div className="mt-1.5 flex items-center gap-1 min-w-0">
+                    <div className="flex -space-x-1.5 shrink-0">
+                      {chars.map((c, ci) => (
+                        <div
+                          key={`${c.charId}-${ci}`}
+                          title={`${c.name || t("card:spaceship_unknown_char")} · ${t("card:spaceship_mood")} ${c.moodPct}%`}
+                          className={`w-7 h-7 rounded-full border-2 ${getMoodRingClass(c.moodPct)} overflow-hidden lg-inset`}
+                        >
+                          {c.avatar ? (
+                            <Img
+                              src={c.avatar}
+                              alt={c.name}
+                              className="w-full h-full object-cover avatar-feather"
+                              draggable={false}
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-[9px] text-muted">
+                              ?
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    <span className="ml-auto shrink-0 text-[9px] text-muted">
+                      {t("card:spaceship_stationed_count", { n: chars.length })}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="mt-1 h-7 rounded-md border border-dashed border-separator/70 flex items-center justify-center">
+                    <span className="text-[9px] text-muted">{t("card:spaceship_no_stationed")}</span>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </GlassCard>
+    </>
+  );
+}
+
 export default function SpaceshipCard({
   roleId: defaultRoleId,
   cardId,
@@ -213,106 +343,14 @@ export default function SpaceshipCard({
 
   return (
     <>
-      <GlassCard className="p-2.5  border border-separator/90 h-full w-full select-none rounded-[10px] overflow-hidden flex flex-col">
-        <div className="flex items-center justify-between gap-2 min-w-0 mb-1.5">
-          <div className="flex items-center gap-2 min-w-0">
-            <AccountAvatar
-              src={currentAccount?.avatar ?? ""}
-              alt={currentAccount?.nickname ?? ""}
-              size="sm"
-              className="rounded-md border border-separator shrink-0"
-            />
-            <div className="min-w-0">
-              <span className="block text-xs font-semibold text-foreground truncate">
-                {t("card:spaceship_title")}
-              </span>
-              <span className="block text-[10px] text-muted truncate">
-                {currentAccount?.nickname ? (
-                  <AccountNameLine game={currentAccount.game}>
-                    {currentAccount.nickname}
-                  </AccountNameLine>
-                ) : null}
-                {currentAccount?.nickname ? " · " : ""}
-                {t("card:spaceship_rooms_count", { n: sortedRooms.length })}
-              </span>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={openAccountSelect}
-            title={t("card:spaceship_switch_account")}
-            aria-label={t("card:spaceship_switch_account")}
-            className="shrink-0 w-5 h-5 flex items-center justify-center rounded-md text-muted hover:text-foreground lg-hoverable transition-colors"
-          >
-            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="1.5">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
-            </svg>
-          </button>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2 min-h-0 flex-1 content-start overflow-y-auto pr-0.5">
-          {sortedRooms.map((room, idx) => {
-            const meta = getRoomMeta(room.type);
-            const chars = (room.chars || []).map((c) => resolveStationedChar(c.charId, c));
-            return (
-              <div
-                key={`${room.type}-${idx}`}
-                className="rounded-lg bg-default-50/40 border border-separator/60 px-2 py-1.5 cursor-pointer transition-all hover:border-primary/50 lg-hoverable-soft/70"
-                onClick={() => {
-                  if (isEditMode) return;
-                  setDetailRoomIndex(idx);
-                }}
-              >
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="shrink-0" aria-hidden>
-                    <CardIcon iconKey={meta?.icon ?? "help"} size={14} />
-                  </span>
-                  <span className="text-[11px] font-semibold text-foreground truncate min-w-0">
-                    {renderRoomName(room.type)}
-                  </span>
-                  <span className="ml-auto shrink-0 text-[9px] text-muted font-mono">
-                    Lv.{room.level ?? "--"}
-                  </span>
-                </div>
-
-                {chars.length > 0 ? (
-                  <div className="mt-1.5 flex items-center gap-1 min-w-0">
-                    <div className="flex -space-x-1.5 shrink-0">
-                      {chars.map((c, ci) => (
-                        <div
-                          key={`${c.charId}-${ci}`}
-                          title={`${c.name || t("card:spaceship_unknown_char")} · ${t("card:spaceship_mood")} ${c.moodPct}%`}
-                          className={`w-7 h-7 rounded-full border-2 ${getMoodRingClass(c.moodPct)} overflow-hidden lg-inset`}
-                        >
-                          {c.avatar ? (
-                            <Img
-                              src={c.avatar}
-                              alt={c.name}
-                              className="w-full h-full object-cover avatar-feather"
-                              draggable={false}
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center text-[9px] text-muted">
-                              ?
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                    <span className="ml-auto shrink-0 text-[9px] text-muted">
-                      {t("card:spaceship_stationed_count", { n: chars.length })}
-                    </span>
-                  </div>
-                ) : (
-                  <div className="mt-1 h-7 rounded-md border border-dashed border-separator/70 flex items-center justify-center">
-                    <span className="text-[9px] text-muted">{t("card:spaceship_no_stationed")}</span>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </GlassCard>
+      <SpaceshipCardView
+        sortedRooms={sortedRooms}
+        resolveChar={resolveStationedChar}
+        account={currentAccount}
+        isEditMode={isEditMode}
+        onOpenAccountSelect={openAccountSelect}
+        onOpenRoomDetail={setDetailRoomIndex}
+      />
 
       <CustomModal
         isOpen={detailRoom !== null}
@@ -474,6 +512,7 @@ export default function SpaceshipCard({
           </GlassButton>
         </CustomModalFooter>
       </CustomModal>
+
     </>
   );
 }

@@ -96,6 +96,133 @@ function formatDate(ts: string): string {
   return `${y}-${m}-${day}`;
 }
 
+export interface AccountInfoCardViewProps {
+  base: AccountBaseInfo;
+  account?: Account | null;
+  avatarSrc?: string;
+  copied?: boolean;
+  onOpenAccountSelect: () => void;
+  onCopyUid: () => void;
+}
+
+export function AccountInfoCardView({
+  base,
+  account,
+  avatarSrc = "",
+  copied = false,
+  onOpenAccountSelect,
+  onCopyUid,
+}: AccountInfoCardViewProps) {
+  const { t } = useTranslation();
+  const uid = base?.roleId || "";
+
+  const stats = [
+    { label: t("card:account_info_explore_level"), value: base.worldLevel },
+    { label: t("card:account_info_char_num"), value: base.charNum },
+    { label: t("card:account_info_weapon_num"), value: base.weaponNum },
+    { label: t("card:account_info_doc_num"), value: base.docNum },
+  ];
+
+  return (
+    <>
+      <GlassCard
+        className="p-2.5  border border-separator/90 h-full w-full select-none rounded-[10px] overflow-hidden flex flex-col"
+      >
+        <div className="flex items-start gap-2.5">
+          <AccountAvatar
+            src={avatarSrc}
+            alt={base.name ?? ""}
+            size="lg"
+            className="rounded-lg border border-separator"
+          />
+
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-1 min-w-0">
+              <span className="text-sm font-semibold text-foreground truncate">
+                <AccountNameLine game={account?.game}>
+                  {base.name || t("common.unknown")}
+                </AccountNameLine>
+              </span>
+              <button
+                type="button"
+                onClick={onOpenAccountSelect}
+                title={t("card:account_info_switch_account")}
+                aria-label={t("card:account_info_switch_account")}
+                className="shrink-0 w-5 h-5 flex items-center justify-center rounded-md text-muted hover:text-foreground lg-hoverable transition-colors"
+              >
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="1.5">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
+                </svg>
+              </button>
+            </div>
+            <div className="text-[10px] text-muted truncate">
+              {t("card:account_info_awaken_day")}: {formatDate(base.createTime ?? "")}
+            </div>
+          </div>
+
+          <div className="shrink-0 flex items-center gap-1 pt-0.5">
+            <span className="text-xs text-foreground font-mono truncate max-w-[110px]">
+              {uid}
+            </span>
+            <button
+              type="button"
+              onClick={onCopyUid}
+              title={t("card:account_info_copy")}
+              className="shrink-0 w-6 h-6 flex items-center justify-center rounded-md text-muted hover:text-foreground lg-hoverable transition-colors"
+              aria-label={t("card:account_info_copy")}
+            >
+              {copied ? (
+                <svg className="w-3.5 h-3.5 text-success-text" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                </svg>
+              ) : (
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="1.5">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                </svg>
+              )}
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-2 flex-1 flex items-center justify-between gap-2 min-h-0">
+          {base.mainMission?.description && (
+            <div className="min-w-0 flex-1">
+              <div className="text-[11px] text-default-500">
+                {t("card:account_info_main_mission")}
+              </div>
+              <div className="text-[11px] font-medium text-foreground truncate">
+                {base.mainMission.description}
+              </div>
+            </div>
+          )}
+          {base.level != null && (
+            <div className="shrink-0 flex flex-col items-end gap-0.5">
+              <span className="text-[11px] text-muted">
+                {t("card:account_info_level")}
+              </span>
+              <span className="text-[11px] font-medium text-primary-text">
+                LEVEL {base.level}
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="mt-2 flex items-center justify-between gap-2 border-t border-separator/60 pt-1.5">
+          {stats.map((s, idx) => (
+            <div key={idx} className="flex-1 min-w-0 text-center">
+              <div className="text-xs font-medium text-foreground truncate">
+                {s.value ?? "--"}
+              </div>
+              <div className="text-[9px] text-muted truncate">{s.label}</div>
+            </div>
+          ))}
+        </div>
+      </GlassCard>
+    </>
+  );
+}
+
 export default function AccountInfoCard({
   roleId: defaultRoleId,
   cardId,
@@ -229,109 +356,16 @@ export default function AccountInfoCard({
     );
   }
 
-  const stats = [
-    { label: t("card:account_info_explore_level"), value: base.worldLevel },
-    { label: t("card:account_info_char_num"), value: base.charNum },
-    { label: t("card:account_info_weapon_num"), value: base.weaponNum },
-    { label: t("card:account_info_doc_num"), value: base.docNum },
-  ];
-
   return (
     <>
-      <GlassCard
-        className="p-2.5  border border-separator/90 h-full w-full select-none rounded-[10px] overflow-hidden flex flex-col"
-      >
-        <div className="flex items-start gap-2.5">
-          <AccountAvatar
-            src={avatarSrc}
-            alt={base.name ?? ""}
-            size="lg"
-            className="rounded-lg border border-separator"
-          />
-
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-1 min-w-0">
-              <span className="text-sm font-semibold text-foreground truncate">
-                <AccountNameLine game={currentAccount?.game}>
-                  {base.name || t("common.unknown")}
-                </AccountNameLine>
-              </span>
-              <button
-                type="button"
-                onClick={openAccountSelect}
-                title={t("card:account_info_switch_account")}
-                aria-label={t("card:account_info_switch_account")}
-                className="shrink-0 w-5 h-5 flex items-center justify-center rounded-md text-muted hover:text-foreground lg-hoverable transition-colors"
-              >
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="1.5">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
-                </svg>
-              </button>
-            </div>
-            <div className="text-[10px] text-muted truncate">
-              {t("card:account_info_awaken_day")}: {formatDate(base.createTime ?? "")}
-            </div>
-          </div>
-
-          <div className="shrink-0 flex items-center gap-1 pt-0.5">
-            <span className="text-xs text-foreground font-mono truncate max-w-[110px]">
-              {uid}
-            </span>
-            <button
-              type="button"
-              onClick={handleCopyUid}
-              title={t("card:account_info_copy")}
-              className="shrink-0 w-6 h-6 flex items-center justify-center rounded-md text-muted hover:text-foreground lg-hoverable transition-colors"
-              aria-label={t("card:account_info_copy")}
-            >
-              {copied ? (
-                <svg className="w-3.5 h-3.5 text-success-text" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                </svg>
-              ) : (
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="1.5">
-                  <rect x="9" y="9" width="11" height="11" rx="2" />
-                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                </svg>
-              )}
-            </button>
-          </div>
-        </div>
-
-        <div className="mt-2 flex-1 flex items-center justify-between gap-2 min-h-0">
-          {base.mainMission?.description && (
-            <div className="min-w-0 flex-1">
-              <div className="text-[11px] text-default-500">
-                {t("card:account_info_main_mission")}
-              </div>
-              <div className="text-[11px] font-medium text-foreground truncate">
-                {base.mainMission.description}
-              </div>
-            </div>
-          )}
-          {base.level != null && (
-            <div className="shrink-0 flex flex-col items-end gap-0.5">
-              <span className="text-[11px] text-muted">
-                {t("card:account_info_level")}
-              </span>
-              <span className="text-[11px] font-medium text-primary-text">
-                LEVEL {base.level}
-              </span>
-            </div>
-          )}
-        </div>
-
-        <div className="mt-2 flex items-center justify-between gap-2 border-t border-separator/60 pt-1.5">
-          {stats.map((s, idx) => (
-            <div key={idx} className="flex-1 min-w-0 text-center">
-              <div className="text-xs font-medium text-foreground truncate">
-                {s.value ?? "--"}
-              </div>
-              <div className="text-[9px] text-muted truncate">{s.label}</div>
-            </div>
-          ))}
-        </div>
-      </GlassCard>
+      <AccountInfoCardView
+        base={base}
+        account={currentAccount}
+        avatarSrc={avatarSrc}
+        copied={copied}
+        onOpenAccountSelect={openAccountSelect}
+        onCopyUid={handleCopyUid}
+      />
 
       <CustomModal
         isOpen={isRoleSelectOpen}
@@ -385,6 +419,7 @@ export default function AccountInfoCard({
           </GlassButton>
         </CustomModalFooter>
       </CustomModal>
+
     </>
   );
 }

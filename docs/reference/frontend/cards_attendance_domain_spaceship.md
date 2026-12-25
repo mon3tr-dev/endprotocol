@@ -20,7 +20,7 @@
 
 **职责**：每日签到卡片主体。加载卡片设置 → 拉取签到日历数据 → 展示今日/明日奖励与签到进度环（可旋转/打勾动画）→ 发起签到 → 通过设置弹窗选择签到账号与「启动时自动签到」；同时注册为卡片 `startup` 启动任务。**两个游戏都支持**：终末地走 `/web/v1/game/endfield/attendance`（`get_attendance`/`do_attendance`），明日方舟走 `/api/v1/game/attendance`（`get_arknights_attendance`/`do_arknights_attendance`），按角色所属游戏分流。
 
-**导出**：`startup(roleId)`、`CalendarEntry`、`ResourceInfo`、`AttendanceData`、`parseAttendanceData()`、`rewardAt()`、`AttendanceCard`（默认导出）。
+**导出**：`startup(roleId)`、`CalendarEntry`、`ResourceInfo`、`AttendanceData`、`AttendanceState`（:82）、`SignPhase`（:83）、`parseAttendanceData()`、`rewardAt()`、`AttendanceCardViewProps` / `AttendanceCardView`（:185 / :198，纯展示签到卡本体：左 68px 进度环 + 右账号/今日明日奖励与关键帧 `<style>`，无 effect/IPC/弹窗）、`AttendanceCard`（默认导出，:464；容器保留设置加载/拉取/签到/两个 Modal，正常态渲染 `AttendanceCardView`）。蒙版引导 Dashboard 直接挂载 `AttendanceCardView` 并以其原生 `defaultSize`（`w:3, h:1`）摆放。
 **主要依赖**：`GlassButton/GlassCard/GlassProgressCircle`、`useTranslation`、`BaseCardProps`、`CardConfigService`、`CardStartupService`、`AttendanceCardSettings`、`AttendanceSettingsModal`、`AttendanceRewardsModal`、`getAccounts`、`Img`、`invoke`（`@tauri-apps/api/core`）、`logError`、`addMessage`、`resolveServerLabel`、`@/components/ui/game-badge`（`AccountNameLine`）、**`@/utils/attendanceHelpers`（`detectSignedToday`、`resolveSlotIndices`）**。
 
 ### 符号清单
@@ -329,7 +329,7 @@
 
 > ⚠️ **`ROOM_META` 只映射 0/1/2/5**（总控中枢/制造舱/培养舱/会客室）。实测响应里还会出现 `type: 3`——该舱 `chars` 恒为空、只有 1 级，且**没有官方命名依据**，所以刻意不映射：`sortSpaceshipRooms` 的 `filter(getRoomMeta(r.type))` 会把它过滤掉，符合「未识别类型不展示」。顺带提醒：这张表漏 key 会让整舱**静默消失**（不报错），改动前请先用 `user_debug/card_detail.json` 里真实的 `rooms[].type` 取值核对。
 
-**导出**：`SpaceshipCard`（默认导出）；`SpaceShipRoomChar`/`SpaceShipRoom` 从 `./spaceship-shared` 再导出（向后兼容）。
+**导出**：`SpaceshipCard`（默认导出，:173）；`SpaceshipCardViewProps` / `SpaceshipCardView`（:43 / :52，纯展示舱室网格视图，舱室详情弹窗与切换账号弹窗留在容器，回调通过 `onOpenAccountSelect`/`onOpenRoomDetail` 注入）；`SpaceShipRoomChar`/`SpaceShipRoom` 从 `./spaceship-shared` 再导出（向后兼容）。
 **主要依赖**：`Glass*` 组件、`useCardData`、`roleDataService`、`CardConfigService`、`getAccounts`、`AccountAvatar`、`Img`、`logError`、`resolveServerLabel`、`useImageRequest`、`CustomModal*`、`CardIcon`、类型 `Account`/`CharDetailData`/`CharacterItem`/`SpaceshipCardSettings`、`./spaceship-shared`（`SpaceShipRoom`/`SpaceShipRoomChar`/`StationedCharView`/`TRUST_TEXT_CLASS`/`getMoodPercent`/`getTrustPercent`/`getTrustLevel`/`getMoodRingClass`/`getMoodTextClass`/`getRoomMeta`/`collectSpaceshipIds`/`sortSpaceshipRooms`）。
 
 ### 符号清单

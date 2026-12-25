@@ -36,8 +36,14 @@ const LOAD_ROOT_MARGIN = "400px";
  *
  * `peek` 会顺手 `cancelEviction` + `touch`，两者都幂等，StrictMode 下渲染两次没问题。
  */
+function isBundledAsset(src: string | undefined): src is string {
+  return Boolean(src && src.startsWith("/") && !src.startsWith("//"));
+}
+
 function initialSnapshot(src: string | undefined): { url: string; decoded: boolean } {
   if (!src) return { url: "", decoded: false };
+  // `public/` 下的内置资源直接由浏览器加载，无需磁盘缓存或懒加载占位。
+  if (isBundledAsset(src)) return { url: src, decoded: true };
   if (!cacheManager.isHeld(src)) return { url: "", decoded: false };
   const hit = cacheManager.peek(src);
   return hit ? { url: hit, decoded: true } : { url: "", decoded: false };
@@ -153,6 +159,13 @@ export function RemoteThumb({
   }, []);
 
   useEffect(() => {
+    if (isBundledAsset(src)) {
+      setResolvedSrc(src);
+      setFailed(false);
+      setDecoded(true);
+      setArmed(true);
+      return;
+    }
     if (!src) {
       setResolvedSrc("");
       setFailed(false);

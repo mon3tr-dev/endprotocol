@@ -569,7 +569,7 @@
 **备注**：
 - 无 `invoke`、无 `listen`。Tauri `emit`：`theme-changed`（模式切换时，与 `appearance-settings` 同协议）；window 自定义事件：派发 `themeChange`（主题切换后通知全局同步）。
 - 配置键（经 `@/utils/configService` 读写）：`oobe_completed`、`oobe_version`、`oobe_completed_at`（完成时由 `completeOobe` 写入）；`app.language`、`theme_mode`、`theme_color`、`close_action`、`refresh_on_account_switch`、`launcher_view_mode`（各步骤即时持久化）。
-- i18n 命名空间 `oobe.*`（325 个 key）：步骤标题/描述/导航、欢迎语言与功能卡、账户空态/计数/提示、偏好、完成摘要与按钮（`oobe.actions.start/next/finish`），主界面蒙版引导 `oobe.guide.*`（步骤计数/跳过/返回/下一步/开始使用与 17 个功能页面/视图步骤文案），以及引导静态示例数据 `oobe.sample.*`（236 个 key，见 `guide-sample-page.tsx`）。
+- i18n 命名空间 `oobe.*`（90 个叶子 key）：步骤标题/描述/导航、欢迎语言与功能卡、账户空态/计数/提示、偏好、完成摘要与按钮（`oobe.actions.start/next/finish`），主界面蒙版引导 `oobe.guide.*`（步骤计数/跳过/返回/下一步/开始使用与 17 个功能页面/视图步骤文案，39 个叶子 key），以及引导静态模板角标 `oobe.sample.badge`（1 个 key，见 `guide-sample/shared.tsx`）。
 - 主题即时预览流程与 `appearance-settings.tsx` 保持一致：`setConfig` → `emit("theme-changed")` → `#root` 淡出 → `applyThemeMode` → 派发 `themeChange` → 恢复；主题色仅 `applyThemeColor` + 配置 + `themeChange`。
 - 适配约束：桌面与移动骨架用 `wide:`/`narrow:`（按平台而非视口），主内容底部留 `calc(1.25rem + var(--safe-area-bottom, 0px))`；动画用 `lg-float-in`（仅 transform），不在玻璃祖先上叠 blur/opacity。
 - 可访问性/交互：左侧步骤栏与移动进度条可显示已完成步骤；首步隐藏「返回」，末步主按钮为 `oobe.actions.finish` 并在 `isFinishing` 时显示 loading；`handleFinish` 即使配置写入异常仍会进入主界面（仅记录日志）。
@@ -581,45 +581,57 @@
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `GuideSpec` | app-guide.tsx:56-62 | `{ id, selector, route?, mode?, windowsOnly? }`；`route` 为跳转路径，`mode` 为视图模式（默认 `data`） |
-| `DATA_SPECS` | app-guide.tsx:66-80 | 13 个数据页面步骤（仪表板 `/`、干员 `/characters`、蚀刻章 `/medals`、签到 `/attendance`、抽卡 `/gacha`、待办 `/todo`、地区 `/domain`、帝江号 `/spaceship`、公开招募 `/recruitment`、基地 `/building`、游戏数据 `/game-data`、账户 `/account`、设置 `/settings`），目标均为 `[data-guide="page-content"]` |
-| `WIDE_SPECS` | app-guide.tsx:82-93 | 桌面步骤：`navigation`（左侧栏） + `DATA_SPECS` + `view`（标题栏视图切换） + `launcher`（Windows 专属，切 `game` 模式高亮页面内容） + `community`（切 `skland` 模式高亮页面内容） |
-| `NARROW_SPECS` | app-guide.tsx:95-98 | 窄屏步骤：`navigation`（底部导航） + `DATA_SPECS`（不包含视图切换/启动器/社区） |
-| `buildSpecs` | app-guide.tsx:100-103 | 按 `isNarrowLayout()` 选择列表，并过滤非 Windows 的 `windowsOnly` 步骤（`launcher`） |
-| `findVisibleElement` | app-guide.tsx:105-116 | 遍历 `querySelectorAll` 结果，返回首个 `getBoundingClientRect()` 非零且非 `display:none`/`visibility:hidden` 的 `HTMLElement` |
-| `AppGuide`（default export） | app-guide.tsx:118-277 | 主组件 |
-| 初始化 effect | app-guide.tsx:130-161 | 检查 `isOobeGuideCompleted()`；已完成或无步骤时 `setGuidePreviewActive(false)`；未完成则标记 `previewOwnedRef=true`、开启示例预览、保存 `specs` 并复位 `index` |
-| 重播 effect | app-guide.tsx:163-174 | 监听 window `OOBE_GUIDE_REPLAY_EVENT`（`"replayOobeGuide"`）：标记 `previewOwnedRef=true`、开启示例预览，复位 `index=0` 并写入 `buildSpecs()`（若引导已在进行则保留原始记录并从第 1 步重播） |
-| 步骤切换 effect | app-guide.tsx:176-192 | 首次执行记录 `originalRef`（当前路由与 `getLauncherMode()`）；按 `spec.mode` 调用 `setLauncherMode`，按 `spec.route` 调用 `navigate(route, { replace: true })`；路由或模式变化后触发页面切换与目标重绘 |
-| 卸载清理 effect | app-guide.tsx:194-200 | 仅当 `previewOwnedRef` 为真时关闭示例预览（避免 StrictMode 模拟卸载或外部预激活时误关） |
-| `closeGuide` | app-guide.tsx:202-219 | 清空 `specs`；把视图模式与路由还原到 `originalRef`；复位 `previewOwnedRef` 并关闭示例预览；调用 `completeOobeGuide()` 持久化，异常记 `logger.warn(..., "OOBE")` |
-| `handleNext` | app-guide.tsx:221-228 | 非末步时 `index + 1` |
-| 渲染 | app-guide.tsx:230-276 | 无 `specs` 返回 `null`；否则按 `spec.id` 取图标与 `oobe.guide.steps.<id>.title/desc`，渲染 `MaskGuide`（`target` 动态查询可见锚点；末步 `onNext` 与 `onSkip` 均为 `closeGuide`） |
+| `GuideSpec` | app-guide.tsx:59-66 | `{ id, selector, route?, mode?, windowsOnly?, placement? }`；`route` 为跳转路径，`mode` 为视图模式（默认 `data`），`placement` 为 `MaskGuidePlacement`（说明浮层方位） |
+| `PAGE_PLACEMENT` / `DATA_SPECS` | app-guide.tsx:69 / 71-85 | `PAGE_PLACEMENT = "bottom-right"`；13 个数据页面步骤（仪表板 `/`、干员 `/characters`、蚀刻章 `/medals`、签到 `/attendance`、抽卡 `/gacha`、待办 `/todo`、地区 `/domain`、帝江号 `/spaceship`、公开招募 `/recruitment`、基地 `/building`、游戏数据 `/game-data`、账户 `/account`、设置 `/settings`），目标均为 `[data-guide="page-content"]`、`placement: "bottom-right"` |
+| `WIDE_SPECS` | app-guide.tsx:87-116 | 桌面步骤：`navigation`（左侧栏，placement `right`） + `DATA_SPECS` + `view`（标题栏视图切换，placement `bottom`） + `launcher`（Windows 专属，切 `game` 模式高亮页面内容，placement `top-left`） + `community`（切 `skland` 模式，目标改为 `[data-guide="community-feed"]` 帖子流区域，placement `bottom-right`） |
+| `NARROW_SPECS` | app-guide.tsx:118-127 | 窄屏步骤：`navigation`（底部导航，placement `top`） + `DATA_SPECS`（不包含视图切换/启动器/社区） |
+| `buildSpecs` | app-guide.tsx:129-132 | 按 `isNarrowLayout()` 选择列表，并过滤非 Windows 的 `windowsOnly` 步骤（`launcher`） |
+| `findVisibleElement` | app-guide.tsx:134-145 | 遍历 `querySelectorAll` 结果，返回首个 `getBoundingClientRect()` 非零且非 `display:none`/`visibility:hidden` 的 `HTMLElement` |
+| `AppGuide`（default export） | app-guide.tsx:147-307 | 主组件 |
+| 初始化 effect | app-guide.tsx:159-191 | 检查 `isOobeGuideCompleted()`；已完成或无步骤时 `setGuidePreviewActive(false)`；未完成则标记 `previewOwnedRef=true`、开启示例预览、保存 `specs` 并复位 `index` |
+| 重播 effect | app-guide.tsx:192-203 | 监听 window `OOBE_GUIDE_REPLAY_EVENT`（`"replayOobeGuide"`）：标记 `previewOwnedRef=true`、开启示例预览，复位 `index=0` 并写入 `buildSpecs()`（若引导已在进行则保留原始记录并从第 1 步重播） |
+| 步骤切换 effect | app-guide.tsx:205-221 | 首次执行记录 `originalRef`（当前路由与 `getLauncherMode()`）；按 `spec.mode` 调用 `setLauncherMode`，按 `spec.route` 调用 `navigate(route, { replace: true })`；路由或模式变化后触发页面切换与目标重绘 |
+| 卸载清理 effect | app-guide.tsx:223-229 | 仅当 `previewOwnedRef` 为真时关闭示例预览（避免 StrictMode 模拟卸载或外部预激活时误关） |
+| `closeGuide` | app-guide.tsx:231-248 | 清空 `specs`；把视图模式与路由还原到 `originalRef`；复位 `previewOwnedRef` 并关闭示例预览；调用 `completeOobeGuide()` 持久化，异常记 `logger.warn(..., "OOBE")` |
+| `handleNext` | app-guide.tsx:250-257 | 非末步时 `index + 1` |
+| 渲染 | app-guide.tsx:283-306 | 无 `specs` 返回 `null`；否则按 `spec.id` 取图标与 `oobe.guide.steps.<id>.title/desc` 及 `spec.placement` 传入 `MaskGuide`（`target` 动态查询可见锚点；末步 `onNext` 与 `onSkip` 均为 `closeGuide`） |
 
 **备注**：
 - 配置键：`oobe_guide_completed`（经 `@/utils/oobe`）；步骤切换中的路由写入会同时触发 `RouteRestore` 更新 `last_route`，关闭引导时恢复原路由并写回。
-- `data-guide` 锚点：`sidebar`/`account-entry`/`settings-entry`（`dashboard-sidebar.tsx`）、`view-switch`（`custom-titlebar.tsx`）、`mobile-nav`（`mobile-bottom-nav.tsx`）、`page-content`（`layouts/dashboard.tsx:452` 森空岛 main、`:748` 数据模式 main、`:500` 游戏模式示例预览容器，以及 `components/game-page.tsx` 游戏模式内容层）。
+- `data-guide` 锚点：`sidebar`/`account-entry`/`settings-entry`（`dashboard-sidebar.tsx`）、`view-switch`（`custom-titlebar.tsx`）、`mobile-nav`（`mobile-bottom-nav.tsx`）、`page-content`（`layouts/dashboard.tsx` 森空岛 main、数据模式 main、游戏模式示例预览容器，以及 `components/game-page.tsx` 游戏模式内容层）、`community-feed`（`components/guide-sample/community.tsx` 的右侧帖子流 section，仅社区引导步使用，避免高亮整页导致浮层位置不可控）。
 - 无 `invoke`/`listen`；i18n 使用 `oobe.guide.*`（17 个步骤 key）；桌面/窄屏切换使用 `isNarrowLayout()`（按平台而非窗口宽度），Windows 判断使用 `isWindowsPlatform()`。
 - 示例数据预览：引导激活时 `guidePreview` store 置为 `true`，`layouts/dashboard.tsx` 的三个前台分支均改为渲染 `GuideSamplePage`（见下节），跳过真实页面挂载、API 请求与轮询；关闭引导后恢复。
 - 页面切换使用 `navigate(..., { replace: true })`，不会在浏览器历史中留下逐页记录；引导期间 `mask-guide` 全屏拦截点击，只能通过提示框的下一步/上一步/跳过或方向键/Esc 操作。
 
-## `src/components/guide-sample-page.tsx`
-**职责**：蒙版引导期间的纯静态示例页面集合。按 `mode`（`data` / `game` / `skland`）与 `pathname` 返回对应示例视图（仪表板、干员、蚀刻章、签到、抽卡、待办、地区、帝江号、公开招募、基地、游戏数据、账户、设置、游戏启动器、森空岛社区）；**不包含任何 effect、service、远程图片或 API 调用**，只使用本地资源与现有玻璃组件，保证引导切换页面流畅。页面中的示例账号/数据文案来自 i18n `oobe.sample.*`。
-**导出**：`GuideSamplePageProps`（接口，guide-sample-page.tsx:33）、默认导出 `GuideSamplePage`（guide-sample-page.tsx:45）。
-**主要依赖**：`react-i18next`（useTranslation）、`clsx`、`@/components/ui/page-header`（`PageHeader`）、`@/components/ui/glass`（`GlassButton`、`GlassCard`、`GlassChip`、`GlassMeter`）、`@/components/icons`（多家图标）、`@/components/ui/app-icon`（`ChevronDownIcon`）、`@/stores/launcherGame`（`LauncherGame` 类型）。
+## `src/components/guide-sample-page.tsx`（与 `src/components/guide-sample/` 模板集）
+**职责**：蒙版引导静态示例页的**薄分发入口**（仅 68 行，无业务 JSX）。按 `mode`（`data` / `game` / `skland`）与 `pathname` 返回 `components/guide-sample/` 下对应的纯展示模板：数据模式覆盖 13 个路由页面（含重新设计的 11×5 原生 100px 网格仪表板），`game` 模式渲染启动器模板，`skland` 模式渲染社区信息流模板（右侧帖子流带 `data-guide="community-feed"`）。
 
-| 符号 | 位置 | 说明 |
+**导出**：`GuideSamplePageProps`（接口，guide-sample-page.tsx:18-22）、默认导出 `GuideSamplePage`（guide-sample-page.tsx:31-68）。
+**主要依赖**：各 `@/components/guide-sample/*` 默认导出模板与 `@/stores/launcherGame` 的 `LauncherGame` 类型（入口本身不导入 hooks / service）。
+
+| 模板文件 | 默认导出（行） | 复刻的真实页面 / 内容 |
 | --- | --- | --- |
-| `GuideSamplePageProps` | guide-sample-page.tsx:33-37 | `{ mode?: "data" \| "game" \| "skland"; pathname?: string; game?: LauncherGame }` |
-| `GuideSamplePage`（default export） | guide-sample-page.tsx:45-82 | 按 `mode` 优先返回 `SampleGame` / `SampleCommunity`；数据模式按 `pathname` 分发到各示例页，默认 `SampleDashboard` |
-| `SampleBadge` / `SampleNote` | guide-sample-page.tsx:84 / 94 | 示例数据徽标与「无需加载真实数据」说明条（`oobe.sample.badge` / `oobe.sample.note`） |
-| `SampleFrame` / `SampleMeter` / `StatCard` / `SectionPills` | guide-sample-page.tsx:104 / 136 / 146 / 173 | 示例页通用壳（标题、说明、徽标）、进度条、统计卡与胶囊筛选条 |
-| 各示例页组件 | guide-sample-page.tsx:202-1477 | `SampleDashboard`、`SampleCharacters`、`SampleMedals`、`SampleAttendance`、`SampleGacha`、`SampleTodo`、`SampleDomain`、`SampleSpaceship`、`SampleRecruitment`、`SampleBuilding`、`SampleGameData`、`SampleAccount`、`SampleSettings`、`SampleGame`、`SampleCommunity` |
-| `AVATAR_GRADIENTS` / `SAMPLE_MEDALS` / `GACHA_BARS` / `GACHA_RECORDS` / `SAMPLE_TODO_ITEMS` / `SAMPLE_DOMAINS` / `SAMPLE_FACILITIES` / `RECRUIT_SLOTS` / `BASE_FACILITIES` / `GAME_DATA_ENTRIES` / `SAMPLE_POSTS` | guide-sample-page.tsx:193 等 | 本地静态示例数据集/样式常量 |
+| `guide-sample/shared.tsx` | —（公共 helper，139 行） | `GUIDE_NOW_MS`（= `guideSnapshot.meta.capturedAtMs`，所有倒计时固定基准）、`useGuideIsZh`、`GuideMarker`（左下角 `oobe.sample.badge` 角标）、`GuideAccountButton`、`GuideRefreshButton`、`GuidePageHeading`、`formatGuideDate`、`guidePercent` |
+| `dashboard.tsx`（约 260 行） | `DashboardGuideSample`（默认导出） | **原生卡片 + 快照填充 Dashboard**：不再手写卡片 JSX，直接挂载从各原生卡片拆出的纯展示 View（`AccountInfoCardView`、`AccountProgressCardView`、`CharacterListCardView`、`SpaceshipCardView`、`AttendanceCardView`、`TodoCardView`），仅把快照数据适配为原生 `AccountBaseInfo`/`ProgressData`/`CharacterItem`/`SpaceShipRoom`/`TodoList` 结构填入。外层按真实 `CardContainer` 的 100px 网格（`left/top = n*100+1`、`width/height = n*100-2`，恒 1:1 不缩放、窄屏横向滚动）摆放 11 列 × 5 行画布，每张卡片尺寸严格等于其 `meta.json` 的 `defaultSize`（签到卡精确为 `3×1` = 298×98px）；干员列表三格固定按名称选角「祀、庄方宜、洁尔佩塔」：祀不在源账号持有列表，取自快照补充数组 `endfield.showcaseChars`，庄方宜与洁尔佩塔取自 `endfield.chars`。默认用户脱敏昵称与头像均为 Mon3tr（`NICKNAME_ALIAS_POOL[0]` + `OPERATOR_ALIAS_CHAR_IDS["Mon3tr"]`） |
+| `characters.tsx`（199 行） | `GuideCharacters`（:116） | 干员页：6 个筛选胶囊（静态展示「全部」）、清除键、按稀有度/等级排序的干员立绘卡网格（职业/属性图标、潜能、精英化 + Lv + 稀有度色条） |
+| `medals.tsx`（32 行） | `GuideMedals`（:10） | 蚀刻章页：标题计数 + 直接挂载真实纯展示组件 `MedalBrowser`（138 枚快照蚀刻章） |
+| `attendance.tsx`（250 行） | `GuideAttendance`（:99） | 签到页：批量签到/刷新按钮、今日/明日奖励摘要、签到状态与按钮、自动签到 `GlassSwitch`、角色胶囊切换、真实 `AttendanceRewards` 奖励墙 |
+| `gacha.tsx`（439 行） | `GuideGacha`（:155） | 抽卡页：账户切换/同步按钮、5 分类 `GlassPillGroup`、4 张统计卡、真实 `GachaFunStats` + `GachaStatCharts` + `GachaPityChart`（`allowAvatarNetwork={false}`）、筛选栏与寻访记录表（前 12 条） |
+| `todo.tsx`（266 行） | `GuideTodo`（:40） | 待办页：真实 `PageHeader` 与导入/导出/新建按钮、左侧列表卡（搜索/分组开关/列表项）与右侧详情卡（图标、进度环、筛选、排序、快速添加与静态条目行） |
+| `domain.tsx`（239 行） | `GuideDomain`（:22） | 区域信息页：区域切换胶囊指示条、区域等级/调度券货币概览、据点卡网格（等级、货币/经验条、上次结算时间，基于 `GUIDE_NOW_MS`） |
+| `spaceship.tsx`（241 行） | `GuideSpaceship`（:28） | 帝江号页：舱室数/派驻总数概览与等级一览胶囊、各舱室卡（派驻干员头像 + 心情/信赖条，复用 `spaceship-shared` 的排序与心情/信赖计算函数） |
+| `recruitment.tsx`（174 行） | `GuideRecruitment`（:39） | 公开招募页：联络次数卡与 4 个栏位状态卡（倒计时与进度条以 `GUIDE_NOW_MS` 静态计算） |
+| `building.tsx`（514 行） | `GuideBuilding`（:52） | 基地页：无人机/宿舍休息/疲劳干员三卡、办公室/训练室两卡、六类设施房间与派驻干员心情条 |
+| `game-data.tsx`（584 行） | `GuideGameData`（:144） | 游戏数据页（明日方舟）：主线进度、章节分组卡（封面图/复刻徽标/通关进度）、剿灭、集成战略/保全派驻、生息演算、引航者试炼 |
+| `account.tsx`（374 行） | `GuideAccount`（:160） | 账户页：页头操作按钮 + 森空岛账户展开卡（已绑定/未绑定角色双列 `RoleGroup` 与角色行，游戏徽标、u8 授权/当前账户标识） |
+| `settings.tsx`（1022 行） | `GuideSettings`（:177） | 设置页：真实 `SettingsSideNav` / `SettingsMobileNav` + 各分组 `GlassCard`（通用、网络代理、游戏启动、外观、系统资源、待办、开发者、关于与更新通道/源），全部行用真实 `SettingsRow` / `SettingsDivider` 与玻璃控件静态填充 |
+| `game.tsx`（176 行） | `GuideGame`（:24） | 启动器（`game` 模式）：右上角渠道/截图胶囊、底部横幅 + 公告分类列表盒、右下角时长与「开始游戏」胶囊（复刻 `game-page.tsx` 与 `game-action-panel.tsx` 的 `lg-media-chip` 版式；外层背景在 `layouts/dashboard.tsx` 预览分支用快照 `backgroundUrl`） |
+| `community.tsx`（373 行） | `GuideCommunity`（:156） | 森空岛社区（`skland` 模式）：左侧森空岛 logo、搜索键、当前账户块、推荐/关注/版区与游戏筛选导航 + 右侧 `data-guide="community-feed"` 帖子流，直接挂载真实纯展示组件 `FeedCard layout="stream"`（本地快照插图/横幅作为帖子图片） |
 
 **备注**：
-- 无 `invoke` / `listen` / 配置读写；仅 `useTranslation` 一个 hook。
-- 本地资源：`/assets/skland-logo.svg`、`/games/endfield.png`、`/games/arknights.png`、`/assets/illustration_background.png`。
+- 所有 `guide-sample/` 模板**零 `useEffect`、零 `invoke`、零轮询、零 `Date.now()` 计时**（`dashboard.tsx` 仅用本地 `useState` 保存待办草稿字符串），交互按钮统一 `tabIndex={-1}` + `pointer-events-none`（或直接用 `<span>`/noop 回调呈现），不会抢占焦点或写配置；可挂载的真实组件仅限纯展示组件与纯展示卡片视图（`MedalBrowser`、`AttendanceRewards`、`FeedCard`、`GachaFunStats`、`GachaStatCharts`、`GachaPityChart`、`SettingsSideNav`、`PageHeader`、各卡片 `*CardView` 与玻璃基础组件等），绝不挂载含数据拉取的卡片容器或页面主体。
+- 本地资源：全部角色头像/立绘、物品图标、蚀刻章图标、启动器背景与横幅均来自 `public/assets/guide-snapshot/`（`/` 开头的本地路径在 `Img`、`RemoteThumb`、`cacheManager.load` 中直通浏览器），另有静态 `/assets/icons/{profession,property,evolve,potential}/*.png`、`/assets/skland-logo.svg`。
+- 文案：页面标题、卡片标题、按钮与字段名全部复用真实 `sidebar.*`、`settings.*`、`media_feed_page.*` 及 `card:*`（`loadAllCards()` 注册的卡片 locale）i18n key；`oobe.sample.*` 只保留 `badge`。
 - 由 `layouts/dashboard.tsx` 在 `useGuidePreviewActive()` 为真时渲染（数据/森空岛/游戏三个前台分支），真实页面（含懒加载分包）不会挂载。
 
 ## 覆盖清单与横向要点
@@ -633,8 +645,8 @@
 | app-info-drawer.tsx | 71 | `AppInfoDrawer` |
 | custom-titlebar.tsx | 561 | `CustomTitlebar`、`TitlebarBrand`、`TitlebarControls`、`TitlebarControlsProps` |
 | oobe-flow.tsx | 880 | 默认 `OobeFlow`、`OobeFlowProps` |
-| app-guide.tsx | 277 | 默认 `AppGuide` |
-| guide-sample-page.tsx | 1477 | 默认 `GuideSamplePage`、`GuideSamplePageProps` |
+| app-guide.tsx | 307 | 默认 `AppGuide` |
+| guide-sample-page.tsx | 68 | 默认 `GuideSamplePage`、`GuideSamplePageProps`（分发到 `guide-sample/` 下 15 个模板文件与 `shared.tsx`） |
 | game-background-video.tsx | 77 | `GameBackgroundVideo`（命名 + 默认）、`GameBackgroundVideoProps`、`MAX_REBUILDS` |
 | background-tasks.tsx | 440 | `BackgroundTasksButton`、`formatTaskPercent`、`formatTaskEta`、`formatTaskBytes` |
 | game-page.tsx | 379 | `GamePageContent`、`EMPTY_PAGE_DATA`、`fetchPageData`、`getCachedPageData`、`prefetchOtherGame` |

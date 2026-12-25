@@ -10,9 +10,8 @@
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `getGuideSampleAccount`（私有） | accountService.ts:273-282 | 构造蒙版引导示例账户：`id: "guide-sample-account"`、`avatar: ""`、昵称 `i18n.t("oobe.sample.account.name")`、等级 60、服务器 `"1"`、状态 `"online"`；**故意不带 `game` 字段**，让侧栏/游戏支持判断在引导期间视为全部页面可用 |
-| `getAccounts` | accountService.ts:284-293 | 蒙版引导预览期间（`isGuidePreviewActive()`）直接返回 `[getGuideSampleAccount()]`，不调用 IPC；否则 invoke `get_accounts`，无参，返回 `Account[]`；启动 Splash 跟踪期间计入初始任务；成功且非空时 `clearAccountUnavailable()`，失败 `logError` + `setAccountUnavailable("unknown")` 后返回 `[]`（**不阻塞进入应用**） |
-| `getSklandAccounts` | accountService.ts:295-310 | 蒙版引导预览期间返回本地示例森空岛账户（`userId: "900000001"`、昵称 `oobe.sample.account.name`、`gameRoleCount: 2`、空头像），不调用 IPC；否则 invoke `get_skland_accounts`，无参，返回 `SklandAccount[]`；失败返回 `[]` |
+| `getAccounts` | accountService.ts:275-283 | 蒙版引导预览期间（`isGuidePreviewActive()`）直接返回 `getGuideAccounts()`（离线快照真实账户列表），不调用 IPC；否则 invoke `get_accounts`，无参，返回 `Account[]`；启动 Splash 跟踪期间计入初始任务；成功且非空时 `clearAccountUnavailable()`，失败 `logError` + `setAccountUnavailable("unknown")` 后返回 `[]`（**不阻塞进入应用**） |
+| `getSklandAccounts` | accountService.ts:286-291 | 蒙版引导预览期间返回 `getGuideSklandAccounts()`（离线快照真实森空岛账户列表），不调用 IPC；否则 invoke `get_skland_accounts`，无参，返回 `SklandAccount[]`；失败返回 `[]` |
 | `saveSklandAccount` | accountService.ts:232 | invoke `save_skland_account`，参数 `{cred, token, userId}`，返回 `boolean`；失败返回 `false` |
 | `getSklandAccountRoles` | accountService.ts:245 | invoke `get_skland_account_roles`，参数 `{userId}`，返回 `LoginResult`；失败返回 `{success:false, errorMessage:String(error)}` |
 | `getSklandUserInfo` | accountService.ts:259 | invoke `get_skland_user_info`，参数 `{userId}`，返回 `SklandUserInfo`；**无 try/catch，错误向上抛** |
@@ -21,7 +20,7 @@
 | `addAccount` | accountService.ts:281 | invoke `add_account`，参数 `{loginRequest}`（手机号+密码+可选 `expectedUserId`），返回 `LoginResult`；成功时 `clearAccountUnavailable()`；失败返回 `{success:false, errorMessage, account:undefined}` |
 | `logoutAccount` | accountService.ts:302 | invoke `logout_account`，参数 `{accountId, keepDeviceToken}`（默认 `true`，保留设备认证跳过新设备验证），返回 `boolean`；失败返回 `false` |
 | `batchLogout` | accountService.ts:319 | invoke `batch_logout`，参数 `{accountIds}`，返回 `boolean`；失败返回 `false` |
-| `refreshAccounts` | accountService.ts:414-432 | 蒙版引导预览期间直接返回 `{success:true, accounts:[getGuideSampleAccount()], refreshTime:当前ISO时间}`，不调用 IPC；否则 invoke `refresh_accounts`，无参，返回 `RefreshResult`；成功且非空时 `clearAccountUnavailable()`，失败 `setAccountUnavailable("unknown")` 并返回 `{success:false, errorMessage, accounts:[], refreshTime:当前ISO时间}` |
+| `refreshAccounts` | accountService.ts:396 | 蒙版引导预览期间直接返回 `{success:true, accounts:getGuideAccounts(), refreshTime:当前ISO时间}`，不调用 IPC；否则 invoke `refresh_accounts`，无参，返回 `RefreshResult`；成功且非空时 `clearAccountUnavailable()`，失败 `setAccountUnavailable("unknown")` 并返回 `{success:false, errorMessage, accounts:[], refreshTime:当前ISO时间}` |
 | `refreshAccountData` | accountService.ts:350 | `refreshAccounts` 的别名导出（旧命名兼容），非独立实现 |
 | `batchLogoutAccounts` | accountService.ts:351 | `batchLogout` 的别名导出（旧命名兼容），非独立实现 |
 | `sendVerificationCode` | accountService.ts:358 | invoke `send_verification_code`，参数 `{request}`（`SendCodeRequest`），返回 `boolean`；失败返回 `false` |
@@ -31,8 +30,8 @@
 | `addAccountByScan` | accountService.ts:420 | invoke `add_account_by_scan`，参数 `{scanCode, expectedUserId}`（后者为 `null` 时不校验账户），返回 `LoginResult`；成功时 `clearAccountUnavailable()`；失败记录日志并返回 `{success:false, errorMessage}`。**重新登录时传目标 userId：后端校验登录账户是否一致，不一致返回 `ACCOUNT_MISMATCH:<实际userId>` 且不落盘凭证** |
 | `applyApiHealthSnapshot` | accountService.ts:447 | `applyApiHealthSnapshot(snapshot)`：`blocked` 时用 `reasonFromApiKind` 把熔断原因写入账户不可用状态（账户页启动时经 `invoke("get_api_health")` 兜底调用） |
 | `saveSelectedRoles` | accountService.ts:480 | invoke `save_selected_roles`，参数 `{cred, token, userId, selectedRoles}`，返回 `Account[]`（创建的账户列表）；失败记录日志后**重新 throw** |
-| `getSelectedAccount` | accountService.ts:590-598 | 蒙版引导预览期间返回 `"guide-sample-account"`，不调用 IPC；否则 invoke `get_selected_account`，无参，返回 `string \| null`（当前选中账户 ID）；启动 Splash 跟踪期间计入初始任务；失败记录日志并返回 `null` |
-| `setSelectedAccount` | accountService.ts:512 | invoke `set_selected_account`，参数 `{accountId}`，返回 `boolean`；失败返回 `false` |
+| `getSelectedAccount` | accountService.ts:572 | 蒙版引导预览期间返回 `getGuideSelectedAccountId()`（快照默认选中角色 ID），不调用 IPC；否则 invoke `get_selected_account`，无参，返回 `string \| null`（当前选中账户 ID）；启动 Splash 跟踪期间计入初始任务；失败记录日志并返回 `null` |
+| `setSelectedAccount` | accountService.ts:587 | 蒙版引导预览期间直接返回 `true`（不写真实配置）；否则 invoke `set_selected_account`，参数 `{accountId}`，返回 `boolean`；失败返回 `false` |
 | `checkAndRefreshCred` | accountService.ts:526 | invoke `check_and_refresh_cred`，参数 `{userId}`，返回 `[cred, token] \| null`（`null` 表示无需刷新）；失败记录日志后**重新 throw** |
 | `deleteSklandAccount` | accountService.ts（新增） | invoke `delete_skland_account`，参数 `{userId}`，返回 `boolean`（账号不存在为 `false`）；**彻底删除**父账户 + 全部角色 + 全部凭据，与 `logoutAccount`（只解绑单角色）不同 |
 | `authorizeRoleU8Token` | accountService.ts:615 | invoke `authorize_role_u8token`，参数 `{roleId}`，返回 `RoleU8AuthResult`（`status` ∈ `authorized` / `failed`，另有 `message`）；失败返回 `{status:"failed", message}`。**带 20s 上限**（`U8_AUTH_TIMEOUT_MS`）：用 `Promise.race` 与一个超时 promise 竞速，超时返回 `{status:"failed", message: U8_AUTH_TIMEOUT_MESSAGE}`（`"timeout"`），并在 `finally` 清定时器；后台请求仍会跑完，重试安全（授权是幂等开关写入） |
@@ -53,7 +52,7 @@
 - 缓存策略：无前端缓存，每次调用直接 IPC；森空岛游戏列表的缓存由后端负责（`getSklandGames` 的 `force` 参数控制强制刷新）。
 - 错误处理不统一：`getSklandUserInfo`、`getSklandGames` 不捕获错误；`saveSelectedRoles`、`checkAndRefreshCred` 记录日志后 rethrow；其余函数均吞掉错误并返回空值/false。
 - 账户可用性：`getAccounts`/`refreshAccounts`/三个登录入口在成功时清除不可用状态，失败时标记（详见 `src/utils/accountAvailability.ts`）。
-- 蒙版引导示例预览：`isGuidePreviewActive()` 为真时，`getAccounts`、`getSklandAccounts`、`refreshAccounts`、`getSelectedAccount` 在进入 `invoke` 前返回本地示例数据（分别见 :285、:296、:415、:591），避免引导展示页面时触发账户接口；预览关闭后下次调用自动恢复真实 IPC。
+- 蒙版引导示例预览：`isGuidePreviewActive()` 为真时，`getAccounts`、`getSklandAccounts`、`refreshAccounts`、`getSelectedAccount` 在进入 `invoke` 前返回 `@/data/guideSnapshot` 的离线快照账户数据，`setSelectedAccount` 直接返回 `true` 不落盘，避免引导展示页面时触发账户接口或污染配置；预览关闭后下次调用自动恢复真实 IPC。
 
 ## `src/utils/configService.ts`
 **职责**：通用键值配置读写层，封装 Tauri `get_config`/`set_config`/`remove_config`/`get_all_configs`/`get_secret_storage_status`，并在 Tauri 调用失败时自动降级到浏览器 `localStorage`（开发环境兜底）。
@@ -296,30 +295,30 @@
 ## `src/utils/tabService.ts`
 **职责**：仪表盘标签页（Tab）的 CRUD，数据整体存放在配置键 `dashboard_tabs`，当前激活标签存放在 `dashboard_active_tab`。
 **导出**：`getAllTabs`、`saveTabs`、`getActiveTabId`、`setActiveTabId`、`addTab`、`removeTab`、`updateTab`。
-**主要依赖**：`./configService` 的 `getConfig`/`setConfig`/`removeConfig`、`@/types/dashboard` 的 `DashboardTab`、`uuid` 的 `v4`。
+**主要依赖**：`./configService` 的 `getConfig`/`setConfig`/`removeConfig`、`@/types/dashboard` 的 `DashboardTab`、`uuid` 的 `v4`、`@/stores/guidePreview`（`isGuidePreviewActive`）、`@/data/guideSnapshot`（`getGuideAllTabs`/`getGuideActiveTabId`）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `getAllTabs` | tabService.ts:8 | `getConfig<DashboardTab[]>('dashboard_tabs')`（→ invoke `get_config`），无数据返回 `[]`；配置读取失败由 `getConfig` 降级 localStorage |
-| `saveTabs` | tabService.ts:13 | `setConfig('dashboard_tabs', tabs)`（→ invoke `set_config`），返回 `void`；失败由 `setConfig` 降级写 localStorage |
-| `getActiveTabId` | tabService.ts:17 | `getConfig<string>('dashboard_active_tab')`，无数据返回 `null` |
-| `setActiveTabId` | tabService.ts:22 | 传入非空 id 时 `setConfig('dashboard_active_tab', id)`；传 `null` 时 `removeConfig('dashboard_active_tab')`（→ invoke `remove_config`）；返回 `void` |
-| `addTab` | tabService.ts:30 | 读全量 tabs → 新建 `{id:uuidv4(), name, icon, tags, cards:[], defaultRoleId, createdAt, updatedAt}`（`tags` 默认 `[]`）→ `saveTabs` → 返回新 `DashboardTab` |
-| `removeTab` | tabService.ts:53 | 按 `tabId` 过滤后保存；若被删的是激活标签则 `setActiveTabId(null)` 清除激活态；返回 `void` |
-| `updateTab` | tabService.ts:63 | 局部更新 `name`/`icon`/`tags`/`defaultRoleId` 并刷新 `updatedAt`；`tabId` 不存在时直接 return（不保存）；返回 `void` |
+| `getAllTabs` | tabService.ts:10 | 蒙版引导预览期间返回 `getGuideAllTabs()`（离线快照标签列表）；否则 `getConfig<DashboardTab[]>('dashboard_tabs')`（→ invoke `get_config`），无数据返回 `[]`；配置读取失败由 `getConfig` 降级 localStorage |
+| `saveTabs` | tabService.ts:16 | 蒙版引导预览期间直接 `return`（不写配置）；否则 `setConfig('dashboard_tabs', tabs)`（→ invoke `set_config`），返回 `void`；失败由 `setConfig` 降级写 localStorage |
+| `getActiveTabId` | tabService.ts:21 | 蒙版引导预览期间返回 `getGuideActiveTabId()`；否则 `getConfig<string>('dashboard_active_tab')`，无数据返回 `null` |
+| `setActiveTabId` | tabService.ts:27 | 蒙版引导预览期间直接 `return`（不写配置）；否则传入非空 id 时 `setConfig('dashboard_active_tab', id)`、传 `null` 时 `removeConfig('dashboard_active_tab')`；返回 `void` |
+| `addTab` | tabService.ts:38 | 读全量 tabs → 新建 `{id:uuidv4(), name, icon, tags, cards:[], defaultRoleId, createdAt, updatedAt}`（`tags` 默认 `[]`）→ `saveTabs` → 返回新 `DashboardTab` |
+| `removeTab` | tabService.ts:60 | 按 `tabId` 过滤后保存；若被删的是激活标签则 `setActiveTabId(null)` 清除激活态；返回 `void` |
+| `updateTab` | tabService.ts:71 | 局部更新 `name`/`icon`/`tags`/`defaultRoleId` 并刷新 `updatedAt`；`tabId` 不存在时直接 return（不保存）；返回 `void` |
 
 **内部结构**：
 
 | 区间 | 内容 |
 | --- | --- |
-| tabService.ts:5-6 | 模块常量 `TABS_KEY = 'dashboard_tabs'`、`ACTIVE_TAB_KEY = 'dashboard_active_tab'`（未导出） |
-| tabService.ts:8-28 | 标签读写与激活标签读写 |
-| tabService.ts:30-76 | `addTab` / `removeTab` / `updateTab` |
+| tabService.ts:6-8 | 模块常量 `TABS_KEY = 'dashboard_tabs'`、`ACTIVE_TAB_KEY = 'dashboard_active_tab'`（未导出） |
+| tabService.ts:10-36 | 标签读写与激活标签读写（前四者含 `isGuidePreviewActive()` 分支） |
+| tabService.ts:38-84 | `addTab` / `removeTab` / `updateTab` |
 
 **备注**：
 - 封装的 invoke 命令（经 `configService`）：`get_config`、`set_config`、`remove_config`。
 - 配置键：`dashboard_tabs`（`DashboardTab[]`，含每个标签的 `cards`）、`dashboard_active_tab`（当前激活标签 id）。
-- 缓存策略：无缓存，整数组全量读写；`saveTabs` 是标签相关数据（含卡片布局）的唯一落盘出口。
+- 缓存策略：无缓存，整数组全量读写；`saveTabs` 是标签相关数据（含卡片布局）的唯一落盘出口。蒙版引导预览期间读接口返回离线快照、写接口（`saveTabs`/`setActiveTabId`）静默 no-op，避免污染真实标签配置。
 
 ## `src/utils/tabSnapshotService.ts`
 **职责**：仪表盘标签页**快照**——离开当前标签页视图时截取主窗口内容区左上角画面并落盘，主界面卡片用其作缩略图。截图经后端 `save_tab_snapshot`（PrintWindow GDI），文件存 `<app_data>/snapshots/<tabId>-<时间戳>.png`，路径映射写配置键 `dashboard_tab_snapshots`。

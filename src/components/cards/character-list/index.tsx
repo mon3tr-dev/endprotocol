@@ -51,6 +51,178 @@ function getSelectedCharacters(
     .slice(0, count);
 }
 
+export interface CharacterListCardViewProps {
+  characters: CharacterItem[];
+  slotCount: number;
+  gridCols: number;
+  isEditMode?: boolean;
+  onOpenSelect: (charId?: string) => void;
+}
+
+export function CharacterListCardView({
+  characters,
+  slotCount,
+  gridCols,
+  isEditMode = false,
+  onOpenSelect,
+}: CharacterListCardViewProps) {
+  const { t } = useTranslation();
+
+  function rarityLineColor(value: string): string {
+    switch (value) {
+      case "6":
+        return "#ff7100";
+      case "5":
+        return "#ffcc00";
+      case "4":
+        return "#b380ff";
+      default:
+        return "transparent";
+    }
+  }
+
+  const ICON_BASE = "/assets/icons";
+  const professionIconUrl = (key: string) =>
+    `${ICON_BASE}/profession/${key}.png`;
+  const propertyIconUrl = (key: string) => `${ICON_BASE}/property/${key}.png`;
+
+  function renderCharSlot(char: CharacterItem) {
+    const data = char.charData;
+    const coverUrl =
+      data.illustrationUrl || data.avatarRtUrl || data.avatarSqUrl;
+    return (
+      <div
+        key={data.id}
+        className="group relative h-full w-full overflow-hidden border border-separator transition-all duration-200 hover:border-blue-400/60 hover:shadow-md cursor-pointer first:rounded-l-[10px] last:rounded-r-[10px]"
+        onClick={(e) => {
+          if (isEditMode) return;
+          e.stopPropagation();
+          onOpenSelect(data.id);
+        }}
+      >
+        <Img
+          src={coverUrl}
+          alt={data.name}
+          className="absolute inset-0 w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+          transparentPlaceholder
+          loading="lazy"
+          draggable={false}
+        />
+        <div className="absolute inset-x-0 top-0 h-1/4 bg-gradient-to-b from-black/60 to-transparent pointer-events-none" />
+
+        {/* 左上：profession + property 图标，无底 */}
+        <div className="absolute top-1.5 left-1.5 z-10 flex flex-col gap-0.5">
+          <img
+            src={professionIconUrl(data.profession.key)}
+            alt={data.profession.value}
+            title={data.profession.value}
+            className="w-6 h-6 object-contain drop-shadow-[0_1px_1px_rgba(0,0,0,0.6)]"
+            onError={(e) => {
+              (e.currentTarget as HTMLImageElement).style.visibility = "hidden";
+            }}
+          />
+          <img
+            src={propertyIconUrl(data.property.key)}
+            alt={data.property.value}
+            title={data.property.value}
+            className="w-6 h-6 object-contain drop-shadow-[0_1px_1px_rgba(0,0,0,0.6)]"
+            onError={(e) => {
+              (e.currentTarget as HTMLImageElement).style.visibility = "hidden";
+            }}
+          />
+        </div>
+
+        {/* 右下：potential 图标（potential 为 0 时不显示） */}
+        {char.potentialLevel != null && char.potentialLevel > 0 && (
+          <div className="absolute bottom-9 right-2 z-10">
+            <img
+              src={`/assets/icons/potential/potential_${char.potentialLevel}.png`}
+              alt=""
+              className="w-10 h-10 object-contain"
+            />
+          </div>
+        )}
+
+        {/* 底栏：透明背景 + 等级/phase（左侧）+ 名字（右侧）+ 稀有度色条 */}
+        <div className="absolute inset-x-0 bottom-0 z-10">
+          <div className="px-1.5 pt-4 pb-1 flex items-end gap-2">
+            <div className="flex items-center gap-1 shrink-0">
+              {char.evolvePhase != null && (
+                <img
+                  src={`/assets/icons/evolve/phase-${char.evolvePhase}.png`}
+                  alt=""
+                  className="w-5 h-5 object-contain drop-shadow-[0_1px_1px_rgba(0,0,0,0.6)]"
+                />
+              )}
+              {char.level != null && (
+                <span className="text-sm font-bold text-gray-800 drop-shadow-[0_1px_1px_rgba(255,255,255,0.6)]">
+                  Lv.{char.level}
+                </span>
+              )}
+            </div>
+            <span className="flex-1 min-w-0 text-xs font-medium text-white truncate text-right drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]">
+              {data.name}
+            </span>
+          </div>
+          <div
+            style={{
+              borderBottom: "3px solid " + rarityLineColor(data.rarity.value),
+              width: "100%",
+            }}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <GlassCard
+        className="p-0  border border-separator/90 h-full w-full select-none cursor-pointer hover:shadow-md transition-shadow rounded-[10px] overflow-hidden"
+        isPressable
+        onPress={() => !isEditMode && onOpenSelect()}
+      >
+        <div
+          className="grid flex-1 min-h-0 h-full"
+          style={{ gridTemplateColumns: `repeat(${gridCols}, minmax(0, 1fr))` }}
+        >
+          {characters.map(renderCharSlot)}
+
+          {Array.from({
+            length: Math.max(0, slotCount - characters.length),
+          }).map((_, index) => (
+            <div
+              key={`empty-${index}`}
+              className="h-full flex flex-col items-center justify-center cursor-pointer lg-hoverable-soft/60 first:rounded-l-[10px] last:rounded-r-[10px]"
+              onClick={(e) => {
+                e.stopPropagation();
+                !isEditMode && onOpenSelect();
+              }}
+            >
+              <svg
+                className="w-6 h-6 mb-1 text-foreground opacity-70"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={1.5}
+                  d="M12 4v16m8-8H4"
+                />
+              </svg>
+              <span className="text-foreground text-xs">
+                {t("card:empty_slot")}
+              </span>
+            </div>
+          ))}
+        </div>
+      </GlassCard>
+    </>
+  );
+}
+
 export default function CharacterListCard({
   roleId,
   cardId,
@@ -222,114 +394,6 @@ export default function CharacterListCard({
     }
   };
 
-  function rarityLineColor(value: string): string {
-    switch (value) {
-      case "6":
-        return "#ff7100";
-      case "5":
-        return "#ffcc00";
-      case "4":
-        return "#b380ff";
-      default:
-        return "transparent";
-    }
-  }
-
-  const ICON_BASE = "/assets/icons";
-  const professionIconUrl = (key: string) =>
-    `${ICON_BASE}/profession/${key}.png`;
-  const propertyIconUrl = (key: string) => `${ICON_BASE}/property/${key}.png`;
-
-  function renderCharSlot(char: CharacterItem) {
-    const data = char.charData;
-    const coverUrl =
-      data.illustrationUrl || data.avatarRtUrl || data.avatarSqUrl;
-    return (
-      <div
-        key={data.id}
-        className="group relative h-full w-full overflow-hidden border border-separator transition-all duration-200 hover:border-blue-400/60 hover:shadow-md cursor-pointer first:rounded-l-[10px] last:rounded-r-[10px]"
-        onClick={(e) => {
-          if (isEditMode) return;
-          e.stopPropagation();
-          setPreopenCharId(data.id);
-          setIsModalOpen(true);
-        }}
-      >
-        <Img
-          src={coverUrl}
-          alt={data.name}
-          className="absolute inset-0 w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-          transparentPlaceholder
-          loading="lazy"
-          draggable={false}
-        />
-        <div className="absolute inset-x-0 top-0 h-1/4 bg-gradient-to-b from-black/60 to-transparent pointer-events-none" />
-
-        {/* 左上：profession + property 图标，无底 */}
-        <div className="absolute top-1.5 left-1.5 z-10 flex flex-col gap-0.5">
-          <img
-            src={professionIconUrl(data.profession.key)}
-            alt={data.profession.value}
-            title={data.profession.value}
-            className="w-6 h-6 object-contain drop-shadow-[0_1px_1px_rgba(0,0,0,0.6)]"
-            onError={(e) => {
-              (e.currentTarget as HTMLImageElement).style.visibility = "hidden";
-            }}
-          />
-          <img
-            src={propertyIconUrl(data.property.key)}
-            alt={data.property.value}
-            title={data.property.value}
-            className="w-6 h-6 object-contain drop-shadow-[0_1px_1px_rgba(0,0,0,0.6)]"
-            onError={(e) => {
-              (e.currentTarget as HTMLImageElement).style.visibility = "hidden";
-            }}
-          />
-        </div>
-
-        {/* 右下：potential 图标（potential 为 0 时不显示） */}
-        {char.potentialLevel != null && char.potentialLevel > 0 && (
-          <div className="absolute bottom-9 right-2 z-10">
-            <img
-              src={`/assets/icons/potential/potential_${char.potentialLevel}.png`}
-              alt=""
-              className="w-10 h-10 object-contain"
-            />
-          </div>
-        )}
-
-        {/* 底栏：透明背景 + 等级/phase（左侧）+ 名字（右侧）+ 稀有度色条 */}
-        <div className="absolute inset-x-0 bottom-0 z-10">
-          <div className="px-1.5 pt-4 pb-1 flex items-end gap-2">
-            <div className="flex items-center gap-1 shrink-0">
-              {char.evolvePhase != null && (
-                <img
-                  src={`/assets/icons/evolve/phase-${char.evolvePhase}.png`}
-                  alt=""
-                  className="w-5 h-5 object-contain drop-shadow-[0_1px_1px_rgba(0,0,0,0.6)]"
-                />
-              )}
-              {char.level != null && (
-                <span className="text-sm font-bold text-gray-800 drop-shadow-[0_1px_1px_rgba(255,255,255,0.6)]">
-                  Lv.{char.level}
-                </span>
-              )}
-            </div>
-            <span className="flex-1 min-w-0 text-xs font-medium text-white truncate text-right drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]">
-              {data.name}
-            </span>
-          </div>
-          <div
-            style={{
-              borderBottom: "3px solid " + rarityLineColor(data.rarity.value),
-              width: "100%",
-            }}
-          />
-        </div>
-      </div>
-    );
-  }
-
   if (isLoading) {
     return (
       <GlassCard className="p-6  border border-separator/90 h-full w-full flex items-center justify-center">
@@ -358,48 +422,16 @@ export default function CharacterListCard({
 
   return (
     <>
-      <GlassCard
-        className="p-0  border border-separator/90 h-full w-full select-none cursor-pointer hover:shadow-md transition-shadow rounded-[10px] overflow-hidden"
-        isPressable
-        onPress={() => !isEditMode && setIsModalOpen(true)}
-      >
-        <div
-          className="grid flex-1 min-h-0 h-full"
-          style={{ gridTemplateColumns: `repeat(${gridCols}, minmax(0, 1fr))` }}
-        >
-          {selectedCharacters.map(renderCharSlot)}
-
-          {Array.from({
-            length: Math.max(0, slotCount - selectedCharacters.length),
-          }).map((_, index) => (
-            <div
-              key={`empty-${index}`}
-              className="h-full flex flex-col items-center justify-center cursor-pointer lg-hoverable-soft/60 first:rounded-l-[10px] last:rounded-r-[10px]"
-              onClick={(e) => {
-                e.stopPropagation();
-                !isEditMode && setIsModalOpen(true);
-              }}
-            >
-              <svg
-                className="w-6 h-6 mb-1 text-foreground opacity-70"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={1.5}
-                  d="M12 4v16m8-8H4"
-                />
-              </svg>
-              <span className="text-foreground text-xs">
-                {t("card:empty_slot")}
-              </span>
-            </div>
-          ))}
-        </div>
-      </GlassCard>
+      <CharacterListCardView
+        characters={selectedCharacters}
+        slotCount={slotCount}
+        gridCols={gridCols}
+        isEditMode={isEditMode}
+        onOpenSelect={(charId) => {
+          if (charId !== undefined) setPreopenCharId(charId);
+          setIsModalOpen(true);
+        }}
+      />
 
       <CharSelectModal
         isOpen={isModalOpen}
@@ -501,6 +533,7 @@ export default function CharacterListCard({
           </GlassButton>
         </CustomModalFooter>
       </CustomModal>
+
     </>
   );
 }

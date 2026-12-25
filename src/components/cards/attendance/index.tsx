@@ -79,8 +79,8 @@ export interface AttendanceData {
   tomorrowIndex: number | null;
 }
 
-type AttendanceState = "loading" | "signed" | "unsigned" | "error";
-type SignPhase = "idle" | "spinning" | "completing" | "done";
+export type AttendanceState = "loading" | "signed" | "unsigned" | "error";
+export type SignPhase = "idle" | "spinning" | "completing" | "done";
 
 /**
  * 解析签到响应 —— 同时兼容两个游戏的返回：
@@ -182,11 +182,290 @@ export function rewardAt(
   return { ...info, count: entry.count || info.count };
 }
 
+export interface AttendanceCardViewProps {
+  selectedAccount?: Account | null;
+  selectedRoleId?: string;
+  attendanceData: AttendanceData | null;
+  attendanceState: AttendanceState;
+  signPhase?: SignPhase;
+  autoSignEnabled?: boolean;
+  onOpenRewards: () => void;
+  onOpenSettings: () => void;
+  onSignIn: () => void;
+  onRefresh: () => void;
+}
+
+export function AttendanceCardView({
+  selectedAccount,
+  selectedRoleId,
+  attendanceData,
+  attendanceState,
+  signPhase = "idle",
+  autoSignEnabled = false,
+  onOpenRewards,
+  onOpenSettings,
+  onSignIn,
+  onRefresh,
+}: AttendanceCardViewProps) {
+  const { t, i18n } = useTranslation();
+  const lang = i18n.language;
+
+  const todayReward = useMemo(
+    () => rewardAt(attendanceData, attendanceData?.todayIndex ?? null),
+    [attendanceData],
+  );
+
+  const todayClaimed = useMemo(() => {
+    if (!attendanceData || attendanceData.todayIndex === null) return false;
+    return Boolean(attendanceData.calendar[attendanceData.todayIndex]?.done);
+  }, [attendanceData]);
+
+  const tomorrowReward = useMemo(
+    () => rewardAt(attendanceData, attendanceData?.tomorrowIndex ?? null),
+    [attendanceData],
+  );
+
+  const tomorrowClaimed = useMemo(() => {
+    if (!attendanceData || attendanceData.tomorrowIndex === null) return false;
+    return Boolean(attendanceData.calendar[attendanceData.tomorrowIndex]?.done);
+  }, [attendanceData]);
+
+  const showSignButton = attendanceState === "unsigned" && signPhase === "idle";
+  const isSpinning = signPhase === "spinning" || signPhase === "completing";
+  const isDone = signPhase === "done" || attendanceState === "signed";
+
+  const R = 22;
+  const CIRCUMFERENCE = 2 * Math.PI * R;
+  const circleProps = { cx: 26, cy: 26, r: R, fill: "none", strokeWidth: 3 };
+
+  function renderRewardBox(
+    label: string,
+    reward: ResourceInfo | null,
+    claimed: boolean,
+  ) {
+    return (
+      <div className="flex-1 min-w-0">
+        <p className="text-[9px] text-muted mb-1">{label}</p>
+        {reward ? (
+          <div className={`flex items-center gap-1.5 ${claimed ? "opacity-40" : ""}`}>
+            <div className="relative w-6 h-6 shrink-0">
+              <Img
+                src={reward.icon}
+                alt={reward.name}
+                className="w-full h-full object-contain rounded"
+              />
+              {claimed && (
+                <div className="absolute inset-0 flex items-center justify-center">
+                  <svg className="w-5 h-5 text-default-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={3}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                  </svg>
+                </div>
+              )}
+            </div>
+            <div className="min-w-0 leading-tight">
+              <p className="text-[10px] font-medium truncate">{reward.name}</p>
+              <p className="text-[10px] text-muted">{reward.count}</p>
+            </div>
+          </div>
+        ) : (
+          <p className="text-[10px] text-muted">--</p>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <GlassCard className="p-0  border border-separator/90 h-full w-full select-none rounded-[10px] overflow-hidden flex flex-col">
+        <div
+          className="flex h-full p-2.5 gap-2.5 cursor-pointer"
+          onClick={onOpenRewards}
+        >
+          <div className="flex items-center justify-center shrink-0 w-[68px]">
+            {!selectedRoleId ? (
+              <div className="flex flex-col items-center gap-1.5">
+                <svg className="w-6 h-6 text-muted opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.5}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+                </svg>
+                <GlassButton size="sm" variant="secondary" className="text-[9px] !h-5 !min-w-0 !px-1.5" onPress={onOpenSettings}>
+                  {t("card:attendance_select_account")}
+                </GlassButton>
+              </div>
+            ) : attendanceState === "error" && signPhase === "idle" ? (
+              <div className="flex flex-col items-center gap-1.5">
+                <svg className="w-5 h-5 text-danger-text opacity-60" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.5}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
+                </svg>
+                <GlassButton size="sm" variant="secondary" className="text-[9px] !h-5 !min-w-0 !px-1.5" onPress={onRefresh}>
+                  {t("card:attendance_refresh")}
+                </GlassButton>
+              </div>
+            ) : attendanceState === "loading" && signPhase === "idle" ? (
+              <div className="relative w-[68px] h-[68px]">
+                <svg className="w-[68px] h-[68px]" viewBox="0 0 52 52">
+                  <circle
+                    cx={26} cy={26} r={22}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={3}
+                    className="text-warning/20"
+                  />
+                  <circle
+                    cx={26} cy={26} r={22}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={3}
+                    strokeLinecap="round"
+                    strokeDasharray={`${2 * Math.PI * 22 * 0.25} ${2 * Math.PI * 22 * 0.75}`}
+                    className="text-warning-text"
+                    style={{
+                      transformOrigin: "26px 26px",
+                      transform: "rotate(-90deg)",
+                      animation: "attendance-spin-arc 1s linear infinite",
+                    }}
+                  />
+                </svg>
+              </div>
+            ) : showSignButton ? (
+              <div
+                className="flex flex-col items-center cursor-pointer hover:opacity-70 transition-opacity"
+                onClick={(e) => { e.stopPropagation(); onSignIn(); }}
+              >
+                <svg className="w-9 h-9 text-warning-text" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0115.75 21H5.25A2.25 2.25 0 013 18.75V8.25A2.25 2.25 0 015.25 6H10" />
+                </svg>
+              </div>
+            ) : (
+              <div className="relative w-[68px] h-[68px]">
+                <svg className="w-[68px] h-[68px]" viewBox="0 0 52 52">
+                  {isSpinning && (
+                    <circle
+                      {...circleProps}
+                      stroke="currentColor"
+                      strokeLinecap="round"
+                      strokeDasharray={`${CIRCUMFERENCE * 0.25} ${CIRCUMFERENCE * 0.75}`}
+                      strokeDashoffset="0"
+                      className="text-warning-text"
+                      style={{
+                        transformOrigin: "26px 26px",
+                        transform: "rotate(-90deg)",
+                        animation: "attendance-spin-arc 1s linear infinite",
+                      }}
+                    />
+                  )}
+
+                  {isDone && (
+                    <>
+                      <circle
+                        {...circleProps}
+                        stroke="currentColor"
+                        className="text-success-text"
+                        style={{
+                          animation: "attendance-ring-in 0.35s ease-out forwards",
+                          transformOrigin: "26px 26px",
+                          transform: "scale(0)",
+                          opacity: 0,
+                        }}
+                      />
+                      <path
+                        d="M18 26l5 5 11-11"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="4"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="text-success-text"
+                        style={{
+                          animation: "attendance-check-in 0.35s ease-out 0.25s forwards",
+                          strokeDasharray: "20",
+                          strokeDashoffset: "20",
+                          opacity: 0,
+                        }}
+                      />
+                    </>
+                  )}
+                </svg>
+              </div>
+            )}
+          </div>
+
+          <div className="flex-1 flex flex-col min-w-0 gap-1.5">
+            {selectedAccount ? (
+              <div
+                className="flex items-center gap-1.5 cursor-pointer hover:opacity-70 transition-opacity"
+                onClick={(e) => { e.stopPropagation(); onOpenSettings(); }}
+              >
+                <div className="w-5 h-5 rounded overflow-hidden shrink-0">
+                  {selectedAccount.avatar ? (
+                    <Img
+                      src={selectedAccount.avatar}
+                      alt={selectedAccount.nickname}
+                      className="w-full h-full avatar-feather"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-[7px] text-muted font-semibold">
+                      {selectedAccount.nickname.charAt(0)}
+                    </div>
+                  )}
+                </div>
+                <div className="min-w-0 leading-tight">
+                  <p className="text-[11px] font-medium truncate">
+                    <AccountNameLine game={selectedAccount.game}>
+                      {selectedAccount.nickname}
+                    </AccountNameLine>
+                  </p>
+                  <p className="text-[9px] text-muted truncate">
+                    {resolveServerLabel(selectedAccount.server, lang)}
+                    {selectedRoleId && autoSignEnabled && (
+                      <span className="ml-1 text-[8px] text-success-text">●</span>
+                    )}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div
+                className="flex items-center gap-1 cursor-pointer hover:opacity-70 transition-opacity"
+                onClick={(e) => { e.stopPropagation(); onOpenSettings(); }}
+              >
+                <svg className="w-4 h-4 text-muted" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.5}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+                </svg>
+                <span className="text-[10px] text-muted">{t("card:attendance_no_account")}</span>
+              </div>
+            )}
+
+            <div className="flex gap-2 flex-1">
+              {renderRewardBox(t("card:attendance_today"), todayReward, todayClaimed)}
+              <div className="w-px bg-separator self-stretch" />
+              {renderRewardBox(t("card:attendance_tomorrow"), tomorrowReward, tomorrowClaimed)}
+            </div>
+          </div>
+        </div>
+      </GlassCard>
+
+      <style>{`
+        @keyframes attendance-spin-arc {
+          from { transform: rotate(-90deg); }
+          to { transform: rotate(270deg); }
+        }
+        @keyframes attendance-ring-in {
+          from { transform: scale(0); opacity: 0; }
+          to { transform: scale(1); opacity: 1; }
+        }
+        @keyframes attendance-check-in {
+          from { stroke-dashoffset: 20; opacity: 0; }
+          to { stroke-dashoffset: 0; opacity: 1; }
+        }
+      `}</style>
+    </>
+  );
+}
+
 export default function AttendanceCard({
   roleId: _roleId,
   cardId,
 }: BaseCardProps) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [settings, setSettings] = useState<AttendanceCardSettings>({});
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
@@ -217,7 +496,6 @@ export default function AttendanceCard({
     return found?.game === "arknights" ? "arknights" : "endfield";
   }, []);
 
-  const lang = i18n.language;
 
   const checkAutoSign = useCallback(async (roleId: string | undefined) => {
     if (roleId) {
@@ -429,27 +707,6 @@ export default function AttendanceCard({
     () => accountCache.find((a) => a.id === settings.selectedRoleId),
     [accountCache, settings.selectedRoleId],
   );
-
-  const todayReward = useMemo(
-    () => rewardAt(attendanceData, attendanceData?.todayIndex ?? null),
-    [attendanceData],
-  );
-
-  const todayClaimed = useMemo(() => {
-    if (!attendanceData || attendanceData.todayIndex === null) return false;
-    return Boolean(attendanceData.calendar[attendanceData.todayIndex]?.done);
-  }, [attendanceData]);
-
-  const tomorrowReward = useMemo(
-    () => rewardAt(attendanceData, attendanceData?.tomorrowIndex ?? null),
-    [attendanceData],
-  );
-
-  const tomorrowClaimed = useMemo(() => {
-    if (!attendanceData || attendanceData.tomorrowIndex === null) return false;
-    return Boolean(attendanceData.calendar[attendanceData.tomorrowIndex]?.done);
-  }, [attendanceData]);
-
   if (!settingsLoaded) {
     return (
       <GlassCard className="p-3  border border-separator/90 h-full w-full flex items-center justify-center">
@@ -463,218 +720,20 @@ export default function AttendanceCard({
     );
   }
 
-  const showSignButton = attendanceState === "unsigned" && signPhase === "idle";
-  const isSpinning = signPhase === "spinning" || signPhase === "completing";
-  const isDone = signPhase === "done" || attendanceState === "signed";
-
-  const R = 22;
-  const CIRCUMFERENCE = 2 * Math.PI * R;
-  const circleProps = { cx: 26, cy: 26, r: R, fill: "none", strokeWidth: 3 };
-
-  function renderRewardBox(
-    label: string,
-    reward: ResourceInfo | null,
-    claimed: boolean,
-  ) {
-    return (
-      <div className="flex-1 min-w-0">
-        <p className="text-[9px] text-muted mb-1">{label}</p>
-        {reward ? (
-          <div className={`flex items-center gap-1.5 ${claimed ? "opacity-40" : ""}`}>
-            <div className="relative w-6 h-6 shrink-0">
-              <Img
-                src={reward.icon}
-                alt={reward.name}
-                className="w-full h-full object-contain rounded"
-              />
-              {claimed && (
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <svg className="w-5 h-5 text-default-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={3}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                  </svg>
-                </div>
-              )}
-            </div>
-            <div className="min-w-0 leading-tight">
-              <p className="text-[10px] font-medium truncate">{reward.name}</p>
-              <p className="text-[10px] text-muted">{reward.count}</p>
-            </div>
-          </div>
-        ) : (
-          <p className="text-[10px] text-muted">--</p>
-        )}
-      </div>
-    );
-  }
-
   return (
     <>
-      <GlassCard className="p-0  border border-separator/90 h-full w-full select-none rounded-[10px] overflow-hidden flex flex-col">
-        <div
-          className="flex h-full p-2.5 gap-2.5 cursor-pointer"
-          onClick={openRewardsModal}
-        >
-          <div className="flex items-center justify-center shrink-0 w-[68px]">
-            {!settings.selectedRoleId ? (
-              <div className="flex flex-col items-center gap-1.5">
-                <svg className="w-6 h-6 text-muted opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.5}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
-                </svg>
-                <GlassButton size="sm" variant="secondary" className="text-[9px] !h-5 !min-w-0 !px-1.5" onPress={openSettings}>
-                  {t("card:attendance_select_account")}
-                </GlassButton>
-              </div>
-            ) : attendanceState === "error" && signPhase === "idle" ? (
-              <div className="flex flex-col items-center gap-1.5">
-                <svg className="w-5 h-5 text-danger-text opacity-60" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.5}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
-                </svg>
-                <GlassButton size="sm" variant="secondary" className="text-[9px] !h-5 !min-w-0 !px-1.5" onPress={fetchAttendance}>
-                  {t("card:attendance_refresh")}
-                </GlassButton>
-              </div>
-            ) : attendanceState === "loading" && signPhase === "idle" ? (
-              <div className="relative w-[68px] h-[68px]">
-                <svg className="w-[68px] h-[68px]" viewBox="0 0 52 52">
-                  <circle
-                    cx={26} cy={26} r={22}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={3}
-                    className="text-warning/20"
-                  />
-                  <circle
-                    cx={26} cy={26} r={22}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={3}
-                    strokeLinecap="round"
-                    strokeDasharray={`${2 * Math.PI * 22 * 0.25} ${2 * Math.PI * 22 * 0.75}`}
-                    className="text-warning-text"
-                    style={{
-                      transformOrigin: "26px 26px",
-                      transform: "rotate(-90deg)",
-                      animation: "attendance-spin-arc 1s linear infinite",
-                    }}
-                  />
-                </svg>
-              </div>
-            ) : showSignButton ? (
-              <div
-                className="flex flex-col items-center cursor-pointer hover:opacity-70 transition-opacity"
-                onClick={(e) => { e.stopPropagation(); handleSignIn(); }}
-              >
-                <svg className="w-9 h-9 text-warning-text" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0115.75 21H5.25A2.25 2.25 0 013 18.75V8.25A2.25 2.25 0 015.25 6H10" />
-                </svg>
-              </div>
-            ) : (
-              <div className="relative w-[68px] h-[68px]">
-                <svg className="w-[68px] h-[68px]" viewBox="0 0 52 52">
-                  {isSpinning && (
-                    <circle
-                      {...circleProps}
-                      stroke="currentColor"
-                      strokeLinecap="round"
-                      strokeDasharray={`${CIRCUMFERENCE * 0.25} ${CIRCUMFERENCE * 0.75}`}
-                      strokeDashoffset="0"
-                      className="text-warning-text"
-                      style={{
-                        transformOrigin: "26px 26px",
-                        transform: "rotate(-90deg)",
-                        animation: "attendance-spin-arc 1s linear infinite",
-                      }}
-                    />
-                  )}
-
-                  {isDone && (
-                    <>
-                      <circle
-                        {...circleProps}
-                        stroke="currentColor"
-                        className="text-success-text"
-                        style={{
-                          animation: "attendance-ring-in 0.35s ease-out forwards",
-                          transformOrigin: "26px 26px",
-                          transform: "scale(0)",
-                          opacity: 0,
-                        }}
-                      />
-                      <path
-                        d="M18 26l5 5 11-11"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="4"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        className="text-success-text"
-                        style={{
-                          animation: "attendance-check-in 0.35s ease-out 0.25s forwards",
-                          strokeDasharray: "20",
-                          strokeDashoffset: "20",
-                          opacity: 0,
-                        }}
-                      />
-                    </>
-                  )}
-                </svg>
-              </div>
-            )}
-          </div>
-
-          <div className="flex-1 flex flex-col min-w-0 gap-1.5">
-            {selectedAccount ? (
-              <div
-                className="flex items-center gap-1.5 cursor-pointer hover:opacity-70 transition-opacity"
-                onClick={(e) => { e.stopPropagation(); openSettings(); }}
-              >
-                <div className="w-5 h-5 rounded overflow-hidden shrink-0">
-                  {selectedAccount.avatar ? (
-                    <Img
-                      src={selectedAccount.avatar}
-                      alt={selectedAccount.nickname}
-                      className="w-full h-full avatar-feather"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-[7px] text-muted font-semibold">
-                      {selectedAccount.nickname.charAt(0)}
-                    </div>
-                  )}
-                </div>
-                <div className="min-w-0 leading-tight">
-                  <p className="text-[11px] font-medium truncate">
-                    <AccountNameLine game={selectedAccount.game}>
-                      {selectedAccount.nickname}
-                    </AccountNameLine>
-                  </p>
-                  <p className="text-[9px] text-muted truncate">
-                    {resolveServerLabel(selectedAccount.server, lang)}
-                    {settings.selectedRoleId && autoSignEnabled && (
-                      <span className="ml-1 text-[8px] text-success-text">●</span>
-                    )}
-                  </p>
-                </div>
-              </div>
-            ) : (
-              <div
-                className="flex items-center gap-1 cursor-pointer hover:opacity-70 transition-opacity"
-                onClick={(e) => { e.stopPropagation(); openSettings(); }}
-              >
-                <svg className="w-4 h-4 text-muted" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.5}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
-                </svg>
-                <span className="text-[10px] text-muted">{t("card:attendance_no_account")}</span>
-              </div>
-            )}
-
-            <div className="flex gap-2 flex-1">
-              {renderRewardBox(t("card:attendance_today"), todayReward, todayClaimed)}
-              <div className="w-px bg-separator self-stretch" />
-              {renderRewardBox(t("card:attendance_tomorrow"), tomorrowReward, tomorrowClaimed)}
-            </div>
-          </div>
-        </div>
-      </GlassCard>
+      <AttendanceCardView
+        selectedAccount={selectedAccount}
+        selectedRoleId={settings.selectedRoleId}
+        attendanceData={attendanceData}
+        attendanceState={attendanceState}
+        signPhase={signPhase}
+        autoSignEnabled={autoSignEnabled}
+        onOpenRewards={openRewardsModal}
+        onOpenSettings={openSettings}
+        onSignIn={handleSignIn}
+        onRefresh={fetchAttendance}
+      />
 
       <AttendanceSettingsModal
         isOpen={showSettingsModal}
@@ -691,20 +750,6 @@ export default function AttendanceCard({
         attendanceData={attendanceData}
       />
 
-      <style>{`
-        @keyframes attendance-spin-arc {
-          from { transform: rotate(-90deg); }
-          to { transform: rotate(270deg); }
-        }
-        @keyframes attendance-ring-in {
-          from { transform: scale(0); opacity: 0; }
-          to { transform: scale(1); opacity: 1; }
-        }
-        @keyframes attendance-check-in {
-          from { stroke-dashoffset: 20; opacity: 0; }
-          to { stroke-dashoffset: 0; opacity: 1; }
-        }
-      `}</style>
     </>
   );
 }

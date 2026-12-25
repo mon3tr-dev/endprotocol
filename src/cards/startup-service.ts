@@ -1,5 +1,6 @@
 import { getConfig, setConfig } from "@/utils/configService";
 import { logInfo, logError } from "@/utils/logger";
+import { isGuidePreviewActive } from "@/stores/guidePreview";
 
 type StartupHandler = (roleId: string) => Promise<void>;
 type StatusListener = (status: { status: "pending" | "running" | "done" | "error"; error?: string }) => void;
@@ -139,6 +140,11 @@ export const CardStartupService = {
    * 若注册表尚未加载（handler 缺失），退回内置实现，避免无卡片场景下静默跳过。
    */
   async runAll() {
+    // 蒙版引导期间只做本地示例展示，绝不触发真实签到等远程 API 请求。
+    if (isGuidePreviewActive()) {
+      logInfo("[Startup] Guide preview active; skipping startup auto-sign tasks", undefined, "StartupService");
+      return;
+    }
     logInfo("[Startup] Running all startup tasks...", undefined, "StartupService");
     const roleIds = await this.getAutoSignUsers();
     if (roleIds.length === 0) {

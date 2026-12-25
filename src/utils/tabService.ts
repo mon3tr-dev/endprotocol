@@ -1,25 +1,31 @@
 import { getConfig, setConfig, removeConfig } from './configService';
 import { DashboardTab } from '@/types/dashboard';
 import { v4 as uuidv4 } from 'uuid';
+import { isGuidePreviewActive } from '@/stores/guidePreview';
+import { getGuideActiveTabId, getGuideAllTabs } from '@/data/guideSnapshot';
 
 const TABS_KEY = 'dashboard_tabs';
 const ACTIVE_TAB_KEY = 'dashboard_active_tab';
 
 export async function getAllTabs(): Promise<DashboardTab[]> {
+  if (isGuidePreviewActive()) return getGuideAllTabs();
   const tabs = await getConfig<DashboardTab[]>(TABS_KEY);
   return tabs ?? [];
 }
 
 export async function saveTabs(tabs: DashboardTab[]): Promise<void> {
+  if (isGuidePreviewActive()) return;
   await setConfig(TABS_KEY, tabs);
 }
 
 export async function getActiveTabId(): Promise<string | null> {
+  if (isGuidePreviewActive()) return getGuideActiveTabId();
   const id = await getConfig<string>(ACTIVE_TAB_KEY);
   return id ?? null;
 }
 
 export async function setActiveTabId(tabId: string | null): Promise<void> {
+  if (isGuidePreviewActive()) return;
   if (tabId) {
     await setConfig(ACTIVE_TAB_KEY, tabId);
   } else {

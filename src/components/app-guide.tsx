@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { MaskGuide } from "@/components/ui/mask-guide";
+import {
+  MaskGuide,
+  type MaskGuidePlacement,
+} from "@/components/ui/mask-guide";
 import {
   AccountIcon,
   BookmarkIcon,
@@ -59,41 +62,67 @@ interface GuideSpec {
   route?: string;
   mode?: LauncherViewMode;
   windowsOnly?: boolean;
+  placement?: MaskGuidePlacement;
 }
 
 const PAGE_SELECTOR = '[data-guide="page-content"]';
+const PAGE_PLACEMENT: MaskGuidePlacement = "bottom-right";
 
 const DATA_SPECS: GuideSpec[] = [
-  { id: "dashboard", selector: PAGE_SELECTOR, route: "/" },
-  { id: "characters", selector: PAGE_SELECTOR, route: "/characters" },
-  { id: "medals", selector: PAGE_SELECTOR, route: "/medals" },
-  { id: "attendance", selector: PAGE_SELECTOR, route: "/attendance" },
-  { id: "gacha", selector: PAGE_SELECTOR, route: "/gacha" },
-  { id: "todo", selector: PAGE_SELECTOR, route: "/todo" },
-  { id: "domain", selector: PAGE_SELECTOR, route: "/domain" },
-  { id: "spaceship", selector: PAGE_SELECTOR, route: "/spaceship" },
-  { id: "recruitment", selector: PAGE_SELECTOR, route: "/recruitment" },
-  { id: "building", selector: PAGE_SELECTOR, route: "/building" },
-  { id: "gamedata", selector: PAGE_SELECTOR, route: "/game-data" },
-  { id: "account", selector: PAGE_SELECTOR, route: "/account" },
-  { id: "settings", selector: PAGE_SELECTOR, route: "/settings" },
+  { id: "dashboard", selector: PAGE_SELECTOR, route: "/", placement: PAGE_PLACEMENT },
+  { id: "characters", selector: PAGE_SELECTOR, route: "/characters", placement: PAGE_PLACEMENT },
+  { id: "medals", selector: PAGE_SELECTOR, route: "/medals", placement: PAGE_PLACEMENT },
+  { id: "attendance", selector: PAGE_SELECTOR, route: "/attendance", placement: PAGE_PLACEMENT },
+  { id: "gacha", selector: PAGE_SELECTOR, route: "/gacha", placement: PAGE_PLACEMENT },
+  { id: "todo", selector: PAGE_SELECTOR, route: "/todo", placement: PAGE_PLACEMENT },
+  { id: "domain", selector: PAGE_SELECTOR, route: "/domain", placement: PAGE_PLACEMENT },
+  { id: "spaceship", selector: PAGE_SELECTOR, route: "/spaceship", placement: PAGE_PLACEMENT },
+  { id: "recruitment", selector: PAGE_SELECTOR, route: "/recruitment", placement: PAGE_PLACEMENT },
+  { id: "building", selector: PAGE_SELECTOR, route: "/building", placement: PAGE_PLACEMENT },
+  { id: "gamedata", selector: PAGE_SELECTOR, route: "/game-data", placement: PAGE_PLACEMENT },
+  { id: "account", selector: PAGE_SELECTOR, route: "/account", placement: PAGE_PLACEMENT },
+  { id: "settings", selector: PAGE_SELECTOR, route: "/settings", placement: PAGE_PLACEMENT },
 ];
 
 const WIDE_SPECS: GuideSpec[] = [
-  { id: "navigation", selector: '[data-guide="sidebar"]', route: "/", mode: "data" },
+  {
+    id: "navigation",
+    selector: '[data-guide="sidebar"]',
+    route: "/",
+    mode: "data",
+    placement: "right",
+  },
   ...DATA_SPECS.map((spec) => ({ ...spec, mode: "data" as const })),
-  { id: "view", selector: '[data-guide="view-switch"]', route: "/", mode: "data" },
+  {
+    id: "view",
+    selector: '[data-guide="view-switch"]',
+    route: "/",
+    mode: "data",
+    placement: "bottom",
+  },
   {
     id: "launcher",
     selector: PAGE_SELECTOR,
     mode: "game",
     windowsOnly: true,
+    placement: "top-left",
   },
-  { id: "community", selector: PAGE_SELECTOR, mode: "skland" },
+  {
+    id: "community",
+    selector: '[data-guide="community-feed"]',
+    mode: "skland",
+    placement: "bottom-right",
+  },
 ];
 
 const NARROW_SPECS: GuideSpec[] = [
-  { id: "navigation", selector: '[data-guide="mobile-nav"]', route: "/", mode: "data" },
+  {
+    id: "navigation",
+    selector: '[data-guide="mobile-nav"]',
+    route: "/",
+    mode: "data",
+    placement: "top",
+  },
   ...DATA_SPECS.map((spec) => ({ ...spec, mode: "data" as const })),
 ];
 
@@ -259,6 +288,7 @@ export default function AppGuide() {
         icon: icons[spec.id],
         title: t(`oobe.guide.steps.${spec.id}.title`),
         description: t(`oobe.guide.steps.${spec.id}.desc`),
+        placement: spec.placement,
       }}
       index={index}
       total={specs.length}

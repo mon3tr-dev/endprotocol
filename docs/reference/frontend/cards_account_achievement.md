@@ -30,7 +30,8 @@
 | --- | --- | --- |
 | `AccountBaseInfo` | index.tsx:22-38 | 基础信息结构：`serverName`/`roleId`/`name`/`createTime`/`saveTime`/`lastLoginTime`/`exp`/`level`/`worldLevel`/`gender`/`avatarUrl`/`mainMission{id,description}`/`charNum`/`weaponNum`/`docNum` |
 | `formatDate` | index.tsx:40-49 | 模块私有：秒级时间戳字符串 → `YYYY-MM-DD`；空串返回 `""`，非数字原样返回 |
-| `AccountInfoCard` | index.tsx:51-333 | 默认导出主组件，内部结构见下 |
+| `AccountInfoCardViewProps` / `AccountInfoCardView` | index.tsx:99 / :108 | 纯展示视图（从 `AccountInfoCard` 抽出的 GlassCard 本体 + 统计行，无 effect/IPC/弹窗）；容器负责 loading/空数据早退并渲染本 View + `CustomModal`，蒙版引导 Dashboard 直接给 View 传快照数据 |
+| `AccountInfoCard` | index.tsx:226 | 默认导出主组件，内部结构见下 |
 | `customRoleId` | index.tsx:57-59 | state，初值 `settings.roleId` |
 | `isRoleSelectOpen` / `accounts` / `copied` | index.tsx:60-62 | 切换账号弹窗开关 / 账户列表 / 复制成功反馈（1.5s 复位） |
 | `effectiveRoleId` | index.tsx:64 | `customRoleId ?? defaultRoleId` |
@@ -114,7 +115,8 @@
 | `DungeonData` | index.tsx:21-25 | `curStamina?` / `maxTs?` / `maxStamina?`（字符串型数值） |
 | `ProgressData` | index.tsx:27-32 | `dungeon`、`bpSystem{curLevel,maxLevel}`、`dailyMission{dailyActivation,maxDailyActivation}`、`weeklyMission{score,total}` |
 | `formatRecoverCountdownFromSec` | index.tsx:34-41 | 模块私有：秒数 → `HH:MM:SS`；≤0 返回 `00:00:00` |
-| `AccountProgressCard` | index.tsx:43-353 | 默认导出主组件 |
+| `AccountProgressCardViewProps` / `AccountProgressCardView` | index.tsx:142 / :149 | 纯展示视图（理智面板 + 三根进度条，派生值由 `nowMs` prop 计算，无 effect/IPC/弹窗）；容器传入实时 `now` 并附带账号选择弹窗，引导 Dashboard 传固定 `nowMs = GUIDE_NOW_MS` |
+| `AccountProgressCard` | index.tsx:317 | 默认导出主组件 |
 | `customRoleId` / `isRoleSelectOpen` / `accounts` | index.tsx:49-53 | 角色覆盖 / 弹窗开关 / 账户列表 |
 | `effectiveRoleId` | index.tsx:55 | `customRoleId ?? defaultRoleId` |
 | `useCardData<ProgressData>` | index.tsx:57-74 | `roleDataService.queryData(effectiveRoleId, "char_detail", ["dungeon","bpSystem","dailyMission","weeklyMission"])`（59-64），结果按键抽取（66-71），空结果返回 `{}` |

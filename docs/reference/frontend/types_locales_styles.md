@@ -159,7 +159,7 @@
 | `FeedImage` / `feedImageThumbnailUrl(image)` | 图片元数据类型与信息流缩略图选择器；优先 `thirdScreen` / `halfScreen` 档，避免列表卡片下载原图 |
 
 ## `src/locales/zh/translation.json`
-**职责**：中文 i18n 资源，共 1893 行、1699 个叶子 key、30 个顶层命名空间；`media_feed_page` 含推荐流、搜索、作者主页、消息中心、收藏、合集、版区 / 话题、网页版评论、创作管理与正文折叠文案；`oobe` 为首次启动引导（5 步骤、语言下拉与功能卡片、账户连接、偏好设置、完成摘要）与主界面蒙版引导（步骤计数、按钮与 17 个功能页面/视图步骤）文案；`oobe.sample.*` 为蒙版引导静态示例页的填充文案（示例徽标/说明、示例账户昵称与各页面卡片/列表/状态假数据）；`settings.developer.*` 含引导回放卡（`guide_title`/`oobe_title`/`oobe_desc`/`mask_guide_title`/`mask_guide_desc`/`replay`）文案。
+**职责**：中文 i18n 资源，共 1628 行、1464 个叶子 key、30 个顶层命名空间；`media_feed_page` 含推荐流、搜索、作者主页、消息中心、收藏、合集、版区 / 话题、网页版评论、创作管理与正文折叠文案；`oobe` 为首次启动引导（5 步骤、语言下拉与功能卡片、账户连接、偏好设置、完成摘要）与主界面蒙版引导（步骤计数、按钮与 17 个功能页面/视图步骤）文案；`oobe.sample.*` 仅保留静态模板左下角角标 `oobe.sample.badge`（示例数据），模板业务文案全部复用各真实页面与 `card` 命名空间的既有 key；`settings.developer.*` 含引导回放卡（`guide_title`/`oobe_title`/`oobe_desc`/`mask_guide_title`/`mask_guide_desc`/`replay`）文案。
 **顶层命名空间清单**（这是重点，要完整列出）：
 
 | 命名空间/key 前缀 | 用途 | 大致行号 |
@@ -200,13 +200,13 @@
 | `recruitment_page.*` | 公开招募页面（**明日方舟**）：栏位 `{{number}}`、四种状态、剩余/完成时间、**联络次数** `hire_refresh`/`{{used}}/{{total}}`/`hire_refresh_ready`、空态 | :160 |
 | `building_page.*` | 基地数据页面（**明日方舟**）：无人机（距补满 `{{time}}`）、宿舍休息、疲劳干员、各设施 `room_*`、`facility_room`/`facility_rooms`/`level_short`（槽位文案）、`facility_not_built`、`hire_refresh_next`/`hire_refresh_ready`、心情/订单/线索、训练室 | :175 |
 | `gamedata_page.*` | 游戏数据页面（**明日方舟**）：主线进度、章节分组 `chapter_type_*`（别传 Side Story / 故事集 Story Collection / 插曲 Intermezzo / 活动 Event）、行内状态 `state_done`/`state_ongoing`、`max_kills`、`medal_progress`、`bp_level`、`relics`（Collectibles）、`bank_invest`（Investments）、`bossrush_name`（Trials for Navigator）、`bossrush_season`（第 N 期 / Season N）、`not_played`（暂无记录） | :214 |
-| `oobe.*` | 首次启动引导（OOBE）：步骤标题/描述/导航、语言与功能卡片、账户空态/连接、偏好设置、完成摘要、动作按钮；以及主界面蒙版引导 `oobe.guide.*`（步骤计数/跳过/返回/下一步/开始使用与 17 个功能页面/视图步骤文案）与静态示例页 `oobe.sample.*`（236 个 key：徽标/说明、示例账户昵称、各路由/前台示例数据）（共 325 个 key） | :1474 |
+| `oobe.*` | 首次启动引导（OOBE）：步骤标题/描述/导航、语言与功能卡片、账户空态/连接、偏好设置、完成摘要、动作按钮；以及主界面蒙版引导 `oobe.guide.*`（步骤计数/跳过/返回/下一步/开始使用与 17 个功能页面/视图步骤文案，39 个叶子 key）与静态模板角标 `oobe.sample.badge`（1 个叶子 key）（共 90 个 key） | :1474 |
 
-- **与 en/translation.json 的 key 差异**：无。zh 与 en 叶子 key 均为 1699 个，键集合完全一致，且两文件结构逐行对齐（行号一一对应）；`media_feed_page` 共 252 个 key。`media_feed_page.expand_body` / `collapse_body`（zh「展开全文」/「收起全文」，en「Read full post」/「Collapse post」）只给帖子详情正文折叠按钮用。
+- **与 en/translation.json 的 key 差异**：无。zh 与 en 叶子 key 均为 1464 个，键集合完全一致，且两文件结构逐行对齐（行号一一对应）；`media_feed_page` 共 280 个 key。`media_feed_page.expand_body` / `collapse_body`（zh「展开全文」/「收起全文」，en「Read full post」/「Collapse post」）只给帖子详情正文折叠按钮用。
 - **异常（两边共有）**：`settings.update` 内存在重复键 —— `latest_version` 同时出现于 :177 与 :187、`release_date` 同时出现于 :179 与 :188。JSON 解析时后者覆盖前者（zh 实际生效值为 :187 的“远端最新版本”、:188 的“发布日期”；en 同理）。建议后续合并为 `latest_version_remote` 之类的独立键。
 
 ## `src/locales/en/translation.json`
-**职责**：英文 i18n 资源，与 zh 文件同为 1893 行、1699 个叶子 key、30 个顶层命名空间，行号与 zh 完全对应（见上表）。
+**职责**：英文 i18n 资源，与 zh 文件同为 1628 行、1464 个叶子 key、30 个顶层命名空间，行号与 zh 完全对应（见上表）。
 - 主要差异仅在文案语言，个别本地化选择值得注意：`settings.characters.cultivation_talents` zh 为“基建技能”而 en 为 “O.M.V. Dijiang Skills”（帝江号相关译名）；`settings.logs.level_*` en 使用大写日志级别（DEBUG/INFO/WARN/ERROR），`source_frontend/source_backend` 缩写为 FE/BE。
 - 同样存在 `settings.update` 的 `latest_version` / `release_date` 重复键（:177/:187、:179/:188），与 zh 完全一致。
 
