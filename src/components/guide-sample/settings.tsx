@@ -18,6 +18,7 @@ import { guideSnapshot } from "@/data/guideSnapshot";
 import { GuideMarker } from "./shared";
 
 const APP_VERSION = "0.1.0";
+const APP_CODENAME = "wafarin";
 const TAURI_VERSION = "2.9.5";
 
 const SECTION_ICON_PATHS: Record<string, ReactNode> = {
@@ -824,7 +825,9 @@ export default function GuideSettings() {
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-success/15 text-success-text border border-success/20">
                     {zh ? "已是最新" : "Up to Date"}
                   </span>
-                  <span className="text-[11px] text-muted">v{APP_VERSION}</span>
+                  <span className="text-[11px] text-muted">
+                    v{APP_VERSION} · {APP_CODENAME}
+                  </span>
                 </div>
               </div>
             </div>

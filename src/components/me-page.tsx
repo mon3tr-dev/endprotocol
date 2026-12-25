@@ -34,7 +34,7 @@ import { isNavVisible } from "@/config/gameSupport";
 import { AccountAvatar } from "@/components/ui/account-avatar";
 import { GameBadge } from "@/components/ui/game-badge";
 import { resolveServerLabel } from "@/types";
-import { getAppVersion } from "@/utils/appInfoService";
+import { APP_CODENAME, getAppVersion } from "@/utils/appInfoService";
 import { runDashboardLeaveHandler } from "@/utils/tabSnapshotService";
 import AddAccountModal from "@/components/add-account-modal";
 import { AccountManagerDrawer } from "@/components/account-manager-drawer";
@@ -421,7 +421,7 @@ export function MePage() {
 
       <p className="pb-2 text-center text-[11px] text-muted/70">
         EndProtocol
-        {version ? ` v${version}` : ""}
+        {version ? ` v${version}` : ""} · {APP_CODENAME}
       </p>
 
       {/* 快捷添加账户：弹 Modal，不跳转账户管理页 */}

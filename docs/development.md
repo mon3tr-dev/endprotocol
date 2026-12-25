@@ -44,7 +44,7 @@ pnpm tauri build
 
 产物位于 `src-tauri/target/release/`，安装包为 NSIS `.exe`（同时生成 updater 签名产物）。
 
-> 版本号由 CI 从 Git 标签注入 `package.json` 与 `src-tauri/tauri.conf.json`，本地构建的版本号无实际意义。
+> 版本号由 CI 从 Git 标签注入 `package.json` 与 `src-tauri/tauri.conf.json`，本地构建的版本号无实际意义。项目版本代号（codename）另存于 `package.json` 的 `codename` 字段（当前 `wafarin`），CI 只改写 `version`、不会覆盖代号；前端经 `vite.config.ts` 的 `__APP_CODENAME__` 与 `src/utils/appInfoService.ts` 的 `APP_CODENAME` 读取。
 
 ### 2.1 Android 构建（移动端）
 
@@ -451,7 +451,7 @@ splash、DevTools 控制台没有任何输出，看起来像"窗口没有内容"
 **发布流水线**在推送 `v*` 标签时触发：
 
 1. **校验 tag 形状**：必须是 `v<major>.<minor>.<patch>` 或带 `-<prerelease>` 后缀，否则中止（channel 判定完全依赖这个后缀）
-2. **同步版本号**：去掉标签的 `v` 前缀，写入 `package.json` 与 `src-tauri/tauri.conf.json`
+2. **同步版本号与读取代号**：去掉标签的 `v` 前缀，写入 `package.json` 与 `src-tauri/tauri.conf.json`；再从 `package.json` 的 `codename` 读取项目版本代号（当前 `wafarin`），组装 Release 标题 `Release v<version> 「<codename>」`（无代号时退回 `Release v<version>`）
 3. **生成更新日志**：按 Conventional Commits 分类，写入 `CHANGELOG.md`
 4. **构建**：Linux x64（ubuntu-24.04）与 Android 签名 release APK（按 ABI 拆分）并行构建；Android 完成后 Windows x64 构建 NSIS 并发布草稿
 5. **生成更新清单**：将桌面 updater 包与 minisign 签名汇总到 Release 的 `latest.json`；Android APK 同理不进 `platforms`（APK 无 minisign 签名，混入会破坏桌面端 manifest 解析），改为顶层 `android` 字段携带各 ABI 条目，见下方 §7.1

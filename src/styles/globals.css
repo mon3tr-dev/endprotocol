@@ -471,9 +471,13 @@
    * 必须有一层与主题同色的压暗保证正文区对比度（见 .dashboard-veil）。
    * 浅色主题用白纱、深色主题用深色纱。 */
   --bg-veil-opacity: 0.45;
+  /* 项目版本代号前景渐变：取自《明日方舟：终末地》华法琳主色调
+   * （血液红 → 宝石蓝），浅色主题用压深档保证对比度；与 index.html 的 Splash 同步。 */
+  --codename-gradient: linear-gradient(100deg, #b52f4a 0%, #971d37 42%, #3243a3 100%);
 }
 .dark {
   --lg-tint: var(--lg-tint-dark);
+  --codename-gradient: linear-gradient(100deg, #e36686 0%, #c7445b 42%, #5f70dc 100%);
   /* 深色基准档与原实现一致（72%）；内容层额外调低倍率到 46%：
    * 深色 tint 本身已把背后压暗，同样实度会比浅色发灰，
    * 只有“内容层更透”才能保持同一套玻璃的语言。 */
@@ -1441,6 +1445,14 @@ html[data-window-radius="self"] {
  * 承载正文的容器各自有实底，文字保持干净的单色，不再加任何阴影。 */
 .adaptive-contrast-text {
   color: var(--foreground);
+}
+/* 版本代号前景（标题栏 + 设置页关于卡）：华法琳配色的纯文字渐变 + Segoe Print 手写体，不用徽标/底色 */
+.codename-accent-text {
+  font-family: "Segoe Print", "Segoe UI", cursive;
+  background: var(--codename-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 /* 文字颜色的对比度兜底。
  *

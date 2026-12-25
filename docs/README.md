@@ -91,6 +91,7 @@
 | 崩溃提示 / 日志导出 / 错因判断 / API 熔断 | `src/utils/crashReporting.ts`、`src/components/crash-report-host.tsx`、`src-tauri/src/utils/{crash,api_health,diagnostics}.rs` | [utils_services_b.md](reference/frontend/utils_services_b.md)、[ui_components.md](reference/frontend/ui_components.md)、[utils.md](reference/backend/utils.md) |
 | 数据模型（结构体定义） | `src-tauri/src/models/` | [models.md](reference/backend/models.md) |
 | TypeScript 类型 | `src/types/` | [types_locales_styles.md](reference/frontend/types_locales_styles.md) |
+| **应用版本 / 项目版本代号** | 版本号由 CI 从 git tag 注入 `package.json` 与 `src-tauri/tauri.conf.json`；代号在 `package.json` 的 `codename`（当前 `wafarin`），经 `vite.config.ts` → `src/utils/appInfoService.ts`（`APP_CODENAME`）供标题栏（名称下方右对齐小字）、设置页关于卡（右侧带日文引号的大号纯文字 `「wafarin」`，位置在版本号旁而非徽标）、「我的」页展示；启动 Splash 另在 `index.html` 静态展示（名称上方左对齐）；Splash/标题栏/设置页代号前景统一用 Segoe Print 手写体 + 华法琳主色调渐变（血液红→宝石蓝，见 `globals.css` 的 `--codename-gradient` 与 `.codename-accent-text`） | [entry_and_app.md](reference/frontend/entry_and_app.md)、[components_dialogs.md](reference/frontend/components_dialogs.md)、[utils_services_b.md](reference/frontend/utils_services_b.md)（appInfoService.ts） |
 | 国际化文案 | `src/locales/{zh,en}/translation.json`、`src/i18n.ts` | [types_locales_styles.md](reference/frontend/types_locales_styles.md) |
 | 全局样式 / 主题变量 / 玻璃拟态 | `src/styles/globals.css`、`src/utils/theme.ts` | [types_locales_styles.md](reference/frontend/types_locales_styles.md)、[utils_services_a.md](reference/frontend/utils_services_a.md) |
 | 通用 UI 组件（按钮/弹窗/选择器…） | `src/components/ui/` | [ui_components.md](reference/frontend/ui_components.md) |
@@ -169,7 +170,7 @@
 | `tray-panel.html` | 托盘面板的独立 HTML 入口（对应 `src/tray-panel.tsx`） |
 | `index.html` | 主窗口 HTML 入口（含启动过场动画的静态 SVG、内联时间轴驱动与品牌色背景） |
 | `scripts/gen_splash_geometry.py` | 从 `src-tauri/icons/icon.png` 提取启动过场动画的矢量几何（填充轮廓 + 中心线），用 IoU 校验后生成 `src/utils/splashAnimation.ts`；`--check` 只校验不写文件 |
-| `.github/workflows/release.yml` | 发布流水线（Windows / Linux 安装包、Android 按 ABI 拆分的 release APK 与 updater 签名清单；Android 打包前会用 `src-tauri/icons/android/` 覆盖 `tauri android init` 的模板启动图标，打包后断言自适应图标确实生效、每个 APK 只含自己的 ABI 且体积在预算内） |
+| `.github/workflows/release.yml` | 发布流水线（Release 标题带 `package.json` 中的项目版本代号，如 `Release v0.1.7 「wafarin」`；Windows / Linux 安装包、Android 按 ABI 拆分的 release APK 与 updater 签名清单；Android 打包前会用 `src-tauri/icons/android/` 覆盖 `tauri android init` 的模板启动图标，打包后断言自适应图标确实生效、每个 APK 只含自己的 ABI 且体积在预算内） |
 | `dist/`、`target/`、`node_modules/` | 构建产物与依赖，**不要阅读** |
 | `src-tauri/gen/schemas/` | Tauri 自动生成的权限 schema，**不要手改** |
 

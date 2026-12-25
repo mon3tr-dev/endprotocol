@@ -5,6 +5,7 @@
  * 用途是给 `plugin:app|*` 这类 IPC 取不到值时兜底，避免版本卡片显示成空。
  */
 declare const __APP_VERSION__: string;
+declare const __APP_CODENAME__: string;
 declare const __TAURI_CORE_VERSION__: string;
 declare const __APP_IDENTIFIER__: string;
 

@@ -2,6 +2,7 @@
   "name": "endprotocol",
   "private": true,
   "version": "0.1.0",
+  "codename": "wafarin",
   "type": "module",
   "scripts": {
     "dev": "vite",

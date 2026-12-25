@@ -40,6 +40,7 @@ import {
   type LauncherGame,
 } from "@/stores/launcherGame";
 import logger from "@/utils/logger";
+import { APP_CODENAME } from "@/utils/appInfoService";
 import { isWindowsPlatform, isMobileApp } from "@/utils/platform";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useSwitchTransition } from "@/hooks/useSwitchTransition";
@@ -131,7 +132,10 @@ export const TitlebarBrand = ({
   }, [game]);
 
   return (
-    <div className="flex items-center gap-2.5">
+    <div
+      className="flex items-center gap-2.5"
+      style={{ fontFamily: '"Segoe UI", system-ui, sans-serif' }}
+    >
       <img
         src="/app-icon.png"
         alt=""
@@ -139,16 +143,26 @@ export const TitlebarBrand = ({
         draggable={false}
         className="h-[18px] w-[18px] shrink-0 select-none"
       />
-      <h1
-        ref={titleRef}
-        className={`adaptive-contrast-text text-sm font-bold tracking-widest ${
-          viewMode === "game" ? "overflow-hidden" : ""
-        }`}
-      >
-        {viewMode === "game"
-          ? t(`launcher.game_group_${activeGame}`)
-          : "ENDPROTOCOL"}
-      </h1>
+      {/*
+        名称与 Logo 水平中轴对齐：代号绝对定位在名称下方，
+        不把名称行顶高，避免图标与名称错开。
+      */}
+      <div className="relative flex items-center">
+        <h1
+          ref={titleRef}
+          className={`adaptive-contrast-text text-sm font-bold tracking-widest ${
+            viewMode === "game" ? "overflow-hidden" : ""
+          }`}
+        >
+          {viewMode === "game"
+            ? t(`launcher.game_group_${activeGame}`)
+            : "ENDPROTOCOL"}
+        </h1>
+        {/* 名称下方的项目版本代号：纯文字、加粗、小字、右对齐 */}
+        <span className="codename-accent-text absolute left-0 right-0 top-full mt-px select-none text-right text-[9px] font-bold leading-none tracking-[0.06em]">
+          {APP_CODENAME}
+        </span>
+      </div>
 
       {/*
        * 视图拨杆：数据 / 游戏 / 森空岛。

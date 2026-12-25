@@ -641,6 +641,7 @@ jobs:
       # Sync version from Git Tag to package.json and tauri.conf.json
       # ==========================================================
       - name: Update version from tag
+        id: version
         shell: bash
         run: |
           set -e
@@ -667,6 +668,17 @@ jobs:
           "
 
           echo "Version successfully updated in package.json and src-tauri/tauri.conf.json"
+
+          # 项目版本代号来自 package.json 的 codename；CI 只改写 version，不会覆盖它。
+          # Release 标题格式：Release v<version> 「<codename>」（无代号时退回纯版本号）。
+          CODENAME=$(node -p "require('./package.json').codename || ''")
+          RELEASE_NAME="Release ${GITHUB_REF_NAME}"
+          if [ -n "${CODENAME}" ]; then
+            RELEASE_NAME="${RELEASE_NAME} 「${CODENAME}」"
+          fi
+          echo "Codename: ${CODENAME:-<none>}"
+          echo "Release name: ${RELEASE_NAME}"
+          echo "release_name=${RELEASE_NAME}" >> "${GITHUB_OUTPUT}"
 
       # ==========================================================
       # Setup Rust
@@ -834,7 +846,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: "Release ${{ github.ref_name }}"
+          releaseName: ${{ steps.version.outputs.release_name }}
           releaseDraft: true
           prerelease: ${{ steps.release-type.outputs.prerelease }}
           uploadUpdaterJson: false

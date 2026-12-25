@@ -126,6 +126,7 @@
 - **账户管理走自己的抽屉**：「账户管理」弹 [`account-manager-drawer.tsx`](#srccomponentsaccount-manager-drawertsx)，补齐窄屏缺失的绑定/解绑、授权/取消授权、删除账户。
 - **必须在 `AccountPage` 的 hooks 之后分流**：分流 return 放在全部 hooks 之后、主 return 之前（见 `pages/account.tsx` 的 `if (showMePage)`），否则宽窄屏切换会改变 hooks 数量，React 直接报错。
 - **下拉刷新代替刷新按钮**：`common.refreshing` / `common.release_to_refresh` / `common.pull_to_refresh` 三个 key **在 locale 里不存在**，靠 `defaultValue` 兜底中文；补 key 时注意别让兜底失效。
+- **页脚版本号附带版本代号**：`EndProtocol v{appVersion} · {APP_CODENAME}`（代号来自 `package.json` 的 `codename`，与设置页关于卡一致）。
 - **invoke 命令**：本文件 0 个直接 `invoke`；经 `getAccounts`/`getSelectedAccount`/`setSelectedAccount` 间接调用。
 - **配置键**：无直接读写。
 

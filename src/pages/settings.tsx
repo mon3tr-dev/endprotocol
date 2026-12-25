@@ -22,6 +22,7 @@ import {
   SettingsSideNav,
 } from "@/components/settings-nav";
 import {
+  APP_CODENAME,
   getAppIdentifier,
   getAppVersion,
   getTauriVersionSafe,
@@ -1178,6 +1179,10 @@ export default function SettingsPage() {
                   </span>
                 </div>
               </div>
+              {/* 右侧大号版本代号：与左侧 icon 高度接近，纯文字手写体 + 华法琳配色渐变 */}
+              <span className="codename-accent-text shrink-0 select-none self-center text-[14px] font-bold leading-none tracking-[0.02em] sm:text-[20px] md:text-[28px]">
+                「{APP_CODENAME}」
+              </span>
             </div>
 
             {/* Android APK updates also honour the mirror/GitHub source choice. */}

@@ -14,6 +14,9 @@ import logger from "@/utils/logger";
  * （Vite `define` 注入，见 `vite.config.ts`），保证卡片上永远有值。
  */
 
+/** 项目版本代号（如 `wafarin`）：`package.json` 的 codename，不随 CI 版本号改写。 */
+export const APP_CODENAME: string = __APP_CODENAME__;
+
 /** 兜底版本号：`package.json` 的 version（CI 会按 git tag 改写）。 */
 const BUILD_APP_VERSION: string = __APP_VERSION__;
 

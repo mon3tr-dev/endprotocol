@@ -146,7 +146,7 @@
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `TitlebarBrand` | custom-titlebar.tsx:44 | 品牌区：应用图标 + 游戏标题 + **三态**视图切换（数据/游戏/森空岛）。props `game?: LauncherGame`（传了就钉死在那个游戏上，整页推移时旧页要显示旧游戏名；不传则跟随 store）。游戏名换游戏时经 `useSwitchTransition` 播一小段位移（只动 transform，不动 opacity——后者会让元素成为 backdrop root，毁掉自身与后代的玻璃） |
+| `TitlebarBrand` | custom-titlebar.tsx:54 | 品牌区：应用图标 + 游戏标题（Segoe UI；名称水平中轴与图标对齐，下方右对齐显示加粗小字 `APP_CODENAME`，Segoe Print 手写体 + 华法琳主色调渐变，绝对定位不抬高名称行）+ **三态**视图切换（数据/游戏/森空岛）。props `game?: LauncherGame`（传了就钉死在那个游戏上，整页推移时旧页要显示旧游戏名；不传则跟随 store）。游戏名换游戏时经 `useSwitchTransition` 播一小段位移（只动 transform，不动 opacity——后者会让元素成为 backdrop root，毁掉自身与后代的玻璃） |
 | `TitlebarControls` | custom-titlebar.tsx:226 | 右侧区：通知铃铛（含未读角标）+ 消息浮层（`createPortal(document.body)`）+ 窗口三键（**仅桌面渲染，`isMobileApp()` 时隐藏**——Android/iOS 没有窗口化概念，应用生命周期由系统管理）+ `<AppInfoDrawer>` + `<CloseConfirmDialog>`。**只渲染一份**。props `minimal?: boolean`（默认 `false`）：为 `true` 时隐藏 `BackgroundTasksButton`、消息铃铛与新消息浮层（custom-titlebar.tsx:393/395/414），保留窗口三键与关闭确认框，供 OOBE 等无主界面上下文的窗口使用 |
 | `CustomTitlebar` | custom-titlebar.tsx:366 | 组合两者。props `game?`（钉住游戏）、`brandOnly?`（只渲染品牌区）、`controlsOnly?`（只渲染右侧区）、`className?`（外层 class）。`controlsOnly` 时不渲染 pl-5 左内边距与拖拽伸展条：右侧区贴右只占自身宽度，否则整宽的 drag region 会盖住页面层品牌区（模式拨杆点不动） |
 | 局部状态 | — | `TitlebarBrand`：`viewMode`、`followedGame`、`gameSwitch`（`{seq, direction}`）；`TitlebarControls`：`isMaximized`、`infoOpen`、`unreadCount`、`hasUrgent`、`showCloseConfirm`、`trayAvailable`（默认 `true`，由 `isTrayAvailable()` 回填）、`newMessage`、`flyoutOpen`（默认 `true`）；refs：`seenMessageIds`（已展示过的消息 id Set，初始为启动时队列内全部 id）、`flyoutTimer` |
@@ -624,7 +624,7 @@
 | `building.tsx`（514 行） | `GuideBuilding`（:52） | 基地页：无人机/宿舍休息/疲劳干员三卡、办公室/训练室两卡、六类设施房间与派驻干员心情条 |
 | `game-data.tsx`（584 行） | `GuideGameData`（:144） | 游戏数据页（明日方舟）：主线进度、章节分组卡（封面图/复刻徽标/通关进度）、剿灭、集成战略/保全派驻、生息演算、引航者试炼 |
 | `account.tsx`（374 行） | `GuideAccount`（:160） | 账户页：页头操作按钮 + 森空岛账户展开卡（已绑定/未绑定角色双列 `RoleGroup` 与角色行，游戏徽标、u8 授权/当前账户标识） |
-| `settings.tsx`（1022 行） | `GuideSettings`（:177） | 设置页：真实 `SettingsSideNav` / `SettingsMobileNav` + 各分组 `GlassCard`（通用、网络代理、游戏启动、外观、系统资源、待办、开发者、关于与更新通道/源），全部行用真实 `SettingsRow` / `SettingsDivider` 与玻璃控件静态填充 |
+| `settings.tsx`（1022 行） | `GuideSettings`（:177） | 设置页：真实 `SettingsSideNav` / `SettingsMobileNav` + 各分组 `GlassCard`（通用、网络代理、游戏启动、外观、系统资源、待办、开发者、关于与更新通道/源），全部行用真实 `SettingsRow` / `SettingsDivider` 与玻璃控件静态填充；关于卡页脚版本号含静态代号 `APP_CODENAME = "wafarin"` |
 | `game.tsx`（176 行） | `GuideGame`（:24） | 启动器（`game` 模式）：右上角渠道/截图胶囊、底部横幅 + 公告分类列表盒、右下角时长与「开始游戏」胶囊（复刻 `game-page.tsx` 与 `game-action-panel.tsx` 的 `lg-media-chip` 版式；外层背景在 `layouts/dashboard.tsx` 预览分支用快照 `backgroundUrl`） |
 | `community.tsx`（373 行） | `GuideCommunity`（:156） | 森空岛社区（`skland` 模式）：左侧森空岛 logo、搜索键、当前账户块、推荐/关注/版区与游戏筛选导航 + 右侧 `data-guide="community-feed"` 帖子流，直接挂载真实纯展示组件 `FeedCard layout="stream"`（本地快照插图/横幅作为帖子图片） |
 
@@ -643,7 +643,7 @@
 | account-switch-modal.tsx | 220 | 默认 `AccountSwitchModal` |
 | add-card-modal.tsx | 234 | `AddCardModal` |
 | app-info-drawer.tsx | 71 | `AppInfoDrawer` |
-| custom-titlebar.tsx | 561 | `CustomTitlebar`、`TitlebarBrand`、`TitlebarControls`、`TitlebarControlsProps` |
+| custom-titlebar.tsx | 575 | `CustomTitlebar`、`TitlebarBrand`、`TitlebarControls`、`TitlebarControlsProps` |
 | oobe-flow.tsx | 880 | 默认 `OobeFlow`、`OobeFlowProps` |
 | app-guide.tsx | 307 | 默认 `AppGuide` |
 | guide-sample-page.tsx | 68 | 默认 `GuideSamplePage`、`GuideSamplePageProps`（分发到 `guide-sample/` 下 15 个模板文件与 `shared.tsx`） |
