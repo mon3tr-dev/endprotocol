@@ -98,7 +98,7 @@ export function readLocalDrafts(): FeedDraft[] {
   catch { return []; }
 }
 export function saveLocalDraft(draft: FeedDraft): boolean {
-  try { const id = draft.draftId || `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`; const next = { ...draft, draftId: id, images: draft.images.map((img) => ({ ...img })) }; const rows = readLocalDrafts().filter((item) => item.draftId !== id); rows.unshift(next); localStorage.setItem(DRAFTS_KEY, JSON.stringify(rows.slice(0, 50))); return true; }
+  try { const suffix = crypto.getRandomValues(new Uint32Array(1))[0].toString(36).padStart(9, "0").slice(2, 8); const id = draft.draftId || `local-${Date.now()}-${suffix}`; const next = { ...draft, draftId: id, images: draft.images.map((img) => ({ ...img })) }; const rows = readLocalDrafts().filter((item) => item.draftId !== id); rows.unshift(next); localStorage.setItem(DRAFTS_KEY, JSON.stringify(rows.slice(0, 50))); return true; }
   catch (error) { logError("Failed to save local feed draft", error, "FeedWebService"); return false; }
 }
 export function deleteLocalDraft(draftId: string): void { try { localStorage.setItem(DRAFTS_KEY, JSON.stringify(readLocalDrafts().filter((item) => item.draftId !== draftId))); } catch (error) { logError("Failed to delete local feed draft", error, "FeedWebService"); } }

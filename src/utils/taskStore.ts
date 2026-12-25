@@ -239,9 +239,9 @@ export function findRunningTask(
 export function beginTask(input: BeginTaskInput): string {
   const now = Date.now();
   const id =
-    typeof crypto !== "undefined" && "randomUUID" in crypto
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
       ? crypto.randomUUID()
-      : `task-${now}-${Math.random().toString(36).slice(2, 8)}`;
+      : `task-${now}-${crypto.getRandomValues(new Uint32Array(1))[0].toString(36).padStart(9, "0").slice(2, 8)}`;
 
   const task: BackgroundTask = {
     id,
