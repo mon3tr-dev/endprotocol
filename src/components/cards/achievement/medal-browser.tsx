@@ -169,8 +169,8 @@ export function MedalBrowser({
        * 竖排单字、时间戳挤成三行（实机截图里就是这样）。这里在 <lg 改成
        * 纵向堆叠：分类栏变成顶部横向滚动的胶囊条，列表独占整宽。
        */}
-      <div className="flex flex-col lg:flex-row gap-2 h-full overflow-hidden p-0.5">
-        <div className="w-full lg:w-44 lg:shrink-0 flex flex-col px-2 py-1 lg:py-0 rounded-xl border border-separator/70 lg-material overflow-x-hidden">
+      <div className="flex flex-col lg:flex-row gap-2 flex-1 min-h-0 h-full p-0.5">
+        <div className="w-full shrink-0 lg:w-44 flex flex-col px-2 py-1 lg:py-0 rounded-xl border border-separator/70 lg-material overflow-x-hidden">
           <div className="relative mb-2 shrink-0">
             <div className="relative p-1.5">
               <input
@@ -344,7 +344,7 @@ export function MedalBrowser({
                       </div>
                       <div className="flex items-center gap-3 text-xs mt-0.5">
                         <ReforgeLevel medal={medal} />
-                        <span className="text-yellow-500 font-medium inline-block w-7 text-center">
+                        <span className="text-yellow-500 font-medium inline-block min-w-9 shrink-0 whitespace-nowrap text-center">
                           {medal.isPlated ? t("card:ach_plated") : ""}
                         </span>
                         <span className="text-muted">

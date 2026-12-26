@@ -12,7 +12,7 @@ export default function GuideMedals() {
   const medals = guideSnapshot.endfield.medals;
 
   return (
-    <div className="max-w-6xl mx-auto h-full flex flex-col pb-4">
+    <div className="max-w-6xl mx-auto h-full flex flex-col">
       <div className="mb-4 shrink-0">
         <h1 className="text-2xl lg:text-3xl font-bold text-foreground tracking-tight">
           {t("sidebar.medals")}
@@ -22,7 +22,7 @@ export default function GuideMedals() {
         </p>
       </div>
 
-      <div className="flex-1 min-h-0">
+      <div className="flex-1 min-h-0 flex flex-col">
         <MedalBrowser medals={medals} />
       </div>
 
