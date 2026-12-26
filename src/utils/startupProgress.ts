@@ -1,4 +1,5 @@
 import i18n from "@/i18n";
+import { unlockMessagePopups } from "@/utils/messageStore";
 
 const STARTUP_TIMEOUT_MS = 45_000;
 
@@ -67,8 +68,16 @@ function dismissSplash(immediate = false) {
   const controller = window.__endprotocolSplash;
 
   const fade = () => {
-    splash?.classList.add("is-hiding");
-    setTimeout(() => splash?.remove(), SPLASH_CROSSFADE_MS + 40);
+    if (!splash) {
+      unlockMessagePopups();
+      return;
+    }
+    splash.classList.add("is-hiding");
+    setTimeout(() => {
+      splash.remove();
+      // Splash 完全移除后才允许消息弹窗按队列弹出。
+      unlockMessagePopups();
+    }, SPLASH_CROSSFADE_MS + 40);
   };
 
   if (controller && !controller.settled && !immediate) {

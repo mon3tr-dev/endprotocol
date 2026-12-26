@@ -84,9 +84,56 @@ const MAX_MESSAGES = 80;
 let messages: AppMessage[] = [];
 let listeners: Array<() => void> = [];
 
+/**
+ * 弹窗队列（标题栏 flyout）。
+ *
+ * Splash 显示期间消息只入队不弹出：应用完全加载（Splash 移除）前，
+ * 新消息的 id 先积压在 `pendingPopupIds`；调用 `unlockMessagePopups()`
+ * 后按到达顺序转入 `popupQueue`，由 `TitlebarControls` 逐条消费。
+ */
+let popupsUnlocked = false;
+let pendingPopupIds: string[] = [];
+const popupQueue: string[] = [];
+const popupListeners = new Set<() => void>();
+
 function emit() {
   listeners.forEach((fn) => fn());
   window.dispatchEvent(new CustomEvent("messagesChanged"));
+}
+
+function notifyPopupListeners() {
+  popupListeners.forEach((fn) => {
+    try {
+      fn();
+    } catch {}
+  });
+}
+
+/** 解除弹窗锁定（Splash 已完全收起）：把积压消息按到达顺序放行。 */
+export function unlockMessagePopups() {
+  if (popupsUnlocked) return;
+  popupsUnlocked = true;
+  popupQueue.push(...pendingPopupIds);
+  pendingPopupIds = [];
+  notifyPopupListeners();
+}
+
+/** 取出下一条待弹窗的消息；已被移除的条目自动跳过。 */
+export function takeNextMessagePopup(): AppMessage | null {
+  while (popupQueue.length > 0) {
+    const id = popupQueue.shift()!;
+    const found = getMessages().find((m) => m.id === id);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** 订阅弹窗队列变化（有新消息入队或解锁）。 */
+export function subscribeMessagePopups(fn: () => void): () => void {
+  popupListeners.add(fn);
+  return () => {
+    popupListeners.delete(fn);
+  };
 }
 
 function persist() {
@@ -148,6 +195,12 @@ export function addMessage(
   messages = [entry, ...messages].slice(0, MAX_MESSAGES);
   persist();
   emit();
+  if (popupsUnlocked) {
+    popupQueue.push(entry.id);
+    notifyPopupListeners();
+  } else {
+    pendingPopupIds.push(entry.id);
+  }
   return entry;
 }
 

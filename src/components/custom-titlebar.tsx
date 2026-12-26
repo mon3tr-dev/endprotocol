@@ -19,6 +19,8 @@ import {
   getUnreadCount,
   hasUrgentUnread,
   subscribeMessages,
+  subscribeMessagePopups,
+  takeNextMessagePopup,
   type AppMessage,
 } from "@/utils/messageStore";
 import { MessageCard } from "@/components/message-card";
@@ -247,41 +249,83 @@ export const TitlebarControls = ({ minimal = false }: TitlebarControlsProps = {}
   const [trayAvailable, setTrayAvailable] = useState(true);
   const [newMessage, setNewMessage] = useState<AppMessage | null>(null);
   const [flyoutOpen, setFlyoutOpen] = useState(true);
-  const seenMessageIds = useRef(new Set(getMessages().map((m) => m.id)));
   const flyoutTimer = useRef<number | null>(null);
+  const activeMessageId = useRef<string | null>(null);
+  const pumpRef = useRef<() => void>(() => {});
 
   useEffect(() => {
-    return subscribeMessages(() => {
-      const messages = getMessages();
-      const latest = messages[0];
-      if (latest && !seenMessageIds.current.has(latest.id)) {
-        seenMessageIds.current.add(latest.id);
-        setNewMessage(latest);
-        setFlyoutOpen(true);
-        if (flyoutTimer.current) window.clearTimeout(flyoutTimer.current);
-        // 消息一律 5 秒后自动收起：进度类长任务已经不在消息里了
-        // （见 `@/utils/taskStore`），消息都是「说完就收」的文本，
-        // 没有需要常驻盯着的条目。
-        flyoutTimer.current = window.setTimeout(
-          () => setNewMessage(null),
-          5000,
-        );
+    let disposed = false;
+
+    const stopTimer = () => {
+      if (flyoutTimer.current !== null) {
+        window.clearTimeout(flyoutTimer.current);
+        flyoutTimer.current = null;
       }
-      setNewMessage((prev) => {
-        if (!prev) return prev;
-        return messages.find((m) => m.id === prev.id) ?? null;
-      });
+    };
+
+    const showNext = () => {
+      if (disposed) return;
+      stopTimer();
+      activeMessageId.current = null;
+      const next = takeNextMessagePopup();
+      if (!next) {
+        setNewMessage(null);
+        return;
+      }
+      activeMessageId.current = next.id;
+      setNewMessage(next);
+      setFlyoutOpen(true);
+      // 消息一律 5 秒后自动收起：进度类长任务已经不在消息里了
+      // （见 `@/utils/taskStore`），消息都是「说完就收」的文本，
+      // 没有需要常驻盯着的条目。队列里的下一条随后接着弹出。
+      flyoutTimer.current = window.setTimeout(() => {
+        flyoutTimer.current = null;
+        activeMessageId.current = null;
+        pumpRef.current();
+      }, 5000);
+    };
+
+    const pump = () => {
+      if (disposed) return;
+      if (activeMessageId.current) {
+        // 正在展示当前消息：只补上可能因重挂载被清掉的计时器。
+        if (flyoutTimer.current === null) {
+          flyoutTimer.current = window.setTimeout(() => {
+            flyoutTimer.current = null;
+            activeMessageId.current = null;
+            pumpRef.current();
+          }, 5000);
+        }
+        return;
+      }
+      showNext();
+    };
+    pumpRef.current = pump;
+
+    const unsubscribePopups = subscribeMessagePopups(pump);
+    const unsubscribeMessages = subscribeMessages(() => {
       setUnreadCount(getUnreadCount());
       setHasUrgent(hasUrgentUnread());
+      const activeId = activeMessageId.current;
+      if (!activeId) return;
+      const current = getMessages().find((m) => m.id === activeId);
+      if (!current) {
+        // 当前弹窗对应的消息被移除/清空：立即播下一条。
+        showNext();
+      } else {
+        setNewMessage(current);
+      }
     });
-  }, []);
 
-  useEffect(
-    () => () => {
-      if (flyoutTimer.current) window.clearTimeout(flyoutTimer.current);
-    },
-    [],
-  );
+    pump();
+
+    return () => {
+      disposed = true;
+      unsubscribePopups();
+      unsubscribeMessages();
+      stopTimer();
+    };
+  }, []);
 
   // 无系统托盘时不允许「最小化到托盘」：窗口一藏就没有任何入口，进程也退不掉。
   useEffect(() => {
