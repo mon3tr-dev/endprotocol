@@ -3,6 +3,7 @@ import clsx from "clsx";
 import { useTranslation } from "react-i18next";
 
 import { cacheManager } from "@/utils/imageCacheManager";
+import { isBundledAssetPath } from "@/utils/assetPath";
 
 /**
  * 进入「距视口多远」才开始真正下载（px）。
@@ -37,7 +38,7 @@ const LOAD_ROOT_MARGIN = "400px";
  * `peek` 会顺手 `cancelEviction` + `touch`，两者都幂等，StrictMode 下渲染两次没问题。
  */
 function isBundledAsset(src: string | undefined): src is string {
-  return Boolean(src && src.startsWith("/") && !src.startsWith("//"));
+  return isBundledAssetPath(src);
 }
 
 function initialSnapshot(src: string | undefined): { url: string; decoded: boolean } {

@@ -2214,7 +2214,7 @@ export function FeedDetailView({
               inert={!commentsOpen}
               aria-hidden={!commentsOpen}
             >
-              <div className="flex h-12 shrink-0 items-center gap-2 border-b border-separator/50 px-3">
+              <div className="flex h-12 shrink-0 items-center gap-2 border-b border-separator/50 px-3 narrow:h-14">
                 <GlassButton
                   isIconOnly
                   variant="tertiary"
@@ -2222,7 +2222,7 @@ export function FeedDetailView({
                   onPress={() => setCommentsOpen(false)}
                   aria-label={t("media_feed_page.back")}
                   title={t("media_feed_page.back")}
-                  className="shrink-0"
+                  className="shrink-0 narrow:h-11 narrow:w-11"
                 >
                   <ChevronLeftIcon size={18} />
                 </GlassButton>

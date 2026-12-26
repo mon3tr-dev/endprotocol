@@ -117,7 +117,7 @@ function ActionButton({
       }}
       className={[
         size === "md"
-          ? "inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-sm"
+          ? "inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-sm narrow:min-h-10 narrow:px-2.5"
           : "inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 text-[10px]",
         "[transition:color_var(--lg-dur-fast)_var(--lg-ease-standard),background-color_var(--lg-dur-fast)_var(--lg-ease-standard)]",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
@@ -382,7 +382,7 @@ export function FeedCard({
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
         ].join(" ")}
       >
-        <div className="flex min-w-0 items-center gap-3 px-4 pt-4">
+        <div className="flex min-w-0 items-center gap-3 px-4 pt-4 narrow:px-3.5 narrow:pt-3">
           {onOpenAuthor ? (
             <button
               type="button"
@@ -426,7 +426,7 @@ export function FeedCard({
           <div
             data-feed-cover
             className={[
-              "grid w-full gap-1.5 px-4 pt-4",
+              "grid w-full gap-1.5 px-4 pt-4 narrow:px-3.5 narrow:pt-3",
               previewGridClass,
             ].join(" ")}
           >
@@ -480,7 +480,7 @@ export function FeedCard({
           </div>
         ) : null}
 
-        <div className="px-4 pb-3 pt-3">
+        <div className="px-4 pb-3 pt-3 narrow:px-3.5 narrow:pt-2.5 narrow:pb-2.5">
           {item.title ? (
             <h2 className="text-base font-semibold leading-snug text-foreground">
               {item.title}
@@ -491,7 +491,7 @@ export function FeedCard({
               {captionPreview}
             </p>
           ) : null}
-          <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-separator/50 pt-2 text-sm text-muted">
+          <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-separator/50 pt-2 text-sm text-muted narrow:[&>span:nth-of-type(n+3)]:hidden">
             {entry.tags.slice(0, 5).map((tag) => (
               <span
                 key={tag.id}
@@ -501,7 +501,7 @@ export function FeedCard({
                 {tag.name}
               </span>
             ))}
-            <div className="ml-auto flex shrink-0 items-center gap-2">
+            <div className="ml-auto flex shrink-0 items-center gap-2 narrow:gap-3">
               {renderActions("md")}
             </div>
           </div>

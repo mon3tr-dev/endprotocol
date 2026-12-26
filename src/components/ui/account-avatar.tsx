@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Img } from "@/utils/imageLoader";
 import clsx from "clsx";
 
@@ -23,6 +24,11 @@ export function AccountAvatar({
   className,
 }: AccountAvatarProps) {
   const fallbackLetter = alt.charAt(0).toUpperCase();
+  // 记录加载失败的地址（而不是布尔值）：src 变了（如重新登录后头像换成新文件）
+  // 就自动重试；之前直接在 onError 里改父节点 textContent 会把 React 管理的
+  // <img> 节点摘掉，之后即使拿到新头像也再也渲染不出来。
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const showImage = Boolean(src) && failedSrc !== src;
 
   return (
     <div
@@ -32,17 +38,13 @@ export function AccountAvatar({
         className,
       )}
     >
-      {src ? (
+      {showImage ? (
         <Img
-          src={src}
+          key={src}
+          src={src!}
           alt={alt}
           className="w-full h-full avatar-feather"
-          onError={(e) => {
-            const img = e.target as HTMLImageElement;
-            img.style.display = "none";
-            const parent = img.parentElement;
-            if (parent) parent.textContent = fallbackLetter;
-          }}
+          onError={() => setFailedSrc(src ?? null)}
         />
       ) : (
         fallbackLetter

@@ -22,9 +22,13 @@ import { ChevronRightIcon, RefreshIcon } from "@/components/ui/app-icon";
 import {
   getAccounts,
   getSelectedAccount,
+  getSklandAccounts,
+  getSklandUserInfo,
   setSelectedAccount as apiSetSelectedAccount,
   type Account,
+  type SklandAccount,
 } from "@/utils/accountService";
+import { GlassButton } from "@/components/ui/glass";
 import {
   getAccountAvailability,
   subscribeAccountAvailability,
@@ -36,12 +40,15 @@ import { GameBadge } from "@/components/ui/game-badge";
 import { resolveServerLabel } from "@/types";
 import { APP_CODENAME, getAppVersion } from "@/utils/appInfoService";
 import { runDashboardLeaveHandler } from "@/utils/tabSnapshotService";
-import AddAccountModal from "@/components/add-account-modal";
+import AddAccountModal, {
+  type ReloginTarget,
+} from "@/components/add-account-modal";
 import { AccountManagerDrawer } from "@/components/account-manager-drawer";
 import AccountSwitchModal from "@/components/account-switch-modal";
 import { SwipeCarousel } from "@/components/ui/swipe-carousel";
 import { usePullToRefresh } from "@/hooks/usePullToRefresh";
 import { SYNC_STATUS_META } from "@/components/ui/status-badge";
+import { addMessage } from "@/utils/messageStore";
 import logger from "@/utils/logger";
 
 /**
@@ -88,28 +95,33 @@ export function MePage() {
   const location = useLocation();
 
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [sklandAccounts, setSklandAccounts] = useState<SklandAccount[]>([]);
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSwitchOpen, setIsSwitchOpen] = useState(false);
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [reloginTarget, setReloginTarget] = useState<ReloginTarget | null>(null);
   const [isManageOpen, setIsManageOpen] = useState(false);
   const [version, setVersion] = useState("");
   const [availability, setAvailability] = useState<AccountAvailability | null>(
     () => getAccountAvailability(),
   );
 
-  /** 拉账户列表与当前选中项。 */
+  /** 拉账户列表、森空岛父账户元数据与当前选中项。 */
   const loadAccounts = useCallback(async () => {
     try {
-      const [selectedId, list] = await Promise.all([
+      const [selectedId, list, sklandList] = await Promise.all([
         getSelectedAccount(),
         getAccounts(),
+        getSklandAccounts(),
       ]);
       setAccounts(list ?? []);
+      setSklandAccounts(sklandList ?? []);
       setCurrentId(selectedId ?? null);
     } catch (error) {
       logger.error("Failed to load accounts: " + error, "MePage");
       setAccounts([]);
+      setSklandAccounts([]);
       setCurrentId(null);
     } finally {
       setIsLoading(false);
@@ -188,6 +200,61 @@ export function MePage() {
 
   const isActive = (path: string) =>
     path === "/" ? location.pathname === "/" : location.pathname.startsWith(path);
+
+  /** 登录过期判定与卡片上的 `EXPIRED` 徽标一致（`HYTOKEN_EXPIRED`），需有森空岛 userId。 */
+  const isAuthExpired = Boolean(
+    account?.userId && account?.syncStatus === "HYTOKEN_EXPIRED",
+  );
+
+  /** 打开重登录：以当前卡片所属森空岛父账户 `userId` 作为预期身份。 */
+  const handleOpenRelogin = () => {
+    if (!account?.userId) return;
+    const parent = sklandAccounts.find((s) => s.userId === account.userId);
+    setIsAddOpen(false);
+    setReloginTarget({
+      userId: account.userId!,
+      nickname: parent?.nickname || undefined,
+      phone: parent?.phone || undefined,
+    });
+  };
+
+  /** 关闭弹窗（添加或重登录共用）。 */
+  const handleCloseAccountModal = () => {
+    setIsAddOpen(false);
+    setReloginTarget(null);
+    void loadAccounts();
+  };
+
+  /** 添加或重登录成功收尾：刷新列表、通知侧栏/卡片重新拉数据。 */
+  const handleAccountModalAdded = () => {
+    const reloginUserId = reloginTarget?.userId ?? null;
+    setIsAddOpen(false);
+    setReloginTarget(null);
+    void (async () => {
+      if (reloginUserId) {
+        // 同步刷新森空岛父账户资料缓存（昵称/头像/等级），与桌面账户页
+        // refreshData 的 ensureSklandUserInfo(force) 对齐；失败不阻塞列表刷新。
+        try {
+          await getSklandUserInfo(reloginUserId);
+        } catch (error) {
+          logger.error("Failed to refresh skland user info after relogin: " + error, "MePage");
+        }
+      }
+      await loadAccounts();
+    })();
+    if (reloginUserId) {
+      window.dispatchEvent(
+        new CustomEvent("manualRefresh", { detail: {} }),
+      );
+      // 成功通知走消息队列（与桌面账户页 finishRelogin 一致），不再在页面上挂横幅。
+      addMessage({
+        type: "info",
+        title: t("settings.account.relogin"),
+        body: t("settings.account.relogin_success"),
+        tag: "account",
+      });
+    }
+  };
 
   return (
     <div
@@ -340,6 +407,22 @@ export function MePage() {
               {t("me.swipe_hint", { defaultValue: "左右滑动头像切换账户" })}
             </p>
           )}
+
+          {/*
+           * 登录过期时给出明确的重登录入口（放在状态行与滑动提示下方、卡片底部）。
+           * 点击后只针对当前卡片所属森空岛 userId 重登，身份不符不会覆盖。
+           */}
+          {isAuthExpired && (
+            <GlassButton
+              variant="primary"
+              size="md"
+              onPress={handleOpenRelogin}
+              className="mt-3.5 h-11 w-full max-w-[200px]"
+            >
+              <RefreshIcon size={15} />
+              {t("settings.account.relogin", { defaultValue: "重新登录" })}
+            </GlassButton>
+          )}
         </div>
       </section>
 
@@ -424,17 +507,12 @@ export function MePage() {
         {version ? ` v${version}` : ""} · {APP_CODENAME}
       </p>
 
-      {/* 快捷添加账户：弹 Modal，不跳转账户管理页 */}
+      {/* 快捷添加账户 / 过期账户重登录共用同一个底部抽屉弹窗（互斥打开） */}
       <AddAccountModal
-        isOpen={isAddOpen}
-        onClose={() => {
-          setIsAddOpen(false);
-          void loadAccounts();
-        }}
-        onAdded={() => {
-          setIsAddOpen(false);
-          void loadAccounts();
-        }}
+        isOpen={isAddOpen || reloginTarget !== null}
+        onClose={handleCloseAccountModal}
+        onAdded={handleAccountModalAdded}
+        reloginTarget={reloginTarget}
       />
 
       {/* 账户管理：绑/解绑角色、授权/取消抽卡、删除账户 */}

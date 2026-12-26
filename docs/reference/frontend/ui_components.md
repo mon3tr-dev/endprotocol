@@ -297,7 +297,7 @@
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `FeedViewHeader` | feed-view-header.tsx:28 | `h-12 shrink-0` 定高条；返回键 `ChevronLeftIcon`（**不是 `×`** —— 这些是页面，语义是「回去」而不是「关掉浮层」）；标题 `min-w-0 truncate` 吃剩余宽度，`actions` `shrink-0` |
+| `FeedViewHeader` | feed-view-header.tsx:26 | 宽屏 `h-12`、窄屏（`narrow:`，仅 Android）`narrow:h-14` 定高条；返回键 `ChevronLeftIcon`（`GlassButton`，窄屏热区放大到 `narrow:h-11 narrow:w-11` = 44px）；标题 `min-w-0 truncate`，`actions` 区窄屏按钮最小高度 `40px` |
 
 **备注**：`tone="onMedia"` 用于视频帖 —— 返回键换成半透明黑圆底、文字转白，压在画面上仍可读。
 三个视图共用一份实现，避免返回键的位置/尺寸/点击区域各自漂移（弹窗时代就出现过三种不同的关闭按钮）。
@@ -369,9 +369,9 @@
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `FeedSegmented` | feed-segmented.tsx:91 | `variant="solid"`（默认）：选中 `lg-control lg-solid bg-primary text-primary-foreground`，未选中 `lg-control lg-glass-interactive border-separator/70 text-muted`；`dot` 用于「有新内容」的小圆点 |
-| `FeedSegmentedSize` / `SEGMENTED_SIZE` | feed-segmented.tsx:48 / 50 | 尺寸档：`md` = `px-2.5 py-1 text-[11px] font-medium`（工具条常规档），`lg` = `px-4 py-2 text-[13px] font-semibold`（**页面级主开关**）。首页用它把「推荐 / 关注」与同行的游戏分区筛选区分开 |
-| `FeedSegmentedVariant` | feed-segmented.tsx:76 | 强调档：`solid`（默认，主开关）/ `subtle`（**次级筛选**：选中 `border-primary/50 bg-primary/15 text-primary-text hover:bg-primary/25`，未选中 `border-separator/60 text-muted lg-hoverable`）。`subtle` 按钮不各自加 `lg-control`；需要整组磨砂时可经 `className` 给容器加一个 `lg-control`，共享单层 `backdrop-filter`，避免多个筛选项各自创建合成层 |
+| `FeedSegmented` | feed-segmented.tsx:92 | `variant="solid"`（默认）：选中 `lg-control lg-solid bg-primary text-primary-foreground`，未选中 `lg-control lg-glass-interactive border-separator/70 text-muted`；`dot` 用于「有新内容」的小圆点。容器类名用 **`cn()`（tailwind-merge）** 合并默认 `flex flex-wrap items-center gap-1.5` 与 `className`，因此调用方传 `flex-nowrap` / `items-stretch` / `gap-1` 可可靠覆盖默认项（窄屏横向滑动 chips 依赖 `flex-nowrap`） |
+| `FeedSegmentedSize` / `SEGMENTED_SIZE` | feed-segmented.tsx:49 / 51 | 尺寸档：`md` = `px-2.5 py-1 text-[11px] font-medium`（工具条常规档），`lg` = `px-4 py-2 text-[13px] font-semibold`（**页面级主开关**） |
+| `FeedSegmentedVariant` | feed-segmented.tsx:77 | 强调档：`solid`（默认，主开关）/ `subtle`（**次级筛选**：选中浅主色底 `bg-primary/15`）。`subtle` 按钮不各自加 `lg-control`；需要整组磨砂时可经 `className` 给容器加一个 `lg-control`，共享单层 `backdrop-filter` |
 
 **备注**：容器用 `role="group"` + 每个按钮 `aria-pressed`，**刻意不用 `role="tablist"`** —— 这些分段切换的是同页内的数据段，没有配套的 `role="tabpanel"` 与方向键语义，声明成 tablist 会让读屏器期待一套并不存在的键盘交互。
 
@@ -521,16 +521,16 @@
 - **快照恢复**：`VolumeSnapshot`（key `feed:volume:<userId>:<volumeId>`）缓存头区 `detail`/条目/翻页游标/滚动位置；返回时同步恢复并跳过同 `userId:volumeId` 的详情与条目首屏请求，`useLayoutEffect` 还原滚动；键不一致时清除恢复标记并按正常流程加载。
 
 ## `src/components/ui/account-avatar.tsx`
-**职责**：账户头像组件，图片加载失败时回退为首字母占位符。
+**职责**：账户头像组件，图片加载失败时回退为首字母占位符；`src` 变化（如重新登录后换成新头像）时自动重试。
 **导出**：`AccountAvatar`
-**主要依赖**：`@/utils/imageLoader`（`Img` 图片组件）、`clsx`
+**主要依赖**：`react`（`useState`）、`@/utils/imageLoader`（`Img` 图片组件）、`clsx`
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `SIZE_CLASS` | account-avatar.tsx:11 | size → 宽高/字号映射（xs 32px ~ xl 80px） |
-| `AccountAvatar` | account-avatar.tsx:19 | 主组件。关键 props：`src`（可选图片地址）、`alt`（必填，兼作回退首字母来源）、`size`（`xs/sm/md/lg/xl`，默认 `md`）、`className` |
+| `SIZE_CLASS` | account-avatar.tsx:12 | size → 宽高/字号映射（xs 32px ~ xl 80px） |
+| `AccountAvatar` | account-avatar.tsx:20 | 主组件。关键 props：`src`（可选图片地址）、`alt`（必填，兼作回退首字母来源）、`size`（`xs/sm/md/lg/xl`，默认 `md`）、`className` |
 
-**备注**：`onError` 时隐藏图片并把父节点文本设为 `alt` 首字母大写（account-avatar.tsx:40-45）；图片类名固定带 `avatar-feather`。原先的 `showActiveIndicator`（右下角绿色激活圆点）已随「切换账户」弹窗改用行尾 `ACTIVE` 徽章表达选中态而移除。
+**备注**：失败回退用 `failedSrc` 状态记录失败地址（`onError` 时 `setFailedSrc(src)`），`failedSrc === src` 才显示 `alt` 首字母大写；`<Img key={src}>` 在地址变化时重新挂载。**不要**再在 `onError` 里直接改父节点 `textContent`：那会把 React 管理的 `<img>` 节点摘掉，之后即使拿到新头像也再也渲染不出来。图片类名固定带 `avatar-feather`。原先的 `showActiveIndicator`（右下角绿色激活圆点）已随「切换账户」弹窗改用行尾 `ACTIVE` 徽章表达选中态而移除。
 
 ## `src/components/ui/alert.tsx`
 **职责**：行内警示条，按 `status` 切换边框与指示点配色，复合组件结构（容器 + 指示点 + 内容 + 描述）。
@@ -1485,9 +1485,9 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `MEDIA_BADGE_CLASS` | feed-card.tsx 约 35 | 封面角标（视频/多图）。**刻意不用玻璃**：首页虚拟 stream 卡本身已有一层 `.lg-material` 真毛玻璃，角标若带 `backdrop-filter` 会造成嵌套模糊；未虚拟化的 grid 卡用 `.lg-material-flat`，徽标也不额外建层。网格与首页都统一用 `bg-black/55` 纯色角标 |
-| `ActionButton` | feed-card.tsx 约 55 | 列表内的点赞/收藏按钮：`aria-pressed` 表达选中态，`stopPropagation` 防止触发「打开详情」 |
-| `FeedCard` | feed-card.tsx 约 128 | 根元素是可键盘打开的卡片，因为内含点赞/收藏两个真按钮。只有 `viewKind=2` 才把 `imageList` 当作图片图集；`viewKind=3` 即使列表项带正文图片元数据，也不渲染成卡片封面，正文图片在详情正文中显示。首页 `stream` 必须用独立的 `.lg-material` 真毛玻璃；虚拟化 `overscan=1` 限制层数，卡片行 `pb-4` 留出彼此分隔的背景间隙。**禁止改回 `.lg-material-flat`**：它会退化成普通半透明色块。发现/搜索等未虚拟化 `grid` 继续用 `.lg-material-flat`。图集最多 4 张缩略图同一行；互动行展示评论、最多 2 个非默认表态贴纸、点赞与收藏。卡片根带 **`data-feed-card`**、媒体区域带 **`data-feed-cover`**，供共享元素打开动画使用 |
+| `MEDIA_BADGE_CLASS` | feed-card.tsx:82 | 封面角标（视频/多图）。**刻意不用玻璃**：首页虚拟 stream 卡本身已有一层 `.lg-material` 真毛玻璃，角标若带 `backdrop-filter` 会造成嵌套模糊；未虚拟化的 grid 卡用 `.lg-material-flat`，徽标也不额外建层。网格与首页都统一用 `bg-black/55` 纯色角标 |
+| `ActionButton` | feed-card.tsx:91 | 列表内的点赞/收藏按钮：`aria-pressed` 表达选中态，`stopPropagation` 防止触发「打开详情」；`size="md"` 在窄屏下加 `narrow:min-h-10` 提升触控热区 |
+| `FeedCard` | feed-card.tsx:165 | 根元素是可键盘打开的卡片，因为内含点赞/收藏两个真按钮。只有 `viewKind=2` 才把 `imageList` 当作图片图集；`viewKind=3` 即使列表项带正文图片元数据，也不渲染成卡片封面。首页 `stream` 用独立的 `.lg-material` 真毛玻璃，虚拟化 `overscan=1` 限制层数，**禁止改回 `.lg-material-flat`**；发现/搜索等未虚拟化 `grid` 用 `.lg-material-flat`。窄屏 stream 卡收紧留白（`narrow:px-3.5` 等），互动行隐藏第 3 个及以后的话题 chip（`narrow:[&>span:nth-of-type(n+3)]:hidden`）保证标签与点赞/收藏同排不折行挤压。卡片根带 **`data-feed-card`**、媒体区域带 **`data-feed-cover`**，供共享元素打开动画使用 |
 
 **备注**：
 - 封面比例来自 `utils/feedMedia.ts` 的 `coverAspect()`（原图 `width/height` 夹紧到 0.6~1.25），

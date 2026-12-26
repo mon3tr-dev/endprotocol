@@ -70,57 +70,60 @@
 - **异常/注意点**：① 搜索 UI 被 `{false && ...}` 永久隐藏，但其状态、4 个键盘/鼠标 effect 与约 500 行 JSX 仍保留在文件中（属死代码）。② `handleManualRefresh` 中 `void expectedAccountCount` 为规避 lint 的占位。③ `highlightMatch` 用带 `g` 标志的正则做 `.test()`，`lastIndex` 有状态残留风险。④ ~~`location.pathname === ""` 永不命中~~ 已修复：与父节点高亮统一为 `pathname === "/" && !sidebarActiveTab`。⑤ `startNavDrag`/`startTabDrag` 注册的 `pointerup` 监听只在触发后移除，拖拽中途卸载组件会短暂泄漏。⑥ FLIP 动画与 `grid-template-rows` 展开折叠并存：换位只改顺序（高度不变），折叠展开只改容器（keys 不变），互不干扰；`prefers-reduced-motion` 下 FLIP 自动跳过。
 
 ## `src/components/mobile-bottom-nav.tsx`
-**职责**：**移动端底部导航条 —— 悬浮胶囊**形态。桌面端把全部导航放在左侧栏里，窄屏下侧栏收成一个下拉箭头，于是手机上每次换页面都要「开抽屉 → 点 → 关抽屉」（三次点击）。底部导航条把最常用的几个入口常驻在拇指可达范围内。最右一格是「我的」（账户页，展示头像 / 昵称 / 等级等基础信息），与一般应用的底部「我的」一致；其余工具入口收进顶栏下拉箭头的「更多工具」顶部抽屉（Android 端不适配侧边栏式的抽屉）。
+**职责**：**移动端底部导航条 —— 悬浮胶囊**形态。底部常驻五个一级入口，顺序为 **森空岛 Feed → 仪表盘 → 抽卡 → 签到 → 我的**。森空岛 Feed 是 `launcherMode = "skland"` 独立前台（不占路由），其余四项走 `data` 前台路由；最右一格「我的」仍是 `button:last-of-type`（跳 `/account`，窄屏显示 `MePage`）。待办等其他工具入口收进 `MePage` 矩阵与顶栏下拉箭头的「更多工具」顶部抽屉。
 **导出**：`MobileBottomNav`（命名导出）、`MobileAccountIcon`（命名导出，`AccountIcon` 的再导出，供抽屉头部使用）。
-**主要依赖**：`react-router-dom`（`useLocation`/`useNavigate`）、`react-i18next` 的 `useTranslation`、`clsx`、`@/components/icons`（`HomeIcon`/`CalendarIcon`/`GachaIcon`/`BookmarkIcon`/`AccountIcon`）、**`@/config/gameSupport`（`isNavVisible`）**。
+**主要依赖**：`react`（`useMemo`/`useSyncExternalStore`）、`react-router-dom`（`useLocation`/`useNavigate`）、`react-i18next` 的 `useTranslation`、`@/components/icons`（`HomeIcon`/`CalendarIcon`/`GachaIcon`/`AccountIcon`）、`@/components/ui/app-icon`（`GlobeIcon`）、`@/stores/launcherMode`（`getLauncherMode`/`setLauncherMode`/`subscribeLauncherMode`/`LauncherViewMode`）、**`@/config/gameSupport`（`isNavVisible`）**。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `MobileBottomNavProps` | mobile-bottom-nav.tsx:37 | props：`game?: GameId \| string \| null`（当前**账户**的游戏，决定哪些入口可见）。~~`onOpenDrawer`~~ 已移除：最右一格改为「我的」（跳 `/account`），不再从底部导航开抽屉 |
-| `NavEntry`（接口） | mobile-bottom-nav.tsx:45 | `{ key, path, labelKey, Icon }` |
-| `PRIMARY_NAV` | mobile-bottom-nav.tsx:55 | 底部常驻的五个入口（仪表板 `/`、签到 `/attendance`、抽卡 `/gacha`、待办 `/todo`、我的 `/account`），顺序即显示顺序。标签走**独立的短文案**（`mobile_nav.*`：仪表板/签到/抽卡/待办/我的）而不是复用侧栏的 `sidebar.*` —— 「抽卡记录」四个字在胶囊里会把格子撑宽、挤掉图标 |
-| `MobileBottomNav` | mobile-bottom-nav.tsx:73 | 主组件 |
+| `MobileBottomNavProps` | mobile-bottom-nav.tsx:41 | props：`game?: GameId \| string \| null`（当前**账户**的游戏，决定哪些入口可见）。~~`onOpenDrawer`~~ 已移除 |
+| `NavEntry`（接口） | mobile-bottom-nav.tsx:46 | `{ key, mode: LauncherViewMode, path: string \| null, labelKey, Icon }` |
+| `PRIMARY_NAV` | mobile-bottom-nav.tsx:63 | 底部常驻五个入口：**森空岛 Feed**（`mode:"skland"`，`path:null`，`key:"skland_feed"`）、**仪表盘**（`/`，`mobile_nav.dashboard`）、**抽卡**（`/gacha`）、**签到**（`/attendance`）、**我的**（`/account`）。短标签走 `mobile_nav.*`（森空岛/仪表盘/抽卡/签到/我的），中文「森空岛」3 字可放进等分格 |
+| `MobileBottomNav` | mobile-bottom-nav.tsx:89 | 主组件 |
 
 **形态（对齐 Apple 的悬浮导航条）**：
-- **不贴边**：左右各留 12px，底部留 8px + 安全区（`.mobile-bottom-nav` 的 `padding-bottom`）—— 悬浮感的关键。`nav` 本身是 `pointer-events: none` 的全宽层，只有胶囊吃指针事件。
-- **胶囊本体**：`mx-auto` + `rounded-full` + `border border-separator/70` + `p-1.5` + `shadow-lg` + `lg-control`（玻璃材质，底下滚动的卡片会透出一点）。
-- **竖排**：图标在上、文字在下（`GlassPillItem` 的 `className="flex-col gap-0.5"`）；选中态**由滑块指示器承担**（`GlassPillIndicator`，`lg-control border-primary/50` 的浮层滑到当前项），按钮本身只改文字色 —— 按钮各自换底会与滑块打架（抽卡页当初就踩过），两处共用 `ui/glass-pill.tsx` 保证观感一致。
+- **不贴边**：底部留 8px + 安全区（`.mobile-bottom-nav` 的 `padding-bottom`）。`nav` 本身是 `pointer-events: none` 的全宽层，只有胶囊吃指针事件（左右留白由内部胶囊自身宽度/布局约束）。
+- **胶囊本体**：`mx-auto` + `rounded-full` + `border border-separator/70` + `p-1.5` + `shadow-lg` + `lg-control`。
+- **竖排**：图标在上、文字在下（`GlassPillItem` 的 `className="flex-col gap-0.5"`）；选中态**由滑块指示器承担**（`GlassPillIndicator`），按钮本身只改文字色。
 
 **内部结构**：
-- 按当前游戏过滤入口：`PRIMARY_NAV.filter(entry => isNavVisible(entry.key, game))` —— 与侧栏**同一张真值表**，两处不会给出不同答案。「我的」对应的 `account` 键未登记在 `PAGE_GAME_SUPPORT`，任何账户下都常驻。
-- `isActive(path)`：`path === "/"` 时精确匹配，否则 `location.pathname.startsWith(path)`；`activeIndex` 由它算给指示器。
-- 渲染：`<nav class="mobile-bottom-nav hidden narrow:block">` → 胶囊容器（`relative mx-auto flex h-[62px] items-stretch overflow-hidden rounded-full border border-separator/70 p-1.5 shadow-lg lg-control`）→ `GlassPillIndicator` + 每个入口一个 `GlassPillItem`（`flex-1 min-w-0` 等分）。五个入口共用同一段渲染逻辑，无「更多」特例。
+- 按当前游戏过滤入口：`PRIMARY_NAV.filter(entry => isNavVisible(entry.key, game))`（`skland_feed` 与 `me` 未登记在 `PAGE_GAME_SUPPORT`，任何账户下都常驻）。
+- 模式订阅：`useSyncExternalStore(subscribeLauncherMode, getLauncherMode, getLauncherMode)` 读取当前前台。
+- `isActive(entry)`：`entry.mode === "skland"` 时看 `viewMode === "skland"`；否则要求 `viewMode === "data"` 且按 `entry.path` 匹配（`"/"` 精确匹配，其余 `startsWith`）。
+- `activeIndex = entries.findIndex(isActive)`：**找不到（`-1`，如 `/todo` `/settings` `/characters` 等次级页）时不渲染 `GlassPillIndicator`**，避免误高亮第一格。
+- 点击 `handleSelect(entry)`：森空岛项在模式非 `skland` 时调 `setLauncherMode("skland")`；其余项在模式非 `data` 时**先 `setLauncherMode("data")` 再 `navigate(entry.path)`** —— 只调 `navigate` 不改模式会仍停在 SKLAND 分支导致切页无效。
+- 渲染：`<nav class="mobile-bottom-nav hidden narrow:block">` → 胶囊容器 → （可选）`GlassPillIndicator` + 每个入口一个 `GlassPillItem`（`flex-1 min-w-0` 等分）。
 
 **高度与内边距必须一起定（62px，实测确认）**：
-- 胶囊 `h-[62px]` + `p-1.5`（6px）+ 1px 边框，内容区 48px；竖排「18px 图标 + 2px 间距 + 12.5px 文字」共约 32.5px，居中后余 16px。
-- **52px 时框线贴字（用户反馈的 bug）**：内容区只剩 40px，而滑块指示器是相对内容区 `top/bottom: 3px` 的浮层 —— 它的上下描边距图标与文字**不足 1px**，视觉上框线和文字连成一片。
-- **58px 仍偏紧**：Android 模拟器（411×914dp @2.625）实测，指示器环线与图标/文字各只剩 **2dp**。
-- **62px 是选定值**：同一环境实测环线上下各留 **4dp**，呼吸感够且胶囊不至于显得笨重。66px（6dp）视觉上开始发暄。
-- 所以调高度时**不能只改 `h-[...]`**：指示器的 `gap`（默认 3）与胶囊的 `p-1.5` 是一套几何，改一个必须同时看另外两个，否则不是框线贴字、就是滑块浮得离选项太远。**改完必须用 CDP 量一遍**（`icon.getBoundingClientRect().top - ring.getBoundingClientRect().top`），别只靠眼睛。
-- 抽卡页的分类胶囊（`pages/gacha-records.tsx` 的 sticky 分类栏）用**同一套几何**，两处高度必须保持相等，否则两个页面来回切会看到胶囊「跳一下」。改一处就得改另一处。
-- **下游联动**：`DashboardFAB` 与 `BackToTopFab` 都靠「胶囊高度」抬高自己让位（`bottom: calc(... + var(--safe-area-bottom))`），胶囊变高后要让位值一起调。62px 时胶囊顶边 = 安全区 + 8px + 62px，`DashboardFAB` 取 `5.5rem`，实测与胶囊间距 18dp；`BackToTopFab` 的 `7rem` 仍有余量。
+- 胶囊 `h-[62px]` + `p-1.5`（6px）+ 1px 边框；52px / 58px 曾出现指示器环线贴图标或文字的问题，62px 实测环线上下各留约 4dp。
+- **下游联动**：`DashboardFAB` 与 `BackToTopFab` 靠胶囊高度让位；森空岛 Feed 子视图在 `media-feed.tsx` 用 `narrow:pb-[calc(4.75rem_+_var(--safe-area-bottom))]`（76px + 安全区）给胶囊让位，首页滚动区末尾另有 spacer。
 
 **备注**：
-- **`data-guide` 锚点**：根 `<nav data-guide="mobile-nav">`（:82），供窄屏主界面蒙版引导 `AppGuide` 定位；「我的」入口按 `button:last-of-type` 选中。
-- **为什么只放 5 格**：再多就会挤（每格不足 64px，低于 44px 的可点区域下限），而且高频入口本来就只有这几个；次级工具入口收进顶栏的「更多工具」顶部抽屉（矩阵显示）。
-- **游戏过滤的两套「游戏」不要混淆**：`game` prop 传的是**当前选中账户**的游戏（`endfield` / `arknights`，决定哪些页面可用），与 `stores/launcherGame` 的「当前启动器游戏页」不是一回事。布局层 `layouts/dashboard.tsx` 用 `getSelectedAccount()` + `getAccounts()` 取到它。
+- **`data-guide` 锚点**：根 `<nav data-guide="mobile-nav">`（:126），供窄屏主界面蒙版引导 `AppGuide` 定位；「我的」仍是最后一格（`button:last-of-type` 选择器仍有效）。
+- **游戏过滤的两套「游戏」不要混淆**：`game` prop 传的是当前选中账户的游戏，与 `stores/launcherGame` 不是一回事。
 - **invoke 命令**：本文件 0 个直接 `invoke`；账户数据由布局层取好后传入。
-- **使用点**：`src/layouts/dashboard.tsx`（数据模式的 DATA MODE 分支，`hidden narrow:block`）。**显隐走 `narrow:` 变体而不是 `lg:`**：窄屏模式只看操作系统（`isNarrowLayout()`，仅 Android），桌面窗口拖窄也**不**渲染这条导航，桌面标题栏与侧边栏照常保留（否则窗口会失去拖动区与关闭按钮）。
+- **使用点**：`src/layouts/dashboard.tsx` 的 **SKLAND MODE 与 DATA MODE 两个分支都渲染**（`hidden narrow:block`）。**显隐走 `narrow:` 变体而不是 `lg:`**：窄屏模式只看操作系统（仅 Android）。
 
 ## `src/components/me-page.tsx`
-**职责**：**Android / 窄屏专属的「我的」页面**（个人中心形态）。底部导航最右一格「Me」进入的就是它（路由仍是 `/account`）。结构自上而下：**下拉刷新指示器** → 头部（`SwipeCarousel` 头像轮播，左右滑动切号；单账户时退化为静态头像）+ 昵称 + 用户 ID + 等级/服务器/同步状态 + 右上角设置 → **页面入口矩阵**（4 列网格，按账户游戏过滤）→ 账户维护列表（添加账户 / 设置）→ 版本号。
+**职责**：**Android / 窄屏专属的「我的」页面**（个人中心形态）。底部导航最右一格「Me」进入的就是它（路由仍是 `/account`）。结构自上而下：**下拉刷新指示器** → 头部（`SwipeCarousel` 头像轮播，左右滑动切号；单账户时退化为静态头像）+ 昵称 + 用户 ID + 等级/服务器/同步状态 + 右上角设置 + **登录过期时的「重新登录」按钮** → **页面入口矩阵**（4 列网格，按账户游戏过滤）→ 账户维护列表（添加账户 / 设置）→ 版本号。重登录成功通过全局消息队列（`addMessage`，`tag:"account"`）通知，不在页面内挂横幅。
 **导出**：`MePage`（命名导出）。
-**主要依赖**：`react-router-dom`（`useNavigate`/`useLocation`）、`react-i18next`、`@/components/icons`、`@/components/ui/app-icon`（`ChevronRightIcon`/`RefreshIcon`）、`@/utils/accountService`（`getAccounts`/`getSelectedAccount`/`setSelectedAccount`）、`@/utils/accountAvailability`、`@/config/gameSupport`（`isNavVisible`）、`@/components/ui/account-avatar`、`@/components/ui/game-badge`、`@/components/ui/swipe-carousel`、`@/hooks/usePullToRefresh`、`@/types`（`resolveServerLabel`）、`@/utils/appInfoService`（`getAppVersion`）、`@/utils/tabSnapshotService`（`runDashboardLeaveHandler`）、`@/components/ui/status-badge`（`SYNC_STATUS_META`）、`@/components/add-account-modal`、`@/components/account-switch-modal`。
+**主要依赖**：`react-router-dom`（`useNavigate`/`useLocation`）、`react-i18next`、`@/components/icons`、`@/components/ui/app-icon`（`ChevronRightIcon`/`RefreshIcon`）、`@/components/ui/glass`（`GlassButton`）、`@/utils/accountService`（`getAccounts`/`getSklandAccounts`/`getSklandUserInfo`/`getSelectedAccount`/`setSelectedAccount` 及类型 `Account`/`SklandAccount`）、`@/utils/accountAvailability`、`@/config/gameSupport`（`isNavVisible`）、`@/components/ui/account-avatar`、`@/components/ui/game-badge`、`@/components/ui/swipe-carousel`、`@/hooks/usePullToRefresh`、`@/types`（`resolveServerLabel`）、`@/utils/appInfoService`（`getAppVersion`）、`@/utils/tabSnapshotService`（`runDashboardLeaveHandler`）、`@/components/ui/status-badge`（`SYNC_STATUS_META`）、`@/components/add-account-modal`（`AddAccountModal`、类型 `ReloginTarget`）、`@/components/account-manager-drawer`、`@/components/account-switch-modal`、`@/utils/messageStore`（`addMessage`）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `ME_GRID` | me-page.tsx:65 | 入口矩阵表：仪表板/签到/抽卡/待办/干员/蚀刻章/地区/帝江号/公开招募/基地/游戏数据，每项 `{ key, path, labelKey, Icon }`。**不含 `me`**（本页自身） |
-| `MePage` | me-page.tsx:84 | 主组件：拉当前选中账户、监听 `accountChanged`/`manualRefresh`、按 `isNavVisible` 过滤矩阵、管理添加/切号弹窗与设置导航 |
-| `loadAccounts` | me-page.tsx:100 | 并发拉「当前选中 ID + 账户列表」，失败时清空（空态） |
-| `switchTo` | me-page.tsx:155 | 轮播换号：先乐观设置 `currentId`，`setSelectedAccount` 失败则回滚并广播 `accountChanged` |
-| `usePullToRefresh` | me-page.tsx:142 | 下拉刷新（移动端主刷新方式，不设刷新按钮） |
+| `ME_GRID` | me-page.tsx:73 | 入口矩阵表：仪表板/签到/抽卡/待办/干员/蚀刻章/地区/帝江号/公开招募/基地/游戏数据，每项 `{ key, path, labelKey, Icon }`。**不含 `me`**（本页自身） |
+| `MePage` | me-page.tsx:92 | 主组件：拉当前选中账户、监听 `accountChanged`/`manualRefresh`、按 `isNavVisible` 过滤矩阵、管理添加/重登录/切号/管理弹窗与设置导航 |
+| `loadAccounts` | me-page.tsx:111 | 并发拉「当前选中 ID + 账户列表 + 森空岛父账户列表（昵称/手机号用于重登录标题与预填）」，失败时清空（空态） |
+| `switchTo` | me-page.tsx:169 | 轮播换号：先乐观设置 `currentId`，`setSelectedAccount` 失败则回滚并广播 `accountChanged` |
+| `usePullToRefresh` | me-page.tsx:156 | 下拉刷新（移动端主刷新方式，不设刷新按钮） |
+| `isAuthExpired` | me-page.tsx:205 | 登录过期判定：`account.userId` 存在且 `syncStatus === "HYTOKEN_EXPIRED"`（与卡片 `EXPIRED` 徽标同源） |
+| `handleOpenRelogin` | me-page.tsx:210 | 打开重登录：从 `sklandAccounts` 取同 `userId` 父账户的昵称/手机号，设 `reloginTarget` 并关闭添加弹窗 |
+| `handleCloseAccountModal` | me-page.tsx:222 | 关闭添加/重登录共用的 `AddAccountModal`，清 `reloginTarget` 并重载账户 |
+| `handleAccountModalAdded` | me-page.tsx:229 | 弹窗完成回调：若为重登录则先 `getSklandUserInfo(userId)` 刷新森空岛父账户资料缓存（昵称/头像/等级）再 `loadAccounts()`，派发 `manualRefresh`，并用 `addMessage({ type:"info", title: settings.account.relogin, body: settings.account.relogin_success, tag:"account" })` 写入消息队列 |
 
 **关键行为**：
+- **登录过期时卡片内直接重登录**：头像卡片底部（状态行/滑动提示下方）渲染 `GlassButton`「重新登录」，点击后以当前卡片的森空岛 `userId` 作为 `reloginTarget` 打开同一个 `AddAccountModal`（`isOpen={isAddOpen || reloginTarget !== null}`，见 me-page.tsx:511）。重登录成功由 `handleAccountModalAdded` 派发 `manualRefresh` 并写入消息队列（与桌面账户页 `finishRelogin` 同款 `addMessage`）；身份不符时由弹窗内拦截并提示「账户不匹配」，不覆盖原账户。
+- **添加与重登录共用一个弹窗实例**：打开重登录前先 `setIsAddOpen(false)`，避免两种模式同时为真；关闭统一走 `handleCloseAccountModal`。
 - **为什么单独一个组件**：`pages/account.tsx` 有 4800+ 行，承担森空岛父账户、角色绑定、扫码登录、设备认证、U8 授权等桌面工作流；在同一组件里按断点切结构，会让每条流程都多一套「窄屏怎么办」分支。这里只读账户数据，把「我的」做成一般应用的样子。
 - **添加账户走自己的弹窗**：「添加账户」直接弹 [`add-account-modal.tsx`](#srccomponentsadd-account-modaltsx)（走完整登录 → 确认 → 选角色链路），**不再** `navigate("/account?desktop=1")` 转交桌面页。
 - **账户管理走自己的抽屉**：「账户管理」弹 [`account-manager-drawer.tsx`](#srccomponentsaccount-manager-drawertsx)，补齐窄屏缺失的绑定/解绑、授权/取消授权、删除账户。
@@ -178,25 +181,33 @@
 
 
 ## `src/components/add-account-modal.tsx`
-**职责**：**窄屏「添加账户」弹窗**，把「森空岛登录 → 确认父账户 → 挑游戏角色 → 落盘」这条完整链路封装在一个自持状态的组件里，供 `me-page.tsx` 直接弹出。
-**导出**：`AddAccountModal`（default 导出）。props：`isOpen`、`onClose`、`onAdded`。
-**主要依赖**：`@/components/custom-modal`（`CustomModal`/`Header`/`Body`/`Footer`）、`@/components/ui/glass`（`GlassButton`/`GlassInput`/`GlassSpinner`）、`@/utils/accountService`（`addAccount`/`addAccountByCode`/`addAccountByScan`/`genScanLogin`/`scanStatus`/`sendVerificationCode`/`saveSklandAccount`/`getSklandAccountRoles`/`saveSelectedRoles`/`getSklandUserInfoByCred`/`getAccounts`/`getSelectedAccount`/`setSelectedAccount`）、`@/utils/imageLoader`（`Img`）、`@/components/ui/account-avatar`、`@/components/ui/game-badge`、`@/utils/logger`。
+**职责**：**窄屏「添加账户 / 重新登录」弹窗**，把「森空岛登录 → 确认父账户 → 挑游戏角色 → 落盘」这条完整链路封装在一个自持状态的组件里，供 `me-page.tsx` 直接弹出。传入 `reloginTarget` 时进入**重登录模式**：三种登录方式都带 `expectedUserId` 由后端在写凭据前校验身份，一致才覆盖原 `userId` 的凭证（保留已绑定角色，跳过选角色/授权），不一致整单丢弃并显示「账户不匹配」。
+**导出**：`AddAccountModal`（default 导出）、类型 `ReloginTarget`（`{ userId; nickname?; phone? }`）。props：`isOpen`、`onClose`、`onAdded`、`reloginTarget?: ReloginTarget | null`。
+**主要依赖**：`@/components/custom-modal`（`CustomModal`/`Header`/`Body`/`Footer`）、`@/components/ui/glass`（`GlassButton`/`GlassInput`/`GlassSpinner`）、`@/utils/accountService`（`addAccount`/`addAccountByCode`/`addAccountByScan`/`genScanLogin`/`scanStatus`/`sendVerificationCode`/`saveSklandAccount`/`getSklandAccountRoles`/`saveSelectedRoles`/`getSklandUserInfoByCred`/`getAccounts`/`getSelectedAccount`/`setSelectedAccount`/`refreshAccountData`/`resetApiHealth`）、`@/utils/accountAvailability`（`clearAccountUnavailable`/`parseAccountMismatch`）、`@/utils/imageLoader`（`Img`）、`@/components/ui/account-avatar`、`@/components/ui/game-badge`、`@/utils/logger`。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `Method` | add-account-modal.tsx:61 | 登录方式：`password` / `sms` / `qrcode` |
-| `Stage` | add-account-modal.tsx:64 | 阶段机：`method` → `credentials` → `confirm` → `roles` → `auth` |
-| `AddAccountModal` | add-account-modal.tsx:66 | 主组件；`reset()` 在 `isOpen` 变 false 时清空全部状态 |
-| `loadProfile` | add-account-modal.tsx:160 | 用刚登录的 cred/token 拉森空岛资料（`get_skland_user_info_by_cred`），失败置 `profileFailed` 但**不阻断**流程 |
-| `handleLoginResult` | add-account-modal.tsx:181 | 登录结果分派：有 `account` → 完成；有 `availableRoles` → 角色页；**只有 cred/token → 确认页 + 拉资料** |
-| `startQr` | add-account-modal.tsx:213 | 扫码：生成二维码 + 2s 轮询；`status` 兼顾 1/101（已扫码）与 2/0（已确认 + `scanCode`）两套历史取值 |
-| `handleSubmit` | add-account-modal.tsx:261 | 密码 / 验证码登录入口 |
-| `handleConfirmSkland` | add-account-modal.tsx:285 | **确认父账户**：`save_skland_account` → `get_skland_account_roles` → 进角色页；角色为空时仍进角色页给「重试」空态 |
-| `handleConfirmRoles` | add-account-modal.tsx:325 | 角色落盘：`save_selected_roles` → 自动选号 → **进授权抽卡页**（不再是直接 `onAdded`） |
-| `runAuthorizeRole` | add-account-modal.tsx:360 | 授权 / 取消授权单个角色：`authorize_role_u8token` / `revoke_role_u8token`，就地改该行状态 |
-| `selectPreferredAccount` | add-account-modal.tsx:400 | 绑定后自动选号，优先终末地角色（明日方舟角色的数据接口与现有卡片不兼容） |
+| `Method` | add-account-modal.tsx:69 | 登录方式：`password` / `sms` / `qrcode` |
+| `Stage` | add-account-modal.tsx:72 | 阶段机：`method` → `credentials` → `confirm` → `roles` → `auth` |
+| `ReloginTarget` | add-account-modal.tsx:82 | 重登录目标：`userId`（目标森空岛父账户）、`nickname?`（标题展示）、`phone?`（自动回填） |
+| `AddAccountModal` | add-account-modal.tsx:91 | 主组件；`reset(initialPhone)` 清空全部状态与 `mismatchActualId`，`useEffect` 在 `isOpen`/`reloginTarget` 变化时重置并按重登录目标预填手机号 |
+| `loadProfile` | add-account-modal.tsx:201 | 用刚登录的 cred/token 拉森空岛资料（`get_skland_user_info_by_cred`），失败置 `profileFailed` 但**不阻断**流程 |
+| `stopScanPolling` | add-account-modal.tsx:214 | 停止扫码轮询定时器（不匹配复位与凭据页返回共用） |
+| `handleReloginMismatch` | add-account-modal.tsx:225 | **身份不符处理**：清空 cred/token/userId/密码/验证码/二维码、停轮询、回 `method` 阶段并置 `mismatchActualId`（触发顶部红色「账户不匹配」提示）；绝不调用 `saveSklandAccount` |
+| `finishRelogin` | add-account-modal.tsx:253 | **重登录完成**：前端再校验 `nextUserId === reloginTarget.userId`（不符仍走 mismatch），一致则 `saveSklandAccount` → `clearAccountUnavailable` → `resetApiHealth` → `refreshAccountData` → 派发 `accountChanged` → `onAdded` |
+| `handleLoginResult` | add-account-modal.tsx:303 | 登录结果分派。重登录模式：`parseAccountMismatch(errorMessage)` 命中或 `result.userId` 不一致 → mismatch；一致且有 cred/token/userId → `finishRelogin`。添加模式（原逻辑）：有 `account` → 完成；有 `availableRoles` → 角色页；只有 cred/token → 确认页 + 拉资料 |
+| `startQr` | add-account-modal.tsx:364 | 扫码：生成二维码 + 2s 轮询；`status` 兼顾 1/101（已扫码）与 2/0（已确认 + `scanCode`）；重登录模式把 `reloginTarget.userId` 作为 `expectedUserId` 传给 `addAccountByScan` |
+| `handleSendCode` | add-account-modal.tsx:403 | 发送短信验证码（倒计时） |
+| `handleSubmit` | add-account-modal.tsx:416 | 密码 / 验证码登录入口；重登录模式附带 `expectedUserId = reloginTarget.userId` |
+| `handleConfirmSkland` | add-account-modal.tsx:446 | **确认父账户**（仅添加模式）：`save_skland_account` → `get_skland_account_roles` → 进角色页；角色为空时仍进角色页给「重试」空态 |
+| `handleConfirmRoles` | add-account-modal.tsx:486 | 角色落盘（仅添加模式）：`save_selected_roles` → 自动选号 → **进授权抽卡页**（不再是直接 `onAdded`） |
+| `runAuthorizeRole` | add-account-modal.tsx:526 | 授权 / 取消授权单个角色：`authorize_role_u8token` / `revoke_role_u8token`，就地改该行状态 |
+| `selectPreferredAccount` | add-account-modal.tsx:560 | 绑定后自动选号，优先终末地角色（明日方舟角色的数据接口与现有卡片不兼容） |
 
 **关键行为**：
+- **重登录的双重身份校验**：后端 `complete_login_from_token` 拿到 `user_id` 后、写 `hytoken`/`device_token`/`phone` 之前比对 `expected_user_id`，不一致返回 `AccountLoginResult { success:false, errorMessage:"ACCOUNT_MISMATCH:<实际userId>" }` 且不保存任何凭据；前端 `handleLoginResult` 用 `parseAccountMismatch` 识别该前缀，并在成功路径再比对一次 `userId`（防后端漏校验），两道防线任一不通过都走 `handleReloginMismatch`，绝不写原账户。
+- **重登录不走确认/角色/授权阶段**：成功后直接 `finishRelogin` 写回原 `userId` 的 `cred`/`token`（`save_skland_account` 保留 `roles`），清除不可用状态、`reset_api_health` 解除熔断后刷新账户数据。
+- **「账户不匹配」提示位置**：`CustomModalBody` 顶部渲染 `role="alert"` 危险色卡片（`me.relogin_mismatch_title` / `me.relogin_mismatch_desc`，展示 `expected` 与 `actual`）；回到方式选择后再次选择登录方式会清除该提示。
 - **确认页必须自己拉资料**：此时账户**尚未保存**，`get_skland_user_info`（按 userId 读本地配置）读不到东西；必须用刚登录的 cred/token 走 `get_skland_user_info_by_cred`，否则确认页只剩空头像框。
 - **确认按钮必须真的调后端**：`complete_login_from_token` 只返回 cred/token/userId（`account` 与 `available_roles` 恒为 `None`），所以「确认」不能直接 `onAdded()` 关弹窗 —— 必须 `save_skland_account` + `get_skland_account_roles`，否则就是「登录成功但账户没出现」。
 - **`checkingRoles` 是独立真值**：不能用 `busy` 兼职。`busy` 一回落界面就会给出「暂无可绑定角色」这种**结论式**空态，用户看到的是「流程结束了」而不是「还在检测」。

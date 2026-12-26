@@ -134,19 +134,31 @@
 
 **备注**：无 Tauri 命令、无 HTTP 端点、无缓存；全部为对传入 Wiki 数据对象的同步转换，硬编码常量包括材料表首行 id（:306）、中文关键词“技能升级材料”“升级材料”（:435、:541）、等级上限 12（:608）、描述列列头“描述”（:477）。
 
+## `src/utils/assetPath.ts`
+**职责**：判断路径是否为打包进 WebView 的内置资源（`public/` 下的文件，如 `/assets/...`、`/games/...`、`/app-icon.png`）。
+**导出**：`isBundledAssetPath(src: string | null | undefined): boolean`。
+**主要依赖**：无（纯函数，零 IPC）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `DEVICE_FS_PREFIXES`（私有） | assetPath.ts:13 | 设备绝对路径前缀清单：`/data/`、`/storage/`、`/sdcard/`、`/mnt/`、`/system/`、`/home/`、`/Users/`、`/private/`、`/var/`、`/tmp/` 等 |
+| `isBundledAssetPath(src)` | assetPath.ts:43 | 以 `/` 开头、非 `//`、不含 `\`，且**不命中**设备路径前缀时才返回 `true`；`http(s)://`、`blob:`、`data:`、Windows 盘符路径一律 `false` |
+
+**备注**：Android（以及 Linux/macOS 桌面）后端返回的头像/缓存图是设备绝对路径（如 `/data/user/0/cn.msk_network.endprotocol/image_cache/avatars/xxx.png`），同样以 `/` 开头。此前 `Img`、`cacheManager.load`、`RemoteThumb` 各自用「以 `/` 开头」一刀切判定内置资源，会把设备路径当成 Web 资源塞给 `<img src>`（WebView 拼成 `http://tauri.localhost/data/...` → 404），头像只能退化成首字母。三处现统一复用本函数。
+
 ## `src/utils/imageCacheManager.ts`
-**职责**：图片磁盘+内存缓存管理器（共 704 行）。以 blob URL 缓存本地/远程图片，支持引用计数、pin 保护、LRU 淘汰与延迟回收，并按**解码位图尺寸**记账内存占用；另提供配套 React hooks。
+**职责**：图片磁盘+内存缓存管理器（共 779 行）。以 blob URL 缓存本地/远程图片，支持引用计数、pin 保护、LRU 淘汰与延迟回收，并按**解码位图尺寸**记账内存占用；另提供配套 React hooks。
 
 **导出**：类型 `CacheMode`；单例 `cacheManager`（`ImageCacheManager` 实例，类本身未导出）；hooks `useImageRequest`、`usePinImages`。
 
-**主要依赖**：`@tauri-apps/api/core`（`invoke`）、`react`（`useEffect`/`useRef`）。
+**主要依赖**：`@tauri-apps/api/core`（`invoke`）、`react`（`useEffect`/`useRef`）、`./assetPath`（`isBundledAssetPath`）。
 
 ### 导出符号表
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
 | `CacheMode` | imageCacheManager.ts:4 | 类型：`"smart" \| "manual"`（smart 不限条数、靠引用计数 + pin 驱动驱逐，另有 `SMART_MAX_SIZE_MB=256` **内存**上限兜底；manual 按 `maxEntries`/`maxSizeMB` 受限） |
-| `cacheManager` | imageCacheManager.ts:740 | 单例。内部方法与 IPC：`getCacheDir`:285 → `invoke("get_image_cache_dir")`（Promise 缓存）；`load` → 本地路径 `invoke("read_image_file", {path})` 转 Blob/`URL.createObjectURL`，`blob:`/`data:` 直接透传，`/` 开头且非 `//` 的 Web 公共目录资源（如 `/assets/guide-snapshot/...`）直接按 URL 透传给浏览器（不走磁盘 IPC），`http(s)://` 转 `loadRemote`；`loadRemote`:396 → `invoke("download_image", {url, cacheDir, subDir:""})` + `invoke("read_image_file")`。另有 `configure`/`getConfig`/`getStats`/`getEntries`/`request`/`release`/`pin`/`unpin`/`holdReferenced`/`isHeld`/`loadMultiple`/`evictInactive` 及私有 `store`:335（统一登记 + 按位图记账）/`evictOne`/`evictFor`/`scheduleEviction`（20s 延迟回收） |
+| `cacheManager` | imageCacheManager.ts:740 | 单例。内部方法与 IPC：`getCacheDir`:285 → `invoke("get_image_cache_dir")`（Promise 缓存）；`load` → 本地路径 `invoke("read_image_file", {path})` 转 Blob/`URL.createObjectURL`，`blob:`/`data:` 直接透传，`isBundledAssetPath` 判定的 Web 公共目录资源（如 `/assets/guide-snapshot/...`，设备绝对路径 `/data/user/0/...` 不算）直接按 URL 透传给浏览器（不走磁盘 IPC），`http(s)://` 转 `loadRemote`；`loadRemote`:396 → `invoke("download_image", {url, cacheDir, subDir:""})` + `invoke("read_image_file")`。另有 `configure`/`getConfig`/`getStats`/`getEntries`/`request`/`release`/`pin`/`unpin`/`holdReferenced`/`isHeld`/`loadMultiple`/`evictInactive` 及私有 `store`:335（统一登记 + 按位图记账）/`evictOne`/`evictFor`/`scheduleEviction`（20s 延迟回收） |
 | `prefetch(urls)` | imageCacheManager.ts:496 | **预热**：把尚未在内存/在途/冷却期内的地址排进下载队列。**不持有引用**（不 `request`），失败静默忽略 —— 只让磁盘/内存缓存先有货，滚出视野后照常 LRU 驱逐。⚠️ 它**会**把图读成 Blob 并记账（按位图尺寸），只是不解码显示 |
 | `isCached(path)` | :520 | 同步判断是否已在内存（blob 就绪）。`RemoteThumb`/`useCachedImage` 用它跳过「加载中」态，已缓存时不闪转圈 |
 | `peek(path)` | :538 | 同步取出内存里的 blob URL（无则 `undefined`），顺带 `cancelEviction` + `touch`。**给首帧用**：`RemoteThumb` 拿它做 `useState` 惰性初值，网格重挂载时第一帧就画真图，不必等 effect |
@@ -188,15 +200,15 @@
 **备注**：invoke 命令仅三个：`get_image_cache_dir`、`read_image_file`（参数 `path`，返回**原始字节** `ArrayBuffer` —— `store()` 正是直接拿它解析尺寸，零额外 IPC）、`download_image`（参数 `url`/`cacheDir`/`subDir`，返回本地路径）。磁盘缓存目录由后端命令决定，前端不感知具体路径。无 HTTP 直连（远程图一律经后端下载）；错误仅 `console.error`（`getCacheDir` 内，:288），不写日志文件。
 
 ## `src/utils/imageLoader.tsx`
-**职责**：懒加载图片组件 `Img`。用 `IntersectionObserver`（rootMargin 400px 预取）延迟触发 `cacheManager.load`，未就绪时渲染占位 div，同时持有缓存引用防止 blob URL 被回收；对 `public/` 内置资源（`/` 开头且非 `//`）直接首帧渲染、跳过磁盘/远程缓存。
+**职责**：懒加载图片组件 `Img`。用 `IntersectionObserver`（rootMargin 400px 预取）延迟触发 `cacheManager.load`，未就绪时渲染占位 div，同时持有缓存引用防止 blob URL 被回收；对 `public/` 内置资源（经 `isBundledAssetPath` 判定；Android 设备绝对路径 `/data/user/0/...` 会正确走读盘缓存）直接首帧渲染、跳过磁盘/远程缓存。
 
 **导出**：组件 `Img`。
 
-**主要依赖**：`./imageCacheManager`（`cacheManager`）、`react`（`useState`/`useEffect`/`useRef`）、`clsx`。
+**主要依赖**：`./imageCacheManager`（`cacheManager`）、`./assetPath`（`isBundledAssetPath`）、`react`（`useState`/`useEffect`/`useRef`）、`clsx`。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `isBundledAsset(src)`（私有） | imageLoader.tsx:14-16 | `src.startsWith("/") && !src.startsWith("//")`，识别 `public/` 打包后的 `/assets/...` 静态路径 |
+| `isBundledAsset`（私有） | imageLoader.tsx:14 | `isBundledAssetPath` 的别名，识别 `public/` 打包后的 `/assets/...` 静态路径并排除设备绝对路径 |
 | `Img` | imageLoader.tsx:18 | props：`src` + `ImgHTMLAttributes` + `transparentPlaceholder?`。`resolvedSrc` 惰性初值在内置资源时直接取 `src`；effect 中内置资源直接 `setResolvedSrc(src)` 后 return，其余走 `cacheManager.request([src])` → `IntersectionObserver`（IO 不可用则立即加载）→ `cacheManager.load(src)` → `setResolvedSrc` → 渲染 `<img>`；卸载时 `disconnect` + `release([src])`。加载失败保持占位不报错 |
 
 **备注**：无 Tauri 命令直调、无 HTTP 端点（全部委托给 `cacheManager`）；无缓存目录与日志写入。占位样式：默认 `bg-default-200 animate-pulse`，`transparentPlaceholder` 时 `bg-transparent`（:76–79）。
@@ -471,23 +483,24 @@
 **备注**：`CrashSource` 为 `window / unhandled-rejection / react / api / backend-panic / startup`；`ApiFailureKind` 含 `device_fingerprint`（数美设备指纹接口连续失败），`app:api-health` payload 与 `ApiHealthSnapshot` 对齐（后端 `snake_case`），`app:crash` payload 含 `report_path`。该模块本身不渲染 UI，由 `src/components/crash-report-host.tsx` 订阅展示。**`ResizeObserver loop` 告警不走弹窗**：图表自适应（`gacha-stat-charts.tsx` / `gacha-pity-chart.tsx`）等 ResizeObserver 回调在交付周期里写 DOM 时浏览器会派发该 error 事件，此前会被当成「应用遇到问题」弹出（并被误诊为服务端故障，只能重新加载关掉），现在仅 DEBUG 记日志。
 
 ## `src/utils/accountAvailability.ts`
-**职责**：账户数据不可用的全局状态（约 145 行）。账户数据获取频繁失败时，应用仍可正常进入，但账户页/侧边栏据此展示「账号不可用」与「重新登录」；状态通过 `sessionStorage`（键 `account_unavailable_state`）跨页面与刷新保留，并提供订阅机制通知 UI 更新。
+**职责**：账户数据不可用的全局状态（约 178 行）。账户数据获取频繁失败时，应用仍可正常进入，但账户页/侧边栏据此展示「账号不可用」与「重新登录」；状态通过 `sessionStorage`（键 `account_unavailable_state`）跨页面与刷新保留，并提供订阅机制通知 UI 更新。另含重登录结果解析纯函数 `parseAccountMismatch`。
 
-**导出**：类型 `AccountUnavailableReason`（`"auth" | "network" | "fingerprint" | "unknown"`）、`AccountAvailability`（`{ reason, message, since }`）；函数 `getAccountAvailability`、`loadAccountAvailability`、`setAccountUnavailable`、`clearAccountUnavailable`、`subscribeAccountAvailability`、`reasonFromApiKind`。
+**导出**：类型 `AccountUnavailableReason`（`"auth" | "network" | "fingerprint" | "unknown"`）、`AccountAvailability`（`{ reason, message, since }`）；函数 `getAccountAvailability`、`loadAccountAvailability`、`setAccountUnavailable`、`clearAccountUnavailable`、`subscribeAccountAvailability`、`parseAccountMismatch`、`reasonFromApiKind`。
 
 **主要依赖**：`./logger`（`logDebug` / `logError`）、浏览器 `sessionStorage`。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `AccountUnavailableReason` / `AccountAvailability` | :11 / :13 | 原因字面量联合类型与状态结构（`message` 为最近一次失败详情，`since` 为首次标记时间） |
-| `getAccountAvailability()` | :83 | 同步读取当前状态；首次调用会从 `sessionStorage` 恢复并做字段归一（非法 `reason` 归为 `unknown`） |
-| `loadAccountAvailability()` | :89 | 确保已从 `sessionStorage` 恢复（返回 `Promise<void>`），供 `main.tsx` 在渲染前 `await` |
-| `setAccountUnavailable(reason, message?)` | :102 | 标记不可用并持久化；`reason`+`message` 未变化时不重复通知；保留原始 `since` |
-| `clearAccountUnavailable()` | :123 | 账户恢复可用（重新登录成功 / 刷新成功）时清空状态并持久化 |
-| `subscribeAccountAvailability(listener)` | :133 | 注册状态变化回调，返回取消订阅函数 |
-| `reasonFromApiKind(kind)` | :149 | 把后端 API 熔断 `kind` 映射为原因：`clock_skew`/`signature`/`device_fingerprint` → `fingerprint`（重启电脑+同步时区）、`auth` → `auth`、`network`/`server`/`parse` → `network`、其余 → `unknown` |
+| `AccountUnavailableReason` / `AccountAvailability` | :10 / :12 | 原因字面量联合类型与状态结构（`message` 为最近一次失败详情，`since` 为首次标记时间） |
+| `getAccountAvailability()` | :78 | 同步读取当前状态；首次调用会从 `sessionStorage` 恢复并做字段归一（非法 `reason` 归为 `unknown`） |
+| `loadAccountAvailability()` | :84 | 确保已从 `sessionStorage` 恢复（返回 `Promise<void>`），供 `main.tsx` 在渲染前 `await` |
+| `setAccountUnavailable(reason, message?)` | :96 | 标记不可用并持久化；`reason`+`message` 未变化时不重复通知；保留原始 `since` |
+| `clearAccountUnavailable()` | :120 | 账户恢复可用（重新登录成功 / 刷新成功）时清空状态并持久化 |
+| `subscribeAccountAvailability(listener)` | :130 | 注册状态变化回调，返回取消订阅函数 |
+| `parseAccountMismatch(errorMessage?)` | :146 | 重登录身份校验：解析后端 `error_message` 的 `ACCOUNT_MISMATCH:<实际userId>` 前缀；不是该错误返回 `null`，是则返回实际登录到的 userId（可能为空串）。写入前由后端 `complete_login_from_token` 比对 `expected_user_id` 拦截，前端在 `add-account-modal.tsx` 据此展示「账户不匹配」且不调用 `saveSklandAccount` |
+| `reasonFromApiKind(kind)` | :162 | 把后端 API 熔断 `kind` 映射为原因：`clock_skew`/`signature`/`device_fingerprint` → `fingerprint`（重启电脑+同步时区）、`auth` → `auth`、`network`/`server`/`parse` → `network`、其余 → `unknown` |
 
-**备注**：写入方为 `src/utils/accountService.ts`（请求失败 / 成功时）与 `src/utils/crashReporting.ts`（`app:api-health` 事件、启动轮询）；读取方为 `src/pages/account.tsx`、`src/components/dashboard-sidebar.tsx`；`src/main.tsx` 在渲染前调用 `loadAccountAvailability`。i18n 键前缀 `settings.account.account_unavailable_*`。无 IPC 调用。
+**备注**：写入方为 `src/utils/accountService.ts`（请求失败 / 成功时）与 `src/utils/crashReporting.ts`（`app:api-health` 事件、启动轮询）；读取方为 `src/pages/account.tsx`、`src/components/dashboard-sidebar.tsx`、`src/components/me-page.tsx`（窄屏「我的」页过期卡片）；`src/main.tsx` 在渲染前调用 `loadAccountAvailability`。`parseAccountMismatch` 的使用方为 `src/components/add-account-modal.tsx`（窄屏重登录）。i18n 键前缀 `settings.account.account_unavailable_*`、`me.relogin_mismatch_*`。无 IPC 调用。
 
 ## `src/utils/roleGame.ts`
 **职责**：**「角色 → 所属游戏」的带 TTL 缓存解析器**。卡片要先知道角色属于哪个游戏，才能决定调终末地的 `query_role_data` 还是明日方舟的 `get_arknights_player_info`；但卡片渲染时账户列表往往还没加载完，直接在 `fetchData` 里 await 一次 `getAccounts()` 会让每张卡片都发一遍 IPC。

@@ -435,8 +435,12 @@ function DashboardShell({ children }: DashboardLayoutProps) {
         <div className="hidden wide:block">
           <CustomTitlebar />
         </div>
-        {/* 窄屏顶栏保留：它提供「返回」与消息入口，且不是侧边栏形态。 */}
-        <MobileTopBar onOpenDrawer={() => setMobileOpen(true)} />
+        {/*
+         * 窄屏下不渲染全局 `MobileTopBar`：森空岛前台有自己的安全区顶栏
+         * （账户/搜索/消息 + 推荐关注筛选，子视图有 `FeedViewHeader` 返回键），
+         * 叠加会多出两层 48px 顶栏挤压内容；跨页切换由底部 `MobileBottomNav` 承担，
+         * `MediaFeedPage` 根节点负责 `narrow:pt-[var(--safe-area-top)]` 让开状态栏。
+         */}
 
         <div className="relative z-10 flex flex-1 flex-col overflow-hidden min-w-0">
           {/*
@@ -865,14 +869,15 @@ function MobileTopBar({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   }, []);
 
   /**
-   * 当前页是否**不在**底部导航里。
+   * 当前页是否**不在**底部导航的数据路由里。
    *
-   * 底部导航只有五个常驻入口（仪表板/签到/抽卡/待办/我的）。像干员、蚀刻章、
-   * 地区、帝江号、公开招募、基地、游戏数据、设置、开发者这些页面，进去之后
-   * 底部导航一格都不高亮，用户会「不知道自己在哪里、也不知道怎么回去」。
+   * 底部导航五个常驻入口是森空岛 Feed（`skland` 前台）、仪表盘 `/`、抽卡 `/gacha`、
+   * 签到 `/attendance`、我的 `/account`。像干员、蚀刻章、地区、帝江号、公开招募、
+   * 基地、游戏数据、待办、设置、开发者这些页面，进去之后底部导航一格都不高亮，
+   * 用户会「不知道自己在哪里、也不知道怎么回去」。
    * 这类页面在顶栏给一个回退按钮（放在下拉箭头右边），把它送回上一页。
    */
-  const NAV_PATHS = ["/", "/attendance", "/gacha", "/todo", "/account"];
+  const NAV_PATHS = ["/", "/attendance", "/gacha", "/account"];
   const inBottomNav =
     location.pathname === "/" ||
     NAV_PATHS.some((p) => p !== "/" && location.pathname.startsWith(p));

@@ -18,6 +18,8 @@ import {
   getSelectedAccount,
   getSklandAccountRoles,
   getSklandUserInfoByCred,
+  refreshAccountData,
+  resetApiHealth,
   revokeRoleU8Token,
   saveSelectedRoles,
   saveSklandAccount,
@@ -28,6 +30,10 @@ import {
   type RoleDisplayInfo,
   type SklandUserInfo,
 } from "@/utils/accountService";
+import {
+  clearAccountUnavailable,
+  parseAccountMismatch,
+} from "@/utils/accountAvailability";
 import { AccountAvatar } from "@/components/ui/account-avatar";
 import { GameBadge } from "@/components/ui/game-badge";
 import logger from "@/utils/logger";
@@ -65,17 +71,38 @@ type Method = "password" | "sms" | "qrcode";
 /** 弹窗内的阶段：选方式 → 填凭据 → 确认森空岛账户 → 选角色 → 授权抽卡 */
 type Stage = "method" | "credentials" | "confirm" | "roles" | "auth";
 
+/**
+ * 重新登录目标（窄屏「我的」页头像卡片传入）。
+ *
+ * 传入后弹窗进入重登录模式：
+ * - 三种登录方式都携带 `expectedUserId` 交给后端在写凭据前做身份校验；
+ * - 前端收到结果后**再比对一次 `userId`**，不一致绝不调用 `saveSklandAccount`；
+ * - 校验通过直接覆盖该 `userId` 的凭证并保留已绑定角色（跳过「选角色 / 授权抽卡」）。
+ */
+export interface ReloginTarget {
+  /** 目标森空岛父账户 userId */
+  userId: string;
+  /** 展示在标题里的昵称（缺省退回 userId） */
+  nickname?: string;
+  /** 首次登录记录过的手机号（自动回填到密码 / 短信输入框） */
+  phone?: string;
+}
+
 export default function AddAccountModal({
   isOpen,
   onClose,
   onAdded,
+  reloginTarget = null,
 }: {
   isOpen: boolean;
   onClose: () => void;
   onAdded: () => void;
+  reloginTarget?: ReloginTarget | null;
 }) {
   const { t } = useTranslation();
   const [stage, setStage] = useState<Stage>("method");
+  /** 非 null 表示刚发生过一次「账户不匹配」，值为实际登录到的 userId */
+  const [mismatchActualId, setMismatchActualId] = useState<string | null>(null);
   const [method, setMethod] = useState<Method>("password");
 
   const [phone, setPhone] = useState("");
@@ -117,13 +144,14 @@ export default function AddAccountModal({
   >({});
   const [busyRoleId, setBusyRoleId] = useState<string | null>(null);
 
-  const reset = useCallback(() => {
+  const reset = useCallback((initialPhone = "") => {
     setStage("method");
     setMethod("password");
-    setPhone("");
+    setPhone(initialPhone);
     setPassword("");
     setCode("");
     setError("");
+    setMismatchActualId(null);
     setBusy(false);
     setCountdown(0);
     setScanUrl("");
@@ -146,8 +174,9 @@ export default function AddAccountModal({
   }, []);
 
   useEffect(() => {
-    if (!isOpen) reset();
-  }, [isOpen, reset]);
+    // 打开时按重登录目标预填手机号；关闭时清空全部表单与提示。
+    reset(isOpen ? (reloginTarget?.phone ?? "") : "");
+  }, [isOpen, reloginTarget, reset]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -182,16 +211,119 @@ export default function AddAccountModal({
     else setProfileFailed(true);
   }, []);
 
+  const stopScanPolling = useCallback(() => {
+    if (pollRef.current) {
+      clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+  }, []);
+
+  /**
+   * 重登录账户不匹配：后端已在保存前拦截，前端这里确保状态复位、清掉二维码
+   * 轮询与临时凭据，回到方式选择并显示醒目的「账户不匹配」提示。
+   */
+  const handleReloginMismatch = useCallback(
+    (actualUserId: string) => {
+      logger.warn(
+        `Relogin blocked: expected user ${reloginTarget?.userId}, got ${actualUserId || "(unknown)"}; original account untouched`,
+        "AddAccountModal",
+      );
+      stopScanPolling();
+      setCred("");
+      setToken("");
+      setUserId("");
+      setPassword("");
+      setCode("");
+      setScanUrl("");
+      setScanWaiting(true);
+      setError("");
+      setStage("method");
+      setMismatchActualId(actualUserId);
+    },
+    [reloginTarget?.userId, stopScanPolling],
+  );
+
+  /**
+   * 重登录完成：把已验证属于目标 `userId` 的凭证写回该森空岛账户。
+   *
+   * `save_skland_account` 只更新 `cred` / `token` / `skland_account_bound`，
+   * 不动 `roles`，因此原有游戏角色绑定与布局全部保留；`hytoken` 已在后端
+   * `complete_login_from_token` 校验身份通过后保存。
+   */
+  const finishRelogin = useCallback(
+    async (nextCred: string, nextToken: string, nextUserId: string) => {
+      const expectedId = reloginTarget?.userId;
+      // 前端最后一道防线：绝不把别的账户凭证写进原账户。
+      if (!expectedId || nextUserId !== expectedId) {
+        handleReloginMismatch(nextUserId);
+        return;
+      }
+      setBusy(true);
+      setError("");
+      try {
+        const saved = await saveSklandAccount(
+          nextCred,
+          nextToken,
+          expectedId,
+        );
+        if (!saved) throw new Error(t("settings.account.save_failed"));
+        if (!mountedRef.current) return;
+
+        clearAccountUnavailable();
+        await resetApiHealth();
+        const refreshResult = await refreshAccountData();
+        if (!refreshResult.success) {
+          logger.warn(
+            "Relogin saved credentials, but account refresh reported failure",
+            "AddAccountModal",
+          );
+        }
+        window.dispatchEvent(new CustomEvent("accountChanged"));
+        onAdded();
+      } catch (e) {
+        logger.error("Failed to finish re-login: " + e, "AddAccountModal");
+        if (mountedRef.current) setError(String(e));
+      } finally {
+        if (mountedRef.current) setBusy(false);
+      }
+    },
+    [handleReloginMismatch, onAdded, reloginTarget?.userId, t],
+  );
+
   /**
    * 登录结果分派。
    *
-   * 三条出路，缺一不可：
-   * - 已有账户（`result.account`）：完成。
-   * - 已有角色（`result.availableRoles`）：进角色选择页。
-   * - 只有 cred/token（后端的默认形态）：进森空岛账户确认页。
+   * - 重登录模式：先校验身份（后端 `ACCOUNT_MISMATCH` + 前端 userId 复核），
+   *   一致才直接 `finishRelogin` 写回原账户；不一致整单丢弃并提示「账户不匹配」。
+   * - 添加账户模式（原逻辑不变）：
+   *   - 已有账户（`result.account`）：完成。
+   *   - 已有角色（`result.availableRoles`）：进角色选择页。
+   *   - 只有 cred/token（后端的默认形态）：进森空岛账户确认页。
    */
   const handleLoginResult = useCallback(
     async (result: LoginResult) => {
+      if (reloginTarget) {
+        const backendMismatch = parseAccountMismatch(result.errorMessage);
+        if (!result.success && backendMismatch !== null) {
+          handleReloginMismatch(backendMismatch);
+          return;
+        }
+        if (result.success && result.userId && result.userId !== reloginTarget.userId) {
+          handleReloginMismatch(result.userId);
+          return;
+        }
+        if (!result.success) {
+          setError(result.errorMessage || t("settings.account.login_failed"));
+          return;
+        }
+        if (result.cred && result.token && result.userId) {
+          await finishRelogin(result.cred, result.token, result.userId);
+          return;
+        }
+        setError(t("settings.account.login_failed"));
+        return;
+      }
+
       if (!result.success) {
         setError(result.errorMessage || t("settings.account.login_failed"));
         return;
@@ -218,7 +350,14 @@ export default function AddAccountModal({
       setStage("confirm");
       void loadProfile(nextCred, nextToken);
     },
-    [loadProfile, onAdded, t],
+    [
+      finishRelogin,
+      handleReloginMismatch,
+      loadProfile,
+      onAdded,
+      reloginTarget,
+      t,
+    ],
   );
 
   /** 扫码登录：生成二维码并轮询状态。 */
@@ -248,14 +387,18 @@ export default function AddAccountModal({
         if (confirmed) {
           if (pollRef.current) clearInterval(pollRef.current);
           pollRef.current = null;
-          const result = await addAccountByScan(status.scanCode as string);
+          const result = await addAccountByScan(
+            status.scanCode as string,
+            reloginTarget?.userId,
+          );
+          if (!mountedRef.current) return;
           await handleLoginResult(result);
         }
       }, 2000);
     } finally {
       setBusy(false);
     }
-  }, [handleLoginResult, t]);
+  }, [handleLoginResult, reloginTarget?.userId, t]);
 
   const handleSendCode = async () => {
     if (!phone.trim() || isSending || countdown > 0) return;
@@ -275,10 +418,16 @@ export default function AddAccountModal({
     setError("");
     setBusy(true);
     try {
+      const expectedUserId = reloginTarget?.userId;
       const result =
         method === "password"
-          ? await addAccount({ phone: phone.trim(), password })
-          : await addAccountByCode({ phone: phone.trim(), code: code.trim() });
+          ? await addAccount({ phone: phone.trim(), password, expectedUserId })
+          : await addAccountByCode({
+              phone: phone.trim(),
+              code: code.trim(),
+              expectedUserId,
+            });
+      if (!mountedRef.current) return;
       await handleLoginResult(result);
     } catch (e) {
       logger.error("Add account failed: " + e, "AddAccountModal");
@@ -429,8 +578,11 @@ export default function AddAccountModal({
     }
   };
 
-  const title =
-    stage === "roles"
+  const title = reloginTarget
+    ? t("settings.account.relogin_title", {
+        account: reloginTarget.nickname || reloginTarget.userId,
+      })
+    : stage === "roles"
       ? t("settings.account.select_game_roles")
       : stage === "auth"
         ? t("settings.account.u8_auth_title")
@@ -442,11 +594,31 @@ export default function AddAccountModal({
     <CustomModal isOpen={isOpen} onClose={onClose} size="sm">
       <CustomModalHeader onClose={onClose}>{title}</CustomModalHeader>
       <CustomModalBody className="space-y-4">
+        {/* 重登录身份不匹配提示：显示在原账户信息未被覆盖的醒目位置 */}
+        {mismatchActualId !== null && (
+          <div
+            role="alert"
+            className="rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-3 text-danger-text"
+          >
+            <p className="text-sm font-semibold">
+              {t("me.relogin_mismatch_title")}
+            </p>
+            <p className="mt-1 text-xs leading-relaxed">
+              {t("me.relogin_mismatch_desc", {
+                expected: reloginTarget?.userId ?? "",
+                actual: mismatchActualId || "unknown",
+              })}
+            </p>
+          </div>
+        )}
+
         {/* ---- 阶段 1：选择登录方式 ---- */}
         {stage === "method" && (
           <>
             <p className="text-center text-sm text-muted">
-              {t("settings.account.select_login_method")}
+              {reloginTarget
+                ? t("settings.account.relogin_desc")
+                : t("settings.account.select_login_method")}
             </p>
             <div className="space-y-2">
               {(
@@ -469,6 +641,8 @@ export default function AddAccountModal({
                   key={opt.key}
                   type="button"
                   onClick={() => {
+                    setMismatchActualId(null);
+                    setError("");
                     setMethod(opt.key);
                     setStage("credentials");
                     if (opt.key === "qrcode") void startQr();
@@ -509,6 +683,13 @@ export default function AddAccountModal({
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder={t("settings.account.phone_placeholder")}
               />
+              {reloginTarget && (
+                <p className="text-xs text-muted/80">
+                  {reloginTarget.phone
+                    ? t("settings.account.relogin_fill_phone_hint")
+                    : t("settings.account.relogin_no_phone_hint")}
+                </p>
+              )}
             </label>
 
             {method === "password" ? (
@@ -879,8 +1060,10 @@ export default function AddAccountModal({
             <GlassButton
               variant="secondary"
               onPress={() => {
+                stopScanPolling();
                 setStage("method");
                 setError("");
+                setMismatchActualId(null);
               }}
               className="flex-1"
             >
@@ -889,7 +1072,7 @@ export default function AddAccountModal({
             {method !== "qrcode" && (
               <GlassButton
                 variant="primary"
-                isDisabled={busy || !phone.trim()}
+                isDisabled={busy || !phone.trim() || (method === "password" ? !password : !code.trim())}
                 onPress={() => void handleSubmit()}
                 className="flex-1"
               >

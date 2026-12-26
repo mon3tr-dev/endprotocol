@@ -135,6 +135,24 @@ export function subscribeAccountAvailability(listener: () => void): () => void {
 }
 
 /**
+ * 从登录失败信息中解析「账户身份不匹配」（重登录时登录到了别的森空岛账户）。
+ *
+ * 后端 `complete_login_from_token` 在写入任何凭据之前比对 `expected_user_id`，
+ * 不一致时返回 `success: false` 且 `error_message` 为 `ACCOUNT_MISMATCH:<实际userId>`。
+ *
+ * @returns `null` 表示不是身份不匹配错误；字符串（可能为空串）表示发生不匹配，
+ *          字符串内容为本次实际登录到的森空岛 `userId`。
+ */
+export function parseAccountMismatch(
+  errorMessage?: string | null,
+): string | null {
+  if (!errorMessage) return null;
+  const match = /^ACCOUNT_MISMATCH(?::(.*))?$/.exec(errorMessage.trim());
+  if (!match) return null;
+  return match[1] ?? "";
+}
+
+/**
  * 把后端 API 熔断快照的 `kind` 映射为账户不可用原因。
  * 数美设备指纹失败优先，其次网络/服务端，最后兜底 unknown。
  *

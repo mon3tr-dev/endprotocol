@@ -1,14 +1,20 @@
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   HomeIcon,
   CalendarIcon,
   GachaIcon,
-  BookmarkIcon,
   AccountIcon,
 } from "@/components/icons";
+import { GlobeIcon } from "@/components/ui/app-icon";
 import { isNavVisible } from "@/config/gameSupport";
+import {
+  getLauncherMode,
+  setLauncherMode,
+  subscribeLauncherMode,
+  type LauncherViewMode,
+} from "@/stores/launcherMode";
 import type { GameId } from "@/utils/accountService";
 import {
   GlassPillIndicator,
@@ -39,43 +45,81 @@ export interface MobileBottomNavProps {
 
 interface NavEntry {
   key: string;
-  path: string;
+  /** 点击后应切换到的前台模式：森空岛 Feed 是 `skland` 前台，其余是 `data` 前台 */
+  mode: LauncherViewMode;
+  /** `mode === "data"` 时要导航到的路由；`skland` 前台不占用路由，为 null */
+  path: string | null;
   labelKey: string;
   Icon: typeof HomeIcon;
 }
 
+/**
+ * 底部常驻五格：**森空岛 Feed → 仪表盘 → 抽卡 → 签到 → 我的**。
+ *
+ * 森空岛 Feed 走 `launcherMode = "skland"` 整页前台而不是路由；因此在 `skland`
+ * 前台里点其余四项时，必须同时把模式切回 `"data"` 再 `navigate`，否则布局层
+ * 仍命中 SKLAND 分支，页面不会换。
+ */
 const PRIMARY_NAV: NavEntry[] = [
-  { key: "dashboard", path: "/", labelKey: "mobile_nav.dashboard", Icon: HomeIcon },
+  {
+    key: "skland_feed",
+    mode: "skland",
+    path: null,
+    labelKey: "mobile_nav.feed",
+    Icon: GlobeIcon,
+  },
+  {
+    key: "dashboard",
+    mode: "data",
+    path: "/",
+    labelKey: "mobile_nav.dashboard",
+    Icon: HomeIcon,
+  },
+  { key: "gacha", mode: "data", path: "/gacha", labelKey: "mobile_nav.gacha", Icon: GachaIcon },
   {
     key: "attendance",
+    mode: "data",
     path: "/attendance",
     labelKey: "mobile_nav.attendance",
     Icon: CalendarIcon,
   },
-  { key: "gacha", path: "/gacha", labelKey: "mobile_nav.gacha", Icon: GachaIcon },
-  { key: "todo", path: "/todo", labelKey: "mobile_nav.todo", Icon: BookmarkIcon },
-  { key: "me", path: "/account", labelKey: "mobile_nav.me", Icon: AccountIcon },
+  { key: "me", mode: "data", path: "/account", labelKey: "mobile_nav.me", Icon: AccountIcon },
 ];
 
 export function MobileBottomNav({ game }: MobileBottomNavProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const { t } = useTranslation();
+  const viewMode = useSyncExternalStore(
+    subscribeLauncherMode,
+    getLauncherMode,
+    getLauncherMode,
+  );
 
   const entries = useMemo(
     () => PRIMARY_NAV.filter((entry) => isNavVisible(entry.key, game)),
     [game],
   );
 
-  const isActive = (path: string) =>
-    path === "/"
+  const isActive = (entry: NavEntry) => {
+    if (entry.mode === "skland") return viewMode === "skland";
+    if (viewMode !== "data" || entry.path === null) return false;
+    return entry.path === "/"
       ? location.pathname === "/"
-      : location.pathname.startsWith(path);
+      : location.pathname.startsWith(entry.path);
+  };
 
-  const activeIndex = Math.max(
-    0,
-    entries.findIndex((entry) => isActive(entry.path)),
-  );
+  // 次级页面（如待办、设置、干员）不属于五个一级入口：不显示滑块，避免误高亮第一格。
+  const activeIndex = entries.findIndex((entry) => isActive(entry));
+
+  const handleSelect = (entry: NavEntry) => {
+    if (entry.mode === "skland") {
+      if (getLauncherMode() !== "skland") setLauncherMode("skland");
+      return;
+    }
+    if (getLauncherMode() !== "data") setLauncherMode("data");
+    if (entry.path !== null) navigate(entry.path);
+  };
 
   return (
     <nav
@@ -84,15 +128,17 @@ export function MobileBottomNav({ game }: MobileBottomNavProps) {
       aria-label={t("sidebar.title", "主导航")}
     >
       <div className="relative mx-auto flex h-[62px] items-stretch overflow-hidden rounded-full border border-separator/70 p-1.5 shadow-lg lg-control">
-        <GlassPillIndicator index={activeIndex} count={entries.length} />
+        {activeIndex >= 0 && entries.length > 0 ? (
+          <GlassPillIndicator index={activeIndex} count={entries.length} />
+        ) : null}
         {entries.map((entry) => {
           const Icon = entry.Icon;
           return (
             <GlassPillItem
               key={entry.key}
-              active={isActive(entry.path)}
+              active={isActive(entry)}
               ariaCurrent="page"
-              onClick={() => navigate(entry.path)}
+              onClick={() => handleSelect(entry)}
               className="flex-col gap-0.5"
             >
               <Icon className="h-[18px] w-[18px] shrink-0" />

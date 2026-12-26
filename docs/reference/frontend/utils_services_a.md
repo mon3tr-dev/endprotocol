@@ -21,7 +21,8 @@
 | `logoutAccount` | accountService.ts:302 | invoke `logout_account`，参数 `{accountId, keepDeviceToken}`（默认 `true`，保留设备认证跳过新设备验证），返回 `boolean`；失败返回 `false` |
 | `batchLogout` | accountService.ts:319 | invoke `batch_logout`，参数 `{accountIds}`，返回 `boolean`；失败返回 `false` |
 | `refreshAccounts` | accountService.ts:396 | 蒙版引导预览期间直接返回 `{success:true, accounts:getGuideAccounts(), refreshTime:当前ISO时间}`，不调用 IPC；否则 invoke `refresh_accounts`，无参，返回 `RefreshResult`；成功且非空时 `clearAccountUnavailable()`，失败 `setAccountUnavailable("unknown")` 并返回 `{success:false, errorMessage, accounts:[], refreshTime:当前ISO时间}` |
-| `refreshAccountData` | accountService.ts:350 | `refreshAccounts` 的别名导出（旧命名兼容），非独立实现 |
+| `resetApiHealth` | accountService.ts:427 | 蒙版引导预览期间直接返回；否则 invoke `reset_api_health`（无参，返回 `()`），用于重登录写入新凭证后先解除后端 API 熔断守卫再刷新；失败仅 `logError` |
+| `refreshAccountData` | accountService.ts:420 | `refreshAccounts` 的别名导出（旧命名兼容），非独立实现 |
 | `batchLogoutAccounts` | accountService.ts:351 | `batchLogout` 的别名导出（旧命名兼容），非独立实现 |
 | `sendVerificationCode` | accountService.ts:358 | invoke `send_verification_code`，参数 `{request}`（`SendCodeRequest`），返回 `boolean`；失败返回 `false` |
 | `addAccountByCode` | accountService.ts:372 | invoke `add_account_by_code`，参数 `{loginRequest}`（手机号+验证码+可选 `expectedUserId`），返回 `LoginResult`；成功时 `clearAccountUnavailable()`；失败用 `logger.error(..., "AccountService")` 记录并返回 `{success:false, errorMessage}` |
@@ -45,7 +46,7 @@
 | accountService.ts:203-536 | 各 IPC 包装函数实现（含新增的 `authorizeRoleU8Token` / `revokeRoleU8Token`） |
 
 **备注**：
-- 封装的 invoke 命令：`get_accounts`、`get_skland_accounts`、`save_skland_account`、`get_skland_account_roles`、`get_skland_user_info`、`get_skland_user_info_by_cred`、`get_skland_games`、`add_account`、`logout_account`、`delete_skland_account`、`batch_logout`、`refresh_accounts`、`send_verification_code`、`add_account_by_code`、`gen_scan_login`、`scan_status`、`add_account_by_scan`、`save_selected_roles`、`get_selected_account`、`set_selected_account`、`check_and_refresh_cred`、**`authorize_role_u8token`、`revoke_role_u8token`**（共 23 个）。
+- 封装的 invoke 命令：`get_accounts`、`get_skland_accounts`、`save_skland_account`、`get_skland_account_roles`、`get_skland_user_info`、`get_skland_user_info_by_cred`、`get_skland_games`、`add_account`、`logout_account`、`delete_skland_account`、`batch_logout`、`refresh_accounts`、`send_verification_code`、`add_account_by_code`、`gen_scan_login`、`scan_status`、`add_account_by_scan`、`save_selected_roles`、`get_selected_account`、`set_selected_account`、`check_and_refresh_cred`、**`authorize_role_u8token`、`revoke_role_u8token`、`reset_api_health`**（共 24 个）。
 - **游戏标识**：`GameId = "endfield" | "arknights"`，对应后端 `models::role::GAME_*` 常量。`Account.game?` 与 `RoleDisplayInfo.game?` 都是可选字段，缺失时按终末地处理（后端三处结构体都带 `#[serde(default = "default_game")]`）。明日方舟角色**没有头像**（`avatarUrl` 为空串），也没有终末地那套角色数据接口。
 - **抽卡授权**：`authorizeRoleU8Token` / `revokeRoleU8Token` 是唯一入口，前端从不接触令牌明文 —— u8token 不落盘、每次同步由后端现换。官服与 B 服走同一条链路，没有「渠道服不支持」分支。授权要走两次鹰角通行证接口，慢网络下能到十几秒，因此这次调用设了 20s 上限并把超时表达成可读结果（见 `U8_AUTH_TIMEOUT_MESSAGE` / `U8_AUTH_TIMEOUT_SECONDS`），页面据此把「转圈到天荒地老」变成「验证超时，检查网络或代理后重试」；验证期间 `U8CheckStatus` 每秒推进已等待秒数。
 - 配置键：本文件**不直接**读写任何配置键；选中账户由后端命令 `get_selected_account`/`set_selected_account` 管理（对应后端配置键在 Rust 侧，前端未出现字面量）。

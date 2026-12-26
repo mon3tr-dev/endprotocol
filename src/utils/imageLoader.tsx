@@ -1,4 +1,5 @@
 import { cacheManager } from "./imageCacheManager";
+import { isBundledAssetPath } from "./assetPath";
 import { useState, useEffect, useRef } from "react";
 import clsx from "clsx";
 
@@ -11,9 +12,7 @@ interface ImgProps extends React.ImgHTMLAttributes<HTMLImageElement> {
  * 图片组件：通过 IntersectionObserver 实现懒加载。
  * 图片进入视口附近（rootMargin 预取范围）才触发实际加载/下载缓存。
  */
-function isBundledAsset(src: string): boolean {
-  return src.startsWith("/") && !src.startsWith("//");
-}
+const isBundledAsset = isBundledAssetPath;
 
 export function Img({
   src,

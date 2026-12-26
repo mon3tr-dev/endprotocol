@@ -44,7 +44,7 @@ export function FeedViewHeader({
   return (
     <header
       className={[
-        "flex h-12 shrink-0 items-center gap-1.5 pr-3",
+        "flex h-12 shrink-0 items-center gap-1.5 pr-3 narrow:h-14 narrow:px-2 narrow:pr-3",
         onMedia ? "px-1.5" : "border-b border-separator/50 px-1.5",
       ].join(" ")}
     >
@@ -58,8 +58,8 @@ export function FeedViewHeader({
         className={
           onMedia
             ? // 压在视频画面上：玻璃按钮在黑色画面上会糊成一块，改用半透明圆底
-              "shrink-0 rounded-full bg-black/45 text-white hover:bg-black/70"
-            : "shrink-0"
+              "shrink-0 rounded-full bg-black/45 text-white hover:bg-black/70 narrow:h-11 narrow:w-11"
+            : "shrink-0 narrow:h-11 narrow:w-11"
         }
       >
         <ChevronLeftIcon size={18} />
@@ -87,7 +87,9 @@ export function FeedViewHeader({
       </div>
 
       {actions ? (
-        <div className="flex shrink-0 items-center gap-1.5">{actions}</div>
+        <div className="flex shrink-0 items-center gap-1.5 narrow:gap-2 narrow:[&_button]:min-h-10">
+          {actions}
+        </div>
       ) : null}
     </header>
   );

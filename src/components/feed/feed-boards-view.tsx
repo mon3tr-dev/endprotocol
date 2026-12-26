@@ -581,7 +581,7 @@ function MobileGameTabs({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="lg-material rounded-2xl p-1.5 md:hidden">
+    <div className="lg-material rounded-2xl p-1.5 narrow:block md:hidden">
       <div
         role="group"
         aria-label={t("media_feed_page.board_games_label")}
@@ -1552,8 +1552,8 @@ export function FeedDiscoveryView({
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
       {header}
-      <div className="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 gap-3 p-3 sm:p-4 wide:p-6 md:flex-row md:gap-4">
-        <aside className="hidden w-44 shrink-0 md:block">
+      <div className="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 gap-3 p-3 sm:p-4 wide:p-6 md:flex-row md:gap-4 narrow:flex-col">
+        <aside className="hidden w-44 shrink-0 md:block narrow:hidden">
           <section className="lg-material space-y-1 rounded-2xl p-2">
             <p className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted">
               {t("media_feed_page.board_games_label")}

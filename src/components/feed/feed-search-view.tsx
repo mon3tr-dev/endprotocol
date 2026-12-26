@@ -495,7 +495,7 @@ export function FeedSearchView({
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden">
       {/* 顶栏：返回键 + 搜索框常驻（结果会滚，输入框不能跟着滚走） */}
-      <div className="flex shrink-0 items-center gap-1.5 border-b border-separator/50 px-1.5 py-2 pr-3">
+      <div className="flex shrink-0 items-center gap-1.5 border-b border-separator/50 px-1.5 py-2 pr-3 narrow:gap-2">
         <GlassButton
           isIconOnly
           variant="tertiary"
@@ -503,12 +503,12 @@ export function FeedSearchView({
           onPress={onBack}
           aria-label={t("media_feed_page.back")}
           title={t("media_feed_page.back")}
-          className="shrink-0"
+          className="shrink-0 narrow:h-11 narrow:w-11"
         >
           <ChevronLeftIcon size={18} />
         </GlassButton>
         <form
-          className="flex min-w-0 flex-1 items-center gap-2"
+          className="flex min-w-0 flex-1 items-center gap-2 narrow:gap-1.5 narrow:[&_button]:min-h-10"
           onSubmit={(event) => {
             event.preventDefault();
             void runSearch(query);
@@ -528,7 +528,7 @@ export function FeedSearchView({
               }}
               placeholder={t("media_feed_page.search_placeholder")}
               aria-label={t("media_feed_page.search_placeholder")}
-              className="lg-field h-9 w-full min-w-0 rounded-xl pl-9 pr-3 text-sm text-foreground placeholder:text-muted/70 focus:outline-none focus:ring-2 focus:ring-primary/40"
+              className="lg-field h-9 w-full min-w-0 rounded-xl pl-9 pr-3 text-sm text-foreground placeholder:text-muted/70 focus:outline-none focus:ring-2 focus:ring-primary/40 narrow:h-11"
             />
           </div>
           <GlassButton

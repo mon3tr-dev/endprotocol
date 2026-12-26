@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { cn } from "@/lib/utils";
 
 /**
  * 森空岛视图里的小号分段胶囊。
@@ -101,7 +102,7 @@ export function FeedSegmented<T extends string | number>({
     <div
       role="group"
       aria-label={ariaLabel}
-      className={["flex flex-wrap items-center gap-1.5", className].join(" ")}
+      className={cn("flex flex-wrap items-center gap-1.5", className)}
     >
       {options.map((option) => {
         const active = option.value === value;

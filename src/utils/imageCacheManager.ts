@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef } from "react";
+import { isBundledAssetPath } from "./assetPath";
 
 export type CacheMode = "smart" | "manual";
 
@@ -362,9 +363,11 @@ class ImageCacheManager {
     if (path.startsWith("blob:") || path.startsWith("data:")) {
       return path;
     }
-    // Web 公共目录（`public/` 打包后的 `/assets/...`）直接由浏览器按 URL 加载，
+    // Web 公共目录（`public/` 打包后的 `/assets/...`、`/games/...`）直接由浏览器按 URL 加载，
     // 不走 `read_image_file` 本地磁盘 IPC（传 Web 路径给后端也读不到文件）。
-    if (path.startsWith("/") && !path.startsWith("//")) {
+    // 注意不能用「以 `/` 开头」一刀切：Android / Linux 上后端返回的本地图片是
+    // 设备绝对路径（`/data/user/0/...`、`/home/...`），必须走读盘 IPC。
+    if (isBundledAssetPath(path)) {
       return path;
     }
     if (path.startsWith("http://") || path.startsWith("https://")) {

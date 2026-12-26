@@ -150,6 +150,7 @@
     "characters": "Characters"
   },
   "mobile_nav": {
+    "feed": "Skland",
     "dashboard": "Home",
     "attendance": "Daily",
     "gacha": "Gacha",
@@ -166,7 +167,9 @@
     "id_copied": "ID copied",
     "add_account": "Add Account",
     "swipe_hint": "Swipe the avatar to switch accounts",
-    "logout_confirm": "Log out of \"{{name}}\"?"
+    "logout_confirm": "Log out of \"{{name}}\"?",
+    "relogin_mismatch_title": "Account mismatch",
+    "relogin_mismatch_desc": "You signed in as account {{actual}}, which does not match this account ({{expected}}). The original account was not overwritten. Please sign in with the original account."
   },
   "domain_page": {
     "subtitle": "Overview of Regional Development Level, Stock Bills and Outpost Prosperity",

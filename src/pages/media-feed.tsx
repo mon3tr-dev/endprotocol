@@ -1633,7 +1633,7 @@ export default function MediaFeedPage() {
 
   if (accounts.length === 0) {
     return (
-      <div className="flex flex-col">
+      <div className="flex flex-col pb-28 wide:pb-8 narrow:px-4 narrow:pt-[calc(var(--safe-area-top)_+_1rem)]">
         <PageHeader title={title} description={subtitle} className="mb-4" />
         <EmptyState
           title={t("media_feed_page.no_account_title")}
@@ -1794,10 +1794,10 @@ export default function MediaFeedPage() {
   );
 
   const homeStream = (
-    /* 左侧放导航、筛选与账户功能；右侧只保留内容，避免高 header 挤压首屏。 */
-    <div className="flex min-h-0 flex-1 gap-3 p-3 pb-28 sm:gap-4 sm:p-4 lg:p-6 wide:pb-8">
-      <aside className="flex min-h-0 w-56 shrink-0 flex-col gap-2 overflow-y-auto sm:w-60 lg:w-60 xl:w-64">
-        <header className="shrink-0 px-2 pt-2">
+    /* 宽屏：左栏导航/筛选 + 右侧帖子流；窄屏：顶部紧凑工具区 + 全宽帖子流（同一份 DOM 切 flex 方向）。 */
+    <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 pb-28 sm:gap-4 sm:p-4 lg:p-6 wide:flex-row wide:pb-8 narrow:gap-0 narrow:p-0 narrow:pb-0">
+      <aside className="flex min-h-0 w-56 shrink-0 flex-col gap-2 overflow-y-auto sm:w-60 lg:w-60 xl:w-64 narrow:w-full narrow:overflow-visible narrow:px-3 narrow:pt-2">
+        <header className="shrink-0 px-2 pt-2 narrow:hidden">
           <img
             src="/assets/skland-logo.svg"
             alt="森空岛"
@@ -1806,18 +1806,25 @@ export default function MediaFeedPage() {
           />
         </header>
 
+        {/*
+         * 第一行工具条：窄屏下账号胶囊在左（order-1）、搜索/消息/发帖图标按钮在右；
+         * 宽屏下 `contents` 消除本层盒子，子元素直接回到 `<aside>` 纵向流，桌面排布不变。
+         */}
+        <div className="contents narrow:flex narrow:items-center narrow:gap-2">
         <button
           type="button"
+          aria-label={t("media_feed_page.search_action")}
+          title={t("media_feed_page.search_action")}
           onClick={() => pushView({ kind: "search" })}
-          className="lg-material feed-sidebar-panel lg-glass-interactive flex h-11 w-full shrink-0 items-center gap-3 rounded-2xl px-4 text-left text-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+          className="lg-material feed-sidebar-panel lg-glass-interactive flex h-11 w-full shrink-0 items-center gap-3 rounded-2xl px-4 text-left text-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 narrow:order-2 narrow:h-11 narrow:w-11 narrow:justify-center narrow:gap-0 narrow:px-0 narrow:rounded-xl"
         >
           <SearchIcon className="h-5 w-5 shrink-0" />
-          {t("media_feed_page.search_action")}
+          <span className="narrow:hidden">{t("media_feed_page.search_action")}</span>
         </button>
 
         <div
           ref={accountMenuRef}
-          className="lg-material feed-sidebar-panel relative z-20 shrink-0 rounded-2xl p-1.5"
+          className="lg-material feed-sidebar-panel relative z-20 shrink-0 rounded-2xl p-1.5 narrow:order-1 narrow:min-w-0 narrow:flex-1 narrow:p-1"
         >
           <button
             ref={accountMenuTriggerRef}
@@ -1825,9 +1832,9 @@ export default function MediaFeedPage() {
             aria-expanded={accountMenuOpen}
             aria-controls="feed-account-actions"
             onClick={() => setAccountMenuOpen((open) => !open)}
-            className="lg-glass-interactive relative z-0 flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+            className="lg-glass-interactive relative z-0 flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 narrow:min-h-9 narrow:px-1.5 narrow:py-1"
           >
-            <span className="block h-10 w-10 shrink-0 overflow-hidden rounded-full">
+            <span className="block h-8 w-8 shrink-0 overflow-hidden rounded-full wide:h-10 wide:w-10">
               <SelectAvatar
                 src={activeAccount?.avatar}
                 name={activeAccountName || t("media_feed_page.title")}
@@ -1849,9 +1856,9 @@ export default function MediaFeedPage() {
             <div
               id="feed-account-actions"
               aria-label={activeAccountName}
-              className="lg-material absolute left-0 right-0 top-full z-30 mt-2 overflow-hidden rounded-xl border border-separator/70 shadow-xl"
+              className="lg-material absolute left-0 right-0 top-full z-30 mt-2 overflow-hidden rounded-xl border border-separator/70 shadow-xl narrow:left-0 narrow:right-auto narrow:w-[min(20rem,calc(100vw-1.5rem))]"
             >
-              <div className="max-h-[70vh] overflow-y-auto p-2">
+              <div className="max-h-[70vh] overflow-y-auto p-2 narrow:[&_button]:py-2.5">
                 {accounts.length > 1 ? (
                   <>
                     <div className="mb-2 space-y-1">
@@ -1974,14 +1981,40 @@ export default function MediaFeedPage() {
           ) : null}
         </div>
 
-        <section className="lg-material feed-sidebar-panel shrink-0 space-y-2 rounded-2xl p-2">
-          <h2 className="px-2 text-[10px] font-semibold uppercase tracking-wide text-muted">
+        {/* 窄屏专属快捷入口：森空岛消息（带未读角标）与发帖；走现有视图栈，复用现有状态。 */}
+        <button
+          type="button"
+          onClick={() => pushView({ kind: "notifications" })}
+          aria-label={t("media_feed_page.notifications_action")}
+          title={t("media_feed_page.notifications_action")}
+          className="lg-material-flat lg-glass-interactive relative hidden h-11 w-11 shrink-0 items-center justify-center rounded-xl text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 narrow:flex narrow:order-3"
+        >
+          <BellIcon className="h-5 w-5" />
+          {unreadTotal !== null && unreadTotal > 0 ? (
+            <span className="absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[9px] font-bold leading-none text-danger-foreground">
+              {unreadTotal > 99 ? "99+" : unreadTotal}
+            </span>
+          ) : null}
+        </button>
+        <button
+          type="button"
+          onClick={() => pushView({ kind: "compose", editingId: null, initial: null })}
+          aria-label={t("media_feed_page.compose_title")}
+          title={t("media_feed_page.compose_title")}
+          className="lg-material-flat lg-glass-interactive hidden h-11 w-11 shrink-0 items-center justify-center rounded-xl text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 narrow:flex narrow:order-4"
+        >
+          <EditIcon className="h-5 w-5" />
+        </button>
+        </div>
+
+        <section className="lg-material feed-sidebar-panel shrink-0 space-y-2 rounded-2xl p-2 narrow:flex narrow:w-full narrow:flex-row narrow:items-center narrow:gap-2 narrow:space-y-0 narrow:rounded-xl narrow:p-1.5">
+          <h2 className="px-2 text-[10px] font-semibold uppercase tracking-wide text-muted narrow:hidden">
             {t("media_feed_page.feed_tabs_label")}
           </h2>
           <FeedSegmented
             ariaLabel={t("media_feed_page.feed_tabs_label")}
             variant="subtle"
-            className="w-full flex-col flex-nowrap items-stretch gap-2 [&>button]:px-2.5 [&>button]:py-1"
+            className="w-full flex-row flex-nowrap items-stretch gap-1 [&>button]:flex-1 [&>button]:px-3 [&>button]:py-1.5 narrow:w-auto narrow:flex-1 wide:flex-col wide:gap-2 wide:[&>button]:px-2.5 wide:[&>button]:py-1"
             value={feedTab}
             onChange={handleFeedTabChange}
             options={[
@@ -1998,23 +2031,23 @@ export default function MediaFeedPage() {
           <button
             type="button"
             onClick={() => pushView({ kind: "boards" })}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-muted transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-muted transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 narrow:w-auto narrow:shrink-0"
           >
             <UsersIcon className="h-3.5 w-3.5" />
-            <span className="min-w-0 flex-1 truncate">{t("media_feed_page.tab_boards")}</span>
-            <ChevronRightIcon className="h-3.5 w-3.5 opacity-70" />
+            <span className="min-w-0 flex-1 truncate narrow:flex-none">{t("media_feed_page.tab_boards")}</span>
+            <ChevronRightIcon className="h-3.5 w-3.5 opacity-70 narrow:hidden" />
           </button>
         </section>
 
         {feedTab === "recommend" ? (
-          <section className="lg-material feed-sidebar-panel shrink-0 space-y-2 rounded-2xl p-2">
-            <h2 className="px-2 text-[10px] font-semibold uppercase tracking-wide text-muted">
+          <section className="lg-material feed-sidebar-panel shrink-0 space-y-2 rounded-2xl p-2 narrow:w-full narrow:space-y-0 narrow:rounded-xl narrow:px-2 narrow:py-1">
+            <h2 className="px-2 text-[10px] font-semibold uppercase tracking-wide text-muted narrow:hidden">
               {t("media_feed_page.game_filter_label")}
             </h2>
             <FeedSegmented
               ariaLabel={t("media_feed_page.game_filter_label")}
               variant="subtle"
-              className="w-full flex-col flex-nowrap items-stretch gap-2 [&>button]:px-2.5 [&>button]:py-1"
+              className="w-full flex-row flex-nowrap items-center gap-1.5 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>button]:px-3 [&>button]:py-1.5 narrow:w-full wide:flex-col wide:items-stretch wide:gap-2 wide:overflow-visible wide:[&>button]:px-2.5 wide:[&>button]:py-1"
               value={gameId}
               onChange={handleGameFilterChange}
               options={gameFilterOptions}
@@ -2043,7 +2076,7 @@ export default function MediaFeedPage() {
           </div>
         </div>
       ) : null}
-      {feedTab !== "follow" && bulletins.length > 0 ? <div className="mb-3 flex shrink-0 flex-wrap gap-1.5">{bulletins.slice(0, 3).map((item) => <button type="button" key={item.id} onClick={() => void openNotificationLink(item.link)} className="max-w-full truncate rounded-lg border border-separator/50 bg-foreground/[0.035] px-2.5 py-1.5 text-xs text-foreground hover:border-primary/40">{item.content?.title || `#${item.id}`}</button>)}</div> : null}
+      {feedTab !== "follow" && bulletins.length > 0 ? <div className="mb-3 flex shrink-0 flex-wrap gap-1.5 narrow:px-3 narrow:pt-1">{bulletins.slice(0, 3).map((item) => <button type="button" key={item.id} onClick={() => void openNotificationLink(item.link)} className="max-w-full truncate rounded-lg border border-separator/50 bg-foreground/[0.035] px-2.5 py-1.5 text-xs text-foreground hover:border-primary/40">{item.content?.title || `#${item.id}`}</button>)}</div> : null}
 
       <div className="relative min-h-0 flex-1">
         {entries.length > 0 && (pullDistance > 0 || pullRefreshing) ? (
@@ -2167,7 +2200,7 @@ export default function MediaFeedPage() {
                   key={virtualRow.key}
                   data-index={virtualRow.index}
                   ref={listVirtualizer.measureElement}
-                  className="absolute top-0 w-full px-3 pt-3 pb-3"
+                  className="absolute top-0 w-full px-3 pt-3 pb-3 narrow:px-2.5 narrow:pt-1.5 narrow:pb-1.5"
                   style={{ transform: `translateY(${virtualRow.start}px)` }}
                 >
                   <FeedCard
@@ -2198,6 +2231,8 @@ export default function MediaFeedPage() {
               className="pointer-events-none absolute bottom-0 left-0 h-px w-px"
             />
           </div>
+          {/* 窄屏让位：滚到底时最后一帖与「没有更多」提示能完整停在悬浮底部导航上方 */}
+          <div aria-hidden className="shrink-0 narrow:h-24 wide:h-4" />
         </div>
       )}
       </div>
@@ -2219,13 +2254,21 @@ export default function MediaFeedPage() {
       ? renderView(currentView)
       : homeStream;
 
+  /*
+   * 悬浮底部导航胶囊高 62px、底边距安全区 8px：子视图统一在「安全区 + 76px」上方收口，
+   * 保证末尾评论、输入框与操作条不被胶囊盖住。首页列表自己在滚动区末尾放 spacer。
+   */
+  const narrowSubViewBottomPad =
+    "narrow:pb-[calc(4.75rem_+_var(--safe-area-bottom))]";
+
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 flex-1 flex-col narrow:pt-[var(--safe-area-top)]">
       {mainContent ? (
         <div
           key="feed-main-layer"
           className={[
             "flex min-h-0 min-w-0 flex-1 flex-col",
+            detailView || currentView ? narrowSubViewBottomPad : "",
             isDetailCrossfading ? "feed-view-enter" : "",
           ].join(" ")}
         >
@@ -2237,6 +2280,7 @@ export default function MediaFeedPage() {
           key="feed-detail-layer"
           className={[
             "flex min-h-0 min-w-0 flex-1 flex-col",
+            narrowSubViewBottomPad,
             isDetailCrossfading ? "absolute inset-0 z-10" : "",
           ].join(" ")}
         >

@@ -417,6 +417,21 @@ export async function refreshAccounts(): Promise<RefreshResult> {
 
 // 别名导出，兼容前端代码的旧命名
 export const refreshAccountData = refreshAccounts;
+
+/**
+ * 解除后端 API 熔断守卫（`reset_api_health`）。
+ *
+ * 账户凭证过期期间连续失败会触发后端熔断；重登录写入新凭证后先解除熔断，
+ * 再刷新账户数据才不会被守卫直接拒绝。
+ */
+export async function resetApiHealth(): Promise<void> {
+  if (isGuidePreviewActive()) return;
+  try {
+    await invoke('reset_api_health');
+  } catch (error) {
+    logError('Failed to reset API health:', error);
+  }
+}
 export const batchLogoutAccounts = batchLogout;
 
 /**

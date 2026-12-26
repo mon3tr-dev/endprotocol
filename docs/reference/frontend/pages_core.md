@@ -31,9 +31,9 @@
 | `DashboardLayoutProps` | dashboard.tsx:56-58 | 接口，仅含 `children: React.ReactNode` |
 | `DashboardLayout` | dashboard.tsx:60 | 页面外壳组件：见下方「内部结构」 |
 | `DashboardShell` | dashboard.tsx:118 | 内部组件（未导出）：真正的三前台外壳（森空岛 / 游戏 / 数据三个 early-return 分支都在这里）。**不含** `InAppBrowser` |
-| `MobileTopBar` | dashboard.tsx:~672 | 内部组件（未导出）：**窄屏顶栏**——左侧**下拉箭头**（打开「更多工具」顶部抽屉，箭头方向与展开方向一致）、居中标题 `ENDPROTOCOL`、右侧铃铛（消息中心，与桌面标题栏同一个入口）。props `onOpenDrawer: () => void` |
-| `MORE_TOOLS` | dashboard.tsx:~740 | 「更多工具」矩阵的次级入口表：干员/蚀刻章/地区/帝江号/公开招募/基地/游戏数据/设置/开发者，每项 `{ key, path, labelKey, Icon }`，顺序即网格顺序 |
-| `MobileMoreTools` | dashboard.tsx:~772 | 内部组件（未导出）：顶部抽屉内容的**矩阵（网格）**——`grid grid-cols-4` 排列「图标 + 短标签」，全宽贴顶；按 `isNavVisible` 与当前账户游戏过滤（开发者入口仅开发者模式开启时出现）；点击先 `runDashboardLeaveHandler()`（标签页截图）再跳转并关抽屉。**滚动链路**：调用方容器必须是 `flex flex-col`（`flex-1 min-h-0 overflow-hidden`），本层用 `flex-1 min-h-0 overflow-y-auto` 才能从抽屉的 `max-h-[85dvh]` 分到受限高度并真正滚动 —— 块级父容器下 `flex-1`/`h-full` 都解析成 auto，工具一多就会被裁掉而滚不动 |
+| `MobileTopBar` | dashboard.tsx:856 | 内部组件（未导出）：**窄屏顶栏**（**仅 DATA MODE 分支渲染**；SKLAND 分支不渲染它，避免与 Feed 自带安全区顶栏叠两层）——左侧**下拉箭头**（打开「更多工具」顶部抽屉）、居中标题 `ENDPROTOCOL`、右侧铃铛。props `onOpenDrawer: () => void`。「无需返回键」的 `NAV_PATHS` 为 `["/", "/attendance", "/gacha", "/account"]`（森空岛走模式不在其中；待办 `/todo` 移出底部导航后恢复显示返回键） |
+| `MORE_TOOLS` | dashboard.tsx:965 | 「更多工具」矩阵的次级入口表：干员/蚀刻章/地区/帝江号/公开招募/基地/游戏数据/设置/开发者，每项 `{ key, path, labelKey, Icon }`，顺序即网格顺序 |
+| `MobileMoreTools` | dashboard.tsx:993 | 内部组件（未导出）：顶部抽屉内容的**矩阵（网格）**——`grid grid-cols-4` 排列「图标 + 短标签」，全宽贴顶；按 `isNavVisible` 与当前账户游戏过滤（开发者入口仅开发者模式开启时出现）；点击先 `runDashboardLeaveHandler()`（标签页截图）再跳转并关抽屉。**滚动链路**：调用方容器必须是 `flex flex-col`（`flex-1 min-h-0 overflow-hidden`），本层用 `flex-1 min-h-0 overflow-y-auto` 才能从抽屉的 `max-h-[85dvh]` 分到受限高度并真正滚动 |
 | `BG_SWITCH_TRIGGER_HEIGHT` | dashboard.tsx:612 | 浮出触发区：指针距窗口顶部 ≤150px |
 | `BG_SWITCH_TRIGGER_HALF_WIDTH` | dashboard.tsx:613 | 浮出触发区：指针水平距窗口中线 ≤220px |
 | `BG_SWITCH_HIDE_DELAY` | dashboard.tsx:614 | 离开触发区后 300ms 收起 |
@@ -388,7 +388,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 - ⚠️ **章节行的窄屏堆叠不能「优化」回单行**：封面按 1002:180 原比例，宽度一旦只给 1/3，高度就锁死在 `宽 ÷ 5.57`。Android 内容区 379px 时 1/3 宽只有 126px → 封面高 **22.6px**，整行连同状态一起被压成 **44.5px** 的细缝（用户报的「封面样式不对、每张卡太小」）。窄屏改成 `flex-col` + 封面 `w-full` 后，封面 377×67.7、行高 **112px**；`sm:w-1/3` 的桌面行为必须保持原样（实测 55.8px，与改动前逐像素一致）。
 
 ## `src/pages/media-feed.tsx`
-**职责**：森空岛首页媒体推送（推荐流）浏览页。左侧栏以 `public/assets/skland-logo.svg` 作为品牌标识，不显示标题/副标题；搜索、账户头像/名称功能菜单、推荐/关注栏目和游戏筛选分组各自使用独立 `.lg-material` 毛玻璃卡片，侧栏卡片不带外投影，账户头像限制为 40×40；侧栏间距与筛选组内边距收紧，标准窗口高度下避免滚动，较矮窗口仍可滚动。切换账户、推荐/关注或游戏分区时清空旧列表并在右侧居中显示加载环。版区仅在账户菜单出现一次。右侧为官方网页风格的**纵向帖子流**：按 `viewKind` 区分视频、图片图集帖、文字帖；图片帖展示 `imageList`，文字帖在列表有 `imageList` 时也展示媒体预览，并显示 `caption`/正文摘要（最多两行），视频帖显示视频封面与标题/摘要；正文详情中的图片仍按 `document` 原顺序展示。卡片背景必须用真正的 `.lg-material` 毛玻璃，卡片间留白保证各自独立、不连成整片；鼠标悬停直接复用仪表盘 `.card-hover` 动效，行容器为动效预留顶部和两侧空间，避免边缘裁切；虚拟列表 `overscan=1` 控制实时模糊实例数量，**不得为追求性能改成 `.lg-material-flat`**。列表顶部下拉刷新，不显示常驻刷新按钮。卡片显示作者/时间、最多 4 张同一行的媒体预览，超出的图片数量用徽标提示；标题/摘要后显示话题标签和互动。`@tanstack/react-virtual` 只渲染视口附近的卡片，离开虚拟窗口后卸载并释放缩略图引用。推荐/关注走不同数据源（关注 `/api/v2/feed/index`），游戏筛选在关注流下隐藏；**1 页缓冲**自动翻页。版区、话题及搜索等次级发现界面保留紧凑网格卡片；整窗内容视图由 `viewStack` 管理，统一返回键。
+**职责**：森空岛首页媒体推送（推荐流）浏览页。**宽屏（`wide:`）**：左侧栏以 `public/assets/skland-logo.svg` 作为品牌标识，搜索、账户头像/名称菜单、推荐/关注与游戏筛选分组各自使用 `.lg-material` 卡片；右侧为纵向帖子流。**窄屏（`narrow:`，仅 Android）**：左侧栏不再保留 `w-56`（224px）固定宽度，而是转为顶部紧凑工具区——第一行 `[账号胶囊(含下拉菜单)] + [搜索图标] + [森空岛消息图标(带未读角标)] + [发帖图标]`（第一行包裹层用 `contents narrow:flex`，宽屏下 `display:contents` 消除盒子、子元素回到左栏纵向流，**全程同一棵 DOM**，`accountMenuRef`/`feedScrollerRef` 均不重复），第二行「推荐 / 关注 + 版区」横排，第三行游戏分区 chips **横向单行滑动**（`flex-nowrap overflow-x-auto`）。窄屏首页外层去内边距、列表滚动区末尾放 spacer 让位悬浮底部导航；**所有非首页子视图**在 `feed-main-layer` / `feed-detail-layer` 上统一加 `narrow:pb-[calc(4.75rem_+_var(--safe-area-bottom))]` 在底部导航上方收口，末尾评论/输入框不被盖住。根节点统一带 `narrow:pt-[var(--safe-area-top)]`（SKLAND 窄屏不再渲染全局 `MobileTopBar`）。搜索页顶栏、统一 `FeedViewHeader`、详情视频评论面板顶栏的返回键在窄屏放大到 44×44 触控热区。
 
 **导出**：`export default function MediaFeedPage`。卡片、详情、作者主页、搜索已拆到 `src/components/feed/`：
 
@@ -402,51 +402,53 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `MediaFeedPage` | media-feed.tsx:404 | 页面入口 |
-| `GAME_ALL` | media-feed.tsx:60 | `0` = 全部游戏（首页「推荐」Tab 的 `gameId`） |
-| `FEED_PAGE_SIZE` | media-feed.tsx:76 | 每页 **20** 条（后端 `MAX_PAGE_SIZE` 上限）；虚拟化列表按行窗口渲染，不会一次挂载整页卡片 |
-| `PREFETCH_AHEAD_PAGES` | media-feed.tsx:91 | **1 页缓冲**；水位 = `(scrollHeight − clientHeight − scrollTop) ÷ 实测页高`，接近列表底部才补一页 |
-| `LOAD_MORE_RETRY_DELAY` | media-feed.tsx:95 | 补页失败后退避 **5000ms**。⚠️ 失败**不关** `hasMore`（旧实现关了：一次瞬时故障就把列表永久变成「没有更多了」，只能整页刷新），退避到点会主动 `kick` 一次水位 |
-| `readScrollAncestor` | media-feed.tsx:142 | 找最近的滚动祖先（首页 Feed 列表是独立滚动区）。**只看 CSS `overflow-y`**，不要求「此刻真能滚」，避免短列表阶段误判到 `html` |
-| `settleScrollTop` | media-feed.tsx:165 | 写 `scrollTop` 并在**最多 2 帧**内重试（仅当 `|scrollTop − target| ≥ 1`）；虚拟列表刚挂载时行高可能还在测量，避免位置被浏览器夹到顶部 |
-| `measureRemainingPages` | media-feed.tsx:191 | `(scrollHeight − clientHeight − scrollTop) ÷ 页高` = 还剩几页。用列表滚动容器的几何值；**负值 = 内容还没撑满** → 继续补页 |
-| `refreshPageHeight` / `pageHeightRef` | media-feed.tsx:249 / :219 | 页高按虚拟列表总高度 ÷ 已加载页数估算。**必须先刷新页高再算水位**，否则补页晚一帧 |
-| `useScrollWatermark` | media-feed.tsx:275 | 订阅 scroll / resize / `ResizeObserver(内容容器)` + rAF 节流，回调 `(remainingPages)`；返回 `kick()` 供退避到点后主动重估。水位持续重算，避免依赖 `IntersectionObserver` 边沿导致的漏触发 |
-| `handleWatermark` | media-feed.tsx:1185 | 水位 ≤ 1 页 → `loadMore(silent = true)`；已经见底（≤ 0.5 页）→ `silent = false` 点亮底部指示器 |
-| `pagesLoadedRef` / `retryTimerRef` / `watermarkKickRef` | media-feed.tsx:445 / 1058 / 1066 | 已加载页数（算页高的分母）/ 失败退避计时 / 主动重估入口 |
-| `VIDEO_QUEUE_MIN` | media-feed.tsx:353 | 连播队列至少 **2** 条视频才启用「播完自动下一条」（只有一条时会切回自己，表现为卡住） |
-| `videoQueue` / `videoListIdRef` | media-feed.tsx:464 / 465 | **视频连播队列**（只放视频帖、按播放顺序）+ 连播会话 ID。返回（弹栈）时重置会话 |
-| `pageTokenRef` / `listIdRef` | media-feed.tsx:498 / 499 | 推荐流翻页游标 / 会话 ID（`newSessionId()` 来自 `feedService`）：**刷新换新、翻页复用** |
-| `sentinelRef` / `feedScrollerRef` | media-feed.tsx:500 / 501 | 虚拟列表末尾的常驻哨兵（供水位与容器尺寸监听）/ 首页 Feed 独立滚动容器 |
-| `sessionSeqRef` | media-feed.tsx:525 | 会话栅栏：刷新/切账户/切分区时 +1。异步回来的旧会话数据据此丢弃，避免新旧列表混在一起、`pageToken` 被写坏 |
-| `feedScrollRef` / `prevViewRef` | media-feed.tsx:524 / 538 | 首页 Feed 列表的滚动位置与「上一帧底层视图」（`baseView`，详情交叉淡出时为其上一层）。进入整窗内容视图时列表滚动区卸载，位置会被浏览器夹到 0；只记录最底层那一次离开，返回时由 layout effect 恢复 |
-| `heldImagesStackRef` | media-feed.tsx:653 | 按 `viewStack` 深度保存 `cacheManager.holdReferenced()` 按住（`pin`）的封面路径：每次 `pushView` 压入一组，弹栈时 `useLayoutEffect` 逐层 `unpin`，组件卸载时清理全部剩余组。返回首页或上层瀑布流时视口封面仍处于 pinned 状态，首帧直接命中 `isHeld` 不再重新加载；⚠️ 只存**本次由 `holdReferenced` 新按下的**那些（已被人 pin 的跳过），否则 `unpin` 会把头像、卡面等本该常驻的图错误放开 |
-| `handleEntryChanged` | media-feed.tsx:905 | 互动状态补丁 `{like?, collect?, attitudeId?, unlike?, commentDelta?}`：详情 / 网页评论视图 → 列表的回写通道；用纯函数 `applyEntryPatch` 同步**栈顶的 detail**、`videoQueue`，并通过 `mutateCachedFeedEntries` 回写所有瀑布流快照，避免返回后显示旧点赞/收藏状态 |
-| `handleToggleLike` / `handleToggleCollect` | media-feed.tsx:900 / 917 | 列表内点赞 / 收藏。**显式定向**（传目标状态 `next`，不是 toggle），乐观更新 + 失败严格回滚 |
-| `loadFirstPage` | media-feed.tsx:975 | 首屏 / 刷新：新会话（换 listId）+ 清空旧数据；同时从同一批数据里筛出视频帖填 `videoQueue`，并清掉 `feedScrollRef`。⚠️ 切到「关注」Tab 时改走 `fetchSklandFollowFeed`（**另一个端点**，`list_id` / `pageToken` 都不适用） |
-| `fetchInFlightRef` / `loadMore` | media-feed.tsx:1057 / 1067 | 翻页并发保护（用 ref 不用 state，避免多一轮渲染）/ 翻页（新拉到的视频帖也并入连播队列） |
-| `loadMoreRef` | media-feed.tsx:1149 | 指向最新 `loadMore`（水位监听只建一次，回调通过 ref 调用当前实现） |
-| `handleVideoQueueExhausted` | media-feed.tsx:1265 | 连播队列到底 → 用 `fetchSklandVideoFeed`（游标 `startId` = 队尾 `item.id`）再拉一页，并**并入主列表**（否则「播了一堆，列表里一条都没有」） |
-| `FeedView` / `viewStack` | media-feed.tsx:369 / 472 | 内容视图栈：`detail / search / profile / notifications / collection / volume / relations / boards / tag / web-comments / compose / creations`。空栈 = 首页帖子流，栈顶 = 当前视图。详情在渲染上单独占一层，关闭动画期间底层视图同步淡入（`closingDetail` / `isDetailCrossfading`） |
-| `unreadSeqRef` / `unreadOwnerRef` | media-feed.tsx:506 / 513 | 角标的会话栅栏 / 角标当前属于哪个账户。**与 `sessionSeqRef` 分开**：那个管推荐流列表，共用会让「进一次详情」就把列表会话顶掉 |
-| `refreshUnread` | media-feed.tsx:722 | 拉未读角标。⚠️ 用 `unreadTotalCount(count)`（`types/feed.ts`）而**不是** `count.total` —— 后者只统计互动，系统消息/活动通知一条不算，导致「有未读但角标不亮」。失败静默（保持「无角标」而不是留一个过期数字）。**带会话栅栏**：回来时序号变了就整个丢弃（含失败分支），否则切账户时旧响应会把新账号的角标清空 |
-| `pushView` / `popView` / `openEntry` / `openAuthor` | media-feed.tsx:549 / 588 / 669 / 676 | 压栈（每次压栈都记录当前视口封面并压入一组 `holdReferenced`；仅从首页帖子流离开时记录 `feedScrollRef`）/ 弹栈（重置连播会话；滚动还原交给 layout effect、逐层 `unpin` 交给 `useLayoutEffect`）/ 打开详情 / 打开主页。详情里的删除回调还会调用 `removeCachedFeedEntry` 同步快照。返回搜索时清除 `feed:search:<userId>` 快照后再弹栈 |
-| `openNotificationLink` | media-feed.tsx:772 | **所有「文本里的链接」的统一落点**（通知、简介、合集简介、正文行内链接）。经 `parseNotificationLink` 归一：站内帖子（`skland://detail?id=` 或 `skland.com/article?id=`）先 `fetchSklandFeedItem` 换完整条目再 `pushView({kind:"detail", origin:null})`，失败退回网页版；其余交给 `openInAppBrowser`。⚠️ 从消息里点进来没有卡片可量，`origin` 传 `null`（退化成淡入） |
-| `replaceTopEntry` | media-feed.tsx:1424 | 连播切下一条（**播完自动切**与**上滑手动切**共用）：**替换栈顶**而不是压栈（否则连播一串会堆几十层，返回要按几十次），并置 `animateIn: false` —— 切条那一帧画面已被上一条的滑动/甩出动画带到位，再播一次打开动画就是「刚滑到位又闪一下」 |
-| `accountOptions` | media-feed.tsx:1342 | 账户下拉选项：`{value, label, icon: <SelectAvatar …/>, hint?}`。**头像走 `icon` 而不是拼进 `label`**；`hint` 只在昵称重复时填 `userId`（多服小号同名时分不清），固定账户则显示「已固定」 |
-| `listVirtualizer` / `virtualRows` | media-feed.tsx:1489 / 1496 | TanStack Virtual 动态测量纵向卡片，`overscan=1`。⚠️ 首页 stream 卡片各有一层活的 `.lg-material` 毛玻璃；必须保持此虚拟化上限，不得改回 flat（帖子会退化成普通半透明底）或扩大 overscan（会增加模糊层/内存） |
-| `PULL_TO_REFRESH_THRESHOLD` / `PULL_TO_REFRESH_MAX` | media-feed.tsx:82 / :83 | 仅在首页列表滚动位置为 0 时识别下拉手势；到阈值松手调用 `loadFirstPage`，无常驻刷新按钮 |
-| `accountMenuOpen` / `accountOptions` | media-feed.tsx:417 / :1423 | 左侧头像/名称下拉菜单收纳创作、作品、版区、消息、收藏、关注/粉丝与账户切换；搜索单独置于其上方 |
-| `attitudeOptions` | media-feed.tsx:415 | 按账户读取表态配置并传给首页 `FeedCard`，用来显示帖子 `itemRts.attitudes` 中非默认态度的缩略贴纸 |
-| `autoAdvanceQueue` | media-feed.tsx:1408 | `videoQueue.length >= VIDEO_QUEUE_MIN ? videoQueue : undefined`，传给详情视图决定是否启用连播 |
-| `feedTab` / `setFeedTab` | media-feed.tsx:419 | 首页数据源：`"recommend"` / `"follow"`；侧栏「版区」入口与账户菜单都直接压入 `viewStack` 打开 `FeedDiscoveryView`（并传入 `initialGameId`）。切到「关注」走独立端点 `/api/v2/feed/index` |
-| `pinnedUserId` / `setPinnedUserId` | media-feed.tsx:938 | 被固定的 Feed 账户（设置项「Feed 固定账户」）。空串 = 不固定 |
+| `MediaFeedPage` | media-feed.tsx:468 | 页面入口 |
+| `GAME_ALL` | media-feed.tsx:78 | `0` = 全部游戏（首页「推荐」Tab 的 `gameId`） |
+| `FEED_PAGE_SIZE` | media-feed.tsx:87 | 每页 **20** 条（后端 `MAX_PAGE_SIZE` 上限）；虚拟化列表按行窗口渲染 |
+| `PREFETCH_AHEAD_PAGES` | media-feed.tsx:104 | **1 页缓冲**；水位 = `(scrollHeight − clientHeight − scrollTop) ÷ 实测页高` |
+| `LOAD_MORE_RETRY_DELAY` | media-feed.tsx:113 | 补页失败后退避 **5000ms**，失败不关 `hasMore`，退避到点主动 `kick` 水位 |
+| `readScrollAncestor` | media-feed.tsx:155 | 找最近的滚动祖先（只看 CSS `overflow-y`） |
+| `settleScrollTop` | media-feed.tsx:178 | 写 `scrollTop` 并在最多 2 帧内重试 |
+| `measureRemainingPages` | media-feed.tsx:204 | 剩余页数水位计算 |
+| `refreshPageHeight` / `pageHeightRef` | media-feed.tsx:262 / :232 | 先刷新页高再算水位 |
+| `useScrollWatermark` | media-feed.tsx:288 | scroll / resize / `ResizeObserver` + rAF 节流订阅水位，返回 `kick()` |
+| `handleWatermark` | media-feed.tsx:1386 | 水位 ≤ 1 页 → `loadMore(silent = true)`；见底点亮底部指示器 |
+| `pagesLoadedRef` / `retryTimerRef` / `watermarkKickRef` | media-feed.tsx:548 / 1259 / 1267 | 已加载页数 / 失败退避计时 / 主动重估入口 |
+| `VIDEO_QUEUE_MIN` | media-feed.tsx:371 | 连播队列至少 **2** 条视频才启用自动连播 |
+| `videoQueue` / `videoListIdRef` | media-feed.tsx:582 / :583 | 视频连播队列 + 会话 ID |
+| `pageTokenRef` / `listIdRef` | media-feed.tsx:615 / 616 | 推荐流翻页游标 / 会话 ID：刷新换新、翻页复用 |
+| `sentinelRef` / `feedScrollerRef` | media-feed.tsx:617 / 618 | 列表末尾哨兵 / 首页 Feed 独立滚动容器（单实例） |
+| `sessionSeqRef` | media-feed.tsx:627 | 会话栅栏：刷新/切账户/切分区时 +1 |
+| `feedScrollRef` / `prevViewRef` | media-feed.tsx:643 / 657 | 首页列表滚动位置与上一帧底层视图，返回时恢复滚动 |
+| `heldImagesStackRef` | media-feed.tsx:667 | 按 `viewStack` 深度保存 `holdReferenced()` 封面路径并逐层 `unpin` |
+| `handleEntryChanged` | media-feed.tsx:920 | 互动状态补丁回写栈顶 detail、`videoQueue` 与瀑布流快照 |
+| `handleToggleLike` / `handleToggleCollect` | media-feed.tsx:957 / 974 | 列表内点赞 / 收藏（显式定向 + 乐观更新 + 失败回滚） |
+| `loadFirstPage` | media-feed.tsx:1037 | 首屏 / 刷新：新会话 listId；关注 Tab 走 `fetchSklandFollowFeed` |
+| `fetchInFlightRef` / `loadMore` | media-feed.tsx:1258 / 1268 | 翻页并发保护 / 翻页 |
+| `loadMoreRef` | media-feed.tsx:1350 | 指向最新 `loadMore` |
+| `handleVideoQueueExhausted` | media-feed.tsx:1454 | 连播队列到底后再拉视频流并并入主列表 |
+| `FeedView`（`@/types/feed`）/ `viewStack` | media-feed.tsx:68 / 557 | 内容视图栈：空栈 = 首页帖子流，栈顶 = 当前视图；详情交叉淡出由 `closingDetail` / `isDetailCrossfading`（:566）控制 |
+| `unreadSeqRef` / `unreadOwnerRef` | media-feed.tsx:605 / 612 | 未读角标会话栅栏 / 所属账户（与 `sessionSeqRef` 分开） |
+| `refreshUnread` | media-feed.tsx:819 | 拉未读角标（用 `unreadTotalCount(count)`，带会话栅栏，窄屏首页快捷铃铛复用同一 `unreadTotal`） |
+| `pushView` / `popView` / `openEntry` / `openAuthor` | media-feed.tsx:669 / 703 / 785 / 792 | 压栈 / 弹栈 / 打开详情 / 打开主页 |
+| `openNotificationLink` | media-feed.tsx:869 | 文本内链接统一落点（站内帖子换完整条目压栈，其余走内置浏览器） |
+| `replaceTopEntry` | media-feed.tsx:1623 | 连播切下一条（替换栈顶，`animateIn: false`） |
+| `accountOptions` | media-feed.tsx:1531 | 账户下拉选项（头像走 `icon`，`hint` 显示固定标记或重复昵称尾号） |
+| `listVirtualizer` / `virtualRows` | media-feed.tsx:1597 / 1604 | TanStack Virtual 动态测量，`overscan=1`；保持 `.lg-material` 上限 |
+| `PULL_TO_REFRESH_THRESHOLD` / `PULL_TO_REFRESH_MAX` | media-feed.tsx:88 / :89 | 下拉刷新手势阈值（首页 scrollTop 为 0 时识别） |
+| `accountMenuOpen` / `accountOptions` | media-feed.tsx:474 / :1531 | 头像/名称下拉菜单收纳创作、作品、版区、消息、收藏、关注/粉丝与账户切换；窄屏下移到下拉宽度 `min(20rem, 100vw - 1.5rem)`，菜单按钮 `py-2.5` 增大触控区 |
+| `attitudeOptions` | media-feed.tsx:475 | 按账户读取表态配置传给首页 `FeedCard` |
+| `autoAdvanceQueue` | media-feed.tsx:1607 | 连播队列（≥ 2 条时启用） |
+| `feedTab` / `setFeedTab` | media-feed.tsx:501 | 首页数据源：`"recommend"` / `"follow"` |
+| `pinnedUserId` / `setPinnedUserId` | media-feed.tsx:995 | 被固定的 Feed 账户（`feed_pinned_account_id`） |
 
 **备注**：
 
-- **没有路由**：`/media-feed` 已从 `App.tsx` 的 `ROUTES` 与路由表移除。本页由**标题栏三态拨杆**的
-  `skland` 模式驱动（`stores/launcherMode.ts` 的 `LauncherViewMode`），在 `layouts/dashboard.tsx`
-  的 SKLAND MODE 分支里直接渲染 —— 因此**不出现在侧栏 nav / 移动端「更多工具」里**。
+- **没有路由**：`/media-feed` 已从 `App.tsx` 的 `ROUTES` 与路由表移除。本页由 `skland` 前台模式
+  （`stores/launcherMode.ts` 的 `LauncherViewMode`）驱动，在 `layouts/dashboard.tsx` 的 SKLAND MODE
+  分支里直接渲染。**窄屏入口在底部导航第一格「森空岛」**（`MobileBottomNav` 调 `setLauncherMode("skland")`），
+  宽屏入口在标题栏模式拨杆；因此**不出现在侧栏 nav / 移动端「更多工具」里**。从 Feed 点底部导航其他项时，
+  `MobileBottomNav` 会先 `setLauncherMode("data")` 再 `navigate(path)`。
 - **打开动画（共享元素 / FLIP）**：点卡片时在 `onClick` 里量下**封面矩形**
   （`[data-feed-cover]`）并随视图栈传进详情视图；详情里的媒体舞台从那个矩形
   缩放移动到位，观感是「这张卡片长成了详情页」。首页封面 / 主页头像同理。
@@ -658,8 +660,12 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 - **图标一律用 morphicons，不用 emoji / 字符画**：点赞 `HeartIcon`、收藏 `BookmarkIcon`、
   评论 `CommentIcon`、翻页 `ChevronLeftIcon`/`ChevronRightIcon`、播放 `PlayIcon`、搜索 `SearchIcon`，
   全部来自 `components/ui/app-icon.tsx` / `components/icons.tsx`。
-- **推流页不显示侧边栏**：`layouts/dashboard.tsx` 的 SKLAND MODE 分支不再渲染 `Sidebar`
-  与 `frost-with-sidebar` 磨砂层；标题栏保留，退出推流走标题栏的模式拨杆。
+- **推流页不显示侧边栏**：`layouts/dashboard.tsx` 的 SKLAND MODE 分支不渲染 `Sidebar`
+  与 `frost-with-sidebar` 磨砂层；宽屏标题栏保留（模式拨杆切回数据），**窄屏也不渲染 `MobileTopBar`**
+  （避免与 Feed 自带安全区顶栏叠两层），窄屏跨前台切换由常驻的 `MobileBottomNav` 承担。
+  SKLAND 分支同样挂载了 `MobileBottomNav`。
+- **窄屏子视图让位**：所有非首页视图（`viewStack` 非空时）由 `feed-main-layer` / `feed-detail-layer`
+  统一加 `narrowSubViewBottomPad`，使详情、搜索、主页、版区、评论等内部 `overflow-y-auto` 滚动区在悬浮底部导航上方结束；首页列表则由 `feedScrollerRef` 内部的 spacer div 提供底部让位（卡片可从半透明胶囊下方滚过）。
 - **标题 / 副标题 / 筛选条随内容一起滚走**，不做固定头部：整页由外层 `<main>`
   （`layouts/dashboard.tsx`）滚动，本页**不再套第二层 `overflow-y-auto`** —— 两层嵌套时
   外层先按内容高度撑开并裁剪，内层 `flex-1` 拿不到受限高度，底部内容会被切掉且出现两条滚动条。
