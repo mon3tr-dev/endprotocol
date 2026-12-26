@@ -222,7 +222,19 @@
 
 Copyright (C) 2026 MSK Network
 
+本项目采用 **GNU AGPL v3 + Section 7(b) Additional Author Attribution Term** 组合许可：
+
+- 主许可证：[GNU Affero General Public License v3](LICENSE)
+- 附加作者署名条款（GNU AGPL v3 第 7(b) 条）：[ADDITIONAL_TERMS.md](ADDITIONAL_TERMS.md)
+
 本程序是自由软件：你可以重新发布和/或修改它，条件是遵循自由软件基金会发布的 GNU Affero 通用公共许可证（AGPL v3）的条款。
+
+根据 AGPLv3 第 7(b) 条的附加作者署名条款，你可以修改本项目的 icon / 图形资源，但如果你传播或运行修改后的版本，必须在程序启动时显示的 Splash Screen 中保留以下作者署名：
+
+- `Powered by EndProtocol`
+- `https://github.com/mon3tr-dev/endprotocol`
+
+该署名可以以文字形式显示，不要求使用原作者的图形 logo，但不得移除、遮蔽或替换。该条款不授予任何商标或 logo 使用许可。
 
 ---
 

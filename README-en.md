@@ -188,7 +188,19 @@ If this project is useful to you, please consider leaving a ⭐.
 
 Copyright (C) 2026 MSK Network
 
+This project is licensed under **GNU AGPL v3 + Section 7(b) Additional Author Attribution Term**:
+
+- Main license: [GNU Affero General Public License v3](LICENSE)
+- Additional author attribution term (AGPLv3 Section 7(b)): [ADDITIONAL_TERMS.md](ADDITIONAL_TERMS.md)
+
 This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License (AGPL v3) published by the Free Software Foundation.
+
+Under the additional author attribution term of AGPLv3 Section 7(b), you may modify the icon or graphical assets of this project. However, if you convey or run a modified version, you must preserve the following author attribution in a reasonably visible location on the splash screen displayed when the program starts:
+
+- `Powered by EndProtocol`
+- `https://github.com/mon3tr-dev/endprotocol`
+
+This attribution may be rendered as text and does not require using the original author's graphical logo. It must not be removed, obscured, or replaced. This term does not grant any right to use the Licensor's trademarks or logos.
 
 ---
 
