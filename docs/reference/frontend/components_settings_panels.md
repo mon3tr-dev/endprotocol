@@ -11,7 +11,7 @@
 | --- | --- |
 | `SettingsItem` | `{ id: string; labelKey: string; keywords?: string[] }`。`id` **必须**是页面上真实存在的 DOM 锚点；`keywords` 放英文/技术词/同义词（`proxy`、`下载`、`dx11`…），弥补 i18n 文案里不出现的检索词 |
 | `SettingsSection` | `{ id; anchor; labelKey; icon; items }`，`anchor` 是卡片级锚点 |
-| `buildSettingsSections(flags)` | 按平台能力生成 8 个分区的索引：`supportsLauncher` 为假不登记「游戏启动」；`supportsTray` 为假不登记「关闭窗口时 / 托盘显示用户」（这两行在移动端整段隐藏）；`supportsUpdateChecks` 为假不登记「更新通道 / 更新源」（iOS）。**与页面渲染的分支必须逐条对齐** |
+| `buildSettingsSections(flags)` | 按平台能力生成 8 个分区的索引：`supportsLauncher` 为假不登记「游戏启动」；`supportsTray` 为假不登记「关闭窗口时 / 托盘显示用户」（这两行在移动端整段隐藏）；`supportsUpdateChecks` 为假不登记「更新通道 / 更新源」（iOS）。about 分区另登记 `settings-sponsor`（赞助）与 `settings-community`（交流群）。**与页面渲染的分支必须逐条对齐** |
 | `searchSettings(sections, query, t)` | 归一化匹配（转小写 + 压掉 `空格 - _ / ·`）。命中分区标签时该分区下所有项一并命中；返回 `{section, item}[]` |
 | `jumpToSettingAnchor(anchorId)` | 先给目标加 `.settings-anchor-flash`（globals.css 的 outline 动画，1.5s 后移除）再 `scrollIntoView({behavior:"smooth", block:"start"})`——长距离滚动要几百毫秒，高亮若等滚动结束才加，用户会先看到「什么都没发生」 |
 | `useActiveSettingsSection(anchorIds)` | 当前分区。rAF 节流的**捕获阶段** `scroll` 监听（`scroll` 不冒泡，靠捕获才能接住任意内部滚动容器）；滚动基准由 `findScrollContainer` 从第一个锚点向上找**真正可滚**的祖先（`overflow-y: auto|scroll` 且 `scrollHeight > clientHeight`），**不能写死 `closest("main")`** —— 宽屏下滚的是右侧卡片列，`<main>` 自己已无滚动余量；按「最后一条顶边越过阈值」判定；滚到底（剩余 <8px）强制选中最后一个分区 |
@@ -144,6 +144,20 @@
 - 写入的 CSS 变量：`--primary-50`…`--primary-900`、`--primary`、`--primary-foreground`、`--bg-image-opacity`、`--bg-blur`、`--bg-image`。（旧 `--glass-blur` 等四个玻璃变量已随重构移除）
 - 默认值常量：背景图透明度 0.5、背景模糊 16、默认取色 `#6366f1`、自定义色命名前缀 `custom-${Date.now()}`。（旧「玻璃清晰度 55」常量已删除）
 - **DOM 锚点**：`settings-theme-mode`、`settings-theme-color`、`settings-background-image`（供 `settings-nav.tsx` 索引跳转）。
+
+## `src/components/ko-fi-button.tsx`
+**职责**：Ko-fi 赞助徽标按钮（`<a>` 包裹本地打包的官方小徽标图，点击在新窗口打开 `https://ko-fi.com/mon3tr111`）。侧边栏页脚与设置页「更新与关于」卡共用。
+**导出**：`KO_FI_URL`、`KO_FI_BADGE_SRC`、`KoFiButtonProps`（interface）、`KoFiButton`。
+**主要依赖**：`clsx`。静态资源：`public/assets/ko-fi-button.png`（Ko-fi 官方 `githubbutton_sm.svg` 的 3x 位图，453×61，离线可用）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `KO_FI_URL`（export） | 4 | `https://ko-fi.com/mon3tr111` |
+| `KO_FI_BADGE_SRC`（export） | 7 | `/assets/ko-fi-button.png` |
+| `KoFiButtonProps`（export） | 9-14 | `{ className?: string; imgClassName?: string }`——外层链接附加类、徽标高度类（默认 `h-7`，约 208×28） |
+| `KoFiButton`（export） | 20-38 | 徽标链接：`target="_blank"` + `rel="noopener noreferrer"`，hover 轻微放大 |
+
+**备注**：图片带 `draggable={false}` / `select-none`，alt 与 title 均为 `Support me on Ko-fi`。
 
 ## `src/components/language-switch.tsx`
 **职责**：顶栏语言切换下拉（English/中文），带搜索、旗帜图标与选中校验，切换后写入持久化配置。

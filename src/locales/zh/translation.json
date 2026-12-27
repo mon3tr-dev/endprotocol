@@ -580,7 +580,15 @@
       "android_permission_hint": "请先允许本应用「安装未知应用」，返回后点击「重新安装」即可，无需重新下载。",
       "android_install_retry": "重新安装",
       "android_install_ready": "安装包已下载完成",
-      "about_section": "更新与关于"
+      "about_section": "更新与关于",
+      "sponsor": "赞助支持",
+      "sponsor_desc": "如果这个项目对你有帮助，欢迎请作者喝杯咖啡",
+      "community": "交流群",
+      "community_desc": "加入 QQ 群一起交流与反馈问题",
+      "qq_group_copy": "复制群号",
+      "qq_group_copied": "已复制",
+      "qq_group_hint": "复制群号，在 QQ 中搜索加入",
+      "qq_group_join": "点击加入 EndProtocol 用户群"
     },
     "account": {
       "title": "账户管理",

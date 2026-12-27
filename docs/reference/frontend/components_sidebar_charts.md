@@ -49,9 +49,9 @@
   - `characters`/`medals`/`attendance`/`gacha`/`todo`/`domain`/`spaceship`（1677-2085）：结构相同，`onClick={(e) => void handleNavClick(e, "/xxx")}`。
 - **2090-2135 行**：`CardContextMenu`（标签页右键）——`edit` 打开编辑器；`delete` 确认后 `removeTab` + `deleteTabSnapshotFile`（清理快照文件，2127）+ 派发 `tabsChanged`。
 - **2138-2158 行**：`TabEditorModal`——`onSave` 按是否在编辑调用 `updateTab` 或 `addTab(name, icon, tags, defaultRoleId)`，随后刷新并派发 `tabsChanged`。
-- **2161-2220 行**：页脚——`bottomItems` 链接（每项 `onClick={(e) => void handleNavClick(e, item.href)}`）、GitHub 外链、`ThemeSwitch`、`LanguageSwitch`。
+- **页脚**（约 2599-2800 行）：**展开态**两行——第一行 `bottomItems`（账户 / 开发者 / 插件 / 设置）收成与 GitHub 外链、`ThemeSwitch` 并列的小圆钮（`p-2 rounded-full`，16px 图标，`title`/`aria-label` 为条目名，激活项 `text-foreground`，设置项保留 `data-guide="settings-entry"`，`gap-0.5` + `flex-wrap` 兼容开发者模式多出的一项）；第二行 `KoFiButton`（Ko-fi 赞助徽标，链接 `https://ko-fi.com/mon3tr111`）+ 右侧折叠按钮。**折叠态**只留两个居中纵排按钮：`⋯`（`MorphIcon(Ellipsis)`，悬停/聚焦/点击打开右侧 flyout）与展开按钮；flyout 通过 `createPortal` 挂到 `body`（侧栏外层 `overflow-hidden` 会裁切），`fixed` 定位在折叠轨道右侧 8px、底边对齐 `⋯` 按钮，内容为完整底部导航列表（图标 + 文字）+ 分隔线 + GitHub / `ThemeSwitch` + `KoFiButton`；移出触发按钮/ flyout 有 160ms 延时关闭，`Esc` 或点击外部关闭，侧栏展开时自动关闭。原 `LanguageSwitch` 已从页脚移除（语言切换保留在设置页「通用」卡与首次启动 OOBE）。
 - **2225 行附近**：`AccountSwitchModal`。
-- **折叠（`collapsed`）**：账户卡片收缩为居中小头像（`AccountAvatar size` `md`→`sm`、外层 `px-3`→`px-[7px]`、卡片 `p-2`→`p-[5px]`、始终 `w-full`，过渡连续不跳变），文字/切换按钮 `max-w-0 + opacity-0` 隐藏；主导航与页脚项 `justify-center` 仅图标；`GripHandle` 与仪表板标签列表隐藏；页脚仅折叠/展开按钮。所有过渡统一 `duration-300 ease-out`。
+- **折叠（`collapsed`）**：账户卡片收缩为居中小头像（`AccountAvatar size` `md`→`sm`、外层 `px-3`→`px-[7px]`、卡片 `p-2`→`p-[5px]`、始终 `w-full`，过渡连续不跳变），文字/切换按钮 `max-w-0 + opacity-0` 隐藏；主导航与页脚项 `justify-center` 仅图标；`GripHandle` 与仪表板标签列表隐藏；页脚折叠为「`⋯` + 展开」两个居中按钮（`⋯` 的 flyout 承载全部隐藏内容）。所有过渡统一 `duration-300 ease-out`。
 - **移动端适配**：
   - 导航项点击区加高到 44px（`py-3 min-h-[44px]`，原 `py-2.5`）—— 手指接触面比鼠标指针大得多，44×44 是 Apple HIG 与 WCAG 2.5.8 的可点区域下限。
   - **「切换账户」按钮在触屏上常驻**（`hover-reveal`）：Tailwind v4 的 `hover:` 变体被包在 `@media (hover: hover)` 里，触屏上 `group-hover:opacity-100` 不生效，这个按钮在手机上会永远点不到。

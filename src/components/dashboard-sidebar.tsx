@@ -26,7 +26,9 @@ import {
 } from "@/components/icons";
 import { siteConfig } from "@/config/site";
 import { ThemeSwitch } from "@/components/theme-switch";
-import { LanguageSwitch } from "@/components/language-switch";
+import { KoFiButton } from "@/components/ko-fi-button";
+import { MorphIcon } from "morphicons/react";
+import { Ellipsis } from "lucide";
 import { AccountAvatar } from "@/components/ui/account-avatar";
 import { AccountNameLine } from "@/components/ui/game-badge";
 import { resolveServerLabel } from "@/types";
@@ -235,6 +237,12 @@ export const Sidebar = ({
   // FLIP 动画的容器引用（导航列表 / 仪表盘标签列表）
   const navListRef = useRef<HTMLDivElement>(null);
   const tabsListRef = useRef<HTMLDivElement>(null);
+  // 折叠态页脚「⋯」按钮：悬停时在侧栏右侧弹出 flyout（底部导航 + GitHub/主题 + 赞助）
+  const [footerFlyoutOpen, setFooterFlyoutOpen] = useState(false);
+  const [footerFlyoutPos, setFooterFlyoutPos] = useState({ left: 72, bottom: 16 });
+  const footerMoreBtnRef = useRef<HTMLButtonElement>(null);
+  const footerFlyoutRef = useRef<HTMLDivElement>(null);
+  const footerFlyoutCloseTimerRef = useRef<number | null>(null);
 
   // 已持久化顺序 + 热插拔新增的插件页面：插件页面总是追加在最后，直到用户拖拽
   const resolvedNavOrder = useMemo(() => {
@@ -1141,6 +1149,70 @@ export const Sidebar = ({
 
     return items;
   }, [t, developerMode]);
+
+  // ---- 折叠态页脚 flyout（「⋯」悬停展开 / 移入 flyout 保持 / 移出延时关闭） ----
+  const cancelFooterFlyoutClose = () => {
+    if (footerFlyoutCloseTimerRef.current !== null) {
+      window.clearTimeout(footerFlyoutCloseTimerRef.current);
+      footerFlyoutCloseTimerRef.current = null;
+    }
+  };
+
+  const openFooterFlyout = () => {
+    cancelFooterFlyoutClose();
+    const btn = footerMoreBtnRef.current;
+    if (btn) {
+      const r = btn.getBoundingClientRect();
+      setFooterFlyoutPos({
+        // 折叠轨道宽 64px、按钮在轨道内居中：flyout 落在轨道右侧 8px 处
+        left: r.left + r.width / 2 + 32 + 8,
+        bottom: Math.max(8, window.innerHeight - r.bottom),
+      });
+    }
+    setFooterFlyoutOpen(true);
+  };
+
+  const scheduleFooterFlyoutClose = () => {
+    cancelFooterFlyoutClose();
+    footerFlyoutCloseTimerRef.current = window.setTimeout(() => {
+      footerFlyoutCloseTimerRef.current = null;
+      setFooterFlyoutOpen(false);
+    }, 160);
+  };
+
+  // 卸载时清掉关闭计时器
+  useEffect(() => {
+    return () => {
+      if (footerFlyoutCloseTimerRef.current !== null) {
+        window.clearTimeout(footerFlyoutCloseTimerRef.current);
+      }
+    };
+  }, []);
+
+  // 侧边栏展开后不再需要 flyout
+  useEffect(() => {
+    if (!collapsed) setFooterFlyoutOpen(false);
+  }, [collapsed]);
+
+  // 打开期间：Esc 或点击 flyout / 触发按钮以外的区域关闭
+  useEffect(() => {
+    if (!footerFlyoutOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFooterFlyoutOpen(false);
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (footerMoreBtnRef.current?.contains(target)) return;
+      if (footerFlyoutRef.current?.contains(target)) return;
+      setFooterFlyoutOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [footerFlyoutOpen]);
 
   const tabsHidden = isDashboardCollapsed || collapsed;
 
@@ -2531,101 +2603,164 @@ export const Sidebar = ({
             collapsed ? "px-2" : "px-4",
           )}
         >
-          {/* Bottom Navigation */}
-          <div className="space-y-0.5">
-            {bottomItems.map((item) => {
-              const isActive = location.pathname === item.href;
-              const Icon = item.icon;
-
-              return (
-                <Link
-                  key={item.href}
-                  to={item.href}
-                  data-guide={item.href === "/settings" ? "settings-entry" : undefined}
-                  onClick={(e) => void handleNavClick(e, item.href)}
-                  title={collapsed ? item.label : undefined}
-                  className={clsx(
-                    "flex items-center rounded-xl transition-all duration-300 ease-in-out group",
-                    collapsed
-                      ? "justify-center px-0 py-3 gap-0 min-h-[44px]"
-                      : "gap-3 px-3 py-3 min-h-[44px]",
-                    isActive
-                      ? "lg-control text-foreground"
-                      : "text-foreground hover:text-foreground",
-                  )}
+          {collapsed ? (
+            /* 折叠态：只留「⋯」与展开按钮；悬停「⋯」在右侧 flyout 展示页脚全部内容 */
+            <div className="flex flex-col items-center gap-1">
+              <button
+                ref={footerMoreBtnRef}
+                type="button"
+                title={i18n.language === "zh" ? "更多" : "More"}
+                aria-label={i18n.language === "zh" ? "更多" : "More"}
+                aria-haspopup="menu"
+                aria-expanded={footerFlyoutOpen}
+                onMouseEnter={openFooterFlyout}
+                onMouseLeave={scheduleFooterFlyoutClose}
+                onFocus={openFooterFlyout}
+                onClick={openFooterFlyout}
+                className={clsx(
+                  "lg-control p-2 rounded-full transition-all duration-200 hover:scale-105 active:scale-95",
+                  footerFlyoutOpen
+                    ? "text-foreground"
+                    : "text-muted hover:text-foreground",
+                )}
+              >
+                <MorphIcon icon={Ellipsis} size={16} />
+              </button>
+              {onToggleCollapsed && (
+                <button
+                  type="button"
+                  onClick={onToggleCollapsed}
+                  title={i18n.language === "zh" ? "展开侧边栏" : "Expand sidebar"}
+                  aria-label="Expand sidebar"
+                  className="lg-control p-2 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 text-muted hover:text-foreground"
                 >
-                  <Icon
-                    className={clsx(
-                      "w-5 h-5 flex-shrink-0 transition-all duration-200",
-                      isActive
-                        ? ""
-                        : "group-hover:scale-110 group-hover:rotate-12",
-                    )}
-                  />
-                  <span
-                    className={clsx(
-                      "text-sm font-semibold whitespace-nowrap overflow-hidden transition-all duration-300 ease-in-out",
-                      collapsed
-                        ? "max-w-0 opacity-0"
-                        : "max-w-[10rem] opacity-100",
-                    )}
-                  >
-                    {item.label}
-                  </span>
-                </Link>
-              );
-            })}
-          </div>
-
-          <div
-            className={clsx(
-              "flex px-1 pt-1 transition-all duration-300 ease-out",
-              collapsed ? "justify-center" : "items-center justify-between",
-            )}
-          >
-            {!collapsed && (
-              <div className="flex items-center gap-1">
+                  <ChevronRightIcon size={16} />
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              {/* 底部导航（账户 / 开发者 / 插件 / 设置）收成与 GitHub、主题并列的小圆钮 */}
+              <div className="flex flex-wrap items-center gap-0.5 px-1">
                 <a
                   aria-label="Github"
                   href={siteConfig.links.github}
                   rel="noopener noreferrer"
                   target="_blank"
+                  title="GitHub"
                   className="lg-control p-2 rounded-full transition-all duration-200 hover:scale-105 active:scale-95"
                 >
                   <GithubIcon className="text-muted w-4 h-4 hover:text-foreground transition-colors" />
                 </a>
                 <ThemeSwitch />
-                <LanguageSwitch />
+                {bottomItems.map((item) => {
+                  const isActive = location.pathname === item.href;
+                  const Icon = item.icon;
+
+                  return (
+                    <Link
+                      key={item.href}
+                      to={item.href}
+                      data-guide={item.href === "/settings" ? "settings-entry" : undefined}
+                      onClick={(e) => void handleNavClick(e, item.href)}
+                      title={item.label}
+                      aria-label={item.label}
+                      aria-current={isActive ? "page" : undefined}
+                      className={clsx(
+                        "lg-control p-2 rounded-full transition-all duration-200 hover:scale-105 active:scale-95",
+                        isActive
+                          ? "text-foreground"
+                          : "text-muted hover:text-foreground",
+                      )}
+                    >
+                      <Icon className="w-4 h-4" />
+                    </Link>
+                  );
+                })}
               </div>
-            )}
-            {onToggleCollapsed && (
-              <button
-                type="button"
-                onClick={onToggleCollapsed}
-                title={
-                  collapsed
-                    ? i18n.language === "zh"
-                      ? "展开侧边栏"
-                      : "Expand sidebar"
-                    : i18n.language === "zh"
-                      ? "折叠侧边栏"
-                      : "Collapse sidebar"
-                }
-                aria-label={
-                  collapsed ? "Expand sidebar" : "Collapse sidebar"
-                }
-                className="lg-control p-2 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 text-muted hover:text-foreground"
-              >
-                {collapsed ? (
-                  <ChevronRightIcon size={16} />
-                ) : (
-                  <ChevronLeftIcon size={16} />
+
+              {/* 赞助徽标 + 折叠按钮 */}
+              <div className="flex items-center justify-between gap-1 px-1 pt-1">
+                <KoFiButton />
+                {onToggleCollapsed && (
+                  <button
+                    type="button"
+                    onClick={onToggleCollapsed}
+                    title={i18n.language === "zh" ? "折叠侧边栏" : "Collapse sidebar"}
+                    aria-label="Collapse sidebar"
+                    className="lg-control p-2 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 text-muted hover:text-foreground"
+                  >
+                    <ChevronLeftIcon size={16} />
+                  </button>
                 )}
-              </button>
-            )}
-          </div>
+              </div>
+            </>
+          )}
         </div>
       </aside>
+
+      {/* 折叠态页脚 flyout：portal 到 body（侧栏容器 overflow-hidden 会裁切） */}
+      {collapsed &&
+        footerFlyoutOpen &&
+        createPortal(
+          <div
+            ref={footerFlyoutRef}
+            role="menu"
+            onMouseEnter={cancelFooterFlyoutClose}
+            onMouseLeave={scheduleFooterFlyoutClose}
+            className="lg-regular fixed z-[9999] w-60 border border-separator/60 rounded-xl overflow-hidden animate-scale-in p-2"
+            style={{ left: footerFlyoutPos.left, bottom: footerFlyoutPos.bottom }}
+          >
+            <div className="space-y-0.5">
+              {bottomItems.map((item) => {
+                const isActive = location.pathname === item.href;
+                const Icon = item.icon;
+
+                return (
+                  <Link
+                    key={item.href}
+                    to={item.href}
+                    role="menuitem"
+                    onClick={(e) => {
+                      setFooterFlyoutOpen(false);
+                      void handleNavClick(e, item.href);
+                    }}
+                    className={clsx(
+                      "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-semibold transition-colors",
+                      isActive
+                        ? "lg-control text-foreground"
+                        : "text-foreground lg-hoverable",
+                    )}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+
+            <div className="my-2 h-px bg-separator/60" />
+
+            <div className="flex items-center gap-1 px-1">
+              <a
+                aria-label="Github"
+                href={siteConfig.links.github}
+                rel="noopener noreferrer"
+                target="_blank"
+                title="GitHub"
+                className="lg-control p-2 rounded-full transition-all duration-200 hover:scale-105 active:scale-95"
+              >
+                <GithubIcon className="text-muted w-4 h-4 hover:text-foreground transition-colors" />
+              </a>
+              <ThemeSwitch />
+            </div>
+
+            <div className="px-1 pt-2">
+              <KoFiButton />
+            </div>
+          </div>,
+          document.body,
+        )}
 
       {/* Account Switch Modal */}
       <AccountSwitchModal

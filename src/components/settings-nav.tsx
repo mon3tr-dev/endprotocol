@@ -403,6 +403,16 @@ export function buildSettingsSections({
           labelKey: "settings.update.open_source_credits",
           keywords: ["credits", "致谢", "鸣谢", "open source", "开源"],
         },
+        {
+          id: "settings-sponsor",
+          labelKey: "settings.update.sponsor",
+          keywords: ["sponsor", "赞助", "ko-fi", "kofi", "咖啡", "donate", "支持"],
+        },
+        {
+          id: "settings-community",
+          labelKey: "settings.update.community",
+          keywords: ["community", "交流群", "qq", "qq群", "group", "群", "1139405597"],
+        },
       ],
     },
   ];

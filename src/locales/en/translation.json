@@ -580,7 +580,15 @@
       "android_permission_hint": "Allow EndProtocol to install unknown apps, then come back and tap Install Again — no need to download again.",
       "android_install_retry": "Install Again",
       "android_install_ready": "Package downloaded",
-      "about_section": "Updates & About"
+      "about_section": "Updates & About",
+      "sponsor": "Support",
+      "sponsor_desc": "If this project helps you, consider buying the author a coffee",
+      "community": "Community",
+      "community_desc": "Join our QQ group for discussion and feedback",
+      "qq_group_copy": "Copy group number",
+      "qq_group_copied": "Copied",
+      "qq_group_hint": "Copy the group number and search in QQ to join",
+      "qq_group_join": "Join the EndProtocol user group"
     },
     "account": {
       "title": "Account Management",

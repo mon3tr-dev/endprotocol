@@ -53,6 +53,17 @@ import {
 } from "@/utils/updateService";
 import { pushGlobalAlert } from "@/components/ui/global-alert";
 import { isWindowsPlatform, isMobileApp, isAndroidApp, isIosApp } from "@/utils/platform";
+import { KoFiButton } from "@/components/ko-fi-button";
+
+/**
+ * 交流群（QQ 群）信息。
+ * 一键加群链接来自 QQ 群官网的「分享群」/ 一键加群（qun.qq.com/join.html 生成的短链，
+ * 由群主在后台取得；改群或链接失效时只需替换 QQ_GROUP_JOIN_URL）。
+ * 徽标用本地打包的官方群徽标图，点击直接打开加群链接；群号旁提供复制。
+ */
+const QQ_GROUP_NUMBER = "1139405597";
+const QQ_GROUP_JOIN_URL = "https://qm.qq.com/q/uklZKdanK0";
+const QQ_GROUP_BADGE_SRC = "/assets/qq-group-badge.png";
 
 export default function SettingsPage() {
   const { t, i18n } = useTranslation();
@@ -71,6 +82,9 @@ export default function SettingsPage() {
     left: 0,
     width: 0,
   });
+  // 交流群：点击徽标 / 群号复制群号后的短暂反馈
+  const [qqGroupCopied, setQqGroupCopied] = useState(false);
+  const qqGroupCopiedTimerRef = useRef<number | null>(null);
   const [refreshOnSwitch, setRefreshOnSwitch] = useState(false);
   const [lazyLoadEnabled, setLazyLoadEnabled] = useState(true);
   const [wikiDetailPreload, setWikiDetailPreload] = useState(false);
@@ -172,6 +186,31 @@ export default function SettingsPage() {
     { key: "en", label: "English" },
     { key: "zh", label: "简体中文" },
   ];
+
+  // 复制交流群群号（点击官方 QQ 群徽标或群号均可触发）
+  const handleCopyQqGroup = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(QQ_GROUP_NUMBER);
+      setQqGroupCopied(true);
+      if (qqGroupCopiedTimerRef.current !== null) {
+        window.clearTimeout(qqGroupCopiedTimerRef.current);
+      }
+      qqGroupCopiedTimerRef.current = window.setTimeout(() => {
+        setQqGroupCopied(false);
+        qqGroupCopiedTimerRef.current = null;
+      }, 2000);
+    } catch {
+      // 剪贴板不可用时静默忽略（用户仍可手动选中群号）
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (qqGroupCopiedTimerRef.current !== null) {
+        window.clearTimeout(qqGroupCopiedTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const loadConfig = async () => {
@@ -1664,6 +1703,91 @@ export default function SettingsPage() {
                     </p>
                   </div>
                 ))}
+              </div>
+            </div>
+
+            <SettingsDivider />
+
+            {/* Sponsor */}
+            <div id="settings-sponsor">
+              <h4 className="text-sm font-semibold text-foreground mb-2">
+                {t("settings.update.sponsor")}
+              </h4>
+              <p className="text-xs text-muted mb-3">
+                {t("settings.update.sponsor_desc")}
+              </p>
+              <KoFiButton imgClassName="h-8" />
+            </div>
+
+            <SettingsDivider />
+
+            {/* Community: QQ group（官方群徽标图 = 一键加群链接；群号可复制） */}
+            <div id="settings-community">
+              <h4 className="text-sm font-semibold text-foreground mb-2">
+                {t("settings.update.community")}
+              </h4>
+              <p className="text-xs text-muted mb-3">
+                {t("settings.update.community_desc")}
+              </p>
+              <div className="flex flex-wrap items-center gap-3">
+                <a
+                  href={QQ_GROUP_JOIN_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={t("settings.update.qq_group_join")}
+                  aria-label={t("settings.update.qq_group_join")}
+                  className="shrink-0 rounded-md transition-transform duration-200 hover:scale-105 active:scale-95"
+                >
+                  <img
+                    src={QQ_GROUP_BADGE_SRC}
+                    alt="加入QQ群"
+                    draggable={false}
+                    className="h-[22px] w-[90px] select-none"
+                  />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyQqGroup()}
+                  title={t("settings.update.qq_group_hint")}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-sm font-semibold text-foreground transition-colors lg-hoverable"
+                >
+                  <span className="tabular-nums">{QQ_GROUP_NUMBER}</span>
+                  {qqGroupCopied ? (
+                    <svg
+                      className="w-3.5 h-3.5 text-success-text"
+                      fill="none"
+                      stroke="currentColor"
+                      viewBox="0 0 24 24"
+                      strokeWidth="2"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M20 6 9 17l-5-5"
+                      />
+                    </svg>
+                  ) : (
+                    <svg
+                      className="w-3.5 h-3.5 text-muted"
+                      fill="none"
+                      stroke="currentColor"
+                      viewBox="0 0 24 24"
+                      strokeWidth="1.75"
+                    >
+                      <rect x="9" y="9" width="13" height="13" rx="2" />
+                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                    </svg>
+                  )}
+                  <span
+                    className={`text-[11px] font-normal ${
+                      qqGroupCopied ? "text-success-text" : "text-muted"
+                    }`}
+                  >
+                    {qqGroupCopied
+                      ? t("settings.update.qq_group_copied")
+                      : t("settings.update.qq_group_copy")}
+                  </span>
+                </button>
               </div>
             </div>
 
