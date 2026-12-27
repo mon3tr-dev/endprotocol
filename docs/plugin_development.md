@@ -320,6 +320,8 @@ void ep_plugin_shutdown(void *handle);
 
 ## 6. 快速体验示例插件
 
+> `examples/plugins/` 下的示例插件（`sample-game`、`native-hello`）仅保留在仓库中供开发演示，**不会随安装包分发**。`pnpm build`（也是 `tauri build` 的 `beforeBuildCommand`）末尾会执行 `scripts/verify-package-content.mjs`，若 `dist/` 或 `tauri.conf.json` 的 bundle 配置中出现 `examples` / `sample-game` / `native-hello` 或 `plugin.json` 会直接让构建失败。
+
 1. 启动应用，进入侧栏「插件」（`/plugins`）；
 2. 点击「从文件夹安装」，阅读并确认第三方插件风险警告后选择 `examples/plugins/sample-game`（或直接把它复制到插件目录后等待自动识别）；
 3. 安装后立即生效：

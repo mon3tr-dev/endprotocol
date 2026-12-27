@@ -98,6 +98,7 @@ EndProtocol/
 ├── scripts/                       # 维护脚本（regen-android-launcher-foreground.mjs：
 │                                  #   从 icons/icon.png 重做 Adaptive Icon 前景层；
 │                                  #   build-plugin-sandbox.mjs：构建插件 iframe guest 运行时；
+│                                  #   verify-package-content.mjs：打包前确认不含示例插件；
 │                                  #   tauri-before-dev.mjs：tauri dev 前清理残留 debug 实例）
 ├── dist/  target/  node_modules/  # 构建产物与依赖（勿读）
 └── .github/workflows/release.yml  # 发布流水线

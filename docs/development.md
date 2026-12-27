@@ -46,6 +46,8 @@ pnpm tauri build
 
 产物位于 `src-tauri/target/release/`，安装包为 NSIS `.exe`（同时生成 updater 签名产物）。
 
+> **示例插件不参与打包**：`examples/plugins/` 只存在于仓库中，不会进入 `dist/` 或 Tauri bundle。`pnpm build` 末尾执行 `scripts/verify-package-content.mjs` 检查前端产物与 `tauri.conf.json` 的打包配置，发现示例插件相关路径或 `plugin.json` 会直接失败。示例插件可通过插件页「从文件夹安装」手动安装体验。
+
 > 版本号由 CI 从 Git 标签注入 `package.json` 与 `src-tauri/tauri.conf.json`，本地构建的版本号无实际意义。项目版本代号（codename）另存于 `package.json` 的 `codename` 字段（当前 `wafarin`），CI 只改写 `version`、不会覆盖代号；前端经 `vite.config.ts` 的 `__APP_CODENAME__` 与 `src/utils/appInfoService.ts` 的 `APP_CODENAME` 读取。
 
 ### 2.1 Android 构建（移动端）

@@ -66,6 +66,7 @@
 
 - `src/plugins/sandbox/entry.tsx`：IIFE 打包入口，导入 `globals.css` 并调用 `startSandbox()`。
 - `scripts/build-plugin-sandbox.mjs`：Vite lib 模式（IIFE）把 guest 打成 `public/__sandbox/guest.js` + `guest.css`；`npm run dev` / `npm run build` 前置执行；产物已在 `.gitignore` 中忽略。
+- `scripts/verify-package-content.mjs`：`npm run build` 末尾执行，断言 `dist/` 与 `tauri.conf.json` 的 `build.frontendDist` / `bundle.resources` 不含示例插件路径（`examples` / `sample-game` / `native-hello`）或 `plugin.json`，防止示例插件随安装包分发。
 - `src/plugins/runtime.ts`：`sandboxHostServices` 实现、`createScopedConfigApi`（补齐 `config` 权限判定）、外部插件改走 `PluginSandbox`。
 - `src/App.tsx`：`SandboxHostSync` 同步路由、主题、语言并监听 `ep-sandbox-navigate`。
 

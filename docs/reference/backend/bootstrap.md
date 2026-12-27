@@ -281,7 +281,7 @@
 | `identifier` | :5 | `cn.msk-network.endprotocol` — 应用唯一标识（决定配置/数据目录） |
 | `build.beforeDevCommand` | :7 | `node scripts/tauri-before-dev.mjs && pnpm dev`（先清理残留 debug 主实例，避免单实例插件让新进程立即退出并连带关闭 Vite；再启动 Vite） |
 | `build.devUrl` | :8 | `http://localhost:1420` |
-| `build.beforeBuildCommand` | :9 | `pnpm build` |
+| `build.beforeBuildCommand` | :9 | `pnpm build`（构建沙箱 guest、Vite 产物并校验打包内容不含示例插件） |
 | `build.frontendDist` | :10 | `../dist` |
 | `app.windows` | :13 | 空数组；主窗口与 tray-panel 仅在完整模式由 `lib.rs:create_full_windows` 创建（仅桌面），驻守模式不创建 WebView。**Android** 上由平台覆盖配置 `tauri.android.conf.json` 静态声明 `main` 窗口（移动端不支持运行时建窗） |
 | `app.security.csp` | :15 | `null` — 关闭 CSP（未设置内容安全策略） |
