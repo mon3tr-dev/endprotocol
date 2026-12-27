@@ -5,6 +5,8 @@ EndProtocol 的插件系统参考 Cordis / DeepSeek Harness 的「一切皆插�
 - **可逆注册**：插件通过 `ctx` 注册页面、游戏、槽位、事件、配置，全部挂在插件的 effect 作用域下，停用 / 重载 / 卸载时自动按逆序回收；
 - **热插拔**：运行时启用 / 停用 / 重载 / 卸载 / 安装，**无需重启应用**；插件目录文件发生变化会被自动检测并热重载；
 - **复用原生 UI**：插件通过宿主注入的 `ctx.api` 使用同一份 React、原生玻璃组件、图标、路由、配置与账户服务，无需自带依赖或打包。
+- **双层最小权限沙箱**：外部 JS 插件运行在不透明 origin 的 `iframe` 中（无宿主 DOM / 凭据 / 直连网络），所有能力经带随机 token 的 postMessage 回宿主裁决；原生 Rust 插件在独立子进程中运行。所有能力默认拒绝，清单 `permissions` 声明上限，用户在插件管理页逐项授权；后端按 `declared ∩ granted` 强制校验（[详细参考](reference/backend/plugin_sandbox.md)、[前端沙箱参考](reference/frontend/plugin_sandbox.md)）。
+- **后端插件化**：允许加载编译好的 Rust `cdylib`（`.dll`/`.so`/`.dylib`），但**只在独立子进程**中运行，所有特权操作经 JSON-RPC 回主进程裁决。
 
 ---
 
@@ -13,9 +15,13 @@ EndProtocol 的插件系统参考 Cordis / DeepSeek Harness 的「一切皆插�
 | 层 | 文件 | 职责 |
 | --- | --- | --- |
 | 后端存储 | `src-tauri/src/services/plugin_service.rs`、`commands/plugin.rs` | 扫描插件目录、读取入口源码 / 资源、安装（文件夹 / zip）、卸载、HTTP 代理 |
+| 权限沙箱 | `src-tauri/src/services/plugin_permissions.rs` | 最小权限声明、声明指纹、用户逐项授权持久化、URL 白名单与命令白名单 |
+| 原生运行时 | `src-tauri/src/services/native_plugin_child.rs`、`native_plugin_runtime.rs`、`utils/job_object.rs` | 独立子进程加载 Rust cdylib、stdio JSON-RPC、主进程权限裁决、Windows Job Object |
+| 前端能力代理 | `src/plugins/capabilities.ts` | 按有效权限裁剪 `ctx.api`，将 `invoke`/`http`/`listen`/`native` 收敛到受控通道 |
+| JS iframe 沙箱 | `src/plugins/sandbox/{protocol.ts,guest.tsx,host.tsx,entry.tsx}`、`scripts/build-plugin-sandbox.mjs`、`public/__sandbox/`（构建产物） | 不透明 origin + CSP 的 iframe 运行时、token 鉴权 RPC、guest 能力代理、宿主贡献代理与代理视图组件 |
 | 前端 IPC | `src/utils/pluginService.ts` | 封装 `plugin_*` 命令 |
 | 类型 | `src/plugins/types.ts` | 清单、上下文、页面 / 游戏 / 槽位定义、HostApi |
-| 运行时 | `src/plugins/runtime.ts` | 生命周期、依赖解析、Blob 动态导入、enabled 状态持久化、目录轮询热重载 |
+| 运行时 | `src/plugins/runtime.ts` | 生命周期、依赖解析、内置插件直连 / 外部插件 iframe 沙箱、enabled 状态持久化、目录轮询热重载 |
 | 注册表 | `src/plugins/registry.ts` | 页面 / 槽位 / 事件总线（React 订阅） |
 | 游戏注册表 | `src/plugins/gameRegistry.ts` | 内置 + 插件游戏的统一动态注册表 |
 | 宿主 API | `src/plugins/hostApi.ts` | `ctx.api` 暴露的原生能力集合 |
@@ -57,6 +63,20 @@ my-plugin/
     "url": "https://example.com/my-plugin/update.json",
     "auto": true,                    // 发现新版本自动更新，默认 true
     "intervalHours": 24              // 自动检查间隔（小时），默认 24
+  },
+  "permissions": {                   // 可选：最小权限声明，默认全部拒绝
+    "network": ["https://api.example.com/v1/*"],
+    "config": true,                  // 仅 plugin_config.<id>.*
+    "accounts": true,                // 仅脱敏账户摘要
+    "messages": true,
+    "browser": false,
+    "invoke": ["get_selected_account"],
+    "native": false                  // 允许在独立子进程加载 Rust cdylib
+  },
+  "native": {                        // 可选：编译后的 Rust 原生库（相对路径或平台映射）
+    "windows": "native/my_plugin.dll",
+    "linux": "native/libmy_plugin.so",
+    "macos": "native/libmy_plugin.dylib"
   }
 }
 ```
@@ -206,6 +226,56 @@ ctx.registerSlot({
 - 若 `update.auto` 为 `false`，检查到新版本只展示「可更新」徽标和更新按钮，由用户手动确认。
 - 安全提示：**每次**通过「从文件夹安装」或「从压缩包安装」添加第三方插件前，应用都会弹出风险警告，说明第三方插件不受官方监管与审核、需自行承担可能的后果，用户确认后才会继续。
 
+### 3.6 权限沙箱与逐项授权
+
+插件权限遵循**默认拒绝 + 清单声明 ∩ 用户授权**：
+
+| 能力 | 说明 | 后端强制边界 |
+| --- | --- | --- |
+| `network: string[]` | URL 白名单（支持 `*.example.com` 与路径 `*` glob，仅 http/https） | `plugin_http_request` 发包前校验，未授权域名直接拒绝 |
+| `config: bool` | 读写 `plugin_config.<id>.*` | 键名前缀强校验，禁止跨插件键与账户凭据键 |
+| `accounts: bool` | 读取账户列表与当前选中账户 | `get_accounts` 只返回 `AccountSummary` 脱敏摘要，无 `cred`/`token`/手机号 |
+| `messages: bool` | 向通知中心写消息 | `services.messages.addMessage` 门控 |
+| `browser: bool` | 在应用内嵌浏览器打开链接 | `api.openInAppBrowser` 门控 |
+| `invoke: string[]` | 允许调用的宿主命令 | 仅限硬白名单 `get_config` / `get_accounts` / `get_selected_account`，经 `plugin_invoke` 分发；**不暴露裸 `invoke` 调用全部 Tauri 命令** |
+| `native: bool` | 允许加载编译好的 Rust cdylib | 仅独立子进程加载；所有宿主能力回主进程按权限裁决 |
+
+流程：扫描到外部插件 → 读取声明并计算 SHA-256 指纹 → 若 `needs_approval` 则状态为「待授权」且不执行任何代码 → 用户在 `/plugins` 点击「权限与授权」逐项勾选并确认 → 授权与声明指纹一起存入 `app_config.json` 的 `plugin_grants` → 插件激活并拿到裁剪后的 `ctx.api`。**任何权限声明升级都会使旧授权失效并暂停插件**，需重新确认；「撤销全部授权」会同时停止其原生子进程。
+
+> 前端 `capabilities.ts` 的能力裁剪是 UX 层；真正的安全边界由 **iframe 沙箱 + 后端 Rust 校验**共同构成：
+>
+> - 每个外部 JS 插件在 `sandbox="allow-scripts"`（**不含 `allow-same-origin`**）的 iframe 中执行，文档为不透明 origin，无法访问宿主 DOM、React 实例、`localStorage`、`__TAURI_INTERNALS__` 或 Tauri IPC；
+> - guest 运行时以单文件 IIFE 内联在 `srcdoc` 中，CSP 设定 `connect-src 'none'`、`form-action 'none'`、`object-src 'none'`、`frame-src 'none'`，彻底切断插件直接发起的任何网络请求；插件源码通过 iframe 内部 Blob ESM 动态导入；
+> - 每次初始化生成 128bit 随机 token，宿主校验 `event.source === iframe.contentWindow` 且 token 匹配；所有 `ctx.api` / `ctx.config` / 事件 / 游戏回调 / 贡献注册都转为 JSON-RPC，由宿主按 `effective` 逐次裁决；
+> - 页面、槽位、游戏面板由宿主注册代理组件，在独立 view iframe 中渲染插件组件，并通过 `ResizeObserver` 回传高度；游戏 `launcher` / `pageData` 的函数调用跨 iframe 代理，函数参数一律替换为句柄；
+> - 即使插件绕过 guest 代理自行发消息，没有 token 也会被宿主抛弃；即使伪造 IPC，后端仍按 `effective` 拒绝。
+
+### 3.7 原生 Rust 后端插件（DLL / SO / Dylib）
+
+原生插件不进入主进程：主进程派生 `endprotocol --ep-plugin-host` 子进程，子进程通过 `libloading` 加载插件目录内的 cdylib，并通过 stdio 上的行分隔 JSON-RPC 向主进程申请能力。Windows 上子进程绑定到 Job Object，宿主退出即终止；子进程 `env_clear()` 后只注入最小环境变量，拿不到账户凭据与配置服务。
+
+DLL 需导出以下 C ABI（完整示例见 `examples/plugins/native-hello/`）：
+
+```c
+typedef struct EpHostApi {
+  uint32_t version;                 // 1
+  int32_t (*host_call)(void *ctx, const uint8_t *req, size_t req_len,
+                       uint8_t **out, size_t *out_len);  // 返回 JSON {"ok":bool,...}
+  void (*host_free)(void *ctx, uint8_t *ptr, size_t len);
+  void *ctx;
+} EpHostApi;
+
+void *ep_plugin_init(const EpHostApi *api, const uint8_t *config, size_t len);
+int32_t ep_plugin_call(void *handle, const uint8_t *req, size_t req_len,
+                       uint8_t **out, size_t *out_len);
+void ep_plugin_free_bytes(uint8_t *ptr, size_t len);
+void ep_plugin_shutdown(void *handle);
+```
+
+`host_call` 支持的 `method`：`http_request`（走 `network` 白名单）、`config_get` / `config_set`（限 `plugin_config.<id>.*`）、`log`、`emit`（事件名限 `plugin:<id>:*`）、`invoke`（走 `invoke` 白名单）。前端通过 `ctx.api.native.call(method, payload)` 调用 DLL 的 `ep_plugin_call`，`method` 与 `payload` 会作为 JSON 原样传入。
+
+编译示例：`cd examples/plugins/native-hello/native && cargo build --release`，把生成的 `native_hello.dll` / `libnative_hello.so` / `libnative_hello.dylib` 放到插件的 `native/` 目录，按平台在 `plugin.json` 的 `native` 字段声明路径，并在权限页授权 `native` 后启用。
+
 ---
 
 ## 4. 宿主 API `ctx.api`
@@ -221,7 +291,8 @@ ctx.registerSlot({
 | `api.services.accounts` | `getAccounts()`、`getSelectedAccount()` |
 | `api.services.messages.addMessage` | 写入通知中心 / 弹出消息 |
 | `api.services.launcher` | `launcherService` 全部导出（目录选择、启动器工具等） |
-| `api.invoke` / `api.listen` | Tauri 命令调用 / 事件订阅 |
+| `api.invoke` / `api.listen` | **白名单命令调用**（经 `plugin_invoke`，不是裸 Tauri invoke）/ 受限事件订阅（公共事件或 `plugin:<id>:*`） |
+| `api.native`（可选） | 仅当 `native` 能力授权后提供：`call` / `start` / `stop` / `status`，调用本插件的 Rust 子进程后端 |
 | `api.http(options)` / `api.fetchJson(url, options?)` | 由 Rust 代发 HTTP（复用全局代理，绕过 WebView CORS；可选 `responseType: "base64"`） |
 | `api.openInAppBrowser(url)` | 在应用内嵌浏览器打开链接 |
 | `api.readAsset(pluginId, path)` | 读取插件资源 data URL |
@@ -243,7 +314,7 @@ ctx.registerSlot({
 4. **错误隔离**：插件加载 / `apply` 失败只标记该插件为 `error` 并在管理页展示错误，不影响宿主与其他插件；页面 / 槽位组件由 `PluginErrorBoundary` 包裹。
 5. **依赖**：`manifest.dependencies` 按需先激活；依赖被停用 / 卸载时，依赖方会自动重载并报错提示。
 
-后端命令：`plugin_list`、`plugin_get_source`、`plugin_read_asset`、`plugin_read_readme`、`plugin_install_folder`、`plugin_install_zip`、`plugin_install_url`、`plugin_uninstall`、`plugin_dir`、`plugin_http_request`、`plugin_pick_folder`、`plugin_pick_zip`。
+后端命令：`plugin_list`、`plugin_get_source`、`plugin_read_asset`、`plugin_read_readme`、`plugin_install_folder`、`plugin_install_zip`、`plugin_install_url`、`plugin_uninstall`、`plugin_dir`、`plugin_http_request`、`plugin_pick_folder`、`plugin_pick_zip`；权限与原生运行时：`plugin_get_permissions`、`plugin_grant_permissions`、`plugin_revoke_permissions`、`plugin_invoke`、`plugin_fetch_update_meta`、`plugin_native_start`、`plugin_native_call`、`plugin_native_stop`、`plugin_native_status`（详见 [plugin_sandbox.md](reference/backend/plugin_sandbox.md)）。
 
 ---
 
@@ -262,7 +333,9 @@ ctx.registerSlot({
 
 ## 7. 注意事项
 
-- 插件是受信任代码，与宿主运行在同一 WebView，拥有宿主 API 的全部能力；请只安装可信来源的插件。
+- **权限边界**：外部 JS 插件在隔离 iframe 中运行（不透明 origin + CSP + 宿主权能代理 + Rust 后端校验）；原生 Rust 插件在独立子进程中运行，但仍可执行任意本地原生代码，务必只授权可信插件。
+- **iframe API 差异**：外部插件拿到的是沙箱内独立的 React / 玻璃组件实例（同一套组件与样式），`api.router` 的 `Link`/`useNavigate` 等经宿主路由同步代理；页面 `icon` 与游戏图标仅支持字符串名或 `{ asset }` 资源路径（不支持传入 React 组件作为图标）。内置插件（`src/plugins/builtin/`）仍直接使用宿主 `hostApi`，不受此限制。
+- 所有权限默认关闭；插件更新后若 `permissions` 发生任何变化，旧的逐项授权立即失效，必须重新确认。
 - 页面 `path`、页面 `id`、游戏 `id`、渠道 `id` 均需全局唯一；`endfield` / `arknights` 为保留游戏 id。
 - 插件组件崩溃不会带崩宿主，但请在 `apply` 内自行处理异步错误；未捕获错误会标记插件为 `error`。
 - 若插件需要调用后端未暴露的能力，优先使用 `api.http` / `api.invoke` 已有命令；真正需要新原生能力时再扩展 `commands/plugin.rs` 与 `hostApi.ts`。

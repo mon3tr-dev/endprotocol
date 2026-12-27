@@ -35,6 +35,51 @@ export interface PluginManifest {
    * - 对象：`{ url, auto?: boolean, intervalHours?: number }`
    */
   update?: string | PluginUpdateConfig;
+  /** 最小权限声明（默认全部拒绝，需用户在插件管理页逐项授权）。 */
+  permissions?: PluginPermissions;
+  /** 编译后的 Rust 原生插件路径，或按平台映射（相对插件目录）。 */
+  native?: string | Partial<Record<"windows" | "linux" | "macos", string>>;
+}
+
+/** 插件权限声明 / 用户授权集合；所有字段默认关闭。 */
+export interface PluginPermissions {
+  /** URL 白名单，如 `https://api.example.com/v1/*`。 */
+  network: string[];
+  /** 读写插件自己的 `plugin_config.<id>.*` 命名空间。 */
+  config: boolean;
+  /** 读取脱敏后的账户摘要。 */
+  accounts: boolean;
+  /** 写入通知中心消息。 */
+  messages: boolean;
+  /** 在应用内嵌浏览器打开链接。 */
+  browser: boolean;
+  /** 允许调用的宿主命令白名单。 */
+  invoke: string[];
+  /** 允许在独立子进程中加载 Rust cdylib。 */
+  native: boolean;
+}
+
+export interface PluginPermissionStatus {
+  pluginId: string;
+  declared: PluginPermissions;
+  granted: PluginPermissions;
+  effective: PluginPermissions;
+  approved: boolean;
+  needsApproval: boolean;
+  declaredFingerprint: string;
+}
+
+export interface NativePluginStatus {
+  running: boolean;
+  pid: number | null;
+  error: string | null;
+}
+
+export interface PluginNativeApi {
+  call: <T = any>(method: string, payload?: any) => Promise<T>;
+  status: () => Promise<NativePluginStatus>;
+  start: () => Promise<NativePluginStatus>;
+  stop: () => Promise<void>;
 }
 
 export interface PluginUpdateConfig {
@@ -78,7 +123,13 @@ export type PluginUpdateStatus = "idle" | "checking" | "updating" | "error";
 
 export type PluginSource = "external" | "builtin";
 
-export type PluginStatus = "discovered" | "loading" | "active" | "disabled" | "error";
+export type PluginStatus =
+  | "discovered"
+  | "loading"
+  | "active"
+  | "disabled"
+  | "error"
+  | "needs_approval";
 
 export interface PluginInfo {
   id: string;
@@ -103,6 +154,10 @@ export interface PluginInfo {
   updateMeta?: PluginUpdateMeta | null;
   updateAvailable?: boolean;
   updateError?: string | null;
+  /** 权限审批状态（仅外部插件；内置插件视为宿主可信代码）。 */
+  permissions?: PluginPermissionStatus | null;
+  /** 原生子进程状态（声明并授权 native 后可用）。 */
+  nativeStatus?: NativePluginStatus | null;
 }
 
 // ========== 页面 / 槽位贡献 ==========
@@ -364,6 +419,8 @@ export interface HostApi {
   resolveLocalized: (text: LocalizedText | undefined | null, lang?: string) => string;
   formatBytes: (bytes: number) => string;
   readAsset: (pluginId: string, path: string) => Promise<string>;
+  /** 仅当 native 能力已授权时提供；调用本插件的 Rust 子进程后端。 */
+  native?: PluginNativeApi;
 }
 
 export interface PluginConfigApi {

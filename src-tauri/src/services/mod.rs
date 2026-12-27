@@ -12,6 +12,11 @@ pub mod feed_web_service;
 pub mod gacha_service;
 pub mod game_launcher_service;
 pub mod network_service;
+pub mod plugin_permissions;
+#[cfg(desktop)]
+pub mod native_plugin_child;
+#[cfg(desktop)]
+pub mod native_plugin_runtime;
 pub mod plugin_service;
 pub mod secret_registry;
 pub mod secret_store;

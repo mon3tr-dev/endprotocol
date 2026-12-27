@@ -553,7 +553,7 @@
 
 ## `src/components/ui/app-icon.tsx`
 **职责**：项目级图标注册表——把 lucide 图标包成带动效的 MorphIcon 组件；同时含一个独立的 `StatusDot` 实现。
-**导出**：17 个图标组件 + `StatusDot`
+**导出**：36 个图标组件 + `StatusDot`（行号以文件实际为准，下表为定位参考）
 **主要依赖**：`lucide`（注意包名是 `lucide` 而非 `lucide-react`）、`@/components/morph-icon`（`createMorphIcon`）、`clsx`
 
 | 符号 | 位置 | 说明 |
@@ -576,9 +576,12 @@
 | `UnlinkIcon` | app-icon.tsx:38 | 断开链接 |
 | `InfoIcon` | app-icon.tsx:39 | 信息 |
 | `GlobeIcon` | app-icon.tsx:40 | 地球（网络/从系统读取代理） |
-| `LoadingIcon` | app-icon.tsx:41 | 加载圆环（`LoaderCircle`，配 `animate-spin` 使用） |
-| `EyeIcon` | app-icon.tsx:81 | 眼睛（浏览数 / 可见性），feed 合集详情的「浏览」计数用 |
-| `StatusDot` | app-icon.tsx:43 | 状态圆点。props：`tone`（`success/warning/danger/default`）、`pulse`（默认 `false`，`animate-ping` 光晕）、`size`（`sm 8px / md 12px / lg 16px`，默认 `md`）、`className` |
+| `LoadingIcon` | app-icon.tsx:60 | 加载圆环（`LoaderCircle`，配 `animate-spin` 使用） |
+| `AlertTriangleIcon` | app-icon.tsx:61 | 警示三角（警告条 / 风险提示） |
+| `ShieldCheckIcon` | app-icon.tsx:62 | 盾牌勾选（权限授权弹窗、沙箱说明） |
+| `CpuIcon` | app-icon.tsx:63 | 芯片（原生插件权限） |
+| `EyeIcon` | app-icon.tsx:85 | 眼睛（浏览数 / 可见性），feed 合集详情的「浏览」计数用 |
+| `StatusDot` | app-icon.tsx:87 | 状态圆点。props：`tone`（`success/warning/danger/default`）、`pulse`（默认 `false`，`animate-ping` 光晕）、`size`（`sm 8px / md 12px / lg 16px`，默认 `md`）、`className` |
 
 **备注**：与 `status-dot.tsx` 的 `StatusDot` 同名但 API 不同（此处支持 `size` 用 `pulse`，彼处固定 12px 用 `ping`），import 时注意路径。
 

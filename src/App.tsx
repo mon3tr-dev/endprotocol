@@ -11,6 +11,12 @@ import { ensureTodoLoaded } from "@/stores/todoStore";
 import { setGuidePreviewActive } from "@/stores/guidePreview";
 import PluginPageHost from "@/components/plugin-page-host";
 import { getPluginPageByPath, usePluginPages } from "@/plugins/registry";
+import {
+  broadcastSandboxLocale,
+  broadcastSandboxTheme,
+  syncSandboxRoute,
+} from "@/plugins/sandbox/host";
+import i18n from "@/i18n";
 
 const DashboardPage = lazy(() => import("@/pages/dashboard"));
 const SettingsPage = lazy(() => import("@/pages/settings"));
@@ -84,6 +90,48 @@ function UpdateChecker() {
   return null;
 }
 
+/** 将宿主的路由、主题与语言状态同步给所有插件沙箱 iframe。 */
+function SandboxHostSync() {
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    syncSandboxRoute({
+      pathname: location.pathname,
+      search: location.search,
+      params: {},
+    });
+  }, [location.pathname, location.search]);
+
+  useEffect(() => {
+    const onNavigate = (event: Event) => {
+      const to = (event as CustomEvent<{ to?: string }>).detail?.to;
+      if (typeof to === "string" && to) navigate(to);
+    };
+    window.addEventListener("ep-sandbox-navigate", onNavigate);
+    return () => window.removeEventListener("ep-sandbox-navigate", onNavigate);
+  }, [navigate]);
+
+  useEffect(() => {
+    const syncTheme = () =>
+      broadcastSandboxTheme(document.documentElement.classList.contains("dark"));
+    syncTheme();
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+    const onLanguage = () => broadcastSandboxLocale(i18n.language);
+    i18n.on("languageChanged", onLanguage);
+    return () => {
+      observer.disconnect();
+      i18n.off("languageChanged", onLanguage);
+    };
+  }, []);
+
+  return null;
+}
+
 export interface AppProps {
   /** 首次启动（尚未完成 OOBE）时先渲染引导流程，完成后再挂载主界面。 */
   needsOobe?: boolean;
@@ -127,6 +175,7 @@ function App({ needsOobe = false, needsGuide = false }: AppProps) {
     <>
       <RouteRestore />
       <UpdateChecker />
+      <SandboxHostSync />
       <AppGuide />
       <Routes>
         <Route

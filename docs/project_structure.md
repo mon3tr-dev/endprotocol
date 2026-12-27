@@ -96,7 +96,9 @@ EndProtocol/
 │   │                              #   打包前须用本目录覆盖 gen/android/.../res/（见 development.md §2.1）
 │   └── gen/                       # Tauri 自动生成（勿手改）
 ├── scripts/                       # 维护脚本（regen-android-launcher-foreground.mjs：
-│                                  #   从 icons/icon.png 重做 Adaptive Icon 前景层）
+│                                  #   从 icons/icon.png 重做 Adaptive Icon 前景层；
+│                                  #   build-plugin-sandbox.mjs：构建插件 iframe guest 运行时；
+│                                  #   tauri-before-dev.mjs：tauri dev 前清理残留 debug 实例）
 ├── dist/  target/  node_modules/  # 构建产物与依赖（勿读）
 └── .github/workflows/release.yml  # 发布流水线
 ```

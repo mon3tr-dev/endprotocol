@@ -1,0 +1,119 @@
+# 插件权限沙箱与原生后端 — 文件功能参考
+
+> 覆盖插件权限模型、原生 Rust cdylib 子进程沙箱与新增 IPC 命令。行号为定位辅助，代码变更以源码为准。
+> 设计说明与插件开发契约见 [`docs/plugin_development.md`](../../plugin_development.md)。
+
+## 架构总览
+
+```
+外部插件（JS ESM / Rust cdylib）
+   │  ctx.api（能力裁剪） / JSON-RPC（原生子进程）
+   ▼
+宿主权限边界：declared（plugin.json）∩ granted（用户逐项授权，app_config.json: plugin_grants）
+   │
+   ├─ plugin_http_request   → URL 白名单校验 → http_client（复用全局代理）
+   ├─ plugin_invoke / host_call("invoke") → ALLOWED_PLUGIN_COMMANDS 白名单分发
+   ├─ config_get / set      → 限制在 plugin_config.<id>.*
+   ├─ emit                  → 限制在 plugin:<id>:*
+   └─ native                → 派生 --ep-plugin-host 子进程加载 DLL/SO，Windows Job Object 绑定
+```
+
+**安全前提**：一期前端 JS 仍在主 WebView 中运行（能力代理是 UX 层），真正的安全校验全部位于 Rust 侧；原生 DLL 绝不进入主进程地址空间。
+
+---
+
+## `src-tauri/src/services/plugin_permissions.rs`
+
+职责：权限数据结构、URL 白名单匹配、声明指纹、用户授权持久化与命令白名单。
+
+| 符号 | 行号 | 说明 |
+| --- | --- | --- |
+| `ALLOWED_PLUGIN_COMMANDS` | 29 | 宿主命令硬白名单：`get_config` / `get_accounts` / `get_selected_account`（默认拒绝其它 220+ 命令） |
+| `PluginPermissions` | 40 | `network: Vec<String>`、`config` / `accounts` / `messages` / `browser` / `native: bool`、`invoke: Vec<String>` |
+| `PluginPermissions::intersect` | 61 | 计算 `declared ∩ granted` |
+| `PluginPermissions::sanitize_grant` | 88 | 拒绝超出声明或白名单的授权项 |
+| `PluginPermissions::normalize_declared` | 122 | 过滤非法 URL 模式与白名单外命令、去重排序 |
+| `PluginPermissions::allows_url` | 145 | 仅允许 http/https，禁止 URL 内嵌凭据，按模式匹配 host/port/path |
+| `PluginGrant` | 185 | 授权记录，绑定 `declared_fingerprint` |
+| `PluginPermissionStatus` | 193 | 返回前端的 `declared` / `granted` / `effective` / `approved` / `needsApproval` |
+| `declaration_fingerprint` | 206 | 规范化声明的 SHA-256；权限升级后旧授权自动失效 |
+| `matches_url_pattern` | 250 | 支持 `*.example.com` 与路径 `*` glob；省略路径表示整个 host |
+| `PermissionStore` | 288 | 内存缓存 + `app_config.json` 顶层 `plugin_grants` 持久化；`status` / `effective` / `grant` / `revoke` |
+| `url_allowed` / `command_allowed` | 393 / 405 | 便捷校验函数，失败返回明确拒绝原因 |
+| `scoped_config_key` | 416 | 只允许 `plugin_config.<id>` 及子键，阻断跨插件与账户凭据键 |
+| `as_object` | 428 | 插件命令参数反序列化 |
+
+备注：单元测试覆盖白名单默认拒绝、通配符匹配、权限升级指纹、越权授权拦截与配置键隔离。
+
+---
+
+## `src-tauri/src/services/native_plugin_child.rs`（仅桌面）
+
+职责：`--ep-plugin-host` 子进程入口；唯一加载第三方 cdylib 的进程。
+
+| 符号 | 行号 | 说明 |
+| --- | --- | --- |
+| `EpHostApi` | 32 | 传给 DLL 的 C ABI 回调表（version / `host_call` / `host_free` / `ctx`） |
+| `HostBridge` | 49 | stdio JSON-RPC 客户端：分配请求 id、等待主进程授权结果 |
+| `ep_host_call_trampoline` | 156 | FFI 回调：DLL → 主进程申请能力 |
+| `ep_host_free_trampoline` | 173 | 释放 `host_call` 返回的缓冲区 |
+| `run_child_main` | 202 | 读取 `ENDPROTOCOL_PLUGIN_HOST_CONFIG`，`libloading::Library::new` 加载 DLL，解析 4 个导出符号，进入 RPC 循环 |
+
+DLL 导出符号：`ep_plugin_init`、`ep_plugin_call`、`ep_plugin_free_bytes`、`ep_plugin_shutdown`。
+
+---
+
+## `src-tauri/src/services/native_plugin_runtime.rs`（仅桌面）
+
+职责：主进程侧原生插件生命周期管理与权限裁决。
+
+| 符号 | 行号 | 说明 |
+| --- | --- | --- |
+| `NativePluginStatus` | 39 | `{ running, pid, error }` |
+| `PluginProcess` | 63 | 子进程句柄、stdin 锁、RPC 请求 id 与等待队列 |
+| `NativePluginManager` | 124 | `start` / `call` / `stop` / `stop_all` / `status`；全局 `.manage(Arc<...>)` |
+| `NativePluginManager::start` | 164 | 校验 `effective.native`、路径边界与扩展名（`.dll`/`.so`/`.dylib`）；`env_clear()` 后仅注入最小环境变量；绑定 Windows Job Object；等待子进程 `ready` 信号 |
+| `NativePluginManager::start_reader` | 314 | 读取子进程 stdout，`host_call` 交主进程裁决，其它消息分派给等待中的调用 |
+| `handle_host_call` | 432 | 能力分发：`http_request` / `config_get` / `config_set` / `log` / `emit` / `invoke`；全部先查 `effective` |
+
+备注：应用退出时 `lib.rs` 的 `RunEvent::Exit` 会调用 `stop_all()`。
+
+---
+
+## `src-tauri/src/utils/job_object.rs`
+
+职责：Windows Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | ACTIVE_PROCESS=1`），宿主崩溃/退出时强制结束原生插件子进程；非 Windows 为空实现。
+
+| 符号 | 行号 | 说明 |
+| --- | --- | --- |
+| `JobGuard` | 7 / 84 | RAII 句柄，随 `PluginProcess` 一起释放 |
+
+---
+
+## `src-tauri/src/commands/plugin.rs`（新增命令）
+
+| 命令 | 行号 | 参数 | 返回 | 权限校验 |
+| --- | --- | --- | --- | --- |
+| `plugin_get_permissions` | 91 | `plugin_id` | `PluginPermissionStatus` | 读取清单声明与用户授权 |
+| `plugin_grant_permissions` | 101 | `plugin_id`、`granted` | `PluginPermissionStatus` | `sanitize_grant` 拒绝越界授权 |
+| `plugin_revoke_permissions` | 112 | `plugin_id` | `()` | 撤销授权并停止原生子进程 |
+| `plugin_invoke` | 122 | `plugin_id`、`command`、`args` | `Value` | `effective.invoke` 白名单 + `dispatch_allowed_command` |
+| `plugin_http_request` | 135 | `plugin_id`、`request` | `PluginHttpResponse` | `effective.network` URL 白名单 |
+| `plugin_fetch_update_meta` | 194 | `plugin_id` | `String`（JSON） | URL 仅取自清单 `update.url` 且强制 HTTPS |
+| `plugin_native_start` | 209 | `plugin_id` | `NativePluginStatus` | `effective.native` + 路径边界 |
+| `plugin_native_call` | 219 | `plugin_id`、`method`、`payload` | `Value` | 子进程必须处于授权后的运行状态 |
+| `plugin_native_stop` | 230 | `plugin_id` | `()` | 终止子进程 |
+| `plugin_native_status` | 236 | `plugin_id` | `NativePluginStatus` | 只读 |
+
+说明：`plugin_uninstall` 会同步停止原生子进程并撤销授权；`dispatch_allowed_command`（146 行）是 JS 与原生插件共用的命令白名单分发点，`get_accounts` 只返回 `AccountSummary` 脱敏摘要（不含 `cred` / `token`）。
+
+---
+
+## 前端对应文件
+
+| 文件 | 职责 |
+| --- | --- |
+| `src/plugins/capabilities.ts` | `createScopedApi(pluginId, effective)`：按有效权限裁剪 `ctx.api`，`invoke` 改走 `plugin_invoke`，`http` 注入 `pluginId`，`listen` 限制事件前缀，`native` 仅在授权后提供 |
+| `src/plugins/runtime.ts` | 扫描时同步权限状态；`needs_approval` 阻塞激活；权限声明变更自动回收并重新审批；授权 `native` 时自动拉起 / 停用时停止原生子进程 |
+| `src/pages/plugins.tsx` | 「权限与授权」逐项审批弹窗、撤销授权、原生后端启停状态 |
+| `src/utils/pluginService.ts` | 新增 `getPluginPermissions` / `grantPluginPermissions` / `revokePluginPermissions` / `pluginInvoke` / `fetchPluginUpdateMeta` / `native*` 封装 |

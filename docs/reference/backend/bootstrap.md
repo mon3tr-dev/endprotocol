@@ -28,9 +28,9 @@
 | `mod commands/models/services/tray/utils` | lib.rs:7-11 | 后端模块声明（全部私有） |
 | `mod ocr` | lib.rs:13 | 桌面专属 OCR 子系统模块 |
 | `use services::*` | lib.rs:14-21 | 导入 8 个服务类型（Account/AvatarCache/Config/Gacha/GameLauncher/Network/Skland/SystemResource） |
-| `run` | lib.rs:29 | 截获三类游戏 helper（`--endfield-launch-helper` / `--endfield-kill-helper` / `--endfield-session-keeper`，任一命中即以对应退出码退出、不做 Tauri 初始化），再解析 `--silent` / `--launch-game` / `--dx11`：仅 `--silent` → 直接返回（不做任何事）；`--silent --launch-game` → 不可见驻守实例（无托盘/无窗口/不计时/不注册单实例插件）；仅 `--launch-game` 或普通启动 → 完整模式（单实例）并在需要时启动游戏。完整模式在 `RunEvent::Exit` 调用 `utils::game_playtime::finalize()` |
+| `run` | lib.rs:29 | 截获三类游戏 helper（`--endfield-launch-helper` / `--endfield-kill-helper` / `--endfield-session-keeper`，任一命中即以对应退出码退出、不做 Tauri 初始化）；桌面端最先截获 `--ep-plugin-host`（原生插件宿主子进程，进入 `services::native_plugin_child::run_child_main()` 并永不返回，不初始化 logger / Tauri / WebView）；随后解析 `--silent` / `--launch-game` / `--dx11`：仅 `--silent` → 直接返回（不做任何事）；`--silent --launch-game` → 不可见驻守实例（无托盘/无窗口/不计时/不注册单实例插件）；仅 `--launch-game` 或普通启动 → 完整模式（单实例）并在需要时启动游戏。完整模式在 `RunEvent::Exit` 调用 `utils::game_playtime::finalize()` |
 | `utils::crash::install_panic_hook()` | lib.rs:70 | 在 helper 截获与 `--silent` 空操作检查之后、业务初始化之前安装 panic hook；崩溃写入 `logs/crashes/crash-*.log` 并广播 `app:crash` |
-| `create_config_service` | lib.rs:446 | 初始化现有 `ConfigService`，并校验/更新配置键 `main_exe_path` |
+| `create_config_service` | lib.rs:446 | 初始化现有 `ConfigService`，并校验/更新配置键 `main_exe_path`；完整模式随后 `.manage` `PermissionStore`（插件权限沙箱）与桌面 `NativePluginManager`（原生插件子进程管理），`RunEvent::Exit` 调用 `stop_all()` |
 | `crash::set_app_handle` / `api_health::init` | lib.rs:83 / 322-323 | 驻守/完整模式设置崩溃广播 handle；完整模式额外初始化 API 熔断器，二者均在 `.setup()` 最前调用 |
 | `attach_parent_console`（私有，仅 Windows debug） | lib.rs:438 | `main.rs` 已无条件使用 GUI 子系统，进程本身不再创建控制台（根除黑窗口闪现：控制台在进程创建期生成，进程内 `ShowWindow(SW_HIDE)` 只能事后隐藏、仍会闪一瞬间）。此函数在 `run()` 最开头（logger / Tauri 初始化之前）尝试 `AttachConsole(ATTACH_PARENT_PROCESS)`：手动 `cargo run` 时附接父终端使日志可见，被 Steam / 快捷方式拉起时附接失败即静默无窗口。附接必须发生在首次 stdio 写入前（`eprintln!` 在 GUI 进程无控制台时会 panic，所有 stderr 写入均需经 `logger::safe_eprintln!`） |
 | `app_ready_for_full_instance` / `dispatch_pending_requests` | lib.rs:461 / 470 | 完整模式 setup 完成后标记就绪，并处理插件在 setup 完成前排队的第二实例请求 |
@@ -249,8 +249,9 @@
 | `dependencies.tauri-plugin-process` | :52 | `2.3.1`，应用重启 |
 | `dependencies.tauri-plugin-single-instance` | :53 | `2`，第二实例参数转发；Windows 命名互斥体按登录会话命名空间隔离 |
 | `dependencies.rfd` | Cargo.toml（桌面 target 段） | `0.18`，原生文件对话框（游戏目录与用户选定的快捷方式保存位置）；**仅桌面目标编译**（Android 无实现，无法构建），`commands/launcher.rs` / `commands/startup.rs` 的对话框命令在移动端提供返回明确错误的 stub |
+| `dependencies.libloading` | Cargo.toml（桌面 target 段） | `0.8`，原生插件宿主子进程加载 Rust cdylib（DLL/SO/Dylib）；仅 `--ep-plugin-host` 分支使用，详见 [plugin_sandbox.md](plugin_sandbox.md) |
 | `target.x86_64-pc-windows-msvc.rustflags` | :57-58 | 意图是 `-fuse-ld=lld`（lld 链接器）——**该 key 在 Cargo.toml 中无效**，见文末异常 |
-| `target.'cfg(not(any(android,ios)))'.dependencies` | Cargo.toml 末段 | **桌面专属依赖**（Android/iOS 不编译）：`tauri`（补 `tray-icon` + `unstable` feature）、`reqwest`（补 `native-tls`，维持 Windows SChannel）、`tauri-plugin-single-instance`（插件 crate 级不支持移动端）、`tauri-plugin-updater`、`rfd`。同包在公共段与桌面段重复声明时 feature 按目标合并 |
+| `target.'cfg(not(any(android,ios)))'.dependencies` | Cargo.toml 末段 | **桌面专属依赖**（Android/iOS 不编译）：`tauri`（补 `tray-icon` + `unstable` feature）、`reqwest`（补 `native-tls`，维持 Windows SChannel）、`tauri-plugin-single-instance`（插件 crate 级不支持移动端）、`tauri-plugin-updater`、`rfd`、`libloading`。同包在公共段与桌面段重复声明时 feature 按目标合并 |
 | `target.'cfg(target_os = "android")'.dependencies` | Cargo.toml | **Android 专属**：`rustls` + `webpki-roots`。用于在 `utils/http_client.rs` 里显式构造使用内置根证书的 `rustls::ClientConfig`，绕开 `rustls-platform-verifier`（reqwest 0.13 rustls 后端的固定依赖，在 Android 上未初始化会 panic） |
 | `profile.dev.debug` | :64 | `"line-tables-only"` — **在 workspace 中被忽略**（见异常） |
 | `profile.dev.incremental` | :65 | `true` — 同上 |
@@ -278,7 +279,7 @@
 | `productName` | :3 | `endprotocol` — 产品名（安装包名） |
 | `version` | :4 | `0.1.0`，与 Cargo.toml 同步 |
 | `identifier` | :5 | `cn.msk-network.endprotocol` — 应用唯一标识（决定配置/数据目录） |
-| `build.beforeDevCommand` | :7 | `pnpm dev`（启动 Vite） |
+| `build.beforeDevCommand` | :7 | `node scripts/tauri-before-dev.mjs && pnpm dev`（先清理残留 debug 主实例，避免单实例插件让新进程立即退出并连带关闭 Vite；再启动 Vite） |
 | `build.devUrl` | :8 | `http://localhost:1420` |
 | `build.beforeBuildCommand` | :9 | `pnpm build` |
 | `build.frontendDist` | :10 | `../dist` |

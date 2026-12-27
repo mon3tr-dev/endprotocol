@@ -27,6 +27,9 @@ use services::config_service::ConfigService;
 use services::gacha_service::GachaService;
 use services::game_launcher_service::GameLauncherService;
 use services::network_service::NetworkService;
+use services::plugin_permissions::PermissionStore;
+#[cfg(desktop)]
+use services::native_plugin_runtime::NativePluginManager;
 use services::skland_service::SklandService;
 use services::system_resource_service::SystemResourceService;
 
@@ -36,6 +39,13 @@ const DX11_ARG: &str = "--dx11";
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // 原生插件宿主子进程模式：由主进程以 `--ep-plugin-host` 派生，
+    // 只负责加载 cdylib 并通过 stdio JSON-RPC 向主进程申请能力，绝不初始化 Tauri。
+    #[cfg(desktop)]
+    if std::env::args().any(|arg| arg == "--ep-plugin-host") {
+        services::native_plugin_child::run_child_main();
+    }
+
     // WebView2 的进程级启动参数必须在**任何 webview 被创建之前**写好：
     // 环境由第一次创建 WebView 时建立，之后修改不再生效。
     // 这里是全进程最早的安全位置（helper 模式分支在下面，它们不建窗口）。
@@ -422,6 +432,15 @@ pub fn run() {
             commands::plugin::plugin_http_request,
             commands::plugin::plugin_pick_folder,
             commands::plugin::plugin_pick_zip,
+            commands::plugin::plugin_get_permissions,
+            commands::plugin::plugin_grant_permissions,
+            commands::plugin::plugin_revoke_permissions,
+            commands::plugin::plugin_invoke,
+            commands::plugin::plugin_fetch_update_meta,
+            commands::plugin::plugin_native_start,
+            commands::plugin::plugin_native_call,
+            commands::plugin::plugin_native_stop,
+            commands::plugin::plugin_native_status,
         ])
         // 页面加载钩子：把子 Webview（in-app browser）的加载事件桥接成
         // `browser://page-load` 事件发给前端。JS 侧 Webview 类没有
@@ -462,6 +481,15 @@ pub fn run() {
             utils::api_health::init(app.handle().clone());
             let config_service = create_config_service()?;
             app.manage(config_service.clone());
+            // 插件权限沙箱：先于任何插件命令注册，默认拒绝全部能力。
+            let permission_store = Arc::new(PermissionStore::new(config_service.clone()));
+            app.manage(permission_store.clone());
+            #[cfg(desktop)]
+            app.manage(Arc::new(NativePluginManager::new(
+                app.handle().clone(),
+                config_service.clone(),
+                permission_store,
+            )));
             #[cfg(desktop)]
             {
                 let ocr_intra_op_threads = match config_service.lock() {
@@ -587,11 +615,16 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
-        .run(|_app_handle, event| {
+        .run(|app_handle, event| {
             if let tauri::RunEvent::Exit = event {
                 // 移动端从未初始化时长统计，跳过落盘。
                 #[cfg(desktop)]
                 utils::game_playtime::finalize();
+                // 确保原生插件子进程随宿主退出，即使 Job Object 未生效。
+                #[cfg(desktop)]
+                if let Some(native) = app_handle.try_state::<Arc<NativePluginManager>>() {
+                    native.stop_all();
+                }
             }
         });
 }
@@ -1055,10 +1088,19 @@ fn apply_webview2_browser_args() {
     // SAFETY: 这是单线程的进程启动阶段（Tauri 尚未初始化、任何 webview 都还没建、
     // 也没有其它线程在读环境），满足 `std::env::set_var` 的安全前提。
     unsafe {
-        std::env::set_var(
-            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-            WEBVIEW2_BROWSER_ARGS,
-        );
+        #[allow(unused_mut)]
+        let mut args = String::from(WEBVIEW2_BROWSER_ARGS);
+        // 仅调试构建：允许通过环境变量追加 WebView2 启动参数（例如 CDP 远程调试端口），
+        // 发布构建不读取该变量，防止运行环境注入额外参数削弱 WebView 安全策略。
+        #[cfg(debug_assertions)]
+        if let Ok(extra) = std::env::var("EP_WEBVIEW2_EXTRA_ARGS") {
+            let extra = extra.trim();
+            if !extra.is_empty() {
+                args.push(' ');
+                args.push_str(extra);
+            }
+        }
+        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", args);
     }
 }
 

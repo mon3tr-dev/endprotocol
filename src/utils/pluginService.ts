@@ -2,9 +2,12 @@ import { invoke } from "@tauri-apps/api/core";
 
 import logger from "@/utils/logger";
 import type {
+  NativePluginStatus,
   PluginHttpRequestOptions,
   PluginHttpResponse,
   PluginManifest,
+  PluginPermissionStatus,
+  PluginPermissions,
 } from "@/plugins/types";
 
 /** 后端 `plugin_list` 返回的单个目录条目（映射为 camelCase）。 */
@@ -167,9 +170,11 @@ export async function pickPluginZip(): Promise<string | null> {
 
 export async function pluginHttpRequest(
   options: PluginHttpRequestOptions,
+  pluginId: string,
 ): Promise<PluginHttpResponse> {
   try {
     return await invoke<PluginHttpResponse>("plugin_http_request", {
+      pluginId,
       request: {
         url: options.url,
         method: options.method ?? "GET",
@@ -179,6 +184,103 @@ export async function pluginHttpRequest(
         timeoutMs: options.timeoutMs,
       },
     });
+  } catch (error) {
+    throw new Error(errorText(error));
+  }
+}
+
+/** 读取插件权限审批状态（declared / granted / effective）。 */
+export async function getPluginPermissions(
+  pluginId: string,
+): Promise<PluginPermissionStatus> {
+  try {
+    return await invoke<PluginPermissionStatus>("plugin_get_permissions", { pluginId });
+  } catch (error) {
+    throw new Error(errorText(error));
+  }
+}
+
+/** 保存用户在授权弹窗中逐项勾选的权限。 */
+export async function grantPluginPermissions(
+  pluginId: string,
+  granted: PluginPermissions,
+): Promise<PluginPermissionStatus> {
+  try {
+    return await invoke<PluginPermissionStatus>("plugin_grant_permissions", {
+      pluginId,
+      granted,
+    });
+  } catch (error) {
+    throw new Error(errorText(error));
+  }
+}
+
+/** 撤销插件全部授权并停止其原生子进程。 */
+export async function revokePluginPermissions(pluginId: string): Promise<void> {
+  try {
+    await invoke("plugin_revoke_permissions", { pluginId });
+  } catch (error) {
+    throw new Error(errorText(error));
+  }
+}
+
+/** 通过后端白名单调用宿主命令（非裸 invoke）。 */
+export async function pluginInvoke<T = any>(
+  pluginId: string,
+  command: string,
+  args?: Record<string, any>,
+): Promise<T> {
+  try {
+    return await invoke<T>("plugin_invoke", { pluginId, command, args: args ?? null });
+  } catch (error) {
+    throw new Error(errorText(error));
+  }
+}
+
+/** 更新 meta 由后端按清单声明的 HTTPS 地址抓取。 */
+export async function fetchPluginUpdateMeta(pluginId: string): Promise<string> {
+  try {
+    return await invoke<string>("plugin_fetch_update_meta", { pluginId });
+  } catch (error) {
+    throw new Error(errorText(error));
+  }
+}
+
+export async function nativeStart(pluginId: string): Promise<NativePluginStatus> {
+  try {
+    return await invoke<NativePluginStatus>("plugin_native_start", { pluginId });
+  } catch (error) {
+    throw new Error(errorText(error));
+  }
+}
+
+export async function nativeCall<T = any>(
+  pluginId: string,
+  method: string,
+  payload?: any,
+): Promise<T> {
+  try {
+    return await invoke<T>("plugin_native_call", {
+      pluginId,
+      method,
+      payload: payload ?? null,
+    });
+  } catch (error) {
+    throw new Error(errorText(error));
+  }
+}
+
+export async function nativeStop(pluginId: string): Promise<void> {
+  try {
+    await invoke("plugin_native_stop", { pluginId });
+  } catch (error) {
+    throw new Error(errorText(error));
+  }
+}
+
+export async function nativeStatus(pluginId: string): Promise<NativePluginStatus> {
+  try {
+    return await invoke<NativePluginStatus>("plugin_native_status", { pluginId });
   } catch (error) {
     throw new Error(errorText(error));
   }

@@ -12,6 +12,8 @@ dist
 dist-ssr
 # Linux bundle output (AppImage etc.)
 dist-linux/
+# 构建期生成的插件 iframe 沙箱单文件运行时
+public/__sandbox/
 *.local
 
 # Editor directories and files

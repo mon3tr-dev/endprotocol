@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::services::plugin_permissions::PluginPermissions;
 use crate::utils::http_client;
 use crate::utils::paths;
 
@@ -62,6 +63,63 @@ pub struct PluginManifest {
     /// 自动更新配置：`{ "url": "https://…/update.json", "auto": true, "intervalHours": 24 }` 或直接 URL 字符串。
     #[serde(default)]
     pub update: Option<Value>,
+    /// 最小权限声明（默认全部拒绝；用户需逐项授权后才生效）。
+    #[serde(default)]
+    pub permissions: Option<PluginPermissions>,
+    /// 编译后的 Rust 原生插件相对路径（如 `native/my_plugin.dll`），
+    /// 或按平台映射 `{ "windows": "...", "linux": "...", "macos": "..." }`；
+    /// 仅当 `permissions.native` 被授权时由独立子进程加载。
+    #[serde(default)]
+    pub native: Option<Value>,
+}
+
+/// 校验清单中的 native 路径（字符串或平台映射）。
+pub fn validate_native_field(native: &Option<Value>) -> Result<(), String> {
+    let Some(value) = native else {
+        return Ok(());
+    };
+    match value {
+        Value::String(path) => {
+            if is_safe_relative(path) {
+                Ok(())
+            } else {
+                Err(format!("Invalid native plugin path '{path}'"))
+            }
+        }
+        Value::Object(map) => {
+            for (platform, path) in map {
+                if !matches!(platform.as_str(), "windows" | "linux" | "macos") {
+                    return Err(format!("Unknown native platform key '{platform}'"));
+                }
+                let Some(path) = path.as_str() else {
+                    return Err(format!("Native path for '{platform}' must be a string"));
+                };
+                if !is_safe_relative(path) {
+                    return Err(format!("Invalid native plugin path '{path}'"));
+                }
+            }
+            Ok(())
+        }
+        _ => Err("native must be a relative path string or platform map".to_string()),
+    }
+}
+
+/// 按当前平台解析清单里的原生库路径。
+pub fn resolve_native_path(manifest: &PluginManifest) -> Option<String> {
+    match &manifest.native {
+        Some(Value::String(path)) => Some(path.clone()),
+        Some(Value::Object(map)) => {
+            let key = if cfg!(windows) {
+                "windows"
+            } else if cfg!(target_os = "macos") {
+                "macos"
+            } else {
+                "linux"
+            };
+            map.get(key).and_then(Value::as_str).map(str::to_string)
+        }
+        _ => None,
+    }
 }
 
 /// 扫描到的单个插件目录条目（可能清单损坏）。
@@ -127,13 +185,24 @@ fn file_len(path: &Path) -> u64 {
     fs::metadata(path).map(|m| m.len()).unwrap_or(0)
 }
 
-fn build_fingerprint(manifest_path: &Path, entry_path: &Path) -> String {
+fn build_fingerprint(manifest: &PluginManifest, manifest_path: &Path, entry_path: &Path) -> String {
+    let permissions = manifest
+        .permissions
+        .as_ref()
+        .and_then(|p| serde_json::to_string(p).ok())
+        .unwrap_or_default();
     format!(
-        "{}:{}:{}:{}",
+        "{}:{}:{}:{}:{}:{}",
         file_len(manifest_path),
         mtime_millis(manifest_path),
         file_len(entry_path),
-        mtime_millis(entry_path)
+        mtime_millis(entry_path),
+        manifest
+            .native
+            .as_ref()
+            .and_then(|v| serde_json::to_string(v).ok())
+            .unwrap_or_default(),
+        permissions
     )
 }
 
@@ -152,9 +221,10 @@ fn parse_manifest_at(dir: &Path) -> Result<(PluginManifest, bool, String), Strin
     if !is_safe_relative(&manifest.entry) {
         return Err(format!("Invalid plugin entry path '{}'", manifest.entry));
     }
+    validate_native_field(&manifest.native)?;
     let entry_path = dir.join(&manifest.entry);
     let entry_exists = entry_path.is_file();
-    let fingerprint = build_fingerprint(&manifest_path, &entry_path);
+    let fingerprint = build_fingerprint(&manifest, &manifest_path, &entry_path);
     Ok((manifest, entry_exists, fingerprint))
 }
 
@@ -211,7 +281,7 @@ pub fn scan_plugins() -> Result<PluginScanResult, String> {
 }
 
 /// 按插件 id 找到已安装的目录条目（必须存在合法清单）。
-fn find_plugin_dir(plugin_id: &str) -> Result<(PathBuf, PluginManifest), String> {
+pub fn find_plugin_dir(plugin_id: &str) -> Result<(PathBuf, PluginManifest), String> {
     if !is_valid_plugin_id(plugin_id) {
         return Err(format!("Invalid plugin id '{plugin_id}'"));
     }
@@ -224,6 +294,50 @@ fn find_plugin_dir(plugin_id: &str) -> Result<(PathBuf, PluginManifest), String>
         }
     }
     Err(format!("Plugin '{plugin_id}' is not installed"))
+}
+
+/// 读取插件更新 meta（URL 来自清单本身，不接受前端传入的任意地址）。
+pub async fn fetch_update_meta(plugin_id: &str) -> Result<String, String> {
+    let (_dir, manifest) = find_plugin_dir(plugin_id)?;
+    let url = manifest
+        .update
+        .as_ref()
+        .and_then(|v| {
+            v.get("url")
+                .and_then(Value::as_str)
+                .or_else(|| v.as_str())
+        })
+        .ok_or_else(|| format!("Plugin '{plugin_id}' has no update URL"))?;
+    if !url.starts_with("https://") {
+        return Err("Plugin update URL must use HTTPS".to_string());
+    }
+    let response = http_client::create_client()
+        .get(url)
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|e| format!("Fetch update meta failed: {}", http_client::describe_error(&e)))?;
+    if !response.status().is_success() {
+        return Err(format!("Fetch update meta failed: HTTP {}", response.status().as_u16()));
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|e| format!("Read update meta failed: {}", http_client::describe_error(&e)))?;
+    if bytes.len() > 1024 * 1024 {
+        return Err("Update meta too large".to_string());
+    }
+    String::from_utf8(bytes.to_vec()).map_err(|e| format!("Invalid update meta encoding: {e}"))
+}
+
+/// 读取插件声明的权限（未声明时为空集 = 默认拒绝）。
+pub fn declared_permissions(plugin_id: &str) -> Result<PluginPermissions, String> {
+    let (_dir, manifest) = find_plugin_dir(plugin_id)?;
+    Ok(manifest
+        .permissions
+        .clone()
+        .unwrap_or_default()
+        .normalize_declared())
 }
 
 /// 读取插件入口脚本源码。
@@ -433,6 +547,7 @@ fn install_plugin_from_zip_inner(
     if !is_safe_relative(&manifest.entry) {
         return Err(format!("Invalid plugin entry path '{}'", manifest.entry));
     }
+    validate_native_field(&manifest.native)?;
     if let Some(expected) = expected_id {
         if manifest.id != expected {
             return Err(format!(
@@ -615,8 +730,15 @@ pub struct PluginHttpResponse {
 
 /// 由后端代发 HTTP 请求（复用全局代理配置，绕过 WebView CORS）。
 ///
-/// 插件的数据逻辑通过它访问外部接口，与宿主自身请求走同一套代理与 TLS 配置。
-pub async fn plugin_http_request(request: PluginHttpRequest) -> Result<PluginHttpResponse, String> {
+/// 请求 URL 必须先通过插件的 `network` 白名单校验；未授权域名直接拒绝，
+/// 不发出任何网络包。插件的数据逻辑与宿主自身请求走同一套代理与 TLS 配置。
+pub async fn plugin_http_request(
+    plugin_id: &str,
+    request: PluginHttpRequest,
+    permissions: &PluginPermissions,
+) -> Result<PluginHttpResponse, String> {
+    crate::services::plugin_permissions::url_allowed(permissions, &request.url)?;
+    crate::log_debug!("[plugin:{plugin_id}] HTTP {} {}", request.method, request.url);
     let method = reqwest::Method::from_bytes(request.method.to_uppercase().as_bytes())
         .map_err(|_| format!("Invalid HTTP method '{}'", request.method))?;
     let client = http_client::create_client();

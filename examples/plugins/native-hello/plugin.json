@@ -1,0 +1,21 @@
+{
+  "id": "native-hello",
+  "name": { "zh": "原生后端示例", "en": "Native Backend Sample" },
+  "description": {
+    "zh": "演示 Rust cdylib 在独立子进程沙箱中的后端插件化与权限调用",
+    "en": "Demonstrates a Rust cdylib backend running in an isolated child process with capability-based permissions"
+  },
+  "version": "1.0.0",
+  "entry": "main.js",
+  "native": {
+    "windows": "native/native_hello.dll",
+    "linux": "native/libnative_hello.so",
+    "macos": "native/libnative_hello.dylib"
+  },
+  "permissions": {
+    "config": true,
+    "messages": true,
+    "invoke": ["get_selected_account"],
+    "native": true
+  }
+}

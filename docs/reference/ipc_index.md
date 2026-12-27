@@ -1,6 +1,6 @@
 # IPC 命令索引（前端 invoke ↔ 后端定义）
 
-> 由脚本扫描 `#[tauri::command]` 与前端 `invoke('...')` 自动生成。共 220 个后端命令，其中 172 个在前端有直接调用；48 个未见前端调用。行号基于当前工作区版本。
+> 由脚本扫描 `#[tauri::command]` 与前端 `invoke('...')` 自动生成。共 229 个后端命令，其中 181 个在前端有直接调用；48 个未见前端调用。行号基于当前工作区版本。
 >
 > 注：`browser_go_back` / `browser_go_forward` / `browser_reload` / `browser_navigate` / `browser_current_url` 经 `src/utils/browserViewService.ts` 的私有 `run(command, args)` 动态调用（`invoke(command, …)`，命令名不是字面量），脚本的字面量正则扫不到，已人工补录。
 >
@@ -13,9 +13,9 @@
 | 命令名 | 后端定义 | 前端调用方 |
 | --- | --- | --- |
 | `ack_crash_reports` | [src-tauri/src/commands/diagnostics.rs:30](backend/commands.md) | [src/utils/diagnostics.ts](../../src/utils/diagnostics.ts) |
-| `add_account` | [src-tauri/src/commands/account.rs:143](backend/commands.md) | [src/utils/accountService.ts](../../src/utils/accountService.ts) |
 | `add_account_by_code` | [src-tauri/src/commands/account.rs:215](backend/commands.md) | [src/utils/accountService.ts](../../src/utils/accountService.ts) |
 | `add_account_by_scan` | [src-tauri/src/commands/account.rs:250](backend/commands.md) | [src/utils/accountService.ts](../../src/utils/accountService.ts) |
+| `add_account` | [src-tauri/src/commands/account.rs:143](backend/commands.md) | [src/utils/accountService.ts](../../src/utils/accountService.ts) |
 | `add_steam_shortcut` | [src-tauri/src/commands/startup.rs:532](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `app_quit` | [src-tauri/src/commands/tray.rs:87](backend/commands.md) | [src/components/crash-report-host.tsx](../../src/components/crash-report-host.tsx)<br>[src/components/custom-titlebar.tsx](../../src/components/custom-titlebar.tsx)<br>[src/components/in-app-browser.tsx](../../src/components/in-app-browser.tsx)<br>[src/components/tray-panel.tsx](../../src/components/tray-panel.tsx)<br>[src/components/ui/global-error-fallback.tsx](../../src/components/ui/global-error-fallback.tsx) |
 | `authorize_role_u8token` | [src-tauri/src/commands/account.rs:339](backend/commands.md) | [src/utils/accountService.ts](../../src/utils/accountService.ts) |
@@ -99,11 +99,11 @@
 | `get_skland_creation_counts` | [src-tauri/src/commands/feed_web.rs:155](backend/commands.md) | — |
 | `get_skland_creation_detail` | [src-tauri/src/commands/feed_web.rs:161](backend/commands.md) | — |
 | `get_skland_creation_items` | [src-tauri/src/commands/feed_web.rs:149](backend/commands.md) | — |
-| `get_skland_feed` | [src-tauri/src/commands/feed.rs:57](backend/commands.md) | [src/utils/feedService.ts](../../src/utils/feedService.ts) |
 | `get_skland_feed_comment_replies` | [src-tauri/src/commands/feed.rs:164](backend/commands.md) | [src/utils/feedService.ts](../../src/utils/feedService.ts) |
 | `get_skland_feed_comments` | [src-tauri/src/commands/feed.rs:134](backend/commands.md) | [src/utils/feedService.ts](../../src/utils/feedService.ts) |
 | `get_skland_feed_games` | [src-tauri/src/commands/feed.rs:188](backend/commands.md) | [src/utils/feedService.ts](../../src/utils/feedService.ts) |
 | `get_skland_feed_item` | [src-tauri/src/commands/feed.rs:116](backend/commands.md) | [src/utils/feedService.ts](../../src/utils/feedService.ts) |
+| `get_skland_feed` | [src-tauri/src/commands/feed.rs:57](backend/commands.md) | [src/utils/feedService.ts](../../src/utils/feedService.ts) |
 | `get_skland_follow_feed` | [src-tauri/src/commands/feed.rs:395](backend/commands.md) | [src/utils/feedService.ts](../../src/utils/feedService.ts) |
 | `get_skland_games` | [src-tauri/src/commands/account.rs:115](backend/commands.md) | [src/utils/accountService.ts](../../src/utils/accountService.ts) |
 | `get_skland_hot_tags` | [src-tauri/src/commands/feed_web.rs:75](backend/commands.md) | — |
@@ -112,14 +112,14 @@
 | `get_skland_relations` | [src-tauri/src/commands/feed.rs:430](backend/commands.md) | [src/utils/feedService.ts](../../src/utils/feedService.ts) |
 | `get_skland_search_hot` | [src-tauri/src/commands/feed.rs:254](backend/commands.md) | [src/utils/feedService.ts](../../src/utils/feedService.ts) |
 | `get_skland_search_suggestions` | [src-tauri/src/commands/feed.rs:273](backend/commands.md) | [src/utils/feedService.ts](../../src/utils/feedService.ts) |
-| `get_skland_tag` | [src-tauri/src/commands/feed_web.rs:57](backend/commands.md) | — |
 | `get_skland_tag_feed` | [src-tauri/src/commands/feed_web.rs:63](backend/commands.md) | — |
+| `get_skland_tag` | [src-tauri/src/commands/feed_web.rs:57](backend/commands.md) | — |
 | `get_skland_unread_count` | [src-tauri/src/commands/feed.rs:328](backend/commands.md) | [src/utils/feedService.ts](../../src/utils/feedService.ts) |
 | `get_skland_unread_latest` | [src-tauri/src/commands/feed.rs:343](backend/commands.md) | [src/utils/feedService.ts](../../src/utils/feedService.ts) |
 | `get_skland_user_center` | [src-tauri/src/commands/feed.rs:207](backend/commands.md) | [src/utils/feedService.ts](../../src/utils/feedService.ts) |
 | `get_skland_user_collection` | [src-tauri/src/commands/feed_web.rs:143](backend/commands.md) | — |
-| `get_skland_user_info` | [src-tauri/src/commands/account.rs:102](backend/commands.md) | [src/utils/accountService.ts](../../src/utils/accountService.ts) |
 | `get_skland_user_info_by_cred` | [src-tauri/src/commands/account.rs:129](backend/commands.md) | [src/utils/accountService.ts](../../src/utils/accountService.ts) |
+| `get_skland_user_info` | [src-tauri/src/commands/account.rs:102](backend/commands.md) | [src/utils/accountService.ts](../../src/utils/accountService.ts) |
 | `get_skland_user_items` | [src-tauri/src/commands/feed.rs:225](backend/commands.md) | [src/utils/feedService.ts](../../src/utils/feedService.ts) |
 | `get_skland_user_volumes` | [src-tauri/src/commands/feed.rs:489](backend/commands.md) | [src/utils/feedService.ts](../../src/utils/feedService.ts) |
 | `get_skland_video_feed` | [src-tauri/src/commands/feed.rs:93](backend/commands.md) | [src/utils/feedService.ts](../../src/utils/feedService.ts) |
@@ -168,20 +168,29 @@
 | `logout_account` | [src-tauri/src/commands/account.rs:156](backend/commands.md) | [src/utils/accountService.ts](../../src/utils/accountService.ts) |
 | `minimize_to_tray` | [src-tauri/src/commands/window.rs:71](backend/commands.md) | [src/components/custom-titlebar.tsx](../../src/components/custom-titlebar.tsx)<br>[src/components/in-app-browser.tsx](../../src/components/in-app-browser.tsx) |
 | `minimize_window` | [src-tauri/src/commands/window.rs:36](backend/commands.md) | [src/components/custom-titlebar.tsx](../../src/components/custom-titlebar.tsx)<br>[src/components/in-app-browser.tsx](../../src/components/in-app-browser.tsx) |
-| `pick_steam_icon` | [src-tauri/src/commands/startup.rs:423](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `pick_steam_icon_source` | [src-tauri/src/commands/startup.rs:441](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
+| `pick_steam_icon` | [src-tauri/src/commands/startup.rs:423](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `pin_skland_feed_comment` | [src-tauri/src/commands/feed_web.rs:100](backend/commands.md) | — |
 | `plugin_dir` | [src-tauri/src/commands/plugin.rs:51](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
+| `plugin_fetch_update_meta` | [src-tauri/src/commands/plugin.rs:193](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
+| `plugin_get_permissions` | [src-tauri/src/commands/plugin.rs:90](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
 | `plugin_get_source` | [src-tauri/src/commands/plugin.rs:12](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
+| `plugin_grant_permissions` | [src-tauri/src/commands/plugin.rs:100](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
 | `plugin_http_request` | [src-tauri/src/commands/plugin.rs:56](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
 | `plugin_install_folder` | [src-tauri/src/commands/plugin.rs:27](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
 | `plugin_install_url` | [src-tauri/src/commands/plugin.rs:37](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
 | `plugin_install_zip` | [src-tauri/src/commands/plugin.rs:32](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
+| `plugin_invoke` | [src-tauri/src/commands/plugin.rs:121](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
 | `plugin_list` | [src-tauri/src/commands/plugin.rs:7](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
+| `plugin_native_call` | [src-tauri/src/commands/plugin.rs:251](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
+| `plugin_native_start` | [src-tauri/src/commands/plugin.rs:244](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
+| `plugin_native_status` | [src-tauri/src/commands/plugin.rs:265](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
+| `plugin_native_stop` | [src-tauri/src/commands/plugin.rs:258](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
 | `plugin_pick_folder` | [src-tauri/src/commands/plugin.rs:71](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
 | `plugin_pick_zip` | [src-tauri/src/commands/plugin.rs:87](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
 | `plugin_read_asset` | [src-tauri/src/commands/plugin.rs:17](backend/commands.md) | [src/plugins/hostApi.ts](../../src/plugins/hostApi.ts)<br>[src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
 | `plugin_read_readme` | [src-tauri/src/commands/plugin.rs:22](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
+| `plugin_revoke_permissions` | [src-tauri/src/commands/plugin.rs:111](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
 | `plugin_uninstall` | [src-tauri/src/commands/plugin.rs:46](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
 | `query_role_data` | [src-tauri/src/commands/account.rs:393](backend/commands.md) | [src/utils/roleDataService.ts](../../src/utils/roleDataService.ts)<br>[src/utils/roleDetailService.ts](../../src/utils/roleDetailService.ts) |
 | `read_image_file` | [src-tauri/src/commands/image.rs:187](backend/commands.md) | [src/components/appearance-settings.tsx](../../src/components/appearance-settings.tsx)<br>[src/components/game-launch-settings.tsx](../../src/components/game-launch-settings.tsx)<br>[src/utils/backgroundSettings.ts](../../src/utils/backgroundSettings.ts)<br>[src/utils/imageCacheManager.ts](../../src/utils/imageCacheManager.ts) |

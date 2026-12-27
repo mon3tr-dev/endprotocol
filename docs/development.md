@@ -36,6 +36,8 @@ pnpm tauri dev
 
 Vite 开发服务器固定使用 `1420` 端口（`strictPort`），HMR 使用 `1421`。
 
+> **`cargo tauri dev` 后开发服务器直接退出？** 完整模式注册了 `tauri-plugin-single-instance`：如果上一次启动的 `target/debug/endprotocol(.exe)` 仍在运行（或已安装的 release 版正在运行），新编译出的 debug 进程会因单实例互斥体立即退出，Tauri CLI 随即将 Vite 一并关闭。`build.beforeDevCommand` 已通过 `scripts/tauri-before-dev.mjs` 自动结束残留的本仓库 debug 主实例（保留 `--silent --launch-game` 驻守实例与 `--ep-plugin-host` 子进程）；若仍有已安装版在运行，脚本会打印 PID 提示先手动退出。
+
 ### 构建
 
 ```bash

@@ -4,17 +4,29 @@ import i18n from "@/i18n";
 import logger from "@/utils/logger";
 import { getConfig, setConfig, removeConfig } from "@/utils/configService";
 import {
+  fetchPluginUpdateMeta,
+  getPluginPermissions,
   getPluginReadme,
   getPluginSource,
+  grantPluginPermissions,
   installPluginFromFolder,
   installPluginFromUrl,
   installPluginFromZip,
   listPlugins,
-  pluginHttpRequest,
+  nativeStart,
+  nativeStop,
   readPluginAsset,
+  revokePluginPermissions as invokeRevokePluginPermissions,
   uninstallPlugin as invokeUninstallPlugin,
 } from "@/utils/pluginService";
 import { addMessage } from "@/utils/messageStore";
+import { createScopedApi } from "./capabilities";
+import {
+  configureSandboxHost,
+  makeSandboxViewComponent,
+  PluginSandbox,
+  type SandboxHostServices,
+} from "./sandbox/host";
 import {
   addPluginPage,
   addPluginSlot,
@@ -26,12 +38,15 @@ import { hostApi } from "./hostApi";
 import {
   resolveLocalized,
   type HostApi,
+  type NativePluginStatus,
   type PluginConfigApi,
   type PluginContext,
   type PluginInfo,
   type PluginManifest,
   type PluginModuleExport,
   type PluginPageDefinition,
+  type PluginPermissionStatus,
+  type PluginPermissions,
   type PluginSlotDefinition,
   type PluginUpdateMeta,
   type PluginUpdateSettings,
@@ -50,8 +65,17 @@ const ENABLED_CONFIG_KEY = "plugin_enabled";
 const CONFIG_PREFIX = "plugin_config";
 const WATCH_INTERVAL_MS = 2500;
 const MODULE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
-const UPDATE_META_TIMEOUT_MS = 15000;
 const DEFAULT_UPDATE_INTERVAL_HOURS = 24;
+
+export const EMPTY_PERMISSIONS: PluginPermissions = {
+  network: [],
+  config: false,
+  accounts: false,
+  messages: false,
+  browser: false,
+  invoke: [],
+  native: false,
+};
 
 interface RuntimeRecord {
   id: string;
@@ -82,6 +106,14 @@ interface RuntimeRecord {
   updateStatus?: PluginUpdateStatus;
   updateError?: string | null;
   lastUpdateCheck?: number;
+  /** 权限审批状态（外部插件）。 */
+  permissions?: PluginPermissionStatus | null;
+  /** 原生 DLL 子进程状态。 */
+  nativeStatus?: NativePluginStatus | null;
+  /** 已授予 native 能力且清单声明了原生库。 */
+  nativeStarted?: boolean;
+  /** 外部 JS 插件的 iframe 沙箱实例。 */
+  sandbox?: PluginSandbox;
 }
 
 // Vite 自动发现内置插件（src/plugins/builtin/<id>/index.tsx）
@@ -166,6 +198,30 @@ function normalizeManifest(raw: any, fallbackId: string): PluginManifest {
       : [],
     homepage: typeof raw?.homepage === "string" ? raw.homepage : undefined,
     update: normalizeUpdateSettings(raw?.update),
+    native:
+      typeof raw?.native === "string"
+        ? raw.native
+        : raw?.native && typeof raw.native === "object"
+          ? raw.native
+          : undefined,
+    permissions: normalizePermissions(raw?.permissions),
+  };
+}
+
+function normalizePermissions(raw: any): PluginPermissions {
+  if (!raw || typeof raw !== "object") return { ...EMPTY_PERMISSIONS };
+  return {
+    network: Array.isArray(raw.network)
+      ? raw.network.filter((v: unknown): v is string => typeof v === "string")
+      : [],
+    config: Boolean(raw.config),
+    accounts: Boolean(raw.accounts),
+    messages: Boolean(raw.messages),
+    browser: Boolean(raw.browser),
+    invoke: Array.isArray(raw.invoke)
+      ? raw.invoke.filter((v: unknown): v is string => typeof v === "string")
+      : [],
+    native: Boolean(raw.native),
   };
 }
 
@@ -243,6 +299,8 @@ function rebuildSnapshot() {
       updateMeta: record.updateMeta ?? null,
       updateAvailable: hasAvailableUpdate(record),
       updateError: record.updateError ?? null,
+      permissions: record.permissions ?? null,
+      nativeStatus: record.nativeStatus ?? null,
     }));
 }
 
@@ -318,6 +376,145 @@ function createDisposableList() {
   return { track, disposeAll };
 }
 
+function denyConfig(): never {
+  throw new Error(
+    "Permission denied: capability 'config' is not granted to this plugin. " +
+      "Grant it in the plugin management page and reload the plugin.",
+  );
+}
+
+/** 插件专属配置 API；外部插件必须已获 config 权限，且只能访问自己的命名空间。 */
+function createScopedConfigApi(pluginId: string, allowed: boolean): PluginConfigApi {
+  const configBase = `${CONFIG_PREFIX}.${pluginId}`;
+  return {
+    async get<T = any>(key?: string): Promise<T | undefined> {
+      if (!allowed) denyConfig();
+      const fullKey = key ? `${configBase}.${key}` : configBase;
+      const value = await getConfig<T>(fullKey);
+      return value === null ? undefined : value;
+    },
+    async set(key: string, value: any): Promise<void> {
+      if (!allowed) denyConfig();
+      const fullKey = key ? `${configBase}.${key}` : configBase;
+      await setConfig(fullKey, value);
+      window.dispatchEvent(
+        new CustomEvent("pluginConfigChanged", { detail: { pluginId, key } }),
+      );
+    },
+    async remove(key: string): Promise<void> {
+      if (!allowed) denyConfig();
+      const fullKey = key ? `${configBase}.${key}` : configBase;
+      await removeConfig(fullKey);
+      window.dispatchEvent(
+        new CustomEvent("pluginConfigChanged", { detail: { pluginId, key } }),
+      );
+    },
+    onChange(listener: (key?: string) => void): () => void {
+      const handler = (event: Event) => {
+        const detail = (event as CustomEvent)?.detail;
+        if (detail && detail.pluginId && detail.pluginId !== pluginId) return;
+        listener(detail?.key);
+      };
+      window.addEventListener("pluginConfigChanged", handler);
+      return () => window.removeEventListener("pluginConfigChanged", handler);
+    },
+  };
+}
+
+const sandboxHostServices: SandboxHostServices = {
+  getEffectivePermissions(pluginId) {
+    return records.get(pluginId)?.permissions?.effective ?? EMPTY_PERMISSIONS;
+  },
+  getScopedApi(pluginId) {
+    return createScopedApi(pluginId, this.getEffectivePermissions(pluginId));
+  },
+  getConfigApi(pluginId) {
+    return createScopedConfigApi(pluginId, Boolean(this.getEffectivePermissions(pluginId).config));
+  },
+  registerPage(pluginId, meta) {
+    const record = records.get(pluginId);
+    return addPluginPage(pluginId, record?.manifest.name ?? pluginId, {
+      ...meta,
+      component: makeSandboxViewComponent(pluginId, "page", meta.id),
+    });
+  },
+  registerSlot(pluginId, meta) {
+    return addPluginSlot(pluginId, {
+      ...meta,
+      component: makeSandboxViewComponent(pluginId, "slot", meta.id),
+    });
+  },
+  registerGame(pluginId, def) {
+    const rawIcon = def.icon;
+    const iconless =
+      rawIcon && typeof rawIcon === "object" && "asset" in rawIcon
+        ? { ...def, icon: undefined }
+        : def;
+    const dispose = registerGame(iconless, pluginId);
+    if (rawIcon && typeof rawIcon === "object" && "asset" in rawIcon) {
+      void readPluginAsset(pluginId, rawIcon.asset)
+        .then((dataUrl) => {
+          if (records.get(pluginId)?.sandbox) {
+            updateGameIcon(def.id, dataUrl);
+          }
+        })
+        .catch((error) => {
+          logger.warn(
+            `Failed to load sandboxed game icon '${rawIcon.asset}': ${errorMessage(error)}`,
+            "Plugins",
+          );
+        });
+    }
+    return dispose;
+  },
+  registerLocales(pluginId, resources) {
+    const namespace = `plugin_${pluginId.replace(/[^a-zA-Z0-9_]/g, "_")}`;
+    for (const [lang, entries] of Object.entries(resources ?? {})) {
+      if (!entries || typeof entries !== "object") continue;
+      i18n.addResourceBundle(lang, namespace, entries, true, true);
+    }
+    const record = records.get(pluginId);
+    if (record) record.localesNamespace = namespace;
+    return () => {
+      for (const lang of Object.keys(resources ?? {})) {
+        i18n.removeResourceBundle(lang, namespace);
+      }
+      if (record && record.localesNamespace === namespace) {
+        record.localesNamespace = undefined;
+      }
+    };
+  },
+  on(_pluginId, event, handler) {
+    return onPluginEvent(event, handler);
+  },
+  emit(_pluginId, event, payload) {
+    emitPluginEvent(event, payload);
+  },
+  onConfigChanged(pluginId, handler) {
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent)?.detail;
+      if (detail && detail.pluginId && detail.pluginId !== pluginId) return;
+      handler(detail?.key);
+    };
+    window.addEventListener("pluginConfigChanged", listener);
+    return () => window.removeEventListener("pluginConfigChanged", listener);
+  },
+  notifyConfigChanged(pluginId, key) {
+    window.dispatchEvent(new CustomEvent("pluginConfigChanged", { detail: { pluginId, key } }));
+  },
+  getLocale() {
+    return { language: i18n.language || "zh", resources: {} };
+  },
+  getRoute() {
+    return { pathname: window.location.pathname, search: window.location.search, params: {} };
+  },
+  getTheme() {
+    return { dark: typeof document !== "undefined" && document.documentElement.classList.contains("dark") };
+  },
+};
+
+configureSandboxHost(sandboxHostServices);
+
 function createPluginContext(
   record: RuntimeRecord,
   track: (fn: () => void) => () => void,
@@ -332,41 +529,18 @@ function createPluginContext(
     debug: (...args: any[]) => logger.debug(`[plugin:${id}] ${args.map(String).join(" ")}`, "Plugin"),
   };
 
-  const configApi: PluginConfigApi = {
-    async get<T = any>(key?: string): Promise<T | undefined> {
-      const fullKey = key ? `${configBase}.${key}` : configBase;
-      const value = await getConfig<T>(fullKey);
-      return value === null ? undefined : value;
-    },
-    async set(key: string, value: any): Promise<void> {
-      const fullKey = key ? `${configBase}.${key}` : configBase;
-      await setConfig(fullKey, value);
-      window.dispatchEvent(
-        new CustomEvent("pluginConfigChanged", { detail: { pluginId: id, key } }),
-      );
-    },
-    async remove(key: string): Promise<void> {
-      const fullKey = key ? `${configBase}.${key}` : configBase;
-      await removeConfig(fullKey);
-      window.dispatchEvent(
-        new CustomEvent("pluginConfigChanged", { detail: { pluginId: id, key } }),
-      );
-    },
-    onChange(listener: (key?: string) => void): () => void {
-      const handler = (event: Event) => {
-        const detail = (event as CustomEvent)?.detail;
-        if (detail && detail.pluginId && detail.pluginId !== id) return;
-        listener(detail?.key);
-      };
-      window.addEventListener("pluginConfigChanged", handler);
-      return track(() => window.removeEventListener("pluginConfigChanged", handler));
-    },
-  };
+  const configApi = createScopedConfigApi(
+    id,
+    record.source === "builtin" || Boolean(record.permissions?.effective.config),
+  );
 
   const ctx: PluginContext = {
     id,
     manifest: record.manifest,
-    api: hostApi,
+    api:
+      record.source === "builtin"
+        ? hostApi
+        : createScopedApi(id, record.permissions?.effective ?? EMPTY_PERMISSIONS),
     config: configApi,
     logger: pluginLogger,
     configKey: configBase,
@@ -453,18 +627,6 @@ function resolveApplyFunction(
   return null;
 }
 
-async function importExternalPlugin(record: RuntimeRecord): Promise<Record<string, any>> {
-  const source = await getPluginSource(record.id);
-  const blob = new Blob([source], { type: "text/javascript" });
-  const url = URL.createObjectURL(blob);
-  try {
-    return (await import(/* @vite-ignore */ url)) as Record<string, any>;
-  } finally {
-    // 模块求值完成后再释放，避免 import 尚未完成时 URL 失效
-    setTimeout(() => URL.revokeObjectURL(url), 0);
-  }
-}
-
 async function activateRecord(record: RuntimeRecord): Promise<void> {
   if (!record.enabled) {
     record.status = "disabled";
@@ -481,6 +643,13 @@ async function activateRecord(record: RuntimeRecord): Promise<void> {
   if (precheckError) return;
 
   const task = (async () => {
+    // 外部插件首次启用或权限声明变更后，必须等待用户逐项授权。
+    if (record.source === "external" && record.permissions?.needsApproval) {
+      record.status = "needs_approval";
+      record.error = null;
+      notify();
+      return;
+    }
     record.status = "loading";
     record.error = null;
     notify();
@@ -505,27 +674,57 @@ async function activateRecord(record: RuntimeRecord): Promise<void> {
     const { track, disposeAll } = createDisposableList();
     record.disposers.push(disposeAll);
 
-    const module =
-      record.source === "builtin"
-        ? record.builtinModule ?? {}
-        : await importExternalPlugin(record);
-
-    const apply = resolveApplyFunction(module);
-    if (!apply) {
-      throw new Error(
-        "Plugin entry must export an apply(ctx) function or default object with apply(ctx)",
-      );
+    if (record.source === "builtin") {
+      // 内置插件是随应用打包的可信代码，直接在主 WebView 中运行。
+      const apply = resolveApplyFunction(record.builtinModule ?? {});
+      if (!apply) {
+        throw new Error(
+          "Plugin entry must export an apply(ctx) function or default object with apply(ctx)",
+        );
+      }
+      const ctx = createPluginContext(record, track);
+      const result = await apply(ctx);
+      if (typeof result === "function") track(result);
+      record.ctx = ctx;
+    } else {
+      // 外部插件：在无同源权限的 iframe 沙箱中执行，能力经宿主按权限代理。
+      const source = await getPluginSource(record.id);
+      const sandbox = new PluginSandbox({
+        pluginId: record.id,
+        source,
+        manifest: record.manifest,
+        effective: record.permissions?.effective ?? EMPTY_PERMISSIONS,
+        configKey: `${CONFIG_PREFIX}.${record.id}`,
+      });
+      record.sandbox = sandbox;
+      track(() => {
+        sandbox.dispose();
+        if (record.sandbox === sandbox) record.sandbox = undefined;
+      });
+      await sandbox.ready;
     }
-    const ctx = createPluginContext(record, track);
-    const result = await apply(ctx);
-    if (typeof result === "function") {
-      track(result);
-    }
-    record.ctx = ctx;
     record.status = "active";
     record.error = null;
     notify();
     emitPluginEvent("plugin:activated", { id: record.id });
+
+    // 后端插件化：声明了原生库且用户已授予 native 能力时，拉起独立子进程。
+    if (
+      record.source === "external" &&
+      record.manifest.native &&
+      record.permissions?.effective.native
+    ) {
+      try {
+        record.nativeStatus = await nativeStart(record.id);
+        record.nativeStarted = true;
+        notify();
+      } catch (error) {
+        const message = errorMessage(error);
+        record.nativeStatus = { running: false, pid: null, error: message };
+        logger.warn(`Failed to start native plugin '${record.id}': ${message}`, "Plugins");
+        notify();
+      }
+    }
   })();
 
   record.loading = task;
@@ -552,6 +751,16 @@ async function activateRecord(record: RuntimeRecord): Promise<void> {
 }
 
 function deactivateRecord(record: RuntimeRecord) {
+  if (record.nativeStarted || record.nativeStatus?.running) {
+    void nativeStop(record.id)
+      .catch((error) =>
+        logger.warn(`Failed to stop native plugin '${record.id}': ${errorMessage(error)}`, "Plugins"),
+      )
+      .finally(() => {
+        record.nativeStarted = false;
+        record.nativeStatus = null;
+      });
+  }
   for (const dispose of record.disposers.splice(0).reverse()) {
     try {
       dispose();
@@ -604,19 +813,14 @@ export async function readPluginReadme(pluginId: string): Promise<string | null>
 
 // ========== 自动更新 ==========
 
-async function fetchUpdateMeta(settings: PluginUpdateSettings): Promise<PluginUpdateMeta> {
-  const response = await pluginHttpRequest({
-    url: settings.url,
-    method: "GET",
-    headers: { Accept: "application/json" },
-    timeoutMs: UPDATE_META_TIMEOUT_MS,
-  });
-  if (response.status < 200 || response.status >= 300) {
-    throw new Error(`HTTP ${response.status}`);
-  }
+async function fetchUpdateMeta(
+  pluginId: string,
+  settings: PluginUpdateSettings,
+): Promise<PluginUpdateMeta> {
+  const body = await fetchPluginUpdateMeta(pluginId);
   let data: any;
   try {
-    data = JSON.parse(response.body);
+    data = JSON.parse(body);
   } catch {
     throw new Error("更新 meta 不是合法的 JSON");
   }
@@ -667,7 +871,7 @@ export async function checkPluginUpdate(
   record.updateError = null;
   notify();
   try {
-    const meta = await fetchUpdateMeta(settings);
+    const meta = await fetchUpdateMeta(record.id, settings);
     if (meta.id && meta.id !== record.id) {
       throw new Error(`更新包 id '${meta.id}' 与插件 '${record.id}' 不一致`);
     }
@@ -798,6 +1002,63 @@ export async function disablePlugin(pluginId: string): Promise<void> {
   reloadDependentsOf(pluginId);
 }
 
+/** 用户逐项授权（或更新授权）后重新触发插件激活。 */
+export async function approvePluginPermissions(
+  pluginId: string,
+  granted: PluginPermissions,
+): Promise<PluginPermissionStatus> {
+  const status = await grantPluginPermissions(pluginId, granted);
+  const record = records.get(pluginId);
+  if (record) {
+    const previous = record.permissions?.declaredFingerprint;
+    record.permissions = status;
+    if (record.status === "active" && previous !== status.declaredFingerprint) {
+      deactivateRecord(record);
+    }
+    record.error = null;
+    notify();
+    if (record.enabled && record.status !== "active") {
+      await activateRecord(record);
+    }
+  }
+  return status;
+}
+
+/** 撤销插件授权并停止其原生子进程。 */
+export async function revokePluginPermissions(pluginId: string): Promise<void> {
+  await invokeRevokePluginPermissions(pluginId);
+  const status = await getPluginPermissions(pluginId).catch(() => null);
+  const record = records.get(pluginId);
+  if (record) {
+    deactivateRecord(record);
+    if (status) record.permissions = status;
+    record.status = status?.needsApproval ? "needs_approval" : "disabled";
+    notify();
+  }
+}
+
+/** 手动启动 / 停止原生 DLL 子进程（供插件管理页调试）。 */
+export async function startNativePlugin(pluginId: string): Promise<NativePluginStatus> {
+  const status = await nativeStart(pluginId);
+  const record = records.get(pluginId);
+  if (record) {
+    record.nativeStatus = status;
+    record.nativeStarted = status.running;
+    notify();
+  }
+  return status;
+}
+
+export async function stopNativePlugin(pluginId: string): Promise<void> {
+  await nativeStop(pluginId);
+  const record = records.get(pluginId);
+  if (record) {
+    record.nativeStatus = null;
+    record.nativeStarted = false;
+    notify();
+  }
+}
+
 export async function reloadPlugin(pluginId: string): Promise<void> {
   const record = records.get(pluginId);
   if (!record || !record.actionable) return;
@@ -899,6 +1160,7 @@ export function refreshExternalPlugins(): Promise<void> {
       const existing = records.get(id);
       const entryError = entry.error ?? (entry.entryExists ? null : "Entry file not found");
       const normalized = normalizeManifest(manifest, id);
+      const permStatus = await getPluginPermissions(id).catch(() => null);
 
       if (!existing) {
         const enabled = enabledState[id] !== false;
@@ -910,11 +1172,18 @@ export function refreshExternalPlugins(): Promise<void> {
           dirName: entry.dirName,
           fingerprint: entry.fingerprint,
           enabled,
-          status: entryError ? "error" : enabled ? "discovered" : "disabled",
+          status: entryError
+            ? "error"
+            : permStatus?.needsApproval
+              ? "needs_approval"
+              : enabled
+                ? "discovered"
+                : "disabled",
           error: entryError,
           actionable: true,
           disposers: [],
           hasReadme: entry.hasReadme,
+          permissions: permStatus,
         };
         syncRecordIcon(record);
         records.set(id, record);
@@ -924,11 +1193,15 @@ export function refreshExternalPlugins(): Promise<void> {
       } else {
         const fingerprintChanged =
           !!entry.fingerprint && existing.fingerprint !== entry.fingerprint;
+        const permissionChanged =
+          !!permStatus &&
+          permStatus.declaredFingerprint !== existing.permissions?.declaredFingerprint;
         existing.manifest = normalized;
         existing.dir = entry.dir;
         existing.dirName = entry.dirName;
         existing.fingerprint = entry.fingerprint;
         existing.hasReadme = entry.hasReadme;
+        existing.permissions = permStatus;
         syncRecordIcon(existing);
         if (entryError) {
           // 入口缺失：已激活的先卸载
@@ -941,7 +1214,11 @@ export function refreshExternalPlugins(): Promise<void> {
           if (existing.status === "error" && existing.error === entryError) {
             existing.error = null;
           }
-          if (fingerprintChanged) {
+          // 权限声明升级：立即回收已运行插件，等待重新授权。
+          if (permissionChanged && existing.status === "active") {
+            deactivateRecord(existing);
+          }
+          if (fingerprintChanged || permissionChanged) {
             if (existing.status === "active") {
               // 磁盘文件变化 → 热重载
               deactivateRecord(existing);

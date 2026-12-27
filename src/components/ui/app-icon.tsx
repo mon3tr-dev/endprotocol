@@ -33,6 +33,8 @@ import {
   VolumeX,
   Maximize,
   Minimize2,
+  ShieldCheck,
+  Cpu,
 } from "lucide";
 import { createMorphIcon } from "@/components/morph-icon";
 import clsx from "clsx";
@@ -57,6 +59,8 @@ export const InfoIcon = createMorphIcon(Info);
 export const GlobeIcon = createMorphIcon(Globe);
 export const LoadingIcon = createMorphIcon(LoaderCircle);
 export const AlertTriangleIcon = createMorphIcon(AlertTriangle);
+export const ShieldCheckIcon = createMorphIcon(ShieldCheck);
+export const CpuIcon = createMorphIcon(Cpu);
 
 /* ---------- 媒体查看器用（图片放大 / 旋转 / 翻页） ----------
  *

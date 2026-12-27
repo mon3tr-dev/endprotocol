@@ -21,7 +21,6 @@ import { addMessage } from "@/utils/messageStore";
 import * as launcher from "@/utils/launcherService";
 import logger from "@/utils/logger";
 import { openInAppBrowser } from "@/stores/inAppBrowser";
-import { pluginHttpRequest } from "@/utils/pluginService";
 import { formatBytes } from "@/utils/launcherService";
 import { resolveLocalized, type HostApi } from "./types";
 
@@ -84,24 +83,16 @@ export const hostApi: HostApi = {
     const unlisten = await listen<T>(event, (e) => handler(e.payload));
     return unlisten;
   },
-  http: (options) => pluginHttpRequest(options),
+  // 内置插件直接使用宿主服务；外部插件由 capabilities.ts 的 createScopedApi
+  // 注入带 pluginId 与 network 白名单校验的实现。
+  http: () => {
+    throw new Error("hostApi.http is only available via scoped plugin context");
+  },
   fetchJson: async <T = any>(
-    url: string,
-    options?: Parameters<HostApi["http"]>[0],
-  ) => {
-    const response = await pluginHttpRequest({
-      ...options,
-      url,
-      method: options?.method ?? "GET",
-    });
-    if (response.status < 200 || response.status >= 300) {
-      throw new Error(`HTTP ${response.status} for ${url}`);
-    }
-    try {
-      return JSON.parse(response.body) as T;
-    } catch (error) {
-      throw new Error(`Invalid JSON response from ${url}: ${String(error)}`);
-    }
+    _url: string,
+    _options?: Parameters<HostApi["http"]>[0],
+  ): Promise<T> => {
+    throw new Error("hostApi.fetchJson is only available via scoped plugin context");
   },
   openInAppBrowser: (url: string) => openInAppBrowser(url),
   logger: {

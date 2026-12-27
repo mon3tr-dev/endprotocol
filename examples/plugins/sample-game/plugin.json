@@ -8,5 +8,9 @@
   "version": "1.0.0",
   "author": "EndProtocol",
   "entry": "main.js",
-  "icon": { "asset": "icon.svg" }
+  "icon": { "asset": "icon.svg" },
+  "permissions": {
+    "config": true,
+    "browser": true
+  }
 }

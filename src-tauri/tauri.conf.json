@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "identifier": "cn.msk-network.endprotocol",
   "build": {
-    "beforeDevCommand": "pnpm dev",
+    "beforeDevCommand": "node scripts/tauri-before-dev.mjs && pnpm dev",
     "devUrl": "http://localhost:1420",
     "beforeBuildCommand": "pnpm build",
     "frontendDist": "../dist"

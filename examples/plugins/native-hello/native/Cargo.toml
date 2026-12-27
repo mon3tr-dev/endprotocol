@@ -1,0 +1,13 @@
+[package]
+name = "native-hello"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+# 独立示例 crate，不加入根工作区（避免影响主应用构建）。
+[workspace]
+
+[dependencies]
+serde_json = "1"

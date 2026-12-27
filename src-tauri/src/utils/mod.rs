@@ -9,6 +9,7 @@ pub mod game_playtime;
 pub mod hg_crypto;
 pub mod hpatch;
 pub mod http_client;
+pub mod job_object;
 pub mod logger;
 pub mod media_proxy;
 pub mod official_launcher;
