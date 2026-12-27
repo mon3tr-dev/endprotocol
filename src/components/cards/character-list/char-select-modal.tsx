@@ -8,7 +8,6 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
-  GlassAlert,
   GlassButton,
   GlassProgressCircle,
 } from "@/components/ui/glass";
@@ -32,6 +31,7 @@ import { useImageRequest } from "@/utils/imageCacheManager";
 import { roleDataService } from "@/utils/roleDataService";
 import { getConfig } from "@/utils/configService";
 import { logError } from "@/utils/logger";
+import { addMessage } from "@/utils/messageStore";
 
 const SKILL_BG_COLORS: Record<string, string> = {
   skill_property_pulse: "#ffc000",
@@ -490,7 +490,6 @@ export function CharSelectModal({
 
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
   const [dragOverSlot, setDragOverSlot] = useState<number | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const dragCharIdRef = useRef<string | null>(null);
   const dragStartPosRef = useRef<{ x: number; y: number } | null>(null);
   const isDraggingRef = useRef(false);
@@ -625,7 +624,6 @@ export function CharSelectModal({
       setViewMode(initialViewMode || "list");
       setDetailCharId(initialCharId || null);
       setEnteredDetailFromCard(initialViewMode === "detail");
-      setSuccessMessage(null); // Clear success message
       dragCharIdRef.current = null;
       setSelectedDetailItem(null);
       setDetailActive(false);
@@ -1189,13 +1187,14 @@ export function CharSelectModal({
     setTimeout(() => onSave(newSelectedIds)); // 延迟保存，避免父组件重渲染导致 HeroUI Modal.Body 丢失滚动
 
     const charName = getCharById(charId)?.name || "Character";
-    setSuccessMessage(
-      t("settings.characters.pin_success", {
+    addMessage({
+      type: "info",
+      title: t("settings.characters.pin_success", {
         name: charName,
         slot: slotIndex + 1,
       }),
-    );
-    setTimeout(() => setSuccessMessage(null), 3000);
+      tag: "char-select:pin",
+    });
   };
 
   // Remove character from slot
@@ -1220,18 +1219,6 @@ export function CharSelectModal({
 
   return (
     <>
-      {/* Floating Success Alert — 窗口顶部固定浮窗 */}
-      {successMessage && (
-        <div className="fixed top-0 left-0 right-0 z-[10003] flex justify-center px-6 pt-4">
-          <GlassAlert status="success" className="shadow-lg max-w-md">
-            <GlassAlert.Indicator />
-            <GlassAlert.Content>
-              <GlassAlert.Description>{successMessage}</GlassAlert.Description>
-            </GlassAlert.Content>
-          </GlassAlert>
-        </div>
-      )}
-
       <CustomModal isOpen={isOpen} onClose={onClose} size="xl" height="fixed">
         {viewMode === "detail" ? (
           detailCharId &&

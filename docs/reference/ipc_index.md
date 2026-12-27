@@ -1,8 +1,10 @@
 # IPC 命令索引（前端 invoke ↔ 后端定义）
 
-> 由脚本扫描 `#[tauri::command]` 与前端 `invoke('...')` 自动生成。共 229 个后端命令，其中 181 个在前端有直接调用；48 个未见前端调用。行号基于当前工作区版本。
+> 由脚本扫描 `#[tauri::command]` 与前端 `invoke('...')` 自动生成。共 250 个后端命令，其中 208 个在前端有调用；42 个未见前端调用。行号基于当前工作区版本。
 >
 > 注：`browser_go_back` / `browser_go_forward` / `browser_reload` / `browser_navigate` / `browser_current_url` 经 `src/utils/browserViewService.ts` 的私有 `run(command, args)` 动态调用（`invoke(command, …)`，命令名不是字面量），脚本的字面量正则扫不到，已人工补录。
+>
+> 注：`cloud_*` 共 18 个命令经 `src/utils/cloudService.ts` 的私有 `call(action, command, args)` 动态调用（命令名为第二参数，不是字面量 `invoke('...')`），脚本的字面量正则扫不到，已人工补录。
 >
 > 注：`get_arknights_cultivate` 目前**没有前端调用方** —— 后端数据链路先落地（含真实联网测试），前端展示待后续接入。
 >
@@ -40,6 +42,24 @@
 | `check_update_endpoint` | [src-tauri/src/commands/updater.rs:300](backend/commands.md) | [src/utils/updateService.ts](../../src/utils/updateService.ts) |
 | `clear_proxy_settings` | [src-tauri/src/commands/proxy.rs:85](backend/commands.md) | [src/utils/proxyService.ts](../../src/utils/proxyService.ts) |
 | `close_window` | [src-tauri/src/commands/window.rs:64](backend/commands.md) | — |
+| `cloud_delete_data` | [src-tauri/src/commands/cloud.rs:118](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
+| `cloud_get_checkin` | [src-tauri/src/commands/cloud.rs:199](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
+| `cloud_get_config` | [src-tauri/src/commands/cloud.rs:15](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
+| `cloud_get_data` | [src-tauri/src/commands/cloud.rs:98](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
+| `cloud_get_overview` | [src-tauri/src/commands/cloud.rs:124](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
+| `cloud_health` | [src-tauri/src/commands/cloud.rs:30](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
+| `cloud_list_checkins` | [src-tauri/src/commands/cloud.rs:184](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
+| `cloud_list_roles` | [src-tauri/src/commands/cloud.rs:130](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
+| `cloud_login` | [src-tauri/src/commands/cloud.rs:59](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
+| `cloud_logout` | [src-tauri/src/commands/cloud.rs:73](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
+| `cloud_me` | [src-tauri/src/commands/cloud.rs:79](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
+| `cloud_register` | [src-tauri/src/commands/cloud.rs:39](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
+| `cloud_set_base_url` | [src-tauri/src/commands/cloud.rs:21](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
+| `cloud_sync_overwrite_local` | [src-tauri/src/commands/cloud.rs:173](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
+| `cloud_sync_status` | [src-tauri/src/commands/cloud.rs:167](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
+| `cloud_update_me` | [src-tauri/src/commands/cloud.rs:85](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
+| `cloud_update_role` | [src-tauri/src/commands/cloud.rs:154](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
+| `cloud_upload_data` | [src-tauri/src/commands/cloud.rs:104](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
 | `collect_skland_feed_item` | [src-tauri/src/commands/feed.rs:599](backend/commands.md) | [src/utils/feedService.ts](../../src/utils/feedService.ts) |
 | `collect_skland_volume` | [src-tauri/src/commands/feed.rs:553](backend/commands.md) | [src/utils/feedService.ts](../../src/utils/feedService.ts) |
 | `create_game_shortcut` | [src-tauri/src/commands/startup.rs:457](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
@@ -55,6 +75,9 @@
 | `download_android_apk` | [src-tauri/src/commands/updater.rs:573](backend/commands.md) | [src/utils/updateService.ts](../../src/utils/updateService.ts) |
 | `download_file` | [src-tauri/src/commands/updater.rs:364](backend/commands.md) | — |
 | `download_image` | [src-tauri/src/commands/image.rs:208](backend/commands.md) | [src/components/cards/character-list/char-select-modal.tsx](../../src/components/cards/character-list/char-select-modal.tsx)<br>[src/utils/imageCacheManager.ts](../../src/utils/imageCacheManager.ts) |
+| `download_feed_image` | [src-tauri/src/commands/image.rs](backend/commands.md) | [src/utils/imageDownloadService.ts](../../src/utils/imageDownloadService.ts)<br>[src/components/ui/image-download-button.tsx](../../src/components/ui/image-download-button.tsx) |
+| `get_feed_download_dir` | [src-tauri/src/commands/image.rs](backend/commands.md) | [src/utils/imageDownloadService.ts](../../src/utils/imageDownloadService.ts)<br>[src/pages/settings.tsx](../../src/pages/settings.tsx) |
+| `pick_feed_download_dir` | [src-tauri/src/commands/image.rs](backend/commands.md) | [src/utils/imageDownloadService.ts](../../src/utils/imageDownloadService.ts)<br>[src/pages/settings.tsx](../../src/pages/settings.tsx) |
 | `export_diagnostics` | [src-tauri/src/commands/diagnostics.rs:14](backend/commands.md) | [src/utils/diagnostics.ts](../../src/utils/diagnostics.ts) |
 | `extract_steam_icon` | [src-tauri/src/commands/startup.rs:449](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `fetch_url` | [src-tauri/src/commands/updater.rs:336](backend/commands.md) | [src/utils/updateService.ts](../../src/utils/updateService.ts) |

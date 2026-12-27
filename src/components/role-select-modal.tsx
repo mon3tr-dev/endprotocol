@@ -10,6 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import { Img } from "@/utils/imageLoader";
 import logger from "@/utils/logger";
+import { addMessage } from "@/utils/messageStore";
 
 interface RoleDisplayInfo {
   roleId: string;
@@ -39,7 +40,7 @@ export default function RoleSelectModal({
   userId,
   onSuccess,
 }: RoleSelectModalProps) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(false);
 
@@ -60,11 +61,7 @@ export default function RoleSelectModal({
 
   const handleConfirm = async () => {
     if (selectedRoles.length === 0) {
-      alert(
-        i18n.language === "zh"
-          ? "请至少选择一个角色"
-          : "Please select at least one role",
-      );
+      addMessage({ type: "warn", title: t("role_select.select_at_least_one") });
       return;
     }
 
@@ -87,7 +84,12 @@ export default function RoleSelectModal({
       onClose();
     } catch (error) {
       logger.error("Failed to save roles: " + error, "RoleSelect");
-      alert(`${i18n.language === "zh" ? "保存失败" : "Save failed"}: ${error}`);
+      addMessage({
+        type: "urgent",
+        title: t("role_select.save_failed"),
+        body: String(error),
+        tag: "role-select:save",
+      });
     } finally {
       setIsLoading(false);
     }

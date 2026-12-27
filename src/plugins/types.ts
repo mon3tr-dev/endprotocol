@@ -174,7 +174,7 @@ export interface PluginPageDefinition {
   path: string;
   name: LocalizedText;
   description?: LocalizedText;
-  /** 图标名（宿主内置图标，如 `Chart` / `Gamepad` / `Star`）或 React 组件。 */
+  /** 图标名（宿主内置图标，如 `Chart` / `Gamepad` / `Star`）、图片 URL / data URL 或 React 组件。 */
   icon?: string | ComponentType<{ className?: string; size?: number }>;
   order?: number;
   /** 是否作为导航项显示，缺省 true。 */

@@ -35,6 +35,13 @@ import {
   Minimize2,
   ShieldCheck,
   Cpu,
+  Download,
+  Cloud,
+  Upload,
+  LogOut,
+  LogIn,
+  Server,
+  CircleCheck,
 } from "lucide";
 import { createMorphIcon } from "@/components/morph-icon";
 import clsx from "clsx";
@@ -61,6 +68,13 @@ export const LoadingIcon = createMorphIcon(LoaderCircle);
 export const AlertTriangleIcon = createMorphIcon(AlertTriangle);
 export const ShieldCheckIcon = createMorphIcon(ShieldCheck);
 export const CpuIcon = createMorphIcon(Cpu);
+export const DownloadIcon = createMorphIcon(Download);
+export const CloudIcon = createMorphIcon(Cloud);
+export const UploadIcon = createMorphIcon(Upload);
+export const LogOutIcon = createMorphIcon(LogOut);
+export const LogInIcon = createMorphIcon(LogIn);
+export const ServerIcon = createMorphIcon(Server);
+export const CircleCheckIcon = createMorphIcon(CircleCheck);
 
 /* ---------- 媒体查看器用（图片放大 / 旋转 / 翻页） ----------
  *

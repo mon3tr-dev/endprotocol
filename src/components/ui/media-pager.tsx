@@ -12,6 +12,7 @@ import {
 } from "@/utils/feedMedia";
 import { useTranslation } from "react-i18next";
 import { ChevronLeftIcon, ChevronRightIcon, PlayIcon } from "@/components/ui/app-icon";
+import type { FeedImage } from "@/types/feed";
 
 /** 判定「点击」而非「滑动」的位移阈值（px） */
 const SWIPE_SLOP = 8;
@@ -209,6 +210,13 @@ interface MediaPagerProps {
    * （`MediaPager` 自己的媒体翻页始终首尾相接，与此无关。）
    */
   onVideoEnded?: () => void;
+  /**
+   * 当前舞台上的图片变化时通知父级（视频项 / 没有图片时为 null）。
+   *
+   * 详情页用它把「下载当前图片」的浮层按钮放在舞台角落：按钮在
+   * `MediaPager` 外层，不需要知道内部翻页下标也能拿到当前这张图的原图地址。
+   */
+  onActiveImageChange?: (image: FeedImage | null) => void;
 }
 
 /**
@@ -287,9 +295,12 @@ export function MediaPager({
   hideChrome = false,
   onVideoTap,
   onVideoEnded,
+  onActiveImageChange,
 }: MediaPagerProps) {
   const { t } = useTranslation();
   const total = items.length;
+  const activeImageChangeRef = useRef(onActiveImageChange);
+  activeImageChangeRef.current = onActiveImageChange;
 
   const rootRef = useRef<HTMLDivElement | null>(null);
 
@@ -394,6 +405,12 @@ export function MediaPager({
   /** 当前显示的是第几项（静止时才有意义） */
   const index = wrap(Math.round(pos));
   const current = items[index];
+
+  useEffect(() => {
+    activeImageChangeRef.current?.(
+      current?.kind === "image" ? current.image : null,
+    );
+  }, [current]);
 
   /**
    * 把 `pos` 平滑地挪到 `target`（同余的最近位置）。

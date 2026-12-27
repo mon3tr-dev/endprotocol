@@ -32,7 +32,7 @@
 | `DashboardLayout` | dashboard.tsx:60 | 页面外壳组件：见下方「内部结构」 |
 | `DashboardShell` | dashboard.tsx:118 | 内部组件（未导出）：真正的三前台外壳（森空岛 / 游戏 / 数据三个 early-return 分支都在这里）。**不含** `InAppBrowser` |
 | `MobileTopBar` | dashboard.tsx:856 | 内部组件（未导出）：**窄屏顶栏**（**仅 DATA MODE 分支渲染**；SKLAND 分支不渲染它，避免与 Feed 自带安全区顶栏叠两层）——左侧**下拉箭头**（打开「更多工具」顶部抽屉）、居中标题 `ENDPROTOCOL`、右侧铃铛。props `onOpenDrawer: () => void`。「无需返回键」的 `NAV_PATHS` 为 `["/", "/attendance", "/gacha", "/account"]`（森空岛走模式不在其中；待办 `/todo` 移出底部导航后恢复显示返回键） |
-| `MORE_TOOLS` | dashboard.tsx:965 | 「更多工具」矩阵的次级入口表：干员/蚀刻章/地区/帝江号/公开招募/基地/游戏数据/设置/开发者，每项 `{ key, path, labelKey, Icon }`，顺序即网格顺序 |
+| `MORE_TOOLS` | dashboard.tsx:1008 | 「更多工具」矩阵的次级入口表：干员/蚀刻章/地区/帝江号/公开招募/基地/游戏数据/设置/开发者（插件页面另由 `pluginPages` 追加），每项 `{ key, path, labelKey, Icon }`，顺序即网格顺序 |
 | `MobileMoreTools` | dashboard.tsx:993 | 内部组件（未导出）：顶部抽屉内容的**矩阵（网格）**——`grid grid-cols-4` 排列「图标 + 短标签」，全宽贴顶；按 `isNavVisible` 与当前账户游戏过滤（开发者入口仅开发者模式开启时出现）；点击先 `runDashboardLeaveHandler()`（标签页截图）再跳转并关抽屉。**滚动链路**：调用方容器必须是 `flex flex-col`（`flex-1 min-h-0 overflow-hidden`），本层用 `flex-1 min-h-0 overflow-y-auto` 才能从抽屉的 `max-h-[85dvh]` 分到受限高度并真正滚动 |
 | `BG_SWITCH_TRIGGER_HEIGHT` | dashboard.tsx:612 | 浮出触发区：指针距窗口顶部 ≤150px |
 | `BG_SWITCH_TRIGGER_HALF_WIDTH` | dashboard.tsx:613 | 浮出触发区：指针水平距窗口中线 ≤220px |

@@ -21,7 +21,7 @@
 **职责**：应用核心装配点。入口首先截获已有提权 helper，安装全局 panic hook，再由单实例插件处理后续启动请求。`--silent` 分支不创建 WebView、不注册完整应用插件和业务服务，只初始化配置、单实例和图标托盘；普通分支才初始化完整服务并动态创建主窗口/托盘面板。桌面完整模式管理 PP-OCRv5 OCR 服务，但模型仅在 Gallery 首次请求时下载/初始化。游戏启动继续复用 `launcher_start_game`。桌面完整模式在 setup 中保存 `AppHandle` 供崩溃广播，并调用 `utils::game_playtime::init()` 启动游戏在线时长统计（**两个游戏各计各的**），在 `RunEvent::Exit` 时 `utils::game_playtime::finalize()` 落盘。
 **移动端（Android/iOS）分支**：桌面专属能力全部经 `cfg(desktop)` / `cfg(mobile)` 门控——单实例插件与 updater 插件不注册、`create_full_windows`（动态建窗）跳过（主窗口由 `tauri.android.conf.json` 静态创建）、`game_playtime` 不启动；setup 最先注入 `utils::paths` 的数据目录覆盖值（Android 无 HOME/XDG，`dirs` 全返回 None），随后初始化日志（桌面在 `run()` 早期完成）。日志/托盘/单实例的桌面专属依赖见 Cargo.toml 的 target 段。
 **导出**：`pub fn run()`（唯一公开项）；其余为私有模块声明。
-**主要依赖**：`commands`、`models`、`services`、`tray`、`utils` 模块；`services::{account_service, avatar_cache_service, config_service, gacha_service, game_launcher_service, network_service, skland_service}`；`tauri`、`tokio::sync::Mutex`、`std::sync::Arc`。
+**主要依赖**：`commands`、`models`、`services`、`tray`、`utils` 模块；`services::{account_service, avatar_cache_service, cloud_service, config_service, gacha_service, game_launcher_service, network_service, skland_service}`；`tauri`、`tokio::sync::Mutex`、`std::sync::Arc`。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
@@ -113,14 +113,15 @@
 | `Arc<GameLauncherService>` | lib.rs:379 | 游戏启动器服务（仅完整模式）；内部 `active_operation` 自带 `Arc<Mutex<…>>`，无外层锁，写安装目录的长任务由内部 `write_gate`（容量 1 信号量）串行 |
 | `Arc<std::sync::Mutex<SystemResourceService>>` | lib.rs:293 | 系统资源采集服务（仅完整模式） |
 | `Arc<OcrService>` | lib.rs:400 | 桌面 OCR 服务（仅完整模式）；读取 `ocr_intra_op_threads` 配置，按需下载/验证模型，复用 ONNX Runtime Session |
+| `Arc<CloudService>` | lib.rs:506 | 云端签到客户端服务（完整模式）；封装 EndProtocol Cloud 的地址/会话/注册登录/上传/同步/签到 API，见 [services_cloud.md](services_cloud.md) |
 
 > 未 manage 的依赖服务：`SklandService`、`AvatarCacheService`、`NetworkService`，仅在 setup 内部传递。
 
 **备注**：`lib.rs` 本身**没有任何 `emit`/`listen`**，也**没有全局应用菜单**；完整模式右键托盘仍打开原有托盘面板。
 
-### 命令总表（完整模式 `.invoke_handler` 注册 148 个命令；驻守模式不注册 IPC 命令）
+### 命令总表（完整模式 `.invoke_handler` 注册 246 个命令；驻守模式不注册 IPC 命令）
 
-> 全仓共 147 个 `#[tauri::command]` 注解（其中 3 个未在完整模式注册），逐命令对照见 [ipc_index.md](../ipc_index.md)。
+> 全仓共 271 处 `#[tauri::command]` 注解、250 个唯一命令名（含平台 `cfg` 重复定义与插件命令），逐命令对照见 [ipc_index.md](../ipc_index.md)。云端 18 个 `cloud_*` 命令注册在 `generate_handler!` 最前部（lib.rs:188-205）。
 > 《明日方舟》数据命令（`get_arknights_player_info` / `get_arknights_cultivate` / `get_arknights_attendance` / `do_arknights_attendance`）注册在 attendance 命令组之后。
 > 抽卡命令中，`get_arknights_gacha_categories` 注册在武器寻访命令组之后；其余 7 个抽卡命令**按角色所属游戏在运行时自动分流**（终末地 `GachaService` / 明日方舟 `ArknightsGachaService`），注册表本身不区分游戏。
 > 截图 OCR 命令（`initialize_ocr` / `get_ocr_status` / `get_ocr_model_info` / `recognize_endfield_screenshot`）注册在截图枚举/删除命令之后；只有被调用时才下载模型。

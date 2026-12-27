@@ -1,13 +1,22 @@
 use crate::services::avatar_cache_service::{all_sub_dir_names, resolve_url_subdir};
+use crate::services::config_service::ConfigService;
 use crate::utils::{capture, paths};
 use crate::{log_info, log_warn};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 use serde::Serialize;
 use std::fs;
-use std::path::PathBuf;
-use std::time::UNIX_EPOCH;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::ipc::Response;
+use tauri::State;
+
+/// Feed 图片下载文件夹的配置键（`app_config.json`，字符串路径）。
+///
+/// 空串 / 未设置时使用 [`default_feed_download_dir`] 的默认位置；
+/// 在「设置 → 通用 → Feed 图片下载文件夹」里可以改成任意目录。
+const FEED_DOWNLOAD_DIR_KEY: &str = "feed_image_download_dir";
 
 const ENDFIELD_SCREENSHOT_EXTENSIONS: &[&str] = &["bmp", "jpeg", "jpg", "png", "webp"];
 
@@ -317,6 +326,245 @@ pub async fn download_image(
 
     log_info!("[download_image] Saved to: {}", file_path.display());
     Ok(file_path.to_string_lossy().to_string())
+}
+
+/// Feed 图片下载结果（前端用于提示「已保存到 …」）。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeedImageDownload {
+    path: String,
+    file_name: String,
+    directory: String,
+}
+
+/// Feed 图片下载的默认文件夹：`图片/EndProtocol/Feed`。
+///
+/// 桌面端走系统图片目录（`dirs::picture_dir()`，Windows 上是 `%USERPROFILE%\Pictures`）；
+/// 移动端 / 没有图片目录时退回应用数据目录下的 `feed_downloads`。
+fn default_feed_download_dir() -> Result<PathBuf, String> {
+    if let Some(pictures) = dirs::picture_dir() {
+        return Ok(pictures.join("EndProtocol").join("Feed"));
+    }
+    paths::app_data_dir()
+        .map(|dir| dir.join("feed_downloads"))
+        .map_err(|error| error.to_string())
+}
+
+/// 读取当前生效的 Feed 图片下载文件夹（已配置的优先，否则默认位置）。
+fn configured_feed_download_dir(
+    state: &State<'_, Arc<Mutex<ConfigService>>>,
+) -> Result<PathBuf, String> {
+    let configured = {
+        let service = state.lock().map_err(|error| error.to_string())?;
+        service
+            .get::<String>(FEED_DOWNLOAD_DIR_KEY)
+            .unwrap_or_default()
+    };
+    let trimmed = configured.trim();
+    if trimmed.is_empty() {
+        default_feed_download_dir()
+    } else {
+        Ok(PathBuf::from(trimmed))
+    }
+}
+
+/// 获取 Feed 图片下载文件夹（设置页展示 / 下载前预览用）。
+#[tauri::command]
+pub fn get_feed_download_dir(
+    state: State<'_, Arc<Mutex<ConfigService>>>,
+) -> Result<String, String> {
+    configured_feed_download_dir(&state).map(|dir| dir.to_string_lossy().to_string())
+}
+
+/// 选择 Feed 图片下载文件夹（桌面：rfd 原生对话框；移动端返回明确错误）。
+#[cfg(desktop)]
+#[tauri::command]
+pub fn pick_feed_download_dir(
+    state: State<'_, Arc<Mutex<ConfigService>>>,
+) -> Result<Option<String>, String> {
+    let mut dialog = rfd::FileDialog::new().set_title("Select Feed Image Download Folder");
+    if let Ok(current) = configured_feed_download_dir(&state) {
+        if current.is_dir() {
+            dialog = dialog.set_directory(current);
+        }
+    }
+    Ok(dialog
+        .pick_folder()
+        .map(|path| path.to_string_lossy().to_string()))
+}
+
+/// 移动端 stub：无原生文件夹选择对话框。
+#[cfg(not(desktop))]
+#[tauri::command]
+pub fn pick_feed_download_dir(
+    state: State<'_, Arc<Mutex<ConfigService>>>,
+) -> Result<Option<String>, String> {
+    let _ = state;
+    Err("Folder selection is not available on this platform".to_string())
+}
+
+/// 把 URL 里的文件名清理成合法文件名（去掉路径分隔符 / 控制字符 / 首尾点号）。
+fn sanitize_download_file_name(name: &str) -> Option<String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let cleaned: String = trimmed
+        .chars()
+        .map(|ch| match ch {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            ch if ch.is_control() => '_',
+            ch => ch,
+        })
+        .collect();
+    let cleaned = cleaned
+        .trim_matches(|ch: char| ch == '.' || ch == ' ')
+        .to_string();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        None
+    } else {
+        Some(cleaned)
+    }
+}
+
+/// 目标文件已存在时追加 ` (1)` / ` (2)` …，不覆盖用户已有的图片。
+fn unique_download_path(directory: &Path, file_name: &str) -> PathBuf {
+    let candidate = directory.join(file_name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let path = Path::new(file_name);
+    let stem = path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("image");
+    let extension = path.extension().and_then(|value| value.to_str());
+    for index in 1..10_000u32 {
+        let next_name = match extension {
+            Some(ext) => format!("{stem} ({index}).{ext}"),
+            None => format!("{stem} ({index})"),
+        };
+        let next = directory.join(next_name);
+        if !next.exists() {
+            return next;
+        }
+    }
+    let fallback = format!(
+        "{stem}-{}.{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_millis())
+            .unwrap_or(0),
+        extension.unwrap_or("webp")
+    );
+    directory.join(fallback)
+}
+
+/// 下载 Feed 图片原图到指定文件夹。
+///
+/// 与 [`download_image`] 的区别：这里**不写图片缓存目录**，而是按用户配置
+/// （`feed_image_download_dir`，默认 `图片/EndProtocol/Feed`）落盘，并把最终
+/// 路径回传给前端提示。CDN 需要 `Referer`，与缓存下载保持同一条请求链。
+#[tauri::command]
+pub async fn download_feed_image(
+    state: State<'_, Arc<Mutex<ConfigService>>>,
+    url: String,
+) -> Result<FeedImageDownload, String> {
+    let url = url.trim().to_string();
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("Invalid image URL".to_string());
+    }
+
+    let directory = configured_feed_download_dir(&state)?;
+    fs::create_dir_all(&directory).map_err(|error| {
+        let msg = format!(
+            "Failed to create download directory '{}': {}",
+            directory.display(),
+            error
+        );
+        log_warn!("[download_feed_image] {}", msg);
+        msg
+    })?;
+
+    let raw_name = extract_filename_from_url(&url)
+        .and_then(|name| sanitize_download_file_name(&name))
+        .unwrap_or_else(|| {
+            format!(
+                "feed_image_{}.webp",
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|duration| duration.as_millis())
+                    .unwrap_or(0)
+            )
+        });
+    let file_name = if Path::new(&raw_name).extension().is_some() {
+        raw_name
+    } else {
+        format!("{raw_name}.webp")
+    };
+
+    log_info!(
+        "[download_feed_image] Downloading {} -> {}",
+        crate::utils::redact::redact_url(&url),
+        directory.join(&file_name).display()
+    );
+    let client = crate::utils::http_client::create_client();
+    let response = capture::send(
+        &client,
+        client
+            .get(&url)
+            .header("Referer", "https://game.skland.com/"),
+    )
+    .await
+    .map_err(|error| {
+        let msg = format!("Failed to download image: {}", error);
+        log_warn!("[download_feed_image] {}", msg);
+        msg
+    })?;
+
+    let status = response.status();
+    if !status.is_success() {
+        let msg = format!("Image server returned HTTP {}", status.as_u16());
+        log_warn!("[download_feed_image] {}", msg);
+        return Err(msg);
+    }
+
+    let bytes = response.bytes().await.map_err(|error| {
+        let msg = format!("Failed to read image response: {}", error);
+        log_warn!("[download_feed_image] {}", msg);
+        msg
+    })?;
+    if bytes.is_empty() {
+        return Err("Downloaded image is empty".to_string());
+    }
+
+    let destination = unique_download_path(&directory, &file_name);
+    fs::write(&destination, &bytes).map_err(|error| {
+        let msg = format!(
+            "Failed to save image to '{}': {}",
+            destination.display(),
+            error
+        );
+        log_warn!("[download_feed_image] {}", msg);
+        msg
+    })?;
+
+    let path = destination.to_string_lossy().to_string();
+    let saved_name = destination
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or(&file_name)
+        .to_string();
+    log_info!(
+        "[download_feed_image] Saved {} bytes to: {}",
+        bytes.len(),
+        path
+    );
+    Ok(FeedImageDownload {
+        path,
+        file_name: saved_name,
+        directory: directory.to_string_lossy().to_string(),
+    })
 }
 
 /// 获取背景图片目录路径

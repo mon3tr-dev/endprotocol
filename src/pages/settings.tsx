@@ -3,6 +3,7 @@ import {
   GlassAlertDialog,
   GlassButton,
   GlassCard,
+  GlassInput,
   GlassSelect,
   GlassSkeleton,
   GlassSwitch,
@@ -33,6 +34,11 @@ import {
   getFeedPinnedAccount,
   setFeedPinnedAccount as persistFeedPinnedAccount,
 } from "@/utils/feedAccountService";
+import {
+  getImageDownloadDir,
+  pickImageDownloadDir,
+  setImageDownloadDir,
+} from "@/utils/imageDownloadService";
 import { roleDetailService } from "@/utils/roleDetailService";
 import { isTrayAvailable, setTrayUser } from "@/utils/trayService";
 import { SettingsDivider } from "@/components/ui/settings-row";
@@ -97,6 +103,8 @@ export default function SettingsPage() {
    * 空串 = 不固定，Feed 页用第一个可用账户。
    */
   const [feedPinnedAccount, setFeedPinnedAccount] = useState<string>("");
+  /** Feed 图片下载文件夹（空串 = 使用后端默认位置，显示时回填生效路径） */
+  const [feedDownloadDir, setFeedDownloadDir] = useState<string>("");
   /**
    * 可供固定的森空岛账户列表。
    *
@@ -227,6 +235,7 @@ export default function SettingsPage() {
         trayUser,
         trayAvailability,
         pinnedFeedAccount,
+        imageDownloadDir,
       ] = await Promise.all([
         getConfig<boolean>("refresh_on_account_switch"),
         roleDetailService.isLazyLoadEnabled(),
@@ -241,6 +250,7 @@ export default function SettingsPage() {
         getConfig<string>("tray_user_role_id"),
         isTrayAvailable(),
         getFeedPinnedAccount(),
+        getImageDownloadDir(),
       ]);
       setRefreshOnSwitch(value ?? false);
       setLazyLoadEnabled(lazyLoadValue);
@@ -252,6 +262,7 @@ export default function SettingsPage() {
       setCloseAction(closeAct ?? "ask");
       setTrayUserRoleId(trayUser ?? "");
       setFeedPinnedAccount(pinnedFeedAccount ?? "");
+      setFeedDownloadDir(imageDownloadDir ?? "");
       setTrayAvailable(trayAvailability);
       // 托盘不可用时把残留的 minimize_to_tray 收敛为 close，避免选项无高亮、行为含糊。
       if (!trayAvailability && closeAct === "minimize_to_tray") {
@@ -365,6 +376,20 @@ export default function SettingsPage() {
   const handleFeedPinnedAccountChange = async (value: string) => {
     setFeedPinnedAccount(value);
     await persistFeedPinnedAccount(value);
+  };
+
+  /** 输入框失焦 / 回车时保存下载文件夹；清空则恢复默认位置并回填默认路径。 */
+  const handleFeedDownloadDirCommit = async () => {
+    await setImageDownloadDir(feedDownloadDir);
+    setFeedDownloadDir(await getImageDownloadDir());
+  };
+
+  /** 用系统文件夹选择框指定下载目录（桌面端）。 */
+  const handlePickFeedDownloadDir = async () => {
+    const picked = await pickImageDownloadDir();
+    if (!picked) return;
+    setFeedDownloadDir(picked);
+    await setImageDownloadDir(picked);
   };
 
   const handleDevModeToggle = (value: boolean) => {
@@ -879,6 +904,46 @@ export default function SettingsPage() {
                     ]}
                     onChange={handleFeedPinnedAccountChange}
                   />
+                </div>
+              </div>
+
+              <SettingsDivider />
+
+              {/* Feed 图片下载文件夹：帖子里的下载按钮把原图保存到这里。 */}
+              <div id="settings-feed-download-dir">
+                <div className="flex flex-col gap-3">
+                  <div className="min-w-0">
+                    <p className="font-medium text-foreground">
+                      {t("settings.general.feed_download_dir")}
+                    </p>
+                    <p className="text-sm text-muted mt-0.5">
+                      {t("settings.general.feed_download_dir_desc")}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <GlassInput
+                      size="sm"
+                      value={feedDownloadDir}
+                      placeholder={t("settings.general.feed_download_dir_placeholder")}
+                      onValueChange={setFeedDownloadDir}
+                      onBlur={() => void handleFeedDownloadDirCommit()}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.currentTarget.blur();
+                        }
+                      }}
+                      className="min-w-0 flex-1"
+                    />
+                    {supportsTray ? (
+                      <GlassButton
+                        size="sm"
+                        variant="secondary"
+                        onPress={() => void handlePickFeedDownloadDir()}
+                      >
+                        {t("settings.general.feed_download_dir_browse")}
+                      </GlassButton>
+                    ) : null}
+                  </div>
                 </div>
               </div>
 

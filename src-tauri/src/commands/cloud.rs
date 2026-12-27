@@ -1,0 +1,204 @@
+use std::sync::Arc;
+use tauri::State;
+
+use crate::services::cloud_service::{error_message, CloudService};
+use crate::utils::AppError;
+
+type CloudState<'a> = State<'a, Arc<CloudService>>;
+
+fn map_error(error: AppError) -> String {
+    error_message(&error)
+}
+
+/// 读取云端配置：当前服务地址、默认地址与本地会话状态。
+#[tauri::command]
+pub fn cloud_get_config(state: CloudState<'_>) -> serde_json::Value {
+    state.get_config_payload()
+}
+
+/// 修改云服务地址（自托管）。更换地址会清除旧地址上的会话。
+#[tauri::command]
+pub fn cloud_set_base_url(
+    state: CloudState<'_>,
+    base_url: String,
+) -> Result<serde_json::Value, String> {
+    state.set_base_url(&base_url).map_err(map_error)
+}
+
+/// 探测云服务健康状态与 Turnstile / 托管配置。
+#[tauri::command]
+pub async fn cloud_health(
+    state: CloudState<'_>,
+    base_url: Option<String>,
+) -> Result<serde_json::Value, String> {
+    state.health(base_url.as_deref()).await.map_err(map_error)
+}
+
+/// 注册云服务账户（需通过 Turnstile 人机验证）。
+#[tauri::command]
+pub async fn cloud_register(
+    state: CloudState<'_>,
+    email: String,
+    password: String,
+    display_name: Option<String>,
+    turnstile_token: Option<String>,
+) -> Result<serde_json::Value, String> {
+    state
+        .register(
+            &email,
+            &password,
+            display_name.as_deref(),
+            turnstile_token.as_deref(),
+        )
+        .await
+        .map_err(map_error)
+}
+
+/// 登录云服务（需通过 Turnstile 人机验证）。
+#[tauri::command]
+pub async fn cloud_login(
+    state: CloudState<'_>,
+    email: String,
+    password: String,
+    turnstile_token: Option<String>,
+) -> Result<serde_json::Value, String> {
+    state
+        .login(&email, &password, turnstile_token.as_deref())
+        .await
+        .map_err(map_error)
+}
+
+/// 退出云服务并清除本地会话。
+#[tauri::command]
+pub async fn cloud_logout(state: CloudState<'_>) -> Result<serde_json::Value, String> {
+    state.logout().await.map_err(map_error)
+}
+
+/// 获取当前登录账户信息（同时刷新本地缓存的用户资料）。
+#[tauri::command]
+pub async fn cloud_me(state: CloudState<'_>) -> Result<serde_json::Value, String> {
+    state.me().await.map_err(map_error)
+}
+
+/// 更新云端账户显示名称或总开关 `cloudEnabled`。
+#[tauri::command]
+pub async fn cloud_update_me(
+    state: CloudState<'_>,
+    display_name: Option<String>,
+    cloud_enabled: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    state
+        .update_me(display_name.as_deref(), cloud_enabled)
+        .await
+        .map_err(map_error)
+}
+
+/// 查看云端托管数据摘要（账号、同意状态、上传时间、修订号）。
+#[tauri::command]
+pub async fn cloud_get_data(state: CloudState<'_>) -> Result<serde_json::Value, String> {
+    state.get_data().await.map_err(map_error)
+}
+
+/// 把本地账号与角色凭据上传到云端（仅客户端路径，附带客户端标识头）。
+#[tauri::command]
+pub async fn cloud_upload_data(
+    state: CloudState<'_>,
+    consent: bool,
+    consent_version: String,
+    auto_sign_role_ids: Option<Vec<String>>,
+) -> Result<serde_json::Value, String> {
+    state
+        .upload_data(consent, &consent_version, auto_sign_role_ids)
+        .await
+        .map_err(map_error)
+}
+
+/// 撤回同意并删除云端托管数据与签到记录。
+#[tauri::command]
+pub async fn cloud_delete_data(state: CloudState<'_>) -> Result<serde_json::Value, String> {
+    state.delete_data().await.map_err(map_error)
+}
+
+/// 获取云端签到总览（统计、今日定时任务、最近一次运行）。
+#[tauri::command]
+pub async fn cloud_get_overview(state: CloudState<'_>) -> Result<serde_json::Value, String> {
+    state.overview().await.map_err(map_error)
+}
+
+/// 查询云端角色列表，支持分页、游戏、状态、云签到开关与关键字筛选。
+#[tauri::command]
+pub async fn cloud_list_roles(
+    state: CloudState<'_>,
+    limit: Option<u32>,
+    offset: Option<u32>,
+    game: Option<String>,
+    status: Option<String>,
+    cloud_sign: Option<bool>,
+    search: Option<String>,
+) -> Result<serde_json::Value, String> {
+    state
+        .list_roles(
+            limit,
+            offset,
+            game.as_deref(),
+            status.as_deref(),
+            cloud_sign,
+            search.as_deref(),
+        )
+        .await
+        .map_err(map_error)
+}
+
+/// 开启或关闭某个角色的云端签到。
+#[tauri::command]
+pub async fn cloud_update_role(
+    state: CloudState<'_>,
+    role_key: String,
+    cloud_sign: bool,
+) -> Result<serde_json::Value, String> {
+    state
+        .update_role(&role_key, cloud_sign)
+        .await
+        .map_err(map_error)
+}
+
+/// 对比本地与云端账号数据差异（返回非敏感摘要）。
+#[tauri::command]
+pub async fn cloud_sync_status(state: CloudState<'_>) -> Result<serde_json::Value, String> {
+    state.sync_status().await.map_err(map_error)
+}
+
+/// 用云端数据覆盖本地账号与角色凭据。
+#[tauri::command]
+pub async fn cloud_sync_overwrite_local(
+    state: CloudState<'_>,
+    account_service: tauri::State<'_, Arc<tokio::sync::Mutex<crate::services::account_service::AccountService>>>,
+) -> Result<serde_json::Value, String> {
+    let result = state.sync_overwrite_local().await.map_err(map_error)?;
+    account_service.lock().await.clear_all_account_caches();
+    Ok(result)
+}
+
+/// 查询云端签到历史（分页，可按类型与状态筛选）。
+#[tauri::command]
+pub async fn cloud_list_checkins(
+    state: CloudState<'_>,
+    limit: Option<u32>,
+    offset: Option<u32>,
+    kind: Option<String>,
+    status: Option<String>,
+) -> Result<serde_json::Value, String> {
+    state
+        .list_checkins(limit, offset, kind.as_deref(), status.as_deref())
+        .await
+        .map_err(map_error)
+}
+
+/// 查看某次云端签到运行的详情（逐角色结果）。
+#[tauri::command]
+pub async fn cloud_get_checkin(
+    state: CloudState<'_>,
+    run_id: String,
+) -> Result<serde_json::Value, String> {
+    state.get_checkin(&run_id).await.map_err(map_error)
+}

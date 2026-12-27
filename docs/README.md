@@ -5,7 +5,7 @@
 | 类别 | 位置 | 用途 | 何时读 |
 | --- | --- | --- | --- |
 | **开发指南** | `docs/*.md`（11 篇） | 规范、流程、扩展方法（怎么写代码） | 动手改代码之前 |
-| **文件参考** | `docs/reference/**/*.md`（28 篇） | 每个源文件做什么、符号在哪一行（代码在哪） | **找位置时先读这里，不用翻源码** |
+| **文件参考** | `docs/reference/**/*.md`（30 篇） | 每个源文件做什么、符号在哪一行（代码在哪） | **找位置时先读这里，不用翻源码** |
 
 > **给 Agent 的约定**（完整版见仓库根目录 [AGENTS.md](../AGENTS.md)）：需要定位某个功能/命令/类型的实现位置时，先查下面的「快速定位表」和 `reference/` 文档；只有在 reference 与代码不符或需要看完整实现时才打开源码。reference 文档中的行号基于生成时的代码版本，若已发生改动，以源码为准并同步更新文档。**完成改动后必须同步更新受影响的 reference 文档与索引。**
 
@@ -79,11 +79,14 @@
 | **Android 适配（平台门控总览）** | `src/utils/platform.ts`（`isMobileApp` 等）、`src-tauri/Cargo.toml`（桌面 target 依赖段）、`src-tauri/src/lib.rs`（`cfg(desktop)`/`cfg(mobile)` 分支）、`src-tauri/tauri.android.conf.json` | [development.md](development.md) §2.1 差异表、[utils_services_b.md](reference/frontend/utils_services_b.md)（platform.ts）、[bootstrap.md](reference/backend/bootstrap.md)（lib.rs / Cargo.toml / android 配置） |
 | **移动端 UI 适配（悬停失效 / 底部导航 / 底部抽屉 / 安全区）** | `src/utils/platform.ts`（`isTouchPrimaryDevice`/`supportsHover`）、`src/hooks/useMediaQuery.ts`、`src/styles/globals.css`（移动端适配层）、`src/components/mobile-bottom-nav.tsx`、`src/components/me-page.tsx`（**窄屏「我的」页**）、`src/components/add-account-modal.tsx`（**窄屏添加账户弹窗**）、`src/components/ui/modal.tsx`、`src/layouts/dashboard.tsx` | [types_locales_styles.md](reference/frontend/types_locales_styles.md)（globals.css 移动端适配层）、[entry_and_app.md](reference/frontend/entry_and_app.md)（useMediaQuery）、[components_sidebar_charts.md](reference/frontend/components_sidebar_charts.md)（mobile-bottom-nav、me-page、add-account-modal）、[ui_components.md](reference/frontend/ui_components.md)（modal 底部抽屉）、[pages_core.md](reference/frontend/pages_core.md)（dashboard 窄屏外壳、account 窄屏分流） |
 
+| **云端签到（客户端页面 / 自托管配置）** | `src/plugins/builtin/cloud/{index.tsx,CloudPage.tsx}`、`src/components/cloud/turnstile-widget.tsx`、`src/utils/cloudService.ts`、`src-tauri/src/commands/cloud.rs`、`src-tauri/src/services/cloud_service.rs` | [pages_cloud.md](reference/frontend/pages_cloud.md)、[utils_services_b.md](reference/frontend/utils_services_b.md)、[commands.md](reference/backend/commands.md)、[services_cloud.md](reference/backend/services_cloud.md) |
+| **云端签到服务端（独立公开仓库，可自托管）** | `F:/endprotocol-cloud`（GitHub: [mon3tr-dev/endprotocol-cloud](https://github.com/mon3tr-dev/endprotocol-cloud)）：Cloudflare Worker + D1 + R2 + MUI 7 Dashboard + Turnstile；托管实例 `https://cloud.msk-network.cn` | [README.md](https://github.com/mon3tr-dev/endprotocol-cloud/blob/main/README.md)、[API.md](https://github.com/mon3tr-dev/endprotocol-cloud/blob/main/API.md)、[openapi.yaml](https://github.com/mon3tr-dev/endprotocol-cloud/blob/main/openapi.yaml) |
+
 ### 1.2 横切关注点
 
 | 需求 | 位置 | 详细参考 |
 | --- | --- | --- |
-| **IPC 命令在哪定义 / 前端谁调用** | 生成的对照表 | [ipc_index.md](reference/ipc_index.md)（220 个命令全表） |
+| **IPC 命令在哪定义 / 前端谁调用** | 生成的对照表 | [ipc_index.md](reference/ipc_index.md)（250 个命令全表） |
 | 新增/修改一个 Tauri 命令 | `src-tauri/src/commands/`、`src-tauri/src/lib.rs` | [commands.md](reference/backend/commands.md)、[bootstrap.md](reference/backend/bootstrap.md)、[backend_development.md](backend_development.md) |
 | 错误类型与转换 | `src-tauri/src/utils/error.rs` | [utils.md](reference/backend/utils.md) |
 | 加密与签名（RSA/AES/DES/HMAC） | `src-tauri/src/utils/hg_crypto.rs`、`services/skland_service.rs` | [utils.md](reference/backend/utils.md)、[services_skland.md](reference/backend/services_skland.md) |
@@ -121,19 +124,20 @@
 
 ---
 
-## 3. 文件参考（28 篇）
+## 3. 文件参考（30 篇）
 
 ### 3.1 后端 `src-tauri/`
 
 | 文件 | 覆盖范围 |
 | --- | --- |
 | [reference/backend/bootstrap.md](reference/backend/bootstrap.md) | `main.rs`、`lib.rs`（含全部命令注册清单）、`tray.rs`、`build.rs`、`Cargo.toml`、`tauri.conf.json`、`capabilities/*`、`examples/sign_test.rs` |
-| [reference/backend/commands.md](reference/backend/commands.md) | `commands/` 全部 19 个文件、**147 处 `#[tauri::command]` 注解**：参数、返回值、内部调用链（含 `proxy.rs` 的 5 个代理命令、`window.rs` 的快照命令、`account.rs` 的按角色 u8token 授权命令、**`arknights.rs` 的 4 个《明日方舟》数据命令**、**`gacha.rs` 的两个游戏抽卡分流命令 + `get_arknights_gacha_categories`**、**`image.rs` 的终末地截图图库命令**） |
+| [reference/backend/commands.md](reference/backend/commands.md) | `commands/` 全部 20 个文件、**250 个 `#[tauri::command]` 命令**：参数、返回值、内部调用链（含 `cloud.rs` 的 18 个云端命令、`proxy.rs` 的 5 个代理命令、`window.rs` 的快照命令、`account.rs` 的按角色 u8token 授权命令、**`arknights.rs` 的 4 个《明日方舟》数据命令**、**`gacha.rs` 的两个游戏抽卡分流命令 + `get_arknights_gacha_categories`**、**`image.rs` 的终末地截图图库命令**） |
 | [reference/backend/models.md](reference/backend/models.md) | `models/` 全部 8 个文件：`account.rs`、**`arknights.rs`（《明日方舟》player/info / cultivate / attendance 模型）**、`char_detail.rs`、`gacha.rs`、`game.rs`、`login.rs`、`role.rs` 的结构体字段与 serde 映射 |
 | [reference/backend/services_account.md](reference/backend/services_account.md) | `services/account_service.rs`（约 3100 行）：登录、凭证刷新、角色数据、状态中枢 |
 | [reference/backend/services_skland.md](reference/backend/services_skland.md) | `services/skland_service.rs`：森空岛 API 端点总表、签名与加密流程 |
 | [reference/backend/services_launcher.md](reference/backend/services_launcher.md) | `services/game_launcher_service.rs`（约 2960 行）：下载/校验/切服/进度事件 |
 | [reference/backend/plugin_sandbox.md](reference/backend/plugin_sandbox.md) | **插件权限沙箱与原生后端**：`plugin_permissions.rs`（最小权限声明、声明指纹、用户逐项授权、URL/命令/config 白名单）、`native_plugin_child.rs`（`--ep-plugin-host` 子进程 C ABI + stdio JSON-RPC）、`native_plugin_runtime.rs`（主进程权限裁决与进程管理）、`utils/job_object.rs`、新增 `commands/plugin.rs` 命令表 |
+| [reference/backend/services_cloud.md](reference/backend/services_cloud.md) | `services/cloud_service.rs`：EndProtocol Cloud 客户端（默认地址、自托管地址切换、会话机密存储、注册/登录/Turnstile token、同意上传、同步差异与覆盖本地、角色与签到历史 API、错误解析） |
 | [reference/backend/services_others.md](reference/backend/services_others.md) | **`arknights_gacha_service`（《明日方舟》寻访记录服务：ak-webview 的 cate/history 抓取、归一化与文件缓存，含与终末地的 API 差异对照表）**、**`arknights_service`（《明日方舟》数据服务：player/info、cultivate、attendance 的拉取/解析/文件缓存）**、`gacha_service`（终末地 ef-webview）、`char_detail_service`、`char_wiki_detail_service`、`avatar_cache_service`、`config_service`、`data_query`、`network_service`、**`secret_registry`（机密字段登记表）**、**`secret_store`（OS 凭据库封装）** |
 | [reference/backend/utils.md](reference/backend/utils.md) | `utils/`：错误类型、加密、HTTP（含全局代理缓存）、**代理（`proxy`：配置解析/系统代理/连通性测试）**、**脱敏（`redact`：日志令牌遮罩）**、日志、路径、抓包、进程探测（`process`）、游戏时长统计（`game_playtime`）、Steam 第三方游戏注入（`steam`）、exe 图标提取（`game_icon`）、崩溃捕获（`crash`）、API 熔断（`api_health`）、诊断导出（`diagnostics`） |
 | [reference/ipc_index.md](reference/ipc_index.md) | 命令名 ↔ 后端定义位置 ↔ 前端调用方（脚本生成的对照表） |
@@ -146,6 +150,7 @@
 | [reference/frontend/plugin_sandbox.md](reference/frontend/plugin_sandbox.md) | **外部 JS 插件 iframe 沙箱**：不透明 origin + CSP + srcdoc 单文件 guest、带 token 的 postMessage RPC、runtime/view 双 iframe 模型、页面/槽位/游戏回调代理、`scripts/build-plugin-sandbox.mjs` |
 | [reference/frontend/pages_core.md](reference/frontend/pages_core.md) | `layouts/*`、`pages/dashboard.tsx`、`attendance.tsx`、`medals.tsx`、`domain.tsx`（区域信息独立页面）、`spaceship.tsx`（帝江号独立页面）、`recruitment.tsx`（公开招募独立页面）、`building.tsx`（基地数据独立页面）、`game-data.tsx`（游戏数据独立页面） |
 | [reference/frontend/pages_account.md](reference/frontend/pages_account.md) | `pages/account.tsx`（约 3600 行） |
+| [reference/frontend/pages_cloud.md](reference/frontend/pages_cloud.md) | `plugins/builtin/cloud/CloudPage.tsx`（内置插件云端签到页：自托管地址、Turnstile 登录/注册、同意上传、登录后同步、签到总览/角色/历史；不支持手动签到）、`components/cloud/turnstile-widget.tsx` |
 | [reference/frontend/pages_settings_developer.md](reference/frontend/pages_settings_developer.md) | `pages/settings.tsx`（设置项清单）、`pages/developer.tsx` |
 | [reference/frontend/pages_game_data.md](reference/frontend/pages_game_data.md) | `pages/characters.tsx`、`gacha-records.tsx` |
 | [reference/frontend/components_dialogs.md](reference/frontend/components_dialogs.md) | 25 个弹窗与交互组件（**OOBE 引导流程**、**主界面蒙版引导**、**引导静态示例入口 `guide-sample-page.tsx` 与 `guide-sample/` 模板集**、标题栏、**后台任务面板**、模态框、标签页、取色器、分页、游戏右侧社媒栏、游戏切换栏…） |
@@ -158,7 +163,7 @@
 | [reference/frontend/cards_attendance_domain_spaceship.md](reference/frontend/cards_attendance_domain_spaceship.md) | `attendance/`、`domain-info/`、`spaceship/`、`recruitment/`（公开招募）、`building/`（基地数据） |
 | [reference/frontend/cards_system_todo.md](reference/frontend/cards_system_todo.md) | `system-resource/`、`todo/` 两类新卡片（含 `todoStore`、相关 types/utils/设置分区/`pages/todo.tsx`） |
 | [reference/frontend/utils_services_a.md](reference/frontend/utils_services_a.md) | 账户/配置/**代理**/卡片配置/仪表板/角色/标签页/启动器/**托盘**/**后台任务中心（taskStore、launcherTasks）**等 18 个服务封装（含每个函数对应的命令名） |
-| [reference/frontend/utils_services_b.md](reference/frontend/utils_services_b.md) | 更新、Wiki 解析、图片缓存、技能描述解析、日志、崩溃上报、诊断导出、滚动条、启动进度、**首次启动引导状态（OOBE）**、**启动过场动画几何与配置**、Feed 视图快照缓存（`feedViewCache.ts`，有界 LRU/TTL） |
+| [reference/frontend/utils_services_b.md](reference/frontend/utils_services_b.md) | **`cloudService.ts`（18 个云端命令的类型化封装，含同步差异/覆盖本地）**、更新、Wiki 解析、图片缓存、技能描述解析、日志、崩溃上报、诊断导出、滚动条、启动进度、**首次启动引导状态（OOBE）**、**启动过场动画几何与配置**、Feed 视图快照缓存（`feedViewCache.ts`，有界 LRU/TTL） |
 | [reference/frontend/ui_components.md](reference/frontend/ui_components.md) | `src/components/ui/` 全部 39 个通用组件（含 `mask-guide.tsx`、`radio-group.tsx`、`remote-thumb.tsx`）+ `primitives`/`icons`/`morph-icon`（含每个组件的 props） |
 | [reference/frontend/types_locales_styles.md](reference/frontend/types_locales_styles.md) | `src/types/*`、`locales/*`（命名空间清单）、`globals.css`（主题变量体系） |
 
@@ -176,6 +181,7 @@
 | `index.html` | 主窗口 HTML 入口（含启动过场动画的静态 SVG、内联时间轴驱动与品牌色背景） |
 | `scripts/gen_splash_geometry.py` | 从 `src-tauri/icons/icon.png` 提取启动过场动画的矢量几何（填充轮廓 + 中心线），用 IoU 校验后生成 `src/utils/splashAnimation.ts`；`--check` 只校验不写文件 |
 | `.github/workflows/release.yml` | 发布流水线（Release 标题带 `package.json` 中的项目版本代号，如 `Release v0.1.7 「wafarin」`；Windows / Linux 安装包、Android 按 ABI 拆分的 release APK 与 updater 签名清单；Android 打包前会用 `src-tauri/icons/android/` 覆盖 `tauri android init` 的模板启动图标，打包后断言自适应图标确实生效、每个 APK 只含自己的 ABI 且体积在预算内） |
+| 独立仓库 `endprotocol-cloud` | 云端签到 Worker + MUI Dashboard 已迁出到独立公开仓库 [mon3tr-dev/endprotocol-cloud](https://github.com/mon3tr-dev/endprotocol-cloud)（本机路径 `F:/endprotocol-cloud`）：Cloudflare Worker（`src/`）、D1 迁移（`migrations/`）、MUI 7 Dashboard（`dashboard/`）、`wrangler.example.jsonc` 脱敏模板、API 文档与 OpenAPI；桌面端通过内置插件 `src/plugins/builtin/cloud/` + `src-tauri/src/services/cloud_service.rs` 调用，并支持在页面中配置自托管 URL |
 | `dist/`、`target/`、`node_modules/` | 构建产物与依赖，**不要阅读** |
 | `src-tauri/gen/schemas/` | Tauri 自动生成的权限 schema，**不要手改** |
 

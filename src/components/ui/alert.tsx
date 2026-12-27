@@ -44,7 +44,7 @@ function Alert({ status = "default", className, children, ...rest }: GlassAlertP
 
 function Indicator({ className }: { className?: string }) {
   const { status } = useContext(AlertCtx);
-  return <span className={cn("mt-0.5 h-2 w-2 shrink-0 rounded-full", dotTone[status], className)} />;
+  return <span className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", dotTone[status], className)} />;
 }
 
 function Content({ children, className }: { children?: React.ReactNode; className?: string }) {

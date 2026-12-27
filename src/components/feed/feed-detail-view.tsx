@@ -9,6 +9,7 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { GlassButton } from "@/components/ui/glass";
+import { ImageDownloadButton } from "@/components/ui/image-download-button";
 import { ImageViewer } from "@/components/ui/image-viewer";
 import { LoadingBlock } from "@/components/ui/loading-block";
 import { MediaPager } from "@/components/ui/media-pager";
@@ -1190,6 +1191,8 @@ export function FeedDetailView({
   const [chromeVisible, setChromeVisible] = useState(true);
   /** 大图查看器当前索引；null 表示关闭 */
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
+  /** 舞台上当前显示的图片（用于右下角的快速下载按钮）；视频项为 null */
+  const [stageImage, setStageImage] = useState<FeedImage | null>(null);
   /**
    * 打开查看器时被点击那张图的屏幕矩形（入场动画的起点）。
    *
@@ -2031,7 +2034,18 @@ export function FeedDetailView({
                       setViewerOrigin(originRect ?? null);
                       setViewerIndex(imageIndex);
                     }}
+                    onActiveImageChange={setStageImage}
                   />
+
+                  {/*
+                   * 快速下载：浮在当前图片右下角（避开右上角的页码徽标与底部居中的圆点）。
+                   * 背景透明的纯图标，点击直接保存原图到设置里指定的文件夹。
+                   */}
+                  {!isVideo && stageImage ? (
+                    <div className="absolute bottom-2 right-2 z-[2]">
+                      <ImageDownloadButton url={stageImage.url} />
+                    </div>
+                  ) : null}
 
                   {/*
                    * 视频帖的浮层控件：点赞 / 收藏 / 评论，竖排在右侧。

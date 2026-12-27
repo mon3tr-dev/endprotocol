@@ -787,19 +787,16 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 - **折叠态的账号按钮**（抽卡页 / 区域页 / 帝江号页的角色切换按钮）同样用 `AccountNameLine` 包裹昵称。
 
 ## `src/components/ui/global-alert.tsx`
-**职责**：全局顶部浮层提示（toast 式 Alert），模块级发布/订阅，可在任意模块直接调用。
-**导出**：`pushGlobalAlert`、`GlobalAlertHost`
-**主要依赖**：`@/components/ui/glass`（`GlassAlert`）、`react`（useEffect/useState）
+**职责**：全局提示统一入口，写入消息队列（标题栏弹窗与消息中心统一展示）。
+**导出**：`pushGlobalAlert`
+**主要依赖**：`@/utils/messageStore`（`addMessage`）
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `GlobalAlertTone` / `GlobalAlertState` | global-alert.tsx:4 / 6 | tone：`success/danger/warning/default`；state 含自增 `id`、`message`、`duration` |
-| `listeners` | global-alert.tsx:14 | 模块级 `Set` 订阅表 |
-| `pushGlobalAlert` | global-alert.tsx:17 | `(tone, message, duration=3000)`，向所有 Host 广播 |
-| `GlobalAlertHost` | global-alert.tsx:32 | 根布局挂载；按 `duration` 定时清除（带 id 校验避免旧定时器误清新消息，:38-40）；渲染为顶部居中固定浮层 `z-50` + `animate-slide-down` |
+| `GlobalAlertTone` | global-alert.tsx:3 | tone：`success/danger/warning/default`，映射到消息类型 `info/warn/urgent` |
+| `pushGlobalAlert` | global-alert.tsx:13 | `(tone, message)`，调用 `addMessage({ type, title: message, tag: "global-alert:<tone>:<message>" })`；同文去重并进入弹窗队列 |
 
-**备注**：同屏只显示最后一条 alert（新覆盖旧）；`z-50` 低于 modal 的 `z-[100]`，弹窗打开时提示会被遮挡。
-
+**备注**：已移除 `GlobalAlertHost` 与独立浮层；`Provider` 不再挂载 Host，所有提示统一走 `messageStore` 队列。
 ## `src/components/ui/global-error-fallback.tsx`
 **职责**：应用根级 ErrorBoundary 的整页兜底（全屏错误页 + 可能原因/建议 + 复制/导出/打开日志/重载/退出）。
 **导出**：`GlobalErrorFallback`
@@ -809,7 +806,7 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 | --- | --- | --- |
 | `GlobalErrorFallback` | global-error-fallback.tsx:11 | props：`error: Error`；用 `CrashReport` 包装后渲染 `CrashDetails` 与 `CrashActionBar`（primary=重新加载、危险按钮=退出应用） |
 
-**备注**：导出诊断日志与打开日志目录由 `CrashActionBar` 统一实现；该组件位于 `Provider` 的 ErrorBoundary 外层兜底中，因此不依赖 `GlobalAlertHost`。
+**备注**：导出诊断日志与打开日志目录由 `CrashActionBar` 统一实现；该组件位于 `Provider` 的 ErrorBoundary 外层兜底中，提示统一写入消息队列。
 
 ## `src/components/crash-report-host.tsx`
 **职责**：全局崩溃/API 熔断提示宿主（约 356 行）。订阅 `crashReporting` 的当前报告，在应用内弹出阻塞/非阻塞 Modal，展示错误摘要、可能原因、建议、技术详情，并提供复制、导出诊断日志、打开日志目录、重试/重载/退出操作。
@@ -1366,7 +1363,7 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 3. **死/无效 props**：`input.tsx` 的 `variant`、`isClearable`；`modal.tsx` 的 `Backdrop.variant` 与 `Container.scroll`；`badge.tsx` 的 cva `variant/color` 变体值为空串（实际配色由 tone 表决定）。`tooltip.tsx` 的 `delay` **已实现**（默认 120ms），不再属于此项。
 4. **注释与实现不符**：`back-to-top.tsx:8-9` 注释称超过 50% 显示，实际 `p > 20`（:32）。
 5. **尺寸序列异常**：`modal.tsx:44-52` 中 `xl` 1100px 大于 `2xl` 1000px。
-6. **层级风险**：`GlobalAlertHost` 为 `z-50`，modal/AlertDialog 遮罩为 `z-[100]`，Select 菜单 `z-[9999]`，BackToTop 为 `z-[10003]`。
+6. **层级风险**：全局提示走消息队列（标题栏弹窗），modal/AlertDialog 遮罩为 `z-[100]`，Select 菜单 `z-[9999]`，BackToTop 为 `z-[10003]`。
 7. **依赖包名**：图标库为 `lucide`（v1.70.0）而非常见的 `lucide-react`；动效图标为 `morphicons`（v2.0.2，2.0 起 filled 变体真实渲染为填充）。
 8. **`GlassSelect` 关闭策略**：菜单打开时任意滚动（capture 阶段）都会关闭菜单（select.tsx:42）。
 9. **`Select` 静默不渲染**：未提供 `onValueChange`/`onChange` 时返回 `null`（select.tsx:148）。
@@ -1644,3 +1641,14 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
   attribute，元素插入时自动播放策略已经判完了 —— 带声音的 `play()` 照样被拦。`defaultMuted` 在挂载与
   换 `src` 时显式 `video.muted = …`，是「详情弹窗打开即播」能真正播起来的原因（Android WebView 尤其严格）。
 - hls.js 在 `vite.config.ts` 里单独拆成 `vendor-hls` 块（578 kB），只在打开媒体推送页时才加载。
+
+## `src/components/ui/image-download-button.tsx`
+
+Feed 图片的「快速保存」透明底纯图标按钮（`ImageDownloadButton`）。props：`url`（原图地址）、`className`、`size`（默认 16）、`label`。点击时 `preventDefault` + `stopPropagation`，调用 `downloadImageToFolder(url)`（`src/utils/imageDownloadService.ts`）；图标在 下载中（`LoadingIcon` 旋转）→ 成功（`CheckIcon`，1.6s 后复原）之间切换；成功经 `addMessage` 发应用消息通知（`type: "info"`，title `media_feed_page.download_saved_title`，body 为保存路径），失败经 `pushGlobalAlert` 提示原因。样式为 `bg-transparent` + 白色图标 + `drop-shadow`，不铺任何底色。
+
+使用位置：`feed-detail-view.tsx` 舞台当前图片右下角（经 `MediaPager.onActiveImageChange` 获知当前图片）、`feed-rich-text.tsx` 正文插图右上角、`feed-comment-images.tsx` 评论图片右上角、`image-viewer.tsx` 顶栏工具栏。
+
+## `media-pager.tsx` 新增 prop：`onActiveImageChange`
+
+`(image: FeedImage | null) => void`。当前舞台项为图片时回传该图，为视频 / 空时回传 `null`；由 `useEffect([current])` 触发，父级用 `useRef` 保存最新回调。详情页据此在 `MediaPager` 外层放置下载浮层按钮。
+

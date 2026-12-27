@@ -23,6 +23,7 @@ pub mod utils;
 use services::account_service::AccountService;
 use services::arknights_gacha_service::ArknightsGachaService;
 use services::avatar_cache_service::AvatarCacheService;
+use services::cloud_service::CloudService;
 use services::config_service::ConfigService;
 use services::gacha_service::GachaService;
 use services::game_launcher_service::GameLauncherService;
@@ -183,6 +184,25 @@ pub fn run() {
 
     builder
         .invoke_handler(tauri::generate_handler![
+            // Cloud commands
+            commands::cloud::cloud_get_config,
+            commands::cloud::cloud_set_base_url,
+            commands::cloud::cloud_health,
+            commands::cloud::cloud_register,
+            commands::cloud::cloud_login,
+            commands::cloud::cloud_logout,
+            commands::cloud::cloud_me,
+            commands::cloud::cloud_update_me,
+            commands::cloud::cloud_get_data,
+            commands::cloud::cloud_upload_data,
+            commands::cloud::cloud_delete_data,
+            commands::cloud::cloud_get_overview,
+            commands::cloud::cloud_list_roles,
+            commands::cloud::cloud_update_role,
+            commands::cloud::cloud_sync_status,
+            commands::cloud::cloud_sync_overwrite_local,
+            commands::cloud::cloud_list_checkins,
+            commands::cloud::cloud_get_checkin,
             // Config commands
             commands::config::get_config,
             commands::config::set_config,
@@ -315,6 +335,9 @@ pub fn run() {
             commands::image::read_image_file,
             commands::image::get_image_cache_dir,
             commands::image::download_image,
+            commands::image::download_feed_image,
+            commands::image::get_feed_download_dir,
+            commands::image::pick_feed_download_dir,
             commands::image::get_backgrounds_dir,
             commands::image::save_background_image,
             commands::image::delete_background_image,
@@ -481,6 +504,7 @@ pub fn run() {
             utils::api_health::init(app.handle().clone());
             let config_service = create_config_service()?;
             app.manage(config_service.clone());
+            app.manage(Arc::new(CloudService::new(config_service.clone())));
             // 插件权限沙箱：先于任何插件命令注册，默认拒绝全部能力。
             let permission_store = Arc::new(PermissionStore::new(config_service.clone()));
             app.manage(permission_store.clone());

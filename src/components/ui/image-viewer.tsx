@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { createPortal } from "react-dom";
 
 import { useCachedImage } from "@/hooks/useCachedImage";
+import { ImageDownloadButton } from "@/components/ui/image-download-button";
 import { useStageBackdrop } from "@/hooks/useStageBackdrop";
 import { logError } from "@/utils/logger";
 import {
@@ -567,6 +568,11 @@ export function ImageViewer({
           >
             <ResetIcon size={16} />
           </ToolButton>
+          <ImageDownloadButton
+            url={image?.url ?? ""}
+            size={16}
+            className="text-[color:var(--stage-fg-soft)] drop-shadow-none hover:text-[color:var(--stage-fg)]"
+          />
           <ToolButton
             label={t("image_viewer.close", "关闭 (Esc)")}
             onClick={onClose}

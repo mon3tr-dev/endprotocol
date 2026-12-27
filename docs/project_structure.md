@@ -11,6 +11,7 @@ EndProtocol 是一个基于 Tauri 2.x 和 React 19 构建的桌面应用程序�
 - **前端**: React 19, TypeScript, Vite, Tailwind CSS, HeroUI/Glass 组件, i18next, @dnd-kit/core, echarts, react-router-dom
 - **后端**: Tauri 2.x, Rust, reqwest, tokio, serde, tracing（加密：aes / rsa / hmac、数美相关 hg_crypto）
 - **通信**: Tauri Invoke (IPC) + `emit`/`listen` 事件；卡片间用 `window` CustomEvent
+- **云端签到**: 独立公开仓库 [endprotocol-cloud](https://github.com/mon3tr-dev/endprotocol-cloud)（本机 `F:/endprotocol-cloud`）：Cloudflare Workers + D1（索引/元数据/状态）+ R2（凭据/详情）+ Cloudflare Turnstile + MUI 7 Dashboard；应用内 `/cloud` 为内置插件页面，负责登录、客户端上传与登录后同步，并允许配置自托管服务地址
 
 ## 3. 目录结构
 
@@ -131,6 +132,7 @@ EndProtocol/
 - **To-Do**：`todoStore.ts` 是全应用唯一数据源（持久化 `todo_lists`），卡片内联、`pages/todo.tsx` 页面与 `todo-modal.tsx` 弹窗三处共用 `TodoDetail`，经订阅 + `todoChanged` 事件实时同步。
 - **启动器**：`game-action-panel.tsx` → `launcherService.ts` → `commands/launcher.rs` → `GameLauncherService`（下载/校验/切服/进程），进度经事件推送。
 - **静默游戏启动**：`--silent --launch-game` 通过 `ConfigService` 中的 `launcher_install_path` / `launcher_channel` 调用既有 `launcher_start_game`，并驻留到游戏退出后结束；仅 `--launch-game` 以完整模式启动并一并启动游戏。
+- **云端签到（客户端 + 独立 Worker）**：服务端位于独立公开仓库 [mon3tr-dev/endprotocol-cloud](https://github.com/mon3tr-dev/endprotocol-cloud)（本机 `F:/endprotocol-cloud`，不随本仓库分发），托管实例 `https://cloud.msk-network.cn`；用户注册/登录需通过 Turnstile 人机验证，明确同意（`CONSENT_VERSION`）后由 EndProtocol **客户端**上传数据（`PUT /api/v1/data` 强制 `X-EndProtocol-Client: endprotocol`，网页不提供上传），凭据写入 R2 `users/{userId}/profile.json`，D1 只存索引、会话、任务与状态；UTC+8 08:00（UTC Cron `0 0 * * *`）签到开启云端签到的角色，16:00（UTC Cron `0 8 * * *`）重试当天失败角色。客户端页面以内置插件 `src/plugins/builtin/cloud/` 提供（`/cloud`，动态注册路由与导航），经 `src/utils/cloudService.ts` → `src-tauri/src/commands/cloud.rs` → `src-tauri/src/services/cloud_service.rs` 访问，服务地址存 `cloud_config.baseUrl`，会话 `cloud_session.token` 登记为机密；支持登录后比较本地/云端差异并选择覆盖云端或覆盖本地（`GET /api/v1/data/profile`），手动签到已禁用，支持在页面内切换到自托管 URL。部署与 API 文档见该仓库 `README.md` / `API.md` / `openapi.yaml`。
 
 ## 6. 本文件与其他文档的关系
 

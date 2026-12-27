@@ -5,7 +5,6 @@ import { useIsBelowSm } from "@/hooks/useMediaQuery";
 import { MePage } from "@/components/me-page";
 import QRCode from "qrcode";
 import {
-  GlassAlert,
   GlassButton,
   GlassCard,
   GlassCheckbox,
@@ -856,18 +855,50 @@ export default function AccountPage() {
     qrGenFailed,
   ]);
 
+  useEffect(() => {
+    if (loginError) {
+      addMessage({ type: "urgent", title: loginError, tag: "account:login" });
+    }
+  }, [loginError]);
+
+  useEffect(() => {
+    if (reloginMismatchUserId) {
+      addMessage({
+        type: "warn",
+        title: t("settings.account.relogin_mismatch", {
+          actual: reloginMismatchUserId,
+        }),
+        tag: "account:relogin",
+      });
+    }
+  }, [reloginMismatchUserId, t]);
+
+  useEffect(() => {
+    if (codeSentSuccess) {
+      addMessage({
+        type: "info",
+        title: t("settings.account.code_sent"),
+        tag: "account:code",
+      });
+    }
+  }, [codeSentSuccess, t]);
+
+  useEffect(() => {
+    if (isNewDeviceVerify) {
+      addMessage({
+        type: "warn",
+        title: t("settings.account.new_device_verify_hint"),
+        tag: "account:device",
+      });
+    }
+  }, [isNewDeviceVerify, t]);
+
   // 角色选择状态
   const [availableRoles, setAvailableRoles] = useState<RoleDisplayInfo[]>([]);
   const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
   const [loginCred, setLoginCred] = useState("");
   const [loginToken, setLoginToken] = useState("");
   const [loginUserId, setLoginUserId] = useState("");
-
-  // 全局 Alert 状态（在主页面显示）
-  const [globalAlert, setGlobalAlert] = useState<{
-    type: "success" | "danger";
-    message: string;
-  } | null>(null);
 
   // 从 C# 端获取账户数据
   useEffect(() => {
@@ -1177,45 +1208,26 @@ export default function AccountPage() {
           return next;
         });
 
-        // 显示成功提示
-        setGlobalAlert({
-          type: "success",
-          message: i18n.language === "zh" ? "登出成功" : "Logout successful",
-        });
         addMessage({
           type: "info",
           title: i18n.language === "zh" ? "登出成功" : "Logout Successful",
           tag: "account",
         });
-        setTimeout(() => setGlobalAlert(null), 3000);
       } else {
-        setGlobalAlert({
-          type: "danger",
-          message: i18n.language === "zh" ? "登出失败" : "Logout failed",
-        });
         addMessage({
           type: "urgent",
           title: i18n.language === "zh" ? "登出失败" : "Logout Failed",
           tag: "account",
         });
-        setTimeout(() => setGlobalAlert(null), 3000);
       }
     } catch (error) {
       logError("Failed to logout:", error);
-      setGlobalAlert({
-        type: "danger",
-        message:
-          i18n.language === "zh"
-            ? `登出错误: ${error}`
-            : `Logout error: ${error}`,
-      });
       addMessage({
         type: "urgent",
         title: i18n.language === "zh" ? "登出错误" : "Logout Error",
         body: String(error),
         tag: "account",
       });
-      setTimeout(() => setGlobalAlert(null), 3000);
     } finally {
       setIsLoggingOut(false);
       setLogoutTarget(null);
@@ -1234,12 +1246,11 @@ export default function AccountPage() {
     try {
       const ok = await deleteSklandAccount(deleteTarget.userId);
       if (!ok) {
-        setGlobalAlert({
-          type: "danger",
-          message:
-            i18n.language === "zh" ? "删除账户失败" : "Failed to delete account",
+        addMessage({
+          type: "urgent",
+          title: t("settings.account.delete_account_failed"),
+          tag: "account",
         });
-        setTimeout(() => setGlobalAlert(null), 5000);
         return;
       }
 
@@ -1272,24 +1283,20 @@ export default function AccountPage() {
 
       window.dispatchEvent(new CustomEvent("accountChanged"));
 
-      setGlobalAlert({
-        type: "success",
-        message: t("settings.account.delete_account_success"),
-      });
       addMessage({
         type: "info",
         title: t("settings.account.delete_account"),
         body: t("settings.account.delete_account_success"),
         tag: "account",
       });
-      setTimeout(() => setGlobalAlert(null), 5000);
     } catch (error) {
       logError("Failed to delete Skland account:", error);
-      setGlobalAlert({
-        type: "danger",
-        message: String(error),
+      addMessage({
+        type: "urgent",
+        title: t("settings.account.delete_account_failed"),
+        body: String(error),
+        tag: "account",
       });
-      setTimeout(() => setGlobalAlert(null), 5000);
     } finally {
       setIsDeleting(false);
       setDeleteTarget(null);
@@ -1798,14 +1805,6 @@ export default function AccountPage() {
       // 关闭 Modal
       handleCloseAddModal();
 
-      // 显示全局成功提示
-      setGlobalAlert({
-        type: "success",
-        message:
-          i18n.language === "zh"
-            ? `登录成功！欢迎，${result.account.nickname}`
-            : `Login successful! Welcome, ${result.account.nickname}`,
-      });
       addMessage({
         type: "info",
         title: i18n.language === "zh" ? "登录成功" : "Login Successful",
@@ -1816,10 +1815,6 @@ export default function AccountPage() {
         tag: "account",
       });
 
-      // 5秒后自动清除 Alert
-      setTimeout(() => {
-        setGlobalAlert(null);
-      }, 5000);
     } else if (result.success && result.cred && result.token && result.userId) {
       setLoginCred(result.cred);
       setLoginToken(result.token);
@@ -2056,17 +2051,12 @@ export default function AccountPage() {
       handleCloseAddModal();
       // refreshData 内部会先 reset_api_health 解除熔断，再拉取账户数据
       await refreshData();
-      setGlobalAlert({
-        type: "success",
-        message: t("settings.account.relogin_success"),
-      });
       addMessage({
         type: "info",
         title: t("settings.account.relogin"),
         body: t("settings.account.relogin_success"),
         tag: "account",
       });
-      setTimeout(() => setGlobalAlert(null), 5000);
     } catch (error) {
       logError("Failed to finish re-login:", error);
       setLoginError(String(error));
@@ -2164,12 +2154,11 @@ export default function AccountPage() {
         openAuthStep(roleDetailsSnapshot);
       }
 
-      setGlobalAlert({
-        type: "success",
-        message:
-          i18n.language === "zh" ? "角色绑定成功" : "Roles bound successfully",
+      addMessage({
+        type: "info",
+        title: t("settings.account.role_bind_success"),
+        tag: "account",
       });
-      setTimeout(() => setGlobalAlert(null), 5000);
     } catch (error) {
       logger.error("Failed to save roles: " + error, "Account");
       setLoginError(
@@ -2323,8 +2312,12 @@ export default function AccountPage() {
         window.dispatchEvent(new CustomEvent("accountChanged"));
       }
     } catch (error) {
-      setGlobalAlert({ type: "danger", message: String(error) });
-      setTimeout(() => setGlobalAlert(null), 5000);
+      addMessage({
+        type: "urgent",
+        title: t("settings.account.role_save_failed"),
+        body: String(error),
+        tag: "account",
+      });
     } finally {
       setSavingRoleKey(null);
     }
@@ -2606,23 +2599,6 @@ export default function AccountPage() {
 
   return (
     <div className="max-w-6xl mx-auto space-y-8 pb-12 relative">
-      {/* 全局 Alert - 浮动覆盖 */}
-      {globalAlert && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 animate-slide-down">
-          <GlassAlert
-            status={globalAlert.type}
-            className="shadow-lg min-w-[300px] max-w-[500px] rounded-xl"
-          >
-            <GlassAlert.Indicator />
-            <GlassAlert.Content>
-              <GlassAlert.Description>
-                {globalAlert.message}
-              </GlassAlert.Description>
-            </GlassAlert.Content>
-          </GlassAlert>
-        </div>
-      )}
-
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
         <div className="min-w-0">
@@ -3854,11 +3830,6 @@ export default function AccountPage() {
                   </div>
                 </div>
               </div>
-              {loginError && (
-                <p className="text-sm text-danger-text" role="alert">
-                  {loginError}
-                </p>
-              )}
             </div>
           ) : isRoleSelectionOpen && availableRoles.length > 0 ? (
             // 角色选择界面
@@ -4094,38 +4065,10 @@ export default function AccountPage() {
                 })}
               </div>
 
-              {loginError && (
-                <p className="text-sm text-danger-text" role="alert">
-                  {loginError}
-                </p>
-              )}
             </div>
           ) : !loginMethod ? (
             // 登录方式选择（重新登录时也走这里：只需选择方式，不必输入手机号）
             <div className="space-y-4">
-              {reloginMismatchUserId && (
-                <GlassAlert status="danger">
-                  <GlassAlert.Indicator />
-                  <GlassAlert.Content>
-                    <GlassAlert.Description>
-                      {t("settings.account.relogin_mismatch", {
-                        actual: reloginMismatchUserId,
-                      })}
-                    </GlassAlert.Description>
-                  </GlassAlert.Content>
-                </GlassAlert>
-              )}
-
-              {reloginTarget && (
-                <GlassAlert status="warning">
-                  <GlassAlert.Indicator />
-                  <GlassAlert.Content>
-                    <GlassAlert.Description>
-                      {t("settings.account.relogin_desc")}
-                    </GlassAlert.Description>
-                  </GlassAlert.Content>
-                </GlassAlert>
-              )}
 
               {reloginTarget && (
                 <p className="text-xs text-muted">
@@ -4254,44 +4197,6 @@ export default function AccountPage() {
                 </svg>
                 {t("settings.account.back")}
               </button>
-
-              {/* 错误提示 */}
-              {loginError && (
-                <GlassAlert status="danger">
-                  <GlassAlert.Indicator />
-                  <GlassAlert.Content>
-                    <GlassAlert.Description>
-                      {loginError}
-                    </GlassAlert.Description>
-                  </GlassAlert.Content>
-                </GlassAlert>
-              )}
-
-              {/* 发送验证码成功提示 */}
-              {codeSentSuccess && (
-                <GlassAlert status="success">
-                  <GlassAlert.Indicator />
-                  <GlassAlert.Content>
-                    <GlassAlert.Description>
-                      {i18n.language === "zh"
-                        ? "验证码已发送，请注意查收"
-                        : "Verification code sent"}
-                    </GlassAlert.Description>
-                  </GlassAlert.Content>
-                </GlassAlert>
-              )}
-
-              {/* 新设备验证提示 */}
-              {isNewDeviceVerify && (
-                <GlassAlert status="warning">
-                  <GlassAlert.Indicator />
-                  <GlassAlert.Content>
-                    <GlassAlert.Description>
-                      {t("settings.account.new_device_verify_hint")}
-                    </GlassAlert.Description>
-                  </GlassAlert.Content>
-                </GlassAlert>
-              )}
 
               {isNewDeviceVerify ? (
                 // 新设备验证方式选择
@@ -4431,18 +4336,6 @@ export default function AccountPage() {
                 {t("settings.account.back")}
               </button>
 
-              {/* 错误提示 */}
-              {loginError && (
-                <GlassAlert status="danger">
-                  <GlassAlert.Indicator />
-                  <GlassAlert.Content>
-                    <GlassAlert.Description>
-                      {loginError}
-                    </GlassAlert.Description>
-                  </GlassAlert.Content>
-                </GlassAlert>
-              )}
-
               {!showOtpInput ? (
                 // 第一步：输入手机号
                 <div className="flex flex-col gap-4">
@@ -4574,11 +4467,10 @@ export default function AccountPage() {
                         className="text-foreground underline cursor-pointer"
                         onClick={async () => {
                           if (countdown > 0) {
-                            alert(
-                              i18n.language === "zh"
-                                ? `请等待 ${countdown} 秒`
-                                : `Wait ${countdown}s`,
-                            );
+                            addMessage({
+                              type: "warn",
+                              title: t("settings.account.resend_wait", { seconds: countdown }),
+                            });
                             return;
                           }
 
@@ -4589,11 +4481,11 @@ export default function AccountPage() {
                               type: 2,
                             });
                             if (success) {
-                              alert(
-                                i18n.language === "zh"
-                                  ? "已重新发送"
-                                  : "Resent",
-                              );
+                              addMessage({
+                                type: "info",
+                                title: t("settings.account.code_resent"),
+                                tag: "account:code",
+                              });
                               // 重置倒计时
                               setCountdown(60);
                               const timer = setInterval(() => {
@@ -4606,14 +4498,19 @@ export default function AccountPage() {
                                 });
                               }, 1000);
                             } else {
-                              alert(
-                                i18n.language === "zh" ? "发送失败" : "Failed",
-                              );
+                              addMessage({
+                                type: "urgent",
+                                title: t("settings.account.code_send_failed"),
+                                tag: "account:code",
+                              });
                             }
                           } catch (error) {
-                            alert(
-                              i18n.language === "zh" ? "发送出错" : "Error",
-                            );
+                            addMessage({
+                              type: "urgent",
+                              title: t("settings.account.code_send_failed"),
+                              body: String(error),
+                              tag: "account:code",
+                            });
                           }
                         }}
                       >
@@ -4639,28 +4536,6 @@ export default function AccountPage() {
           ) : (
             // 扫码登录界面
             <div className="space-y-4">
-              {reloginTarget && (
-                <GlassAlert status="warning">
-                  <GlassAlert.Indicator />
-                  <GlassAlert.Content>
-                    <GlassAlert.Description>
-                      {t("settings.account.relogin_desc")}
-                    </GlassAlert.Description>
-                  </GlassAlert.Content>
-                </GlassAlert>
-              )}
-
-              {/* 错误提示 */}
-              {loginError && (
-                <GlassAlert status="danger">
-                  <GlassAlert.Indicator />
-                  <GlassAlert.Content>
-                    <GlassAlert.Description>
-                      {loginError}
-                    </GlassAlert.Description>
-                  </GlassAlert.Content>
-                </GlassAlert>
-              )}
 
               {isLoggingIn ? (
                 <div className="flex flex-col items-center justify-center gap-4 py-10">

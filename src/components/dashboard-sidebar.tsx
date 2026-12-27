@@ -616,6 +616,7 @@ export const Sidebar = ({
           categoryZh: "导航",
         },
 
+
         // Dashboard page content
         {
           id: "dashboard-welcome",
@@ -2458,6 +2459,7 @@ export const Sidebar = ({
                       )}
                     </div>
                   );
+
 
                 default: {
                   // 插件贡献的导航项（plugin:<pluginId>:<pageId>）

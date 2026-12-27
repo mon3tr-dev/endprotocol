@@ -76,6 +76,7 @@
 | `account_token_{userId}` | `device_token` | `set_device_token_for_user` | 设备绑定令牌 |
 | `account_token_{userId}` | `phone` | `set_phone_for_user` | 用户手机号，PII |
 | `role_u8token_{roleId}` | `token` | **已废弃**（仅保留登记以便清理） | 旧版按角色的抽卡令牌；启动时删除 |
+| `cloud_session` | `token` | `src-tauri/src/services/cloud_service.rs`（`store_auth_response` / `save_session`） | EndProtocol Cloud 的 Bearer 会话令牌，30 天有效 |
 | `proxy_config` | `username` | `commands/config.rs` → `set_proxy_config` | 代理服务器账号 |
 | `proxy_config` | `password` | 同上 | 代理服务器口令 |
 | `proxy_config` | `host` | 同上 | 网络拓扑信息（弱机密） |
@@ -95,6 +96,8 @@
 | `account_token_{userId}` | `roles` | 角色绑定关系（userId / serverId / roleId / app / bindingUid / channelMasterId / channelName / u8Authorized） |
 | `did_cache` | 整值 | 数美设备指纹 |
 | `account_list` | 整值 | 账户 ID 列表 |
+| `cloud_session` | `user` / `expiresAt` / `baseUrl` | 云端账户资料缓存、会话过期时间与绑定的服务地址（明文便于界面展示；`token` 子字段仍按机密剥离） |
+| `cloud_config` | `baseUrl` | 自托管云服务地址（非机密） |
 
 ### 3.3 C 类 · 非机密（保持明文）
 
@@ -109,7 +112,7 @@
 `system_resource_defaults_version`、`card_startup_tasks`、`tray_user_info`、
 `tray_user_role_id`、`skland_games_cache`、`update_channel`、`update_source`、
 `cache_mode`、`cache_max_entries`、`cache_max_size_mb`、`capture_autostart`、
-`game_playtime_total_seconds`、`game_playtime_total_seconds_arknights`、`log_level`
+`game_playtime_total_seconds`、`game_playtime_total_seconds_arknights`、`log_level`、`cloud_config`、`cloud_session.user`、`cloud_session.expiresAt`、`cloud_session.baseUrl`
 
 ## 4. 新增机密字段的流程
 
@@ -203,6 +206,7 @@ user    = {配置键}::{子字段}
 |---|---|
 | `src-tauri/src/services/secret_registry.rs` | 机密字段登记表（唯一判定来源）+ 单元测试 |
 | `src-tauri/src/services/secret_store.rs` | 凭据库封装 + 降级链（加密文件后端） |
+| `src-tauri/src/services/cloud_service.rs` | 云端会话读写（`cloud_session` / `cloud_config`）与 Cloud API 客户端 |
 | `src-tauri/src/services/config_service.rs` | 配置读写，机密字段分流，v1→v2 迁移 |
 | `src-tauri/src/commands/config.rs` | 配置命令；过滤对外视图、拒写机密键 |
 | `src-tauri/src/utils/redact.rs` | 日志脱敏（URL query、key=value 片段） |

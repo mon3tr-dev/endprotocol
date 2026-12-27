@@ -4,7 +4,8 @@ import { useNavigate } from "react-router-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { MorphIcon } from "morphicons/react";
 import { AlertTriangle, Copy, Download, FolderOpen, RotateCcw, UserRound, X } from "lucide";
-import { GlassAlert, GlassButton } from "@/components/ui/glass";
+import { GlassButton } from "@/components/ui/glass";
+import { addMessage } from "@/utils/messageStore";
 import { GlassModalCompound as GlassModal } from "@/components/ui/modal";
 import {
   acknowledgeCrashReports,
@@ -50,6 +51,28 @@ export function CrashDetails({ report }: CrashDetailsProps) {
       ? Math.max(1, Math.round(Math.abs(report.api.clock_skew_seconds) / 60))
       : null;
   const summary = report.api && report.detail ? report.detail : report.message;
+  const fingerprintFailures =
+    report.api?.kind === "device_fingerprint"
+      ? report.api.consecutive_failures
+      : null;
+
+  useEffect(() => {
+    if (clockSkewMinutes != null) {
+      addMessage({
+        type: "warn",
+        title: t("crash.api_clock_body", { minutes: clockSkewMinutes }),
+        tag: `crash:clock:${report.id}`,
+      });
+    }
+    if (fingerprintFailures != null) {
+      addMessage({
+        type: "warn",
+        title: t("crash.api_fingerprint_body", { count: fingerprintFailures }),
+        tag: `crash:fp:${report.id}`,
+      });
+    }
+  }, [clockSkewMinutes, fingerprintFailures, report.id, t]);
+
   const technicalDetails = [
     `${t("crash.details_message")}: ${report.message}`,
     report.detail ? `${t("crash.details_detail")}: ${report.detail}` : "",
@@ -78,29 +101,7 @@ export function CrashDetails({ report }: CrashDetailsProps) {
         </div>
       </div>
 
-      {clockSkewMinutes != null && (
-        <GlassAlert status="warning">
-          <GlassAlert.Indicator />
-          <GlassAlert.Content>
-            <GlassAlert.Description>
-              {t("crash.api_clock_body", { minutes: clockSkewMinutes })}
-            </GlassAlert.Description>
-          </GlassAlert.Content>
-        </GlassAlert>
-      )}
 
-      {report.api?.kind === "device_fingerprint" && (
-        <GlassAlert status="warning">
-          <GlassAlert.Indicator />
-          <GlassAlert.Content>
-            <GlassAlert.Description>
-              {t("crash.api_fingerprint_body", {
-                count: report.api.consecutive_failures,
-              })}
-            </GlassAlert.Description>
-          </GlassAlert.Content>
-        </GlassAlert>
-      )}
 
       <div>
         <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">

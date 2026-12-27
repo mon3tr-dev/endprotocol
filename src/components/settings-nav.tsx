@@ -126,6 +126,23 @@ export function buildSettingsSections({
             "follow",
           ],
         },
+        {
+          id: "settings-feed-download-dir",
+          labelKey: "settings.general.feed_download_dir",
+          keywords: [
+            "feed",
+            "下载",
+            "download",
+            "图片",
+            "image",
+            "文件夹",
+            "folder",
+            "目录",
+            "directory",
+            "保存",
+            "save",
+          ],
+        },
         ...(supportsTray
           ? [
               {

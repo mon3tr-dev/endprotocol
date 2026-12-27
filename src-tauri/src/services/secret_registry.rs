@@ -88,6 +88,11 @@ pub const SECRET_FIELDS: &[SecretField] = &[
         key: "role_u8token_*",
         field: "token",
     },
+    // ---- 云端签到会话 ----
+    SecretField {
+        key: "cloud_session",
+        field: "token",
+    },
     // ---- 网络代理凭据 ----
     SecretField {
         key: "proxy_config",
@@ -248,6 +253,19 @@ mod tests {
         }
         // 角色令牌的配置键不属于账号键，两者不要互相串味
         assert!(!matches_secret_key("account_role_u8token"));
+    }
+
+    #[test]
+    fn cloud_session_token_is_secret() {
+        assert!(matches_secret_key("cloud_session"));
+        assert!(is_secret_field("cloud_session", "token"));
+        // 会话元数据（用户信息 / 过期时间 / 绑定的服务地址）保持明文，便于界面展示
+        for f in ["user", "expiresAt", "baseUrl"] {
+            assert!(
+                !is_secret_field("cloud_session", f),
+                "expected {f} to stay plaintext"
+            );
+        }
     }
 
     #[test]

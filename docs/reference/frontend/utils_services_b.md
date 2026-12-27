@@ -1063,3 +1063,56 @@
 - 无 `invoke`（经 `@/utils/configService` 的 `getConfig`/`setConfig`）、无 Tauri 事件、无 HTTP 端点。
 - 配置键：`oobe_completed`、`oobe_version`、`oobe_completed_at`、`oobe_guide_completed`（`app_config.json`）。`main.tsx` 启动时以 `oobe_completed !== true` 判定 `needsOobe`；`OobeFlow` 完成时调用 `completeOobe()`；主界面 `AppGuide` 在引导看完或跳过时调用 `completeOobeGuide()`。
 - 重播：开发者页派发 `OOBE_REPLAY_EVENT` / `OOBE_GUIDE_REPLAY_EVENT`；重播不改写完成标记，`AppGuide` 重播结束时会再次调用 `completeOobeGuide()`，OOBE 重播结束时由 `OobeFlow` 调用 `completeOobe()` 刷新完成时间。
+
+## `src/utils/imageDownloadService.ts`
+
+Feed 图片下载（原图保存到指定文件夹）的前端服务。
+
+| 符号 | 说明 |
+|---|---|
+| `IMAGE_DOWNLOAD_DIR_KEY` | 配置键 `feed_image_download_dir`（与后端 `FEED_DOWNLOAD_DIR_KEY` 同值）；空串 = 使用默认目录 `图片/EndProtocol/Feed` |
+| `getImageDownloadDir()` | `invoke("get_feed_download_dir")`，返回当前生效目录（后端已回落默认值）；失败返回空串 |
+| `setImageDownloadDir(dir)` | 空串走 `removeConfig`（恢复默认），否则 `setConfig` 写入 |
+| `pickImageDownloadDir()` | `invoke("pick_feed_download_dir")`，取消 / 移动端返回 `null` |
+| `downloadImageToFolder(url)` | `invoke("download_feed_image", { url })`，成功返回 `{ ok: true, path, fileName, directory }`，失败返回 `{ ok: false, message }` |
+
+
+## `src/utils/cloudService.ts`
+
+**职责**：EndProtocol Cloud 的前端服务封装（413 行）。全部通过 Tauri `invoke` 调用后端 18 个 `cloud_*` 命令，统一返回显式失败结果 `CloudResult<T>`；不在前端持久化 token，也不直接发 HTTP 请求。包含登录后同步差异查询与覆盖本地封装。
+
+**导出**：类型 `CloudGame`、`CloudCheckinStatus`、`CloudRunKind`、`CloudRunStatus`、`CloudUser`、`CloudConfig`、`CloudTurnstileConfig`、`CloudUploadConfig`、`CloudHealth`、`CloudAuthResponse`、`CloudMeResponse`、`CloudConsent`、`CloudDataAccount`、`CloudDataSummary`、`CloudUploadResponse`、`CloudRevokeResponse`、`CloudScheduleInfo`、`CloudRoleStats`、`CloudRunSummary`、`CloudOverview`、`CloudRole`、`CloudRoleListResponse`、`CloudRunItem`、`CloudRunDetailResponse`、`CloudCheckinListResponse`、`CloudSyncAccountDiff`、`CloudSyncStatus`、`CloudOverwriteLocalResponse`、`CloudResult<T>`；函数 `cloudGetConfig`、`cloudSetBaseUrl`、`cloudHealth`、`cloudRegister`、`cloudLogin`、`cloudLogout`、`cloudMe`、`cloudUpdateMe`、`cloudGetData`、`cloudUploadData`、`cloudDeleteData`、`cloudGetOverview`、`cloudListRoles`、`cloudUpdateRole`、`cloudSyncStatus`、`cloudSyncOverwriteLocal`、`cloudListCheckins`、`cloudGetCheckin`。
+
+**主要依赖**：`@tauri-apps/api/core`（`invoke`）、`@/utils/logger`（失败时 `logger.warn`）。
+
+### 导出符号表
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `CloudSyncAccountDiff` / `CloudSyncStatus` / `CloudOverwriteLocalResponse` | cloudService.ts:348 / 361 / 378 | 同步差异与覆盖本地响应类型 |
+| `CloudResult<T>` | :216 | 显式结果联合：`{ ok: true; value: T } \| { ok: false; error: string }` |
+| `call` / `fail`（私有） | :226 / :220 | `call(action, command, args)` 统一 `invoke<T>(command, args)`，异常交给 `fail` 记录 `logger.warn` 并返回错误文案 |
+| `cloudGetConfig` | :239 | `cloud_get_config` → 当前/默认服务地址与本地会话状态 |
+| `cloudSetBaseUrl` | :243 | `cloud_set_base_url`，参数 `baseUrl` |
+| `cloudHealth` | :249 | `cloud_health`，可选临时 `baseUrl` |
+| `cloudRegister` | :255 | `cloud_register`，`email` / `password` / 可选 `displayName`、`turnstileToken` |
+| `cloudLogin` | :269 | `cloud_login`，`email` / `password` / 可选 `turnstileToken` |
+| `cloudLogout` | :281 | `cloud_logout` |
+| `cloudMe` | :285 | `cloud_me` |
+| `cloudUpdateMe` | :289 | `cloud_update_me`，可选 `displayName` / `cloudEnabled` |
+| `cloudGetData` | :299 | `cloud_get_data`（云端数据摘要，不含凭据） |
+| `cloudUploadData` | :303 | `cloud_upload_data`，`consent` / `consentVersion` / 可选 `autoSignRoleIds` |
+| `cloudDeleteData` | :315 | `cloud_delete_data`（撤回同意并清云端数据） |
+| `cloudGetOverview` | :319 | `cloud_get_overview` |
+| `cloudListRoles` | :323 | `cloud_list_roles`，可选 `limit` / `offset` / `game` / `status` / `cloudSign` / `search` |
+| `cloudUpdateRole` | :341 | `cloud_update_role`，`roleKey` / `cloudSign` |
+| `cloudSyncStatus` | :385 | `cloud_sync_status`（本地与云端差异摘要） |
+| `cloudSyncOverwriteLocal` | :389 | `cloud_sync_overwrite_local`（用云端配置覆盖本地凭据） |
+| `cloudListCheckins` | :395 | `cloud_list_checkins`，可选 `limit` / `offset` / `kind` / `status` |
+| `cloudGetCheckin` | :409 | `cloud_get_checkin`，参数 `runId` |
+
+**备注**：
+- 全部命令经私有 `call(action, command, args)` 以第二参数动态传入命令名，`ipc_index.md` 的字面量扫描无法捕获，已人工补录 18 行（调用方均指向本文件）。
+- 页面侧仅内置插件 `src/plugins/builtin/cloud/CloudPage.tsx` 使用本服务；Turnstile 公开配置来自 `cloudHealth` 返回的 `turnstile.siteKey`。
+- 无手动签到封装（已移除 `cloudCreateCheckin`）；仅客户端上传与同步读取，`cloudUploadData` / `cloudSyncOverwriteLocal` 对应的后端请求均附带 `X-EndProtocol-Client: endprotocol`。
+

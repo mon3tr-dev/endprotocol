@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ImageDownloadButton } from "@/components/ui/image-download-button";
 import { ImageViewer } from "@/components/ui/image-viewer";
 import { useCachedImage } from "@/hooks/useCachedImage";
 import { toCount, type FeedComment } from "@/types/feed";
@@ -65,41 +66,51 @@ export function FeedCommentImages({ comment }: { comment: FeedComment }) {
             ? Math.round((singleHeight * size.width) / size.height)
             : 0;
           return (
-            <button
+            <div
               key={image.id || `${image.url}-${index}`}
-              type="button"
-              aria-label={label}
-              aria-haspopup="dialog"
-              title={label}
-              onClick={(event) =>
-                setViewer({
-                  index,
-                  origin: event.currentTarget.getBoundingClientRect(),
-                })
-              }
               className={
                 multi
                   ? // Tailwind 的 calc() 里减号两侧必须有空格（写成 `100%-0.75rem`
                     // 整条声明无效 → 宽度塌成内容宽，方格排不开）。
-                    "relative aspect-square w-[calc((100%_-_0.75rem)/3)] cursor-pointer overflow-hidden rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
-                  : "relative max-h-64 max-w-full cursor-pointer self-start overflow-hidden rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                    "relative aspect-square w-[calc((100%_-_0.75rem)/3)] overflow-hidden rounded-lg"
+                  : "relative w-fit max-h-64 max-w-full self-start overflow-hidden rounded-lg"
               }
               style={single ? { width: singleWidth, height: singleHeight } : undefined}
             >
-              <CommentArtwork
-                url={thumb}
-                fallbackUrl={url}
-                alt={image.description || label}
-                square={multi}
-                width={size.width}
-                height={size.height}
+              <button
+                type="button"
+                aria-label={label}
+                aria-haspopup="dialog"
+                title={label}
+                onClick={(event) =>
+                  setViewer({
+                    index,
+                    origin: event.currentTarget.getBoundingClientRect(),
+                  })
+                }
+                className="block h-full w-full cursor-pointer rounded-lg bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+              >
+                <CommentArtwork
+                  url={thumb}
+                  fallbackUrl={url}
+                  alt={image.description || label}
+                  square={multi}
+                  width={size.width}
+                  height={size.height}
+                />
+                {hasCount ? (
+                  <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 text-sm font-medium text-white">
+                    {t("media_feed_page.more_images", { count: more })}
+                  </span>
+                ) : null}
+              </button>
+              {/* 评论图片同样支持一键保存原图（透明底纯图标，压在右上角）。 */}
+              <ImageDownloadButton
+                url={image.url}
+                size={13}
+                className="absolute right-0.5 top-0.5 z-[2] h-6 w-6"
               />
-              {hasCount ? (
-                <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 text-sm font-medium text-white">
-                  {t("media_feed_page.more_images", { count: more })}
-                </span>
-              ) : null}
-            </button>
+            </div>
           );
         })}
       </div>

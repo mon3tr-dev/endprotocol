@@ -458,14 +458,12 @@ export default function DeveloperPage() {
       pushGlobalAlert(
         "success",
         `${t("crash.action_exported")}: ${path}`,
-        5000,
       );
     } catch (error) {
       logError("Failed to export diagnostics:", error);
       pushGlobalAlert(
         "danger",
         t("crash.export_failed", { error: String(error) }),
-        6000,
       );
     } finally {
       setIsExportingDiagnostics(false);

@@ -738,6 +738,16 @@ impl AccountService {
         None
     }
 
+    /// 清除全部账户缓存（云端覆盖本地后刷新使用）。
+    pub fn clear_all_account_caches(&self) {
+        if let Ok(mut full_cache) = self.account_list_cache.lock() {
+            full_cache.clear();
+        }
+        if let Ok(mut summary_cache) = self.account_summary_cache.lock() {
+            summary_cache.clear();
+        }
+    }
+
     /// 清除指定用户的账户缓存 (包括完整版和精简版)
     pub fn clear_account_cache(&self, user_id: &str) {
         let mut full_cache = self.account_list_cache.lock().unwrap();

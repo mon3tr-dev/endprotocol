@@ -1,7 +1,7 @@
 # Tauri 命令层（IPC 入口）— 文件功能参考
 
 > 逐文件精读源码生成。行号基于当前工作区版本，仅用于快速定位。
-> 覆盖范围：`src-tauri/src/commands/` 下 18 个命令文件（另有 `mod.rs` 共 19 个 `.rs`），当前参考表收录 **141 个不同命令名**；源码含 145 处命令注解（`capture_screen`、`finish_screen_pick`、`download_android_apk`、`run_installer`、`save_tab_snapshot` 各有 `cfg` 门控的两个版本，按名去重后为 140）。另有 APK 安装插件命令，见 [`apk-installer` 插件](bootstrap.md#src-tauri-plugins-apk-installer)。注册入口见 `src-tauri/src/lib.rs` 的 `generate_handler!`。
+> 覆盖范围：`src-tauri/src/commands/` 下 24 个命令文件（另有 `mod.rs` 共 25 个 `.rs`），当前参考表收录 **250 个不同命令名**；源码含 271 处命令注解（平台 `cfg` 门控的重复版本按名去重）。另有 APK 安装插件命令，见 [`apk-installer` 插件](bootstrap.md#src-tauri-plugins-apk-installer)。注册入口见 `src-tauri/src/lib.rs` 的 `generate_handler!`。
 
 > **平台门控（Android/iOS）**：命令名集合在桌面与移动端**完全一致**（`generate_handler!` 不按平台裁剪），差异只在实现——桌面专属能力在移动端是返回明确错误的 stub，共 5 组：`launcher_browse_folder` / `pick_steam_icon` / `pick_steam_icon_source`（`rfd` 对话框）、`check_update_endpoint` / `install_update_endpoint`（updater 插件）、`capture_screen` / `finish_screen_pick`（GDI 取色）、`save_tab_snapshot`（PrintWindow 快照）、`minimize_window` / `toggle_maximize_window`（窗口化语义，移动端 no-op）。完整差异表见 [docs/development.md](../../development.md) §2.1。
 
@@ -183,6 +183,24 @@
 | `save_tab_snapshot` | commands/window.rs:80/102 | `app: AppHandle<R>`、`tab_id: String`、`x/y/width/height: u32` | `Result<String, String>` | Windows：PrintWindow 截主窗口客户区 → 裁切 → PNG 存 `snapshots/<tab_id>-<ts>.png`（同 tab 旧文件清理），返回路径；非 Windows 返回不支持 |
 | `delete_tab_snapshot` | commands/window.rs:115 | `tab_id: String` | `Result<(), String>` | 删除该标签页的全部快照文件 |
 | `get_system_snapshot` | commands/system_resource.rs:9 | `state: State<Arc<Mutex<SystemResourceService>>>` | `Result<SystemSnapshot, String>` | `SystemResourceService::snapshot`（`spawn_blocking`；sysinfo + nvidia-smi） |
+| `cloud_get_config` | commands/cloud.rs:15 | `state` | `serde_json::Value` | `CloudService::get_config_payload`（服务地址、默认地址、本地会话状态） |
+| `cloud_set_base_url` | commands/cloud.rs:21 | `state`、`base_url: String` | `Result<serde_json::Value, String>` | `CloudService::set_base_url`（地址变化时清除旧会话） |
+| `cloud_health` | commands/cloud.rs:30 | `state`、`base_url: Option<String>` | `Result<serde_json::Value, String>` | `CloudService::health`（可先测临时地址） |
+| `cloud_register` | commands/cloud.rs:39 | `state`、`email`、`password`、`display_name?`、`turnstile_token?` | `Result<serde_json::Value, String>` | `CloudService::register` |
+| `cloud_login` | commands/cloud.rs:59 | `state`、`email`、`password`、`turnstile_token?` | `Result<serde_json::Value, String>` | `CloudService::login` |
+| `cloud_logout` | commands/cloud.rs:73 | `state` | `Result<serde_json::Value, String>` | `CloudService::logout`（忽略服务端失败并清本地会话） |
+| `cloud_me` | commands/cloud.rs:79 | `state` | `Result<serde_json::Value, String>` | `CloudService::me` |
+| `cloud_update_me` | commands/cloud.rs:85 | `state`、`display_name?`、`cloud_enabled?` | `Result<serde_json::Value, String>` | `CloudService::update_me` |
+| `cloud_get_data` | commands/cloud.rs:98 | `state` | `Result<serde_json::Value, String>` | `CloudService::get_data` |
+| `cloud_upload_data` | commands/cloud.rs:104 | `state`、`consent: bool`、`consent_version: String`、`auto_sign_role_ids?` | `Result<serde_json::Value, String>` | `CloudService::upload_data`（收集本地账户并附带 `X-EndProtocol-Client: endprotocol` 上传） |
+| `cloud_delete_data` | commands/cloud.rs:118 | `state` | `Result<serde_json::Value, String>` | `CloudService::delete_data` |
+| `cloud_get_overview` | commands/cloud.rs:124 | `state` | `Result<serde_json::Value, String>` | `CloudService::overview` |
+| `cloud_list_roles` | commands/cloud.rs:130 | `state`、`limit?`、`offset?`、`game?`、`status?`、`cloud_sign?`、`search?` | `Result<serde_json::Value, String>` | `CloudService::list_roles` |
+| `cloud_update_role` | commands/cloud.rs:154 | `state`、`role_key: String`、`cloud_sign: bool` | `Result<serde_json::Value, String>` | `CloudService::update_role` |
+| `cloud_sync_status` | commands/cloud.rs:167 | `state` | `Result<serde_json::Value, String>` | `CloudService::sync_status`（比较本地与云端差异） |
+| `cloud_sync_overwrite_local` | commands/cloud.rs:173 | `state`、`account_service` | `Result<serde_json::Value, String>` | `CloudService::sync_overwrite_local`，随后清空账号缓存 |
+| `cloud_list_checkins` | commands/cloud.rs:184 | `state`、`limit?`、`offset?`、`kind?`、`status?` | `Result<serde_json::Value, String>` | `CloudService::list_checkins` |
+| `cloud_get_checkin` | commands/cloud.rs:199 | `state`、`run_id: String` | `Result<serde_json::Value, String>` | `CloudService::get_checkin` |
 | `browser_go_back` | commands/browser.rs:36 | `app: AppHandle<R>`、`webview_label: String` | `Result<(), String>` | `app.get_webview(label)` → `webview.eval("window.history.back();")` |
 | `browser_go_forward` | commands/browser.rs:48 | `app`、`webview_label: String` | `Result<(), String>` | `webview.eval("window.history.forward();")` |
 | `browser_reload` | commands/browser.rs:63 | `app`、`webview_label: String` | `Result<(), String>` | `webview.reload()`（重跑初始化脚本并触发 on_page_load） |
@@ -192,7 +210,7 @@
 ---
 
 ## `src-tauri/src/commands/mod.rs`
-**职责**：纯模块声明文件，导出 `account`、`arknights`、`attendance`、`browser`、`capture`、`card_config`、`color_picker`、`config`、`diagnostics`、`gacha`、`image`、`launcher`、`logs`、`proxy`、`startup`、`system_resource`、`tray`、`updater`、`window` 共 19 个子模块。无命令定义，无逻辑。
+**职责**：纯模块声明文件，导出 `account`、`arknights`、`attendance`、`browser`、`capture`、`card_config`、`cloud`、`color_picker`、`config`、`diagnostics`、`feed`、`feed_web`、`gacha`、`image`、`launcher`、`logs`、`ocr`、`plugin`、`proxy`、`startup`、`system_resource`、`tray`、`updater`、`window` 共 24 个子模块。无命令定义，无逻辑。
 
 ## `src-tauri/src/commands/startup.rs`
 **职责**：静默游戏启动命令的配置、命令行文本、Windows `.lnk` 快捷方式，以及 Steam 第三方游戏条目的参数弹窗支撑（默认值、图标提取、写入）。Steam 条目允许在 Steam 运行时写入（写完需重启 Steam 才可见）。
@@ -700,6 +718,14 @@
 - 参数：`url: String`、`cache_dir: String`、`sub_dir: String`
 - 返回：`Result<String, String>`（本地文件路径）
 - 逻辑：① 空 URL 报错；② `file://` / `http://asset.localhost` 开头视为已本地化直接返回；③ `extract_filename_from_url` 去查询串取最后一段路径作文件名；④ `sub_dir` 为空时先 `resolve_url_subdir(&url)`（URL 注册表）定子目录，未命中则遍历 `all_sub_dir_names()` 扫描已有缓存命中即返回，仍无则回退 `misc`；⑤ `fs::create_dir_all` 建目录，文件已存在直接返回；⑥ 用 `reqwest` + `capture::send` GET（带 `Referer: https://game.skland.com/`）下载、写盘、返回路径。
+
+### `download_feed_image` / `get_feed_download_dir` / `pick_feed_download_dir`
+- 位置：image.rs（`download_feed_image` async；另两个同步）
+- 参数：`download_feed_image(state: State<Arc<Mutex<ConfigService>>>, url: String)`；其余无参（`pick_feed_download_dir` 在桌面端用 rfd 原生目录选择框，移动端 stub 报错）
+- 返回：`download_feed_image` → `Result<FeedImageDownload, String>`（`{ path, fileName, directory }`，camelCase）；`get_feed_download_dir` → `Result<String, String>`；`pick_feed_download_dir` → `Result<Option<String>, String>`
+- 配置键：**`feed_image_download_dir`**（空串 / 未设置回落到默认 `图片/EndProtocol/Feed`，无图片目录时退回应用数据目录 `feed_downloads`）
+- 逻辑：校验 http(s) URL → 读取配置目录并 `create_dir_all` → 从 URL 取文件名（清理非法字符，无扩展名补 `.webp`）→ 与 `download_image` 相同的 `reqwest` + `capture::send` GET（带 `Referer: https://game.skland.com/`）→ 校验 HTTP 状态与空响应 → 目标重名自动追加 ` (1)` 后缀（不覆盖已有文件）→ 写盘并返回最终路径。**不写图片缓存目录**。
+- 调用方：`src/utils/imageDownloadService.ts` → `src/components/ui/image-download-button.tsx`（详情舞台 / 正文插图 / 评论图片 / 大图查看器顶栏）；设置页经 `get_feed_download_dir` / `pick_feed_download_dir` 展示与选择目录。
 
 ### `get_backgrounds_dir`
 - 位置：image.rs:313（同步）；参数：无；返回：`Result<String, String>`；逻辑：`paths::backgrounds_dir()` + `log_info!`。
@@ -1409,9 +1435,38 @@ Tauri 的 `emit` 每次调用就是一次 webview 的 `evaluate_script`：序列
 评论正文与帖子编辑器使用不同序列化格式：评论是旧版 `format` + slices；作品正文
 是 Redocx block-map document。序列化与校验测试位于 `feed_web_service.rs` 的 tests。
 
+## `src-tauri/src/commands/cloud.rs`
+
+**职责**：EndProtocol Cloud 的 IPC 门面（206 行 / 18 个命令）。除 `cloud_get_config` 为同步读取配置外，其余均为 async，统一把 `AppError` 经 `map_error` → `error_message` 转为单行 `String` 错误；服务本体见 [`services_cloud.md`](services_cloud.md)。`CloudState<'a> = State<'a, Arc<CloudService>>`。
+
+| 命令 | 位置 | 参数（除 `state`） | 底层调用 | 返回 |
+|---|---|---|---|---|
+| `cloud_get_config` | :15 | — | `CloudService::get_config_payload` | `serde_json::Value`（同步，不失败） |
+| `cloud_set_base_url` | :21 | `base_url` | `set_base_url` | `Result<Value, String>`（地址变化清除旧会话） |
+| `cloud_health` | :30 | `base_url?` | `health`（可测临时地址，不要求登录） | `Result<Value, String>` |
+| `cloud_register` | :39 | `email, password, display_name?, turnstile_token?` | `register` | `Result<Value, String>`（Turnstile `register` action） |
+| `cloud_login` | :59 | `email, password, turnstile_token?` | `login` | `Result<Value, String>`（Turnstile `login` action） |
+| `cloud_logout` | :73 | — | `logout` | `Result<Value, String>` |
+| `cloud_me` | :79 | — | `me`（刷新缓存用户） | `Result<Value, String>` |
+| `cloud_update_me` | :85 | `display_name?, cloud_enabled?` | `update_me` | `Result<Value, String>` |
+| `cloud_get_data` | :98 | — | `get_data` | `Result<Value, String>` |
+| `cloud_upload_data` | :104 | `consent, consent_version, auto_sign_role_ids?` | `upload_data`（读取本地 `account_token_*` 后 `PUT /api/v1/data`） | `Result<Value, String>` |
+| `cloud_delete_data` | :118 | — | `delete_data` | `Result<Value, String>` |
+| `cloud_get_overview` | :124 | — | `overview` | `Result<Value, String>` |
+| `cloud_list_roles` | :130 | `limit?, offset?, game?, status?, cloud_sign?, search?` | `list_roles` | `Result<Value, String>` |
+| `cloud_update_role` | :154 | `role_key, cloud_sign` | `update_role` | `Result<Value, String>` |
+| `cloud_sync_status` | :167 | — | `sync_status`（比较本地与云端差异） | `Result<Value, String>` |
+| `cloud_sync_overwrite_local` | :173 | `account_service`（注入） | `sync_overwrite_local`，随后 `AccountService::clear_all_account_caches` | `Result<Value, String>` |
+| `cloud_list_checkins` | :184 | `limit?, offset?, kind?, status?` | `list_checkins` | `Result<Value, String>` |
+| `cloud_get_checkin` | :199 | `run_id` | `get_checkin` | `Result<Value, String>` |
+
+**备注**：参数命名按 Tauri 约定使用 snake_case，前端 `cloudService.ts` 通过 `invoke(command, args)` 传入对应的 camelCase 键；18 个命令全部在 `lib.rs` 的 `generate_handler!` 中注册，`CloudService` 作为 `Arc<CloudService>` managed state 注入。管理员/浏览器控制台不提供上传入口，上传仅经 `cloud_upload_data`；覆盖本地的完整云端配置经 `cloud_sync_overwrite_local` 读取。
+
+---
+
 ## 汇总
 
-- 命令总数：**208 个唯一命令**（含 `feed_web.rs` 26 个；223 处 `#[tauri::command]` 定义含平台 `cfg` 重复项，按名称去重）。IPC 对照见 [ipc_index.md](../ipc_index.md)。
+- 命令总数：**250 个唯一命令**（含 `cloud.rs` 18 个、`feed_web.rs` 26 个；271 处 `#[tauri::command]` 定义含平台 `cfg` 重复项，按名称去重）。IPC 对照见 [ipc_index.md](../ipc_index.md)。
 - 事件 emit：`launcher-progress`（launcher.rs）、`download-progress`（updater.rs）。
-- 关键配置键：`account_token_*`（含 `cred`/`token`/`hytoken`/`device_token`/`roles[]`/`user_info`；`roles[]` 内含 `bindingUid` 与 `u8Authorized`）、`selected_account_id`、`card_settings.{card_id}`、`tray_user_info`、`proxy_config`（代理设置，写入后同步刷新全局代理缓存），以及前端侧的 `system_resource_defaults` / `todo_lists` / `todo_defaults`（经 config 命令读写）；相关本地文件：`gacha_avatar_map.json`、`total.json`、`backgrounds/bg.webp`。
-- 主要状态（managed state）：`Arc<std::sync::Mutex<ConfigService>>`（config/tray/proxy 直接用）、`Arc<tokio::sync::Mutex<AccountService>>`（account/attendance/card_config/gacha）、`Arc<GachaService>`、`Arc<GameLauncherService>`（无外层锁，长任务由内部 `write_gate` 串行）、`Arc<std::sync::Mutex<SystemResourceService>>`（见 `lib.rs` 的 `setup`）。
+- 关键配置键：`account_token_*`（含 `cred`/`token`/`hytoken`/`device_token`/`roles[]`/`user_info`；`roles[]` 内含 `bindingUid` 与 `u8Authorized`）、`selected_account_id`、`card_settings.{card_id}`、`tray_user_info`、`proxy_config`（代理设置，写入后同步刷新全局代理缓存）、`cloud_config`（自托管地址）与 `cloud_session`（云端会话，`token` 为机密），以及前端侧的 `system_resource_defaults` / `todo_lists` / `todo_defaults`（经 config 命令读写）；相关本地文件：`gacha_avatar_map.json`、`total.json`、`backgrounds/bg.webp`。
+- 主要状态（managed state）：`Arc<std::sync::Mutex<ConfigService>>`（config/tray/proxy 直接用）、`Arc<tokio::sync::Mutex<AccountService>>`（account/attendance/card_config/gacha）、`Arc<CloudService>`（cloud）、`Arc<GachaService>`、`Arc<GameLauncherService>`（无外层锁，长任务由内部 `write_gate` 串行）、`Arc<std::sync::Mutex<SystemResourceService>>`（见 `lib.rs` 的 `setup`）。

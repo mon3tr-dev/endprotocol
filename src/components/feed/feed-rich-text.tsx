@@ -15,6 +15,7 @@ import type { FeedImage, FeedInlineRun } from "@/types/feed";
 import { useCachedImage } from "@/hooks/useCachedImage";
 import { logError } from "@/utils/logger";
 import { FeedDocumentImage } from "@/components/feed/feed-document-image";
+import { ImageDownloadButton } from "@/components/ui/image-download-button";
 import { useStickerImage } from "@/utils/stickerAssets";
 
 /**
@@ -395,17 +396,27 @@ export function FeedRichParagraphs({
         if (runs.length >= 1 && runs[0].kind === "image" && runs[0].image) {
           const image = runs[0].image;
           return (
-            <button
+            <div
               key={image.id || index}
-              type="button"
-              aria-label={image.description || "image"}
-              aria-haspopup="dialog"
-              disabled={!onOpenImage}
-              onClick={(event) => onOpenImage?.(image, event.currentTarget.getBoundingClientRect())}
-              className="block w-fit max-w-full self-start cursor-pointer rounded-lg bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+              className="relative w-fit max-w-full self-start"
             >
-              <FeedDocumentImage image={image} />
-            </button>
+              <button
+                type="button"
+                aria-label={image.description || "image"}
+                aria-haspopup="dialog"
+                disabled={!onOpenImage}
+                onClick={(event) => onOpenImage?.(image, event.currentTarget.getBoundingClientRect())}
+                className="block w-fit max-w-full cursor-pointer rounded-lg bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+              >
+                <FeedDocumentImage image={image} />
+              </button>
+              {/* 正文插图的快速下载：透明底纯图标，压在图片右上角，不占用正文版式。 */}
+              <ImageDownloadButton
+                url={image.url}
+                size={15}
+                className="absolute right-1 top-1 z-[1] h-7 w-7"
+              />
+            </div>
           );
         }
         if (runs[0].kind === "rule") return <RuleRun key={index} />;
