@@ -1,0 +1,352 @@
+import type { ComponentType, CSSProperties, ReactNode } from "react";
+
+/** 可本地化的文案：纯字符串或 `{ zh, en, ... }` 语言表。 */
+export type LocalizedText =
+  | string
+  | {
+      zh?: string;
+      en?: string;
+      [lang: string]: string | undefined;
+    };
+
+export function resolveLocalized(text: LocalizedText | undefined | null, lang = "zh"): string {
+  if (text === undefined || text === null) return "";
+  if (typeof text === "string") return text;
+  const short = lang.split("-")[0];
+  return text[lang] ?? text[short] ?? text.zh ?? text.en ?? Object.values(text).find(Boolean) ?? "";
+}
+
+// ========== 清单与运行时状态 ==========
+
+export interface PluginManifest {
+  id: string;
+  name: LocalizedText;
+  description?: LocalizedText;
+  version?: string;
+  author?: string;
+  entry?: string;
+  /** 外部 URL / data URL，或 `{ asset: "icon.png" }`（相对插件目录）。 */
+  icon?: string | { asset: string };
+  dependencies?: string[];
+  homepage?: string;
+}
+
+export type PluginSource = "external" | "builtin";
+
+export type PluginStatus = "discovered" | "loading" | "active" | "disabled" | "error";
+
+export interface PluginInfo {
+  id: string;
+  manifest: PluginManifest;
+  source: PluginSource;
+  /** 插件所在目录（外部插件）。 */
+  dir?: string;
+  dirName?: string;
+  status: PluginStatus;
+  enabled: boolean;
+  error?: string | null;
+  fingerprint?: string;
+  /** 找到插件模块时注册的 React 版本等附加信息（预留）。 */
+  version?: string;
+}
+
+// ========== 页面 / 槽位贡献 ==========
+
+export interface PluginPageProps {
+  pluginId: string;
+  pageId: string;
+  api: HostApi;
+}
+
+export interface PluginPageDefinition {
+  id: string;
+  /** 路由路径，必须以 `/` 开头且不能与内置路由冲突。 */
+  path: string;
+  name: LocalizedText;
+  description?: LocalizedText;
+  /** 图标名（宿主内置图标，如 `Chart` / `Gamepad` / `Star`）或 React 组件。 */
+  icon?: string | ComponentType<{ className?: string; size?: number }>;
+  order?: number;
+  /** 是否作为导航项显示，缺省 true。 */
+  nav?: boolean;
+  /** 允许显示该页面的游戏 id 列表；缺省或空数组表示对所有游戏可见。 */
+  games?: string[];
+  component: ComponentType<PluginPageProps>;
+}
+
+export interface RegisteredPage extends PluginPageDefinition {
+  pluginId: string;
+  pluginName: LocalizedText;
+  /** 侧栏导航键：`plugin:<pluginId>:<pageId>` */
+  navKey: string;
+}
+
+export interface PluginSlotProps {
+  pluginId: string;
+  api: HostApi;
+  props?: Record<string, unknown>;
+}
+
+export interface PluginSlotDefinition {
+  id: string;
+  /** 槽位名，如 `settings.sections`。 */
+  slot: string;
+  component: ComponentType<PluginSlotProps>;
+  order?: number;
+  props?: Record<string, unknown>;
+}
+
+export interface RegisteredSlot extends PluginSlotDefinition {
+  pluginId: string;
+}
+
+// ========== 插件游戏贡献 ==========
+
+export interface PluginGameBackground {
+  image_url: string | null;
+  video_url: string | null;
+}
+
+export interface PluginGameBanner {
+  image_url: string;
+  jump_url: string;
+}
+
+export interface PluginGameAnnouncement {
+  category: string;
+  title: string;
+  date: string;
+  jump_url: string;
+}
+
+export interface PluginGameSidebar {
+  media: string;
+  display_type: string;
+  title: string;
+  qr_url: string;
+  jump_url: string;
+  need_token: boolean;
+}
+
+export interface PluginGamePageData {
+  background: PluginGameBackground | null;
+  banners: PluginGameBanner[];
+  announcements: PluginGameAnnouncement[];
+  sidebars: PluginGameSidebar[];
+}
+
+export interface PluginGameChannel {
+  id: string;
+  label: LocalizedText;
+  short?: string;
+}
+
+export interface PluginGameStatusInfo {
+  installed?: boolean;
+  hasUpdate?: boolean;
+  localVersion?: string | null;
+  remoteVersion?: string | null;
+  running?: boolean;
+  message?: string | null;
+}
+
+export interface PluginGameActionArgs {
+  game: string;
+  installPath: string;
+  channel: string;
+  api: HostApi;
+}
+
+export interface PluginGameLauncherResult {
+  success?: boolean;
+  message?: string;
+}
+
+export interface PluginGameProgress {
+  downloaded?: number;
+  total?: number;
+  stage?: string;
+  currentFile?: string | null;
+}
+
+export interface PluginGameLauncher {
+  status?: (
+    args: PluginGameActionArgs,
+  ) => Promise<PluginGameStatusInfo> | PluginGameStatusInfo;
+  detectChannel?: (args: {
+    game: string;
+    installPath: string;
+    api: HostApi;
+  }) => Promise<string | null> | string | null;
+  launch?: (args: {
+    game: string;
+    installPath: string;
+    channel: string;
+    dx11?: boolean;
+    api: HostApi;
+  }) => Promise<PluginGameLauncherResult | void> | PluginGameLauncherResult | void;
+  stop?: (args: PluginGameActionArgs) => Promise<boolean | void> | boolean | void;
+  install?: (
+    args: PluginGameActionArgs & {
+      onProgress?: (progress: PluginGameProgress) => void;
+    },
+  ) => Promise<PluginGameLauncherResult | void> | PluginGameLauncherResult | void;
+  verify?: (
+    args: PluginGameActionArgs & {
+      onProgress?: (progress: PluginGameProgress) => void;
+    },
+  ) => Promise<PluginGameLauncherResult | void> | PluginGameLauncherResult | void;
+  /** 额外的原生风格操作按钮。 */
+  actions?: Array<{
+    id: string;
+    label: LocalizedText;
+    description?: LocalizedText;
+    tone?: "default" | "primary" | "danger";
+    disabled?: boolean;
+    run: (args: PluginGameActionArgs) => void | Promise<void>;
+  }>;
+  /** 完全自定义面板（可选）；不提供时使用宿主原生操作面板。 */
+  panel?: ComponentType<PluginGamePanelProps>;
+}
+
+export interface PluginGamePanelProps {
+  game: string;
+  pluginId: string;
+  api: HostApi;
+  installPath: string;
+  channel: string;
+  channels: PluginGameChannel[];
+  setInstallPath: (path: string) => void;
+  setChannel: (channel: string) => void;
+}
+
+export interface PluginGameDefinition {
+  id: string;
+  name: LocalizedText;
+  icon?: string | { asset: string };
+  order?: number;
+  channels: PluginGameChannel[];
+  defaultChannel: string;
+  /** 是否支持 DX11 启动参数（缺省 false）。 */
+  dx11?: boolean;
+  /** 游戏页背景 / 横幅 / 公告 / 侧栏数据；缺省为空。 */
+  pageData?: (args: {
+    game: string;
+    channel: string;
+    api: HostApi;
+  }) => Promise<Partial<PluginGamePageData>> | Partial<PluginGamePageData>;
+  launcher?: PluginGameLauncher;
+}
+
+// ========== 宿主 API 与上下文 ==========
+
+export interface PluginHttpRequestOptions {
+  url: string;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  responseType?: "text" | "base64";
+  timeoutMs?: number;
+}
+
+export interface PluginHttpResponse {
+  status: number;
+  headers: Record<string, string>;
+  body: string;
+  encoding: "text" | "base64";
+}
+
+export interface HostApi {
+  React: typeof import("react");
+  createElement: typeof import("react").createElement;
+  Fragment: typeof import("react").Fragment;
+  ui: Record<string, any>;
+  icons: Record<string, any>;
+  router: {
+    Link: any;
+    NavLink: any;
+    useNavigate: any;
+    useLocation: any;
+    useParams: any;
+    useSearchParams: any;
+  };
+  i18n: {
+    useTranslation: any;
+  };
+  services: {
+    config: {
+      get: <T = any>(key: string) => Promise<T | undefined>;
+      set: (key: string, value: any) => Promise<void>;
+      remove: (key: string) => Promise<boolean>;
+    };
+    accounts: {
+      getAccounts: () => Promise<any[]>;
+      getSelectedAccount: () => Promise<string | null>;
+      listAccounts?: () => Promise<any[]>;
+    };
+    messages: {
+      addMessage: (message: any) => void;
+    };
+    launcher: Record<string, any>;
+  };
+  invoke: <T = any>(cmd: string, args?: Record<string, any>) => Promise<T>;
+  listen: <T = any>(
+    event: string,
+    handler: (payload: T) => void,
+  ) => Promise<() => void>;
+  http: (options: PluginHttpRequestOptions) => Promise<PluginHttpResponse>;
+  fetchJson: <T = any>(
+    url: string,
+    options?: PluginHttpRequestOptions,
+  ) => Promise<T>;
+  openInAppBrowser: (url: string) => void;
+  logger: {
+    info: (...args: any[]) => void;
+    warn: (...args: any[]) => void;
+    error: (...args: any[]) => void;
+    debug: (...args: any[]) => void;
+  };
+  resolveLocalized: (text: LocalizedText | undefined | null, lang?: string) => string;
+  formatBytes: (bytes: number) => string;
+  readAsset: (pluginId: string, path: string) => Promise<string>;
+}
+
+export interface PluginConfigApi {
+  get<T = any>(key?: string): Promise<T | undefined>;
+  set(key: string, value: any): Promise<void>;
+  remove(key: string): Promise<void>;
+  onChange(listener: (key?: string) => void): () => void;
+}
+
+export interface PluginContext {
+  readonly id: string;
+  readonly manifest: PluginManifest;
+  readonly api: HostApi;
+  readonly config: PluginConfigApi;
+  readonly logger: HostApi["logger"];
+  readonly t: (key: string, options?: Record<string, any>) => string;
+  registerPage(definition: PluginPageDefinition): () => void;
+  registerGame(definition: PluginGameDefinition): () => void;
+  registerSlot(definition: PluginSlotDefinition): () => void;
+  registerLocales(resources: Record<string, Record<string, any>>): () => void;
+  /** 注册清理函数：回调立即执行，若返回函数则在插件卸载时调用。 */
+  effect(callback: () => void | (() => void)): () => void;
+  onDispose(dispose: () => void): () => void;
+  on(event: string, handler: (payload?: any) => void): () => void;
+  emit(event: string, payload?: any): void;
+  readAsset(path: string): Promise<string>;
+  readonly configKey: string;
+}
+
+/** 插件模块的导出形态（ESM default 或具名 apply 均可）。 */
+export type PluginModuleExport =
+  | {
+      apply?: (ctx: PluginContext) => void | (() => void) | Promise<void | (() => void)>;
+      activate?: (ctx: PluginContext) => void | (() => void) | Promise<void | (() => void)>;
+      default?: unknown;
+      manifest?: Partial<PluginManifest>;
+    }
+  | ((ctx: PluginContext) => void | (() => void) | Promise<void | (() => void)>);
+
+export type PluginStyle = CSSProperties;
+export type PluginNode = ReactNode;

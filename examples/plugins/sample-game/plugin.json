@@ -1,0 +1,12 @@
+{
+  "id": "sample-game",
+  "name": { "zh": "示例游戏插件", "en": "Sample Game Plugin" },
+  "description": {
+    "zh": "演示插件系统：注册一个新游戏（原生操作面板 + 游戏页数据）与一个数据栏目页面。",
+    "en": "Demonstrates the plugin system: registers a new game (native action panel + game page data) and a data page."
+  },
+  "version": "1.0.0",
+  "author": "EndProtocol",
+  "entry": "main.js",
+  "icon": { "asset": "icon.svg" }
+}

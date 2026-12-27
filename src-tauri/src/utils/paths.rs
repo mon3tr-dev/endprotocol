@@ -60,6 +60,11 @@ pub fn wiki_detail_cache_dir() -> Result<PathBuf, &'static str> {
     app_data_dir().map(|d| d.join("wiki_detail_cache"))
 }
 
+/// 外部插件目录（每个插件一个子目录，含 plugin.json + 入口脚本）
+pub fn plugins_dir() -> Result<PathBuf, &'static str> {
+    app_data_dir().map(|d| d.join("plugins"))
+}
+
 /// 日志目录
 pub fn log_dir() -> Result<PathBuf, &'static str> {
     app_data_dir().map(|d| d.join("logs"))

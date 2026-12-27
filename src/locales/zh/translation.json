@@ -92,7 +92,8 @@
     "gamedata": "游戏数据",
     "launcher": "启动器",
     "help": "帮助与反馈",
-    "mediafeed": "媒体推送"
+    "mediafeed": "媒体推送",
+    "plugins": "插件"
   },
   "common": {
     "pagination": {
@@ -1627,5 +1628,65 @@
     "sample": {
         "badge": "示例数据"
       }
+  },
+  "plugins": {
+    "title": "插件",
+    "description": "管理已安装的扩展：支持运行时启用、停用、重载与卸载，无需重启应用。",
+    "summary": "共 {{total}} 个插件 · {{active}} 个运行中",
+    "install_folder": "从文件夹安装",
+    "install_zip": "从压缩包安装",
+    "open_dir": "打开插件目录",
+    "refresh": "刷新",
+    "plugins_dir": "插件目录",
+    "installed_message": "已安装插件「{{name}}」",
+    "uninstalled_message": "已卸载插件「{{name}}」",
+    "operation_failed": "插件操作失败",
+    "uninstall_confirm_title": "卸载插件？",
+    "uninstall_confirm_body": "将删除插件「{{name}}」及其全部文件，此操作不可撤销。",
+    "uninstall": "卸载",
+    "cancel": "取消",
+    "reload": "重载",
+    "empty_title": "还没有可用的插件",
+    "empty_desc": "点击「从文件夹安装」或「从压缩包安装」导入插件，也可以把插件文件夹放入插件目录后自动识别。",
+    "id_label": "标识",
+    "author_label": "作者",
+    "depends_on": "依赖：{{deps}}",
+    "contrib_pages": "{{count}} 个页面",
+    "contrib_games": "{{count}} 个游戏",
+    "capabilities_title": "插件可以做什么",
+    "capability": {
+      "pages_title": "数据栏目页面",
+      "pages_desc": "通过 registerPage 添加带路由、侧栏入口与图标的数据页面，自动适配桌面与移动端导航。",
+      "games_title": "其他游戏",
+      "games_desc": "通过 registerGame 注册新游戏的启动器与数据逻辑，直接复用原生的游戏切换栏、游戏页与操作面板。"
+    },
+    "status": {
+      "active": "运行中",
+      "error": "出错",
+      "disabled": "已停用",
+      "loading": "加载中",
+      "discovered": "待加载"
+    },
+    "source": {
+      "builtin": "内置",
+      "external": "外部"
+    },
+    "game": {
+      "badge": "插件游戏",
+      "running": "运行中",
+      "installed": "已安装",
+      "not_installed": "未安装",
+      "no_install_path": "尚未选择安装目录",
+      "choose_dir": "选择目录",
+      "stop": "停止",
+      "verify": "校验",
+      "install_update": "安装 / 更新",
+      "launch": "启动",
+      "no_install_path_hint": "请先选择安装目录",
+      "stop_failed": "停止失败",
+      "action_failed": "操作失败",
+      "working": "处理中…",
+      "no_launcher_hint": "该插件未提供启动逻辑，仅展示页面与数据。"
+    }
   }
 }

@@ -12,6 +12,7 @@ import { AppearanceSettings } from "@/components/appearance-settings";
 import { NetworkSettings } from "@/components/network-settings";
 import { SystemResourceSettings } from "@/components/system-resource-settings";
 import { TodoSettings } from "@/components/todo-settings";
+import { PluginSlot } from "@/components/plugin-slot";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -1709,6 +1710,11 @@ export default function SettingsPage() {
             </div>
           </div>
         </GlassCard>
+
+        {/* 插件扩展的设置分区（ctx.registerSlot({ slot: "settings.sections" })） */}
+        <div className="mt-6 space-y-4">
+          <PluginSlot name="settings.sections" />
+        </div>
       </div>
 
       {/* Developer Mode Warning Dialog */}

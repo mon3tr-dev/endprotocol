@@ -95,6 +95,8 @@ import { ElapsedTime } from "@/components/ui/elapsed-time";
 import { useIsTouchPrimary } from "@/hooks/useMediaQuery";
 import { MorphIcon } from "morphicons/react";
 import { Images } from "lucide";
+import { PluginGameActionPanel } from "@/components/plugin-game-action-panel";
+import { getGame } from "@/plugins/gameRegistry";
 
 /** 渠道键按游戏分区：终末地 `launcher_channel`，明日方舟 `launcher_channel_arknights`。
  *  安装路径的分区键由 `launcherService.persistInstallPath` / `persistDetectedInstall` 统一处理。 */
@@ -435,7 +437,19 @@ export interface GameActionPanelProps {
   game?: LauncherGame;
 }
 
-export function GameActionPanel({ game: pinnedGame }: GameActionPanelProps = {}) {
+/**
+ * 游戏操作面板入口：内置游戏走高度定制的原生面板；插件注册的游戏走
+ * 同一套 HUD 材质的 `PluginGameActionPanel`（由插件提供的 launcher 回调驱动）。
+ */
+export function GameActionPanel(props: GameActionPanelProps = {}) {
+  const game = props.game ?? getActiveGame();
+  if (getGame(game)?.source === "plugin") {
+    return <PluginGameActionPanel game={game} />;
+  }
+  return <GameActionPanelInner {...props} />;
+}
+
+function GameActionPanelInner({ game: pinnedGame }: GameActionPanelProps = {}) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language === "zh" ? "zh" : "en";
   /**

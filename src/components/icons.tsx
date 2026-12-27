@@ -37,6 +37,7 @@ import {
   ExternalLink,
   Gamepad2,
   Clock,
+  Puzzle,
 } from "lucide";
 import { MorphIcon } from "morphicons/react";
 import { createMorphIcon, type IconSvgProps } from "@/components/morph-icon";
@@ -109,6 +110,9 @@ export const MapIcon = createMorphIcon(Map);
 export const SatelliteIcon = createMorphIcon(Satellite);
 export const ClockIcon = createMorphIcon(Clock);
 export const FactoryIcon = createMorphIcon(Factory);
+/** 插件系统 / 扩展入口图标。 */
+export const PluginIcon = createMorphIcon(Puzzle);
+export const PuzzleIcon = PluginIcon;
 
 export { MoonIcon as MoonFilledIcon, SunIcon as SunFilledIcon, HeartIcon as HeartFilledIcon };
 

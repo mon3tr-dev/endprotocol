@@ -22,6 +22,7 @@ import {
   ClockIcon,
   FactoryIcon,
   ChartIcon,
+  PluginIcon,
 } from "@/components/icons";
 import { siteConfig } from "@/config/site";
 import { ThemeSwitch } from "@/components/theme-switch";
@@ -67,6 +68,15 @@ import type { DashboardTab } from "@/types/dashboard";
 import { isNavVisible, NAV_ROUTES, pageSupportsGame } from "@/config/gameSupport";
 import logger from "@/utils/logger";
 import { useGuidePreviewActive } from "@/stores/guidePreview";
+import {
+  getPluginPageByNavKey,
+  getPluginPageByPath,
+  isPluginNavKey,
+  usePluginPages,
+} from "@/plugins/registry";
+import { resolvePluginIcon } from "@/plugins/iconResolver";
+import { resolveLocalized } from "@/plugins/types";
+import { useGames } from "@/plugins/gameRegistry";
 
 interface SearchResult {
   id: string;
@@ -96,18 +106,8 @@ interface SidebarProps {
   onToggleCollapsed?: () => void;
 }
 
-type NavKey =
-  | "dashboard"
-  | "characters"
-  | "medals"
-  | "attendance"
-  | "gacha"
-  | "todo"
-  | "domain"
-  | "spaceship"
-  | "recruitment"
-  | "building"
-  | "gamedata";
+/** 内置导航键或插件页面导航键（`plugin:<pluginId>:<pageId>`）。 */
+type NavKey = string;
 
 const NAV_KEYS: NavKey[] = [
   "dashboard",
@@ -216,20 +216,38 @@ export const Sidebar = ({
   const [editingTabForSidebar, setEditingTabForSidebar] = useState<
     DashboardTab | undefined
   >();
+  useGames();
+  const pluginPages = usePluginPages();
+  const pluginNavKeys = useMemo(
+    () => pluginPages.filter((page) => page.nav !== false).map((page) => page.navKey),
+    [pluginPages],
+  );
+  const allNavKeys = useMemo(
+    () => [...NAV_KEYS, ...pluginNavKeys],
+    [pluginNavKeys],
+  );
   const [navOrder, setNavOrder] = useState<NavKey[]>(NAV_KEYS);
   const [draggingNav, setDraggingNav] = useState<NavKey | null>(null);
   const [draggingTab, setDraggingTab] = useState<string | null>(null);
   const navDragRef = useRef<NavKey | null>(null);
   const tabDragRef = useRef<string | null>(null);
-  const navOrderRef = useRef(navOrder);
   const sidebarTabsRef = useRef(sidebarTabs);
   // FLIP 动画的容器引用（导航列表 / 仪表盘标签列表）
   const navListRef = useRef<HTMLDivElement>(null);
   const tabsListRef = useRef<HTMLDivElement>(null);
 
+  // 已持久化顺序 + 热插拔新增的插件页面：插件页面总是追加在最后，直到用户拖拽
+  const resolvedNavOrder = useMemo(() => {
+    const valid = navOrder.filter((key) => allNavKeys.includes(key));
+    for (const key of allNavKeys) {
+      if (!valid.includes(key)) valid.push(key);
+    }
+    return valid;
+  }, [navOrder, allNavKeys]);
+  const resolvedNavOrderRef = useRef(resolvedNavOrder);
   useEffect(() => {
-    navOrderRef.current = navOrder;
-  }, [navOrder]);
+    resolvedNavOrderRef.current = resolvedNavOrder;
+  }, [resolvedNavOrder]);
 
   useEffect(() => {
     sidebarTabsRef.current = sidebarTabs;
@@ -239,8 +257,8 @@ export const Sidebar = ({
   useEffect(() => {
     getConfig<string[]>("sidebar_nav_order").then((order) => {
       if (Array.isArray(order) && order.length > 0) {
-        const valid = order.filter((k): k is NavKey =>
-          (NAV_KEYS as string[]).includes(k),
+        const valid = order.filter(
+          (k) => NAV_KEYS.includes(k) || isPluginNavKey(k),
         );
         for (const k of NAV_KEYS) {
           if (!valid.includes(k)) valid.push(k);
@@ -251,14 +269,13 @@ export const Sidebar = ({
   }, []);
 
   const swapNav = (from: NavKey, to: NavKey) => {
-    setNavOrder((prev) => {
-      const i = prev.indexOf(from);
-      const j = prev.indexOf(to);
-      if (i === -1 || j === -1 || i === j) return prev;
-      const next = [...prev];
-      [next[i], next[j]] = [next[j], next[i]];
-      return next;
-    });
+    const current = resolvedNavOrderRef.current;
+    const i = current.indexOf(from);
+    const j = current.indexOf(to);
+    if (i === -1 || j === -1 || i === j) return;
+    const next = [...current];
+    [next[i], next[j]] = [next[j], next[i]];
+    setNavOrder(next);
   };
 
   const swapTab = (fromId: string, toId: string) => {
@@ -274,7 +291,7 @@ export const Sidebar = ({
 
   const endNavDrag = () => {
     if (!navDragRef.current) return;
-    setConfig("sidebar_nav_order", navOrderRef.current);
+    setConfig("sidebar_nav_order", resolvedNavOrderRef.current);
     navDragRef.current = null;
     setDraggingNav(null);
   };
@@ -324,7 +341,7 @@ export const Sidebar = ({
   };
 
   // 拖拽换位时的 FLIP 位移动画（否则顺序变化会让条目直接闪现到新位置）
-  useFlipList(navListRef, navOrder, { duration: 260 });
+  useFlipList(navListRef, resolvedNavOrder, { duration: 260 });
   useFlipList(
     tabsListRef,
     sidebarTabs.map((tab) => tab.id),
@@ -384,13 +401,13 @@ export const Sidebar = ({
   // 只处理「账户切换后停在禁止页面」的场景：用户在 /medals 上把账户切到明日方舟，
   // 该页的数据源（card/detail）根本不出数据，与其让页面挂空不如直接送回仪表盘。
   // 用 navigate 而非 Link 拦截：这里的事件源是 accountChanged，已经错过了点击。
-  const currentNavKey = useMemo(
-    () =>
-      (Object.keys(NAV_ROUTES) as string[]).find(
-        (key) => NAV_ROUTES[key] === location.pathname,
-      ) ?? "",
-    [location.pathname],
-  );
+  const currentNavKey = useMemo(() => {
+    const builtin = (Object.keys(NAV_ROUTES) as string[]).find(
+      (key) => NAV_ROUTES[key] === location.pathname,
+    );
+    if (builtin) return builtin;
+    return getPluginPageByPath(location.pathname)?.navKey ?? "";
+  }, [location.pathname, pluginPages]);
   const locationBlocked =
     !guidePreviewActive &&
     !pageSupportsGame(currentNavKey, selectedAccount?.game);
@@ -1111,6 +1128,12 @@ export const Sidebar = ({
     }
 
     items.push({
+      label: t("sidebar.plugins"),
+      href: "/plugins",
+      icon: PluginIcon,
+    });
+
+    items.push({
       label: t("sidebar.settings"),
       href: "/settings",
       icon: SettingsIcon,
@@ -1126,8 +1149,8 @@ export const Sidebar = ({
   // 只留下两个游戏都支持的入口（仪表盘/签到/抽卡/待办）。账户未选中时不过滤。
   const currentGame = guidePreviewActive ? undefined : selectedAccount?.game;
   const visibleNavOrder = useMemo(
-    () => navOrder.filter((key) => isNavVisible(key, currentGame)),
-    [navOrder, currentGame],
+    () => resolvedNavOrder.filter((key) => isNavVisible(key, currentGame)),
+    [resolvedNavOrder, currentGame],
   );
 
   return (
@@ -2363,6 +2386,71 @@ export const Sidebar = ({
                       )}
                     </div>
                   );
+
+                default: {
+                  // 插件贡献的导航项（plugin:<pluginId>:<pageId>）
+                  const pluginPage = getPluginPageByNavKey(key);
+                  if (!pluginPage) return null;
+                  const label =
+                    resolveLocalized(pluginPage.name, i18n.language) ||
+                    pluginPage.id;
+                  const PluginPageIcon = resolvePluginIcon(pluginPage.icon);
+                  const active = location.pathname === pluginPage.path;
+                  return (
+                    <div
+                      key={key}
+                      data-flip-id={key}
+                      className="relative group"
+                      onMouseEnter={() =>
+                        draggingNav &&
+                        draggingNav !== key &&
+                        swapNav(draggingNav, key)
+                      }
+                    >
+                      <Link
+                        to={pluginPage.path}
+                        onClick={(e) =>
+                          void handleNavClick(e, pluginPage.path)
+                        }
+                        title={collapsed ? label : undefined}
+                        className={clsx(
+                          "flex items-center rounded-xl transition-all duration-300 ease-in-out",
+                          collapsed
+                            ? "justify-center px-0 py-3 gap-0 min-h-[44px]"
+                            : "gap-3 pl-3 pr-8 py-3 min-h-[44px]",
+                          draggingNav === key ? "opacity-60" : "",
+                          active
+                            ? "lg-control text-foreground"
+                            : "text-foreground hover:text-foreground",
+                        )}
+                      >
+                        <PluginPageIcon
+                          className={clsx(
+                            "w-5 h-5 flex-shrink-0 transition-all duration-200",
+                            active ? "" : "group-hover:scale-110 group-hover:rotate-12",
+                          )}
+                        />
+                        <span
+                          className={clsx(
+                            "text-sm font-semibold whitespace-nowrap overflow-hidden transition-all duration-300 ease-in-out",
+                            collapsed
+                              ? "max-w-0 opacity-0"
+                              : "max-w-[10rem] opacity-100",
+                          )}
+                        >
+                          {label}
+                        </span>
+                      </Link>
+                      {!collapsed && (
+                        <GripHandle
+                          onPointerDown={(e) => startNavDrag(key, e)}
+                          onDragEnd={endNavDrag}
+                          isDragging={draggingNav === key}
+                        />
+                      )}
+                    </div>
+                  );
+                }
               }
             })}
           </div>

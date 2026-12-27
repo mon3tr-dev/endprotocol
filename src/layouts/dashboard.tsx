@@ -53,6 +53,9 @@ import {
 } from "@/utils/messageStore";
 import { getAccounts, getSelectedAccount } from "@/utils/accountService";
 import { useTranslation } from "react-i18next";
+import { usePluginPages } from "@/plugins/registry";
+import { resolvePluginIcon } from "@/plugins/iconResolver";
+import { resolveLocalized } from "@/plugins/types";
 import { MorphIcon } from "morphicons/react";
 import { Image as ImageIcon, Video } from "lucide";
 import {
@@ -71,9 +74,11 @@ import {
   EMPTY_PAGE_DATA,
   fetchPageData,
   getCachedPageData,
-  prefetchOtherGame,
+  invalidateGamePageData,
+  prefetchOtherGames,
   type GamePageData,
 } from "@/components/game-page";
+import { getGame, subscribeGames, useGames } from "@/plugins/gameRegistry";
 
 /** 旧键名：仅用于把历史选择迁移到按游戏分区的键上（见下方 channel effect）。 */
 
@@ -278,11 +283,44 @@ function DashboardShell({ children }: DashboardLayoutProps) {
     });
   }, [runPush]);
 
+  // 插件热插拔（注册 / 重载 / 卸载插件游戏）后，刷新当前插件游戏的页面数据
+  const guidePreviewRef = useRef(guidePreviewActive);
+  useEffect(() => {
+    guidePreviewRef.current = guidePreviewActive;
+  }, [guidePreviewActive]);
+  useEffect(() => {
+    let lastPluginGame: string | null = null;
+    let timer: number | null = null;
+    const unsubscribe = subscribeGames(() => {
+      if (timer !== null) window.clearTimeout(timer);
+      // 合并同一帧内的多次注册表通知（注册 + 异步图标更新）
+      timer = window.setTimeout(() => {
+        timer = null;
+        if (lastPluginGame && !getGame(lastPluginGame)) {
+          invalidateGamePageData(lastPluginGame);
+        }
+        if (guidePreviewRef.current) return;
+        const current = getActiveGame();
+        const pluginGame = getGame(current)?.source === "plugin" ? current : null;
+        lastPluginGame = pluginGame;
+        if (!pluginGame) return;
+        invalidateGamePageData(pluginGame);
+        void fetchPageData(pluginGame).then(() => {
+          setPageDataVersion((v) => v + 1);
+        });
+      }, 60);
+    });
+    return () => {
+      unsubscribe();
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, []);
+
   // 预取另一个游戏的数据：第一次切过去时不用等网络，推移动画立刻就能播。
   // 蒙版引导期间页面全部使用静态示例数据，跳过启动器远程请求。
   useEffect(() => {
     if (guidePreviewActive) return;
-    prefetchOtherGame(activeGame);
+    prefetchOtherGames(activeGame);
   }, [activeGame, guidePreviewActive]);
 
   // 初次进入（F5 刷新 / 应用启动）：页面数据缓存是模块级 Map，刷新后为空，
@@ -479,7 +517,11 @@ function DashboardShell({ children }: DashboardLayoutProps) {
           <div
             className="h-full w-full"
             style={{
-              backgroundImage: `url('${guideSnapshot.launcher[activeGame]?.backgroundUrl || "/assets/illustration_background.png"}')`,
+              backgroundImage: `url('${
+                (guideSnapshot.launcher as Record<string, { backgroundUrl?: string }>)[
+                  activeGame
+                ]?.backgroundUrl || "/assets/illustration_background.png"
+              }')`,
               backgroundRepeat: "no-repeat",
               backgroundPosition: "center",
               backgroundSize: "cover",
@@ -997,9 +1039,11 @@ function MobileMoreTools({
   game?: string | null;
   onNavigate: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
+  const pluginPages = usePluginPages();
+  useGames();
   const [developerMode, setDeveloperMode] = useState(false);
 
   // 开发者入口与侧栏一致：仅开发者模式开启时出现
@@ -1009,15 +1053,27 @@ function MobileMoreTools({
     });
   }, []);
 
-  const entries = useMemo(
-    () =>
-      MORE_TOOLS.filter(
-        (entry) =>
-          (entry.key !== "developer" || developerMode) &&
-          isNavVisible(entry.key, game),
-      ),
-    [game, developerMode],
-  );
+  const entries = useMemo(() => {
+    const builtin = MORE_TOOLS.filter(
+      (entry) =>
+        (entry.key !== "developer" || developerMode) &&
+        isNavVisible(entry.key, game),
+    ).map((entry) => ({
+      key: entry.key,
+      path: entry.path,
+      label: t(entry.labelKey),
+      Icon: entry.Icon,
+    }));
+    const pluginEntries = pluginPages
+      .filter((page) => page.nav !== false && isNavVisible(page.navKey, game))
+      .map((page) => ({
+        key: page.navKey,
+        path: page.path,
+        label: resolveLocalized(page.name, i18n.language) || page.id,
+        Icon: resolvePluginIcon(page.icon) as typeof HomeIcon,
+      }));
+    return [...builtin, ...pluginEntries];
+  }, [game, developerMode, pluginPages, t, i18n.language]);
 
   const handleNavigate = async (path: string) => {
     await runDashboardLeaveHandler();
@@ -1058,7 +1114,7 @@ function MobileMoreTools({
             >
               <Icon className="h-5 w-5 shrink-0" />
               <span className="truncate text-[10px] leading-tight">
-                {t(entry.labelKey)}
+                {entry.label}
               </span>
             </button>
           );

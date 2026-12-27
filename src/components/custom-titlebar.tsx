@@ -46,6 +46,7 @@ import { APP_CODENAME } from "@/utils/appInfoService";
 import { isWindowsPlatform, isMobileApp } from "@/utils/platform";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useSwitchTransition } from "@/hooks/useSwitchTransition";
+import { getGameName } from "@/plugins/gameRegistry";
 
 /**
  * 标题栏的**品牌区**（图标 + 游戏名 + 数据/游戏模式切换）。
@@ -58,7 +59,7 @@ export const TitlebarBrand = ({
 }: {
   game?: LauncherGame;
 }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [viewMode, setViewMode] = useState<LauncherViewMode>(getLauncherMode);
   const [followedGame, setFollowedGame] = useState<LauncherGame>(getActiveGame);
   const activeGame = game ?? followedGame;
@@ -157,7 +158,7 @@ export const TitlebarBrand = ({
           }`}
         >
           {viewMode === "game"
-            ? t(`launcher.game_group_${activeGame}`)
+            ? getGameName(activeGame, i18n.language)
             : "ENDPROTOCOL"}
         </h1>
         {/* 名称下方的项目版本代号：纯文字、加粗、小字、右对齐 */}

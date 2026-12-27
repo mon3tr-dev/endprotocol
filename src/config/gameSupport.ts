@@ -1,4 +1,9 @@
 import type { GameId } from "@/utils/accountService";
+import { isKnownGame } from "@/plugins/gameRegistry";
+import {
+  getPluginPageByNavKey,
+  isPluginNavKey,
+} from "@/plugins/registry";
 
 /**
  * 「卡片 / 页面 → 支持的游戏」单一真值表。
@@ -22,9 +27,15 @@ import type { GameId } from "@/utils/accountService";
 /** 全部游戏，顺序即徽标展示顺序（与 `GAME_META` 一致）。 */
 export const ALL_GAME_IDS: GameId[] = ["endfield", "arknights"];
 
-/** 老缓存里 `game` 缺失时按终末地处理（与后端 `models::role::GAME_ENDFIELD` 默认一致）。 */
+/**
+ * 老缓存里 `game` 缺失时按终末地处理（与后端 `models::role::GAME_ENDFIELD` 默认一致）。
+ * 插件注册的游戏 id 原样保留。
+ */
 export function normalizeGameId(game?: string | null): GameId {
-  return game === "arknights" ? "arknights" : "endfield";
+  if (game && (game === "endfield" || game === "arknights" || isKnownGame(game))) {
+    return game as GameId;
+  }
+  return "endfield";
 }
 
 /**
@@ -133,9 +144,25 @@ export function cardSupportsGame(cardType: string, game?: string | null): boolea
   return games.includes(normalizeGameId(game));
 }
 
-/** 页面（按侧边栏导航键）是否支持某个游戏。`game` 缺失时视为「支持」。 */
+/**
+ * 页面（按侧边栏导航键）是否支持某个游戏。`game` 缺失时视为「支持」。
+ *
+ * 插件页面使用 `plugin:<pluginId>:<pageId>` 导航键，其可见游戏由
+ * `ctx.registerPage({ games })` 声明：缺省 / 空数组对所有游戏可见。
+ */
 export function pageSupportsGame(pageKey: string, game?: string | null): boolean {
   if (!game) return true;
+  if (isPluginNavKey(pageKey)) {
+    const page = getPluginPageByNavKey(pageKey);
+    if (!page) return true;
+    if (!page.games || page.games.length === 0) return true;
+    if (page.games.includes(game)) return true;
+    // 插件游戏没有对应的森空岛账户维度：只要页面声明的游戏里有插件游戏，
+    // 就不应被当前账户的游戏过滤掉。
+    return page.games.some(
+      (id) => id !== "endfield" && id !== "arknights" && isKnownGame(id),
+    );
+  }
   const games = PAGE_GAME_SUPPORT[pageKey];
   if (!games) return true;
   return games.includes(normalizeGameId(game));

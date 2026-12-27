@@ -12,6 +12,7 @@ pub mod feed_web_service;
 pub mod gacha_service;
 pub mod game_launcher_service;
 pub mod network_service;
+pub mod plugin_service;
 pub mod secret_registry;
 pub mod secret_store;
 pub mod skland_service;

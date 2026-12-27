@@ -20,6 +20,9 @@ import { openInAppBrowser } from "@/stores/inAppBrowser";
 import { GameActionPanel } from "@/components/game-action-panel";
 import { GameSidebarRail } from "@/components/game-sidebar-rail";
 import { EndfieldScreenshotGallery } from "@/components/endfield-screenshot-gallery";
+import { getGame, getGameIds, subscribeGames } from "@/plugins/gameRegistry";
+import { hostApi } from "@/plugins/hostApi";
+import logger from "@/utils/logger";
 
 /**
  * 游戏模式下的「一页」——某个游戏（终末地 / 明日方舟）的完整界面。
@@ -70,7 +73,28 @@ export function fetchPageData(game: LauncherGame): Promise<void> {
   if (existing) return existing;
 
   const channel = readGameChannel(game);
+  const definition = getGame(game);
   const task = (async () => {
+    if (definition?.source === "plugin" && definition.pageData) {
+      // 插件游戏：由插件自己提供背景 / 横幅 / 公告 / 社媒栏数据
+      try {
+        const data = await definition.pageData({ game, channel, api: hostApi });
+        pageCache.set(game, {
+          background: data?.background ?? null,
+          banners: data?.banners ?? [],
+          announcements: data?.announcements ?? [],
+          sidebars: data?.sidebars ?? [],
+        });
+      } catch (error) {
+        logger.warn(`Plugin game '${game}' pageData failed: ${error}`, "GamePage");
+        pageCache.set(game, { ...EMPTY_PAGE_DATA });
+      }
+      return;
+    }
+    if (definition && definition.source === "plugin") {
+      pageCache.set(game, { ...EMPTY_PAGE_DATA });
+      return;
+    }
     const [background, content] = await Promise.all([
       getBackgroundImage(channel).catch(() => null),
       getNoticeContent(channel).catch(() => null),
@@ -89,16 +113,45 @@ export function fetchPageData(game: LauncherGame): Promise<void> {
 }
 
 /**
- * 预取另一个游戏的数据。
+ * 预取其他所有已注册游戏的数据。
  *
  * 切换动画开始时新页面的数据必须已经在手，否则会看到新页「空着」推上来。
- * 提前把另一个游戏的数据拉好，切换时就能立刻用上。
+ * 提前把其他游戏的数据拉好，切换时就能立刻用上。
  */
-export function prefetchOtherGame(current: LauncherGame): void {
-  const other: LauncherGame = current === "endfield" ? "arknights" : "endfield";
-  if (pageCache.has(other)) return;
-  void fetchPageData(other);
+export function prefetchOtherGames(current: LauncherGame): void {
+  for (const gameId of getGameIds()) {
+    if (gameId === current) continue;
+    if (pageCache.has(gameId)) continue;
+    void fetchPageData(gameId);
+  }
 }
+
+/** 兼容旧调用：预取除当前游戏之外的游戏数据。 */
+export function prefetchOtherGame(current: LauncherGame): void {
+  prefetchOtherGames(current);
+}
+
+/** 清理某个游戏（或全部游戏）的页面数据缓存（插件卸载 / 热重载时调用）。 */
+export function invalidateGamePageData(game?: LauncherGame): void {
+  if (game) {
+    pageCache.delete(game);
+    inflight.delete(game);
+  } else {
+    pageCache.clear();
+    inflight.clear();
+  }
+}
+
+// 插件游戏被卸载 / 注销时，清掉它残留的页面数据缓存
+subscribeGames(() => {
+  const known = new Set(getGameIds());
+  for (const cachedGame of Array.from(pageCache.keys())) {
+    if (!known.has(cachedGame)) {
+      pageCache.delete(cachedGame);
+      inflight.delete(cachedGame);
+    }
+  }
+});
 
 /** 游戏页 props */
 export interface GamePageProps {

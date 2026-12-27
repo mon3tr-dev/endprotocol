@@ -35,6 +35,10 @@ import {
   type AccountAvailability,
 } from "@/utils/accountAvailability";
 import { isNavVisible } from "@/config/gameSupport";
+import { usePluginPages } from "@/plugins/registry";
+import { resolvePluginIcon } from "@/plugins/iconResolver";
+import { resolveLocalized } from "@/plugins/types";
+import { useGames } from "@/plugins/gameRegistry";
 import { AccountAvatar } from "@/components/ui/account-avatar";
 import { GameBadge } from "@/components/ui/game-badge";
 import { resolveServerLabel } from "@/types";
@@ -188,11 +192,31 @@ export function MePage() {
     navigate(path);
   };
 
-  /** 按当前账户的游戏过滤入口（与侧栏/底部导航同一张真值表）。 */
-  const visibleGrid = useMemo(
-    () => ME_GRID.filter((entry) => isNavVisible(entry.key, account?.game)),
-    [account?.game],
-  );
+  /** 按当前账户的游戏过滤入口（与侧栏/底部导航同一张真值表），并追加插件页面。 */
+  const pluginPages = usePluginPages();
+  useGames();
+  const visibleGrid = useMemo(() => {
+    const builtin = ME_GRID.filter((entry) =>
+      isNavVisible(entry.key, account?.game),
+    ).map((entry) => ({
+      key: entry.key,
+      path: entry.path,
+      label: t(entry.labelKey),
+      Icon: entry.Icon,
+    }));
+    const pluginEntries = pluginPages
+      .filter(
+        (page) =>
+          page.nav !== false && isNavVisible(page.navKey, account?.game),
+      )
+      .map((page) => ({
+        key: page.navKey,
+        path: page.path,
+        label: resolveLocalized(page.name, i18n.language) || page.id,
+        Icon: resolvePluginIcon(page.icon) as typeof HomeIcon,
+      }));
+    return [...builtin, ...pluginEntries];
+  }, [account?.game, pluginPages, t, i18n.language]);
 
   const syncMeta = account?.syncStatus
     ? SYNC_STATUS_META[account.syncStatus]
@@ -447,7 +471,7 @@ export function MePage() {
               >
                 <Icon className="h-5 w-5 shrink-0" />
                 <span className="max-w-full truncate px-1 text-[10px] leading-tight">
-                  {t(entry.labelKey)}
+                  {entry.label}
                 </span>
               </button>
             );

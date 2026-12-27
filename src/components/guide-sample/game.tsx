@@ -24,7 +24,11 @@ function formatElapsed(totalSeconds: number): string {
 export default function GuideGame({ game }: { game: LauncherGame }) {
   const { t, i18n } = useTranslation();
   const zh = i18n.language.startsWith("zh");
-  const data = guideSnapshot.launcher[game];
+  const guideLauncher = guideSnapshot.launcher as Record<
+    string,
+    (typeof guideSnapshot.launcher)["endfield"]
+  >;
+  const data = guideLauncher[game] ?? guideSnapshot.launcher.endfield;
   const banners = data.banners;
   const activeBanner = banners[0];
   const categories = data.categories;

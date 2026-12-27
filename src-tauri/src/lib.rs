@@ -409,6 +409,17 @@ pub fn run() {
             commands::startup::extract_steam_icon,
             commands::startup::add_steam_shortcut,
             commands::startup::repair_steam_playtime,
+            // Plugin commands（外部插件扫描 / 安装 / 资源 / HTTP 代理）
+            commands::plugin::plugin_list,
+            commands::plugin::plugin_get_source,
+            commands::plugin::plugin_read_asset,
+            commands::plugin::plugin_install_folder,
+            commands::plugin::plugin_install_zip,
+            commands::plugin::plugin_uninstall,
+            commands::plugin::plugin_dir,
+            commands::plugin::plugin_http_request,
+            commands::plugin::plugin_pick_folder,
+            commands::plugin::plugin_pick_zip,
         ])
         // 页面加载钩子：把子 Webview（in-app browser）的加载事件桥接成
         // `browser://page-load` 事件发给前端。JS 侧 Webview 类没有

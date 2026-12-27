@@ -27,6 +27,7 @@ import {
 import { applySplashDuration, loadSplashDuration } from "@/utils/splashSettings";
 import { installCrashHandlers } from "@/utils/crashReporting";
 import { loadAccountAvailability } from "@/utils/accountAvailability";
+import { initPluginSystem } from "@/plugins/runtime";
 import { applyWindowEffectsSupport } from "@/utils/platform";
 import { OOBE_COMPLETED_KEY, OOBE_GUIDE_COMPLETED_KEY } from "@/utils/oobe";
 import { setGuidePreviewActive } from "@/stores/guidePreview";
@@ -96,6 +97,10 @@ Promise.all([
   loadBackgroundSettings(),
   loadAccountAvailability(),
   initLogSettings(),
+  // 插件系统：扫描本地插件目录并加载（热插拔），内置 + 外部插件在首屏前就绪
+  initPluginSystem().catch((error: unknown) => {
+    logger.error("Plugin system init failed: " + error, "Main");
+  }),
 ]).then(([
   savedLang,
   savedMode,

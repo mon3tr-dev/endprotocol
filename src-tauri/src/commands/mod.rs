@@ -14,6 +14,7 @@ pub mod image;
 pub mod launcher;
 pub mod logs;
 pub mod ocr;
+pub mod plugin;
 pub mod proxy;
 pub mod startup;
 pub mod system_resource;

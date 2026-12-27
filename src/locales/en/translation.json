@@ -92,7 +92,8 @@
     "gamedata": "Game Data",
     "launcher": "Launcher",
     "help": "Help & Feedback",
-    "mediafeed": "Media Feed"
+    "mediafeed": "Media Feed",
+    "plugins": "Plugins"
   },
   "common": {
     "pagination": {
@@ -1627,5 +1628,65 @@
     "sample": {
         "badge": "Sample data"
       }
+  },
+  "plugins": {
+    "title": "Plugins",
+    "description": "Manage installed extensions: enable, disable, reload and uninstall at runtime without restarting the app.",
+    "summary": "{{total}} plugins · {{active}} active",
+    "install_folder": "Install from folder",
+    "install_zip": "Install from archive",
+    "open_dir": "Open plugins folder",
+    "refresh": "Refresh",
+    "plugins_dir": "Plugins folder",
+    "installed_message": "Installed plugin \"{{name}}\"",
+    "uninstalled_message": "Uninstalled plugin \"{{name}}\"",
+    "operation_failed": "Plugin operation failed",
+    "uninstall_confirm_title": "Uninstall plugin?",
+    "uninstall_confirm_body": "This will delete \"{{name}}\" and all of its files. This cannot be undone.",
+    "uninstall": "Uninstall",
+    "cancel": "Cancel",
+    "reload": "Reload",
+    "empty_title": "No plugins yet",
+    "empty_desc": "Use \"Install from folder\" or \"Install from archive\" to add a plugin, or drop a plugin folder into the plugins directory to load it automatically.",
+    "id_label": "ID",
+    "author_label": "Author",
+    "depends_on": "Depends on: {{deps}}",
+    "contrib_pages": "{{count}} page(s)",
+    "contrib_games": "{{count}} game(s)",
+    "capabilities_title": "What plugins can do",
+    "capability": {
+      "pages_title": "Data pages",
+      "pages_desc": "Add routed data pages with sidebar entries and icons via registerPage, automatically wired into desktop and mobile navigation.",
+      "games_title": "Other games",
+      "games_desc": "Register new game launchers and data logic via registerGame, reusing the native game switcher, game page and action panel."
+    },
+    "status": {
+      "active": "Active",
+      "error": "Error",
+      "disabled": "Disabled",
+      "loading": "Loading",
+      "discovered": "Discovered"
+    },
+    "source": {
+      "builtin": "Built-in",
+      "external": "External"
+    },
+    "game": {
+      "badge": "Plugin game",
+      "running": "Running",
+      "installed": "Installed",
+      "not_installed": "Not installed",
+      "no_install_path": "No install folder selected",
+      "choose_dir": "Choose folder",
+      "stop": "Stop",
+      "verify": "Verify",
+      "install_update": "Install / Update",
+      "launch": "Launch",
+      "no_install_path_hint": "Choose an install folder first",
+      "stop_failed": "Failed to stop",
+      "action_failed": "Action failed",
+      "working": "Working…",
+      "no_launcher_hint": "This plugin does not provide launch logic; pages and data only."
+    }
   }
 }

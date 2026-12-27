@@ -4,12 +4,12 @@ import { useTranslation } from "react-i18next";
 import { readGameInstallPath } from "@/utils/launcherService";
 import { useIsTouchPrimary } from "@/hooks/useMediaQuery";
 import {
-  ALL_GAMES,
   getActiveGame,
   setActiveGame,
   subscribeActiveGame,
   type LauncherGame,
 } from "@/stores/launcherGame";
+import { getGameIcon, getGameName, useGames } from "@/plugins/gameRegistry";
 
 /** 收起时鼠标靠近左边缘多少像素即展开 */
 const PROXIMITY_PX = 110;
@@ -25,16 +25,9 @@ const CELL_PX = 48;
 const GAP_PX = 10;
 const PAD_PX = 10;
 const RAIL_WIDTH = CELL_PX + PAD_PX * 2; // 68
-const RAIL_HEIGHT = CELL_PX * 2 + GAP_PX + PAD_PX * 2; // 126
 /** 收起时的窄把手 */
 const HANDLE_WIDTH = 10;
 const HANDLE_HEIGHT = 56;
-
-/** 每个游戏的图标（`public/games/`，官方启动器 `res/icons` 的 256px 帧，已切成超椭圆） */
-const GAME_ICON: Record<LauncherGame, string> = {
-  endfield: "/games/endfield.png",
-  arknights: "/games/arknights.png",
-};
 
 /**
  * 超椭圆（squircle）轮廓：|x|^4 + |y|^4 = 1 的 72 段折线。
@@ -66,9 +59,12 @@ const SQUIRCLE_CLIP =
  * 因为条子贴近标题栏而误展开。命中条子时仍按实时矩形判断，避免展开过程中丢手。
  */
 export function GameSwitchRail() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const games = useGames();
   const [expanded, setExpanded] = useState(false);
   const [game, setGame] = useState<LauncherGame>(getActiveGame);
+  const railHeight =
+    CELL_PX * games.length + GAP_PX * Math.max(0, games.length - 1) + PAD_PX * 2;
   const expandedRef = useRef(false);
   const panelRef = useRef<HTMLDivElement | null>(null);
   /** 触屏设备：没有悬停，展开/收起改由点击驱动 */
@@ -135,7 +131,7 @@ export function GameSwitchRail() {
         className="relative grid place-items-center overflow-hidden rounded-r-2xl lg-media-chip transition-[width,height] duration-300 ease-out"
         style={{
           width: expanded ? RAIL_WIDTH : HANDLE_WIDTH,
-          height: expanded ? RAIL_HEIGHT : HANDLE_HEIGHT,
+          height: expanded ? railHeight : HANDLE_HEIGHT,
         }}
       >
         {/* 收起态的窄把手：桌面上只是「这里能拉出来」的暗示；
@@ -172,14 +168,15 @@ export function GameSwitchRail() {
           }`}
           style={{ gap: GAP_PX, padding: PAD_PX }}
         >
-          {ALL_GAMES.map((candidate) => {
-            const active = candidate === game;
-            const installed = Boolean(readGameInstallPath(candidate));
-            const label = t(`launcher.game_group_${candidate}`);
+          {games.map((candidate) => {
+            const active = candidate.id === game;
+            const installed = Boolean(readGameInstallPath(candidate.id));
+            const label = getGameName(candidate.id, i18n.language);
+            const icon = getGameIcon(candidate.id);
 
             return (
               <button
-                key={candidate}
+                key={candidate.id}
                 type="button"
                 aria-label={label}
                 aria-current={active ? "true" : undefined}
@@ -188,7 +185,7 @@ export function GameSwitchRail() {
                     ? label
                     : `${label} · ${t("launcher.game_not_configured_hint")}`
                 }
-                onClick={() => setActiveGame(candidate)}
+                onClick={() => setActiveGame(candidate.id)}
                 className="group relative shrink-0 cursor-pointer transition-transform duration-200 ease-out active:scale-95"
                 style={{ width: CELL_PX, height: CELL_PX }}
               >
@@ -207,7 +204,7 @@ export function GameSwitchRail() {
                 />
                 {/* 图标整体内缩 10%，让上面的环露成一圈 */}
                 <img
-                  src={GAME_ICON[candidate]}
+                  src={icon}
                   alt=""
                   draggable={false}
                   className={`absolute inset-0 h-full w-full select-none object-cover transition-[opacity,filter] duration-200 ${

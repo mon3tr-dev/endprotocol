@@ -4,7 +4,7 @@
 
 | 类别 | 位置 | 用途 | 何时读 |
 | --- | --- | --- | --- |
-| **开发指南** | `docs/*.md`（6 篇） | 规范、流程、扩展方法（怎么写代码） | 动手改代码之前 |
+| **开发指南** | `docs/*.md`（11 篇） | 规范、流程、扩展方法（怎么写代码） | 动手改代码之前 |
 | **文件参考** | `docs/reference/**/*.md`（28 篇） | 每个源文件做什么、符号在哪一行（代码在哪） | **找位置时先读这里，不用翻源码** |
 
 > **给 Agent 的约定**（完整版见仓库根目录 [AGENTS.md](../AGENTS.md)）：需要定位某个功能/命令/类型的实现位置时，先查下面的「快速定位表」和 `reference/` 文档；只有在 reference 与代码不符或需要看完整实现时才打开源码。reference 文档中的行号基于生成时的代码版本，若已发生改动，以源码为准并同步更新文档。**完成改动后必须同步更新受影响的 reference 文档与索引。**
@@ -29,9 +29,10 @@
 | **明日方舟数据（player/info、养成/仓库、签到）** | 后端 `src-tauri/src/services/arknights_service.rs`、`models/arknights.rs`、`commands/arknights.rs`；命令 `get_arknights_player_info` / `get_arknights_cultivate` / `get_arknights_attendance` / `do_arknights_attendance` | [services_others.md](reference/backend/services_others.md)、[models.md](reference/backend/models.md)、[commands.md](reference/backend/commands.md)、[api_communication.md](api_communication.md) §3.2.1 |
 | **账户的游戏标识（终末地 / 明日方舟）** | 后端 `src-tauri/src/models/role.rs`（`GAME_*` 常量、`GameRoleBinding`）、`SklandService::extract_game_roles`、`AccountService::fetch_game_roles`；前端 `src/components/ui/game-badge.tsx`、`src/pages/account.tsx`（展开区按游戏分组） | [models.md](reference/backend/models.md)、[services_account.md](reference/backend/services_account.md)、[services_skland.md](reference/backend/services_skland.md)、[ui_components.md](reference/frontend/ui_components.md)、[pages_account.md](reference/frontend/pages_account.md) |
 | **卡片 / 页面 → 支持的游戏（单一真值表）** | `src/config/gameSupport.ts`（`CARD_GAME_SUPPORT`/`PAGE_GAME_SUPPORT`）、`src/utils/roleGame.ts`（角色 → 游戏，带 TTL 缓存）、`src/utils/attendanceHelpers.ts`（明日方舟「今天是否已签到」） | [entry_and_app.md](reference/frontend/entry_and_app.md)、[utils_services_b.md](reference/frontend/utils_services_b.md) |
-| **侧栏按游戏过滤 + 添加卡片门禁 + 卡片内游戏徽标** | `src/components/dashboard-sidebar.tsx`（`visibleNavOrder` / `locationBlocked`）、`src/components/add-card-modal.tsx`（右侧徽标 + 过滤）、`src/components/cards/*/index.tsx`（`filterAccountsForCard`）、`src/components/ui/game-badge.tsx`（`AccountNameLine`） | [components_sidebar_charts.md](reference/frontend/components_sidebar_charts.md)、[cards_core.md](reference/frontend/cards_core.md)、[cards_attendance_domain_spaceship.md](reference/frontend/cards_attendance_domain_spaceship.md) |
+| **侧栏按游戏过滤 + 添加卡片门禁 + 卡片内游戏徽标 + 插件页面导航** | `src/components/dashboard-sidebar.tsx`（`visibleNavOrder` / `locationBlocked` / 插件导航 default 分支）、`src/components/add-card-modal.tsx`（右侧徽标 + 过滤）、`src/components/cards/*/index.tsx`（`filterAccountsForCard`）、`src/components/ui/game-badge.tsx`（`AccountNameLine`）、`src/plugins/registry.ts`（`usePluginPages`） | [components_sidebar_charts.md](reference/frontend/components_sidebar_charts.md)、[cards_core.md](reference/frontend/cards_core.md)、[cards_attendance_domain_spaceship.md](reference/frontend/cards_attendance_domain_spaceship.md)、[plugin_development.md](plugin_development.md) |
 | 干员列表卡片 / 选择弹窗（实际生效实现） | `src/components/cards/character-list/char-select-modal.tsx` | [cards_character_list.md](reference/frontend/cards_character_list.md) |
 | 卡片自动发现与注册 | `src/components/cards/registry/loader.ts` | [cards_core.md](reference/frontend/cards_core.md) |
+| **插件系统（热插拔 / 数据栏目页面 / 插件游戏）** | `src/plugins/`（`runtime.ts`、`registry.ts`、`gameRegistry.ts`、`hostApi.ts`、`types.ts`）、`src/pages/plugins.tsx`（`/plugins`）、`src/utils/pluginService.ts`、后端 `services/plugin_service.rs` + `commands/plugin.rs`、`examples/plugins/sample-game/` | [plugin_development.md](plugin_development.md) |
 | 应用启动 Splash 与初始数据加载 | `index.html`、`src/utils/startupProgress.ts` | [entry_and_app.md](reference/frontend/entry_and_app.md)、[utils_services_b.md](reference/frontend/utils_services_b.md) |
 | **首次启动引导（OOBE）与蒙版引导** | 语言（下拉框） → 外观 → 账户 → 偏好 → 完成 5 步引导，完成后写入 `oobe_completed` / `oobe_version` / `oobe_completed_at`；随后主界面首次进入时播放蒙版高亮引导：自动切换页面依次展示仪表板、干员、蚀刻章、签到、抽卡、待办、地区、帝江号、公开招募、基地、游戏数据、账户、设置，以及视图切换、游戏启动器、森空岛社区（桌面 17 步 / 窄屏 14 步），看完或跳过写入 `oobe_guide_completed`；**引导/重播期间通过 `guidePreview` store 启用静态示例数据**，布局三个前台均渲染 `GuideSamplePage`（薄入口按路由分发到 `components/guide-sample/` 下 15 个纯展示模板，复刻真实页面版式并填充 `data/guideSnapshot` 离线快照数据，图片全部为 `public/assets/guide-snapshot/` 本地资源；仪表板采用重新设计的 12 栏等高水平带布局），账户/标签服务返回快照数据、卡片启动自动签到在预览期间跳过，不挂载真实页面、不请求远程 API；开发者页提供「重新播放」按钮，分别派发 `replayOobe` / `replayOobeGuide` 窗口事件重播 OOBE 与蒙版引导 | `src/components/oobe-flow.tsx`、`src/components/ui/mask-guide.tsx`、`src/components/app-guide.tsx`、`src/components/guide-sample-page.tsx`、`src/components/guide-sample/`、`src/data/guideSnapshot.ts`、`scripts/export-guide-snapshot.py`、`src/stores/guidePreview.ts`、`src/utils/oobe.ts`、`src/utils/accountService.ts`、`src/layouts/dashboard.tsx`、`src/components/dashboard-sidebar.tsx`、`src/App.tsx`、`src/main.tsx`、`src/pages/developer.tsx` | [components_dialogs.md](reference/frontend/components_dialogs.md)、[ui_components.md](reference/frontend/ui_components.md)、[utils_services_a.md](reference/frontend/utils_services_a.md)、[utils_services_b.md](reference/frontend/utils_services_b.md)、[entry_and_app.md](reference/frontend/entry_and_app.md)、[pages_core.md](reference/frontend/pages_core.md)、[components_sidebar_charts.md](reference/frontend/components_sidebar_charts.md)、[pages_settings_developer.md](reference/frontend/pages_settings_developer.md) |
 | **启动过场动画（遮罩揭示 Logo，可配置时长）** | `src/utils/splashAnimation.ts`（矢量几何）、`src/utils/splashSettings.ts`（时长配置） | [utils_services_b.md](reference/frontend/utils_services_b.md) |
@@ -59,7 +60,7 @@
 | 启动器：下载/校验/切服/进程管理 | `src/components/game-action-panel.tsx`、`src/utils/launcherService.ts` | [components_game_action_panel.md](reference/frontend/components_game_action_panel.md)、[utils_services_a.md](reference/frontend/utils_services_a.md)、[services_launcher.md](reference/backend/services_launcher.md) |
 | 游戏界面右侧官方社媒栏（浮标 + 靠近展开 + 二维码 flyout，数据来自 `get_sidebar`） | `src/components/game-sidebar-rail.tsx`、`src/layouts/dashboard.tsx`、后端 `GameLauncherService::get_notice_content` / `parse_sidebars` | [components_dialogs.md](reference/frontend/components_dialogs.md)、[pages_core.md](reference/frontend/pages_core.md)、[services_launcher.md](reference/backend/services_launcher.md)、[models.md](reference/backend/models.md) |
 | **终末地游戏内截图图库（入口在右上角渠道指示下方；浏览/预览/删除；OCR 默认关闭，开启后 Rust PP-OCRv5 优先识别左下角页脚 UID/昵称、必要时回退整图，按 API 账户名筛选，读取 `Pictures/ENDFIELD`）** | `src/components/endfield-screenshot-gallery.tsx`、`src/utils/screenshotGalleryService.ts`、`src/utils/screenshotGalleryOcr.ts`、`src/stores/screenshotGallery.ts`、`src/utils/accountService.ts`、`src-tauri/src/commands/image.rs`、`src-tauri/src/commands/ocr.rs`、`src-tauri/src/ocr/` | [components_dialogs.md](reference/frontend/components_dialogs.md)、[utils_services_b.md](reference/frontend/utils_services_b.md)、[commands.md](reference/backend/commands.md)、[bootstrap.md](reference/backend/bootstrap.md) |
-| 游戏界面左侧游戏切换栏（终末地 / 明日方舟，贴左边缘悬停展开；切换后标题栏标题与整套按游戏分区的配置随之更换） | `src/components/game-switch-rail.tsx`、`src/stores/launcherGame.ts`、`src/components/custom-titlebar.tsx` | [components_dialogs.md](reference/frontend/components_dialogs.md)、[entry_and_app.md](reference/frontend/entry_and_app.md)、[utils_services_a.md](reference/frontend/utils_services_a.md) |
+| 游戏界面左侧游戏切换栏（终末地 / 明日方舟 / 插件注册的游戏，贴左边缘悬停展开；切换后标题栏标题与整套按游戏分区的配置随之更换） | `src/components/game-switch-rail.tsx`、`src/stores/launcherGame.ts`、`src/components/custom-titlebar.tsx`、`src/plugins/gameRegistry.ts` | [components_dialogs.md](reference/frontend/components_dialogs.md)、[entry_and_app.md](reference/frontend/entry_and_app.md)、[utils_services_a.md](reference/frontend/utils_services_a.md)、[plugin_development.md](plugin_development.md) |
 | 游戏界面整页推移（切游戏时旧页往一个方向退出、新页从另一方向进入，两页同场各带自己的数据） | `src/layouts/dashboard.tsx`、`src/components/game-page.tsx`、`src/components/custom-titlebar.tsx`、`src/components/game-action-panel.tsx`、`src/stores/launcherGame.ts` | [pages_core.md](reference/frontend/pages_core.md)、[components_dialogs.md](reference/frontend/components_dialogs.md)、[entry_and_app.md](reference/frontend/entry_and_app.md) |
 | 启动游戏 / 免启动器启动 / 为什么要 UAC / Steam Overlay 注入链 | `src-tauri/src/commands/launcher.rs`（`launcher_start_game`）、`src-tauri/src/utils/official_launcher.rs` | [commands.md](reference/backend/commands.md)、[utils.md](reference/backend/utils.md) |
 | 静默启动、单实例转发、游戏快捷方式与命令行、Steam 第三方游戏注入（名字/图标/DX11/Overlay 管理员快捷方式）、DX11 启动（`--dx11` / `-force-d3d11`） | `src-tauri/src/lib.rs`、`src-tauri/src/commands/startup.rs`、`src-tauri/src/utils/steam.rs`、`src-tauri/src/utils/game_icon.rs`、`src/components/game-launch-settings.tsx` | [bootstrap.md](reference/backend/bootstrap.md)、[commands.md](reference/backend/commands.md)、[utils.md](reference/backend/utils.md)、[components_settings_panels.md](reference/frontend/components_settings_panels.md) |
@@ -82,7 +83,7 @@
 
 | 需求 | 位置 | 详细参考 |
 | --- | --- | --- |
-| **IPC 命令在哪定义 / 前端谁调用** | 生成的对照表 | [ipc_index.md](reference/ipc_index.md)（164 个命令全表） |
+| **IPC 命令在哪定义 / 前端谁调用** | 生成的对照表 | [ipc_index.md](reference/ipc_index.md)（218 个命令全表） |
 | 新增/修改一个 Tauri 命令 | `src-tauri/src/commands/`、`src-tauri/src/lib.rs` | [commands.md](reference/backend/commands.md)、[bootstrap.md](reference/backend/bootstrap.md)、[backend_development.md](backend_development.md) |
 | 错误类型与转换 | `src-tauri/src/utils/error.rs` | [utils.md](reference/backend/utils.md) |
 | 加密与签名（RSA/AES/DES/HMAC） | `src-tauri/src/utils/hg_crypto.rs`、`services/skland_service.rs` | [utils.md](reference/backend/utils.md)、[services_skland.md](reference/backend/services_skland.md) |
@@ -102,7 +103,7 @@
 
 ---
 
-## 2. 开发指南（9 篇）
+## 2. 开发指南（11 篇）
 
 | 文件 | 内容 |
 | --- | --- |
@@ -112,6 +113,7 @@
 | [backend_development.md](backend_development.md) | Rust 分层、错误处理、异步与状态管理、加密签名说明 |
 | [api_communication.md](api_communication.md) | IPC 机制、命名规范、登录/懒加载/配置同步等数据流 |
 | [card_development.md](card_development.md) | 卡片插件化开发完整指南（3 步新增卡片、meta 契约、最佳实践） |
+| [plugin_development.md](plugin_development.md) | **插件系统开发指南**：清单与入口契约、`ctx` 上下文、数据栏目页面 / 游戏 / 槽位注册、宿主 API、热插拔与目录监听、示例插件（`examples/plugins/sample-game/`） |
 | [card_configuration.md](card_configuration.md) | 卡片配置存储结构、前后端 API、旧格式迁移 |
 | [secure_storage.md](secure_storage.md) | **机密存储**：OS 凭据库架构、**机密字段登记表**、新增机密字段的流程 |
 | [feed_api.md](feed_api.md) | **森空岛首页媒体推送（推荐流）逆向说明**：`rec/index` 分页与 `list_id` 会话、内容/评论数据结构、点赞·收藏·关注·评论（**各有独立的正向/取消端点，不是 toggle**）、埋点回传闭环（`track.requestId`）、**作者主页 `user/center` + 作品列表、搜索（热词/联想/结果 + `head` 聚合区）、视频连播流 `video/rec/index`**、**消息中心（`unread/count` · `unread/latest` · `notification/activity/list`，`total` 只算互动的坑）、我的收藏 `action/list?action=21`（**筛选排序只能前端做**）、合集 `item/volume/*` 与 `action=41`**、`skland://rn` 深链、未验证接口清单 |

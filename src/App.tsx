@@ -9,6 +9,8 @@ import { OOBE_REPLAY_EVENT } from "@/utils/oobe";
 import { checkAndNotify } from "@/utils/updateService";
 import { ensureTodoLoaded } from "@/stores/todoStore";
 import { setGuidePreviewActive } from "@/stores/guidePreview";
+import PluginPageHost from "@/components/plugin-page-host";
+import { getPluginPageByPath, usePluginPages } from "@/plugins/registry";
 
 const DashboardPage = lazy(() => import("@/pages/dashboard"));
 const SettingsPage = lazy(() => import("@/pages/settings"));
@@ -24,6 +26,7 @@ const SpaceshipPage = lazy(() => import("@/pages/spaceship"));
 const RecruitmentPage = lazy(() => import("@/pages/recruitment"));
 const BuildingPage = lazy(() => import("@/pages/building"));
 const GameDataPage = lazy(() => import("@/pages/game-data"));
+const PluginsPage = lazy(() => import("@/pages/plugins"));
 
 const ROUTES = [
   "/",
@@ -40,6 +43,7 @@ const ROUTES = [
   "/building",
   "/game-data",
   "/developer",
+  "/plugins",
 ];
 
 function RouteRestore() {
@@ -50,7 +54,10 @@ function RouteRestore() {
   useEffect(() => {
     getConfig<string>("last_route").then((savedPath) => {
       restored.current = true;
-      if (savedPath && ROUTES.includes(savedPath) && savedPath !== location.pathname) {
+      const restorable =
+        savedPath &&
+        (ROUTES.includes(savedPath) || Boolean(getPluginPageByPath(savedPath)));
+      if (restorable && savedPath !== location.pathname) {
         navigate(savedPath, { replace: true });
       }
     });
@@ -84,8 +91,18 @@ export interface AppProps {
   needsGuide?: boolean;
 }
 
+/** 未匹配路由（含已卸载插件的页面）统一回退到仪表板。 */
+function UnknownRouteFallback() {
+  const navigate = useNavigate();
+  useEffect(() => {
+    navigate("/", { replace: true });
+  }, [navigate]);
+  return null;
+}
+
 function App({ needsOobe = false, needsGuide = false }: AppProps) {
   const [showOobe, setShowOobe] = useState(needsOobe);
+  const pluginPages = usePluginPages();
 
   const handleOobeComplete = () => {
     if (needsGuide) setGuidePreviewActive(true);
@@ -224,6 +241,27 @@ function App({ needsOobe = false, needsGuide = false }: AppProps) {
           }
           path="/developer"
         />
+        <Route
+          element={
+            <DashboardLayout>
+              <PluginsPage />
+            </DashboardLayout>
+          }
+          path="/plugins"
+        />
+        {/* 插件贡献的数据栏目页面（动态路由，热插拔即时生效） */}
+        {pluginPages.map((page) => (
+          <Route
+            key={page.navKey}
+            path={page.path}
+            element={
+              <DashboardLayout>
+                <PluginPageHost navKey={page.navKey} />
+              </DashboardLayout>
+            }
+          />
+        ))}
+        <Route path="*" element={<UnknownRouteFallback />} />
       </Routes>
     </>
   );

@@ -72,7 +72,7 @@ const DEFAULT_DEPLOY_THREADS = 16;
  * 终末地沿用历史键名（老用户设置原样可用），明日方舟加 `_arknights` 后缀。
  */
 export function scopedKey(base: string, game: LauncherGame = getActiveGame()): string {
-  return game === "arknights" ? `${base}_arknights` : base;
+  return game === "endfield" ? base : `${base}_${game}`;
 }
 
 /** 某个游戏配置在后端 config 里的键（DX11 后端也按游戏各存一份） */

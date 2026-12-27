@@ -1,15 +1,20 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import {
+  findChannelDef,
+  getAllChannels as getAllRegisteredChannels,
+  getChannelGame,
+  getChannelShort,
+  getDefaultChannel,
+  getGameChannels as getRegisteredGameChannels,
+  getGameIds,
+  subscribeGames,
+} from "@/plugins/gameRegistry";
 
 // ========== Types ==========
 
-export type GameChannel =
-  | "official"
-  | "bilibili"
-  | "global"
-  | "google_play"
-  | "arknights"
-  | "arknights_bilibili";
+/** 渠道标识：内置（official / arknights …）或插件游戏注册的任意渠道 id。 */
+export type GameChannel = string;
 
 export interface GameStatus {
   is_installed: boolean;
@@ -671,63 +676,115 @@ export function onSwitchProgress(
 
 // ========== Helpers ==========
 
-export const CHANNEL_LABELS: Record<GameChannel, Record<string, string>> = {
-  official: { zh: "终末地 官服", en: "Endfield CN" },
-  bilibili: { zh: "终末地 B服", en: "Endfield Bilibili" },
-  global: { zh: "终末地 国际服", en: "Endfield Global" },
-  google_play: { zh: "终末地 Google Play", en: "Endfield Google Play" },
-  arknights: { zh: "明日方舟 官服", en: "Arknights CN" },
-  arknights_bilibili: { zh: "明日方舟 B服", en: "Arknights Bilibili" },
-};
+// 以下映射均从动态游戏注册表实时读取（内置游戏 + 插件注册的游戏），
+// 用 Proxy 保持既有 `CHANNEL_GAME[channel]` / `GAME_CHANNELS[game]` 的读取方式。
+
+export const CHANNEL_LABELS: Record<string, Record<string, string>> = new Proxy(
+  {},
+  {
+    get(_target, prop) {
+      if (typeof prop !== "string") return undefined;
+      const label = findChannelDef(prop)?.channel.label;
+      if (label === undefined) return undefined;
+      return typeof label === "string" ? { zh: label, en: label } : label;
+    },
+    has(_target, prop) {
+      return typeof prop === "string" && Boolean(findChannelDef(prop));
+    },
+  } as ProxyHandler<Record<string, Record<string, string>>>,
+);
 
 /** 渠道列表按钮上的圆形徽标文字 */
-export const CHANNEL_SHORT: Record<GameChannel, string> = {
-  official: "官",
-  bilibili: "B",
-  global: "G",
-  google_play: "GP",
-  arknights: "方",
-  arknights_bilibili: "方B",
-};
+export const CHANNEL_SHORT: Record<string, string> = new Proxy(
+  {},
+  {
+    get(_target, prop) {
+      if (typeof prop !== "string") return undefined;
+      return findChannelDef(prop) ? getChannelShort(prop) : undefined;
+    },
+  } as ProxyHandler<Record<string, string>>,
+);
 
-/** 游戏标识：与后端 `GameChannel::game_id()` 一致 */
-export type GameId = "endfield" | "arknights";
+/** 游戏标识：内置（endfield / arknights）或插件注册的游戏 id */
+export type GameId = string;
 
 /** 按游戏分组的渠道表（安装/选择渠道时按组展示） */
-export const GAME_CHANNELS: Record<GameId, GameChannel[]> = {
-  endfield: ["official", "bilibili", "global", "google_play"],
-  arknights: ["arknights", "arknights_bilibili"],
-};
+export const GAME_CHANNELS: Record<string, GameChannel[]> = new Proxy(
+  {},
+  {
+    get(_target, prop) {
+      if (typeof prop !== "string") return undefined;
+      return getRegisteredGameChannels(prop).map((channel) => channel.id);
+    },
+    ownKeys() {
+      return getGameIds();
+    },
+    getOwnPropertyDescriptor() {
+      return { enumerable: true, configurable: true };
+    },
+  } as ProxyHandler<Record<string, GameChannel[]>>,
+);
 
-/** 游戏分组展示顺序 */
-export const GAME_ORDER: GameId[] = ["endfield", "arknights"];
+/** 游戏分组展示顺序（原地同步，保持既有数组引用有效） */
+export const GAME_ORDER: string[] = [];
 
 /** 渠道 → 所属游戏 */
-export const CHANNEL_GAME: Record<GameChannel, GameId> = {
-  official: "endfield",
-  bilibili: "endfield",
-  global: "endfield",
-  google_play: "endfield",
-  arknights: "arknights",
-  arknights_bilibili: "arknights",
-};
-
-/** 全部渠道（选择渠道/安装入口用） */
-export const ALL_CHANNELS: GameChannel[] = GAME_ORDER.flatMap(
-  (game) => GAME_CHANNELS[game],
+export const CHANNEL_GAME: Record<string, GameId> = new Proxy(
+  {},
+  {
+    get(_target, prop) {
+      if (typeof prop !== "string") return undefined;
+      return getChannelGame(prop);
+    },
+    ownKeys() {
+      return getAllRegisteredChannels();
+    },
+    getOwnPropertyDescriptor() {
+      return { enumerable: true, configurable: true };
+    },
+  } as ProxyHandler<Record<string, GameId>>,
 );
+
+/** 全部渠道（选择渠道/安装入口用，原地同步） */
+export const ALL_CHANNELS: GameChannel[] = [];
+
+/** 每个游戏在没有记录时使用的默认渠道 */
+export const DEFAULT_CHANNEL: Record<string, GameChannel> = new Proxy(
+  {},
+  {
+    get(_target, prop) {
+      if (typeof prop !== "string") return undefined;
+      return getDefaultChannel(prop);
+    },
+  } as ProxyHandler<Record<string, GameChannel>>,
+);
+
+function syncGameArrays() {
+  const ids = getGameIds();
+  if (
+    GAME_ORDER.length === ids.length &&
+    GAME_ORDER.every((id, index) => id === ids[index])
+  ) {
+    return;
+  }
+  GAME_ORDER.splice(0, GAME_ORDER.length, ...ids);
+  ALL_CHANNELS.splice(0, ALL_CHANNELS.length, ...getAllRegisteredChannels());
+}
+
+syncGameArrays();
+subscribeGames(syncGameArrays);
 
 // ========== 按游戏分区的配置键 ==========
 //
-// 安装路径 / 渠道 / DX11 都是"每个游戏一份"：两个游戏的目录、exe、CDN 完全不同，
+// 安装路径 / 渠道 / DX11 都是"每个游戏一份"：各游戏的目录、exe、CDN 完全不同，
 // 共用一份配置会互相覆盖。终末地沿用历史键名（老用户配置原样可用），
-// 明日方舟用 `_arknights` 后缀；后端 `commands/startup.rs::LauncherGame::*_key` 用同一套规则。
+// 其余游戏用 `_<gameId>` 后缀；后端 `commands/startup.rs::LauncherGame::*_key` 用同一套规则。
 
-export type LauncherGame = "endfield" | "arknights";
+export type LauncherGame = string;
 
 /** 某个游戏在 localStorage / 后端 config 里的键名后缀 */
 function gameSuffix(game: LauncherGame): string {
-  return game === "arknights" ? "_arknights" : "";
+  return game === "endfield" ? "" : `_${game}`;
 }
 
 /** 键名：`launcher_install_path` / `launcher_install_path_arknights` */
@@ -743,12 +800,6 @@ export function gameOfChannel(channel: GameChannel): LauncherGame {
   return CHANNEL_GAME[channel];
 }
 
-/** 每个游戏在没有记录时使用的默认渠道 */
-export const DEFAULT_CHANNEL: Record<LauncherGame, GameChannel> = {
-  endfield: "official",
-  arknights: "arknights",
-};
-
 /** 读取某个游戏的安装路径（localStorage） */
 export function readGameInstallPath(game: LauncherGame): string {
   try {
@@ -762,11 +813,15 @@ export function readGameInstallPath(game: LauncherGame): string {
 export function readGameChannel(game: LauncherGame): GameChannel {
   try {
     const stored = localStorage.getItem(gameConfigKey("launcher_channel", game));
-    if (stored && CHANNEL_GAME[stored as GameChannel] === game) {
-      return stored as GameChannel;
+    if (
+      stored &&
+      getChannelGame(stored) === game &&
+      getRegisteredGameChannels(game).some((channel) => channel.id === stored)
+    ) {
+      return stored;
     }
   } catch {}
-  return DEFAULT_CHANNEL[game];
+  return getDefaultChannel(game);
 }
 
 /**
@@ -792,17 +847,21 @@ export async function persistDetectedInstall(
   detected: GameChannel,
 ): Promise<LauncherGame> {
   const owner = CHANNEL_GAME[detected];
-  const other: LauncherGame = owner === "endfield" ? "arknights" : "endfield";
+  if (!owner) {
+    throw new Error(`Unknown game channel '${detected}'`);
+  }
   try {
     localStorage.setItem(
       gameConfigKey("launcher_install_path", owner),
       installPath,
     );
     localStorage.setItem(gameConfigKey("launcher_channel", owner), detected);
-    // 另一个分区若也指着这个目录，说明之前识别错游戏时写歪了：清掉它的路径，
-    // 避免两个游戏抢同一个目录。它分区里那个「不属于自己」的渠道也要一起清，
+    // 其他游戏的分区若也指着这个目录，说明之前识别错游戏时写歪了：清掉它的路径，
+    // 避免多个游戏抢同一个目录。它分区里那个「不属于自己」的渠道也要一起清，
     // 免得下次读回时又是一对错位的组合。
-    if (readGameInstallPath(other) === installPath) {
+    for (const other of getGameIds()) {
+      if (other === owner) continue;
+      if (readGameInstallPath(other) !== installPath) continue;
       localStorage.removeItem(gameConfigKey("launcher_install_path", other));
       await invoke("remove_config", {
         key: gameConfigKey("launcher_install_path", other),
@@ -862,6 +921,7 @@ export async function persistInstallPath(
  */
 export function switchableChannels(from: GameChannel): GameChannel[] {
   const game = CHANNEL_GAME[from];
+  if (!game) return [];
   return GAME_CHANNELS[game].filter((channel) => channel !== from);
 }
 
