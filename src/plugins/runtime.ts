@@ -4,13 +4,17 @@ import i18n from "@/i18n";
 import logger from "@/utils/logger";
 import { getConfig, setConfig, removeConfig } from "@/utils/configService";
 import {
+  getPluginReadme,
   getPluginSource,
   installPluginFromFolder,
+  installPluginFromUrl,
   installPluginFromZip,
   listPlugins,
+  pluginHttpRequest,
   readPluginAsset,
   uninstallPlugin as invokeUninstallPlugin,
 } from "@/utils/pluginService";
+import { addMessage } from "@/utils/messageStore";
 import {
   addPluginPage,
   addPluginSlot,
@@ -29,6 +33,9 @@ import {
   type PluginModuleExport,
   type PluginPageDefinition,
   type PluginSlotDefinition,
+  type PluginUpdateMeta,
+  type PluginUpdateSettings,
+  type PluginUpdateStatus,
 } from "./types";
 
 /**
@@ -43,6 +50,8 @@ const ENABLED_CONFIG_KEY = "plugin_enabled";
 const CONFIG_PREFIX = "plugin_config";
 const WATCH_INTERVAL_MS = 2500;
 const MODULE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const UPDATE_META_TIMEOUT_MS = 15000;
+const DEFAULT_UPDATE_INTERVAL_HOURS = 24;
 
 interface RuntimeRecord {
   id: string;
@@ -62,6 +71,17 @@ interface RuntimeRecord {
   ctx?: PluginContext;
   loading?: Promise<void>;
   localesNamespace?: string;
+  /** 解析后的插件图标（URL / data URL） */
+  iconUrl?: string | null;
+  iconAssetPath?: string | null;
+  /** README.md 是否存在 / 内置插件内联的 README */
+  hasReadme?: boolean;
+  readmeText?: string;
+  /** 更新状态 */
+  updateMeta?: PluginUpdateMeta | null;
+  updateStatus?: PluginUpdateStatus;
+  updateError?: string | null;
+  lastUpdateCheck?: number;
 }
 
 // Vite 自动发现内置插件（src/plugins/builtin/<id>/index.tsx）
@@ -82,6 +102,51 @@ function manifestDisplayName(manifest: PluginManifest): string {
   return resolveLocalized(manifest.name, "zh") || resolveLocalized(manifest.name, "en") || manifest.id;
 }
 
+function normalizeUpdateSettings(raw: any): PluginUpdateSettings | undefined {
+  if (typeof raw === "string" && raw.trim()) {
+    return { url: raw.trim(), auto: true, intervalHours: DEFAULT_UPDATE_INTERVAL_HOURS };
+  }
+  if (raw && typeof raw === "object" && typeof raw.url === "string" && raw.url.trim()) {
+    return {
+      url: raw.url.trim(),
+      auto: raw.auto !== false,
+      intervalHours:
+        typeof raw.intervalHours === "number" && raw.intervalHours > 0
+          ? raw.intervalHours
+          : DEFAULT_UPDATE_INTERVAL_HOURS,
+    };
+  }
+  return undefined;
+}
+
+export function getUpdateSettings(manifest: PluginManifest): PluginUpdateSettings | null {
+  return normalizeUpdateSettings(manifest.update) ?? null;
+}
+
+// 简易 semver 比较（支持前缀 v / 预发布标签）；a > b 返回 1，a < b 返回 -1。
+export function compareVersions(a: string, b: string): number {
+  const parse = (value: string) => {
+    const cleaned = String(value ?? "").trim().replace(/^v/i, "").split("+")[0];
+    const [core, pre = ""] = cleaned.split("-");
+    const nums = core.split(".").map((part) => {
+      const n = parseInt(part.replace(/[^0-9].*$/, ""), 10);
+      return Number.isFinite(n) ? n : 0;
+    });
+    while (nums.length < 3) nums.push(0);
+    return { nums, pre };
+  };
+  const x = parse(a);
+  const y = parse(b);
+  for (let i = 0; i < Math.max(x.nums.length, y.nums.length); i += 1) {
+    const diff = (x.nums[i] ?? 0) - (y.nums[i] ?? 0);
+    if (diff !== 0) return diff > 0 ? 1 : -1;
+  }
+  if (x.pre === y.pre) return 0;
+  if (!x.pre) return 1;
+  if (!y.pre) return -1;
+  return x.pre.localeCompare(y.pre, undefined, { numeric: true }) > 0 ? 1 : -1;
+}
+
 function normalizeManifest(raw: any, fallbackId: string): PluginManifest {
   const id = typeof raw?.id === "string" && MODULE_ID_PATTERN.test(raw.id) ? raw.id : fallbackId;
   const name =
@@ -100,7 +165,47 @@ function normalizeManifest(raw: any, fallbackId: string): PluginManifest {
       ? raw.dependencies.filter((d: unknown): d is string => typeof d === "string")
       : [],
     homepage: typeof raw?.homepage === "string" ? raw.homepage : undefined,
+    update: normalizeUpdateSettings(raw?.update),
   };
+}
+
+function hasAvailableUpdate(record: RuntimeRecord): boolean {
+  if (record.source !== "external" || !record.actionable || !record.updateMeta) return false;
+  return compareVersions(record.updateMeta.version, record.manifest.version ?? "0.0.0") > 0;
+}
+
+function syncRecordIcon(record: RuntimeRecord) {
+  const raw = record.manifest.icon;
+  if (typeof raw === "string" && raw.trim()) {
+    record.iconUrl = raw.trim();
+    record.iconAssetPath = null;
+    return;
+  }
+  if (raw && typeof raw === "object" && "asset" in raw && typeof raw.asset === "string") {
+    const asset = raw.asset;
+    if (record.iconAssetPath === asset && record.iconUrl) return;
+    record.iconAssetPath = asset;
+    if (record.source === "builtin") {
+      record.iconUrl = null;
+      return;
+    }
+    void readPluginAsset(record.id, asset)
+      .then((dataUrl) => {
+        if (records.get(record.id) === record && record.iconAssetPath === asset) {
+          record.iconUrl = dataUrl;
+          notify();
+        }
+      })
+      .catch((error) => {
+        logger.warn(
+          `Failed to load plugin icon '${asset}': ${errorMessage(error)}`,
+          "Plugins",
+        );
+      });
+    return;
+  }
+  record.iconUrl = null;
+  record.iconAssetPath = null;
 }
 
 function errorMessage(error: unknown): string {
@@ -131,6 +236,13 @@ function rebuildSnapshot() {
       error: record.error ?? null,
       fingerprint: record.fingerprint,
       version: record.manifest.version,
+      iconUrl: record.iconUrl ?? null,
+      hasReadme: Boolean(record.hasReadme || record.readmeText),
+      update: getUpdateSettings(record.manifest),
+      updateStatus: record.updateStatus ?? "idle",
+      updateMeta: record.updateMeta ?? null,
+      updateAvailable: hasAvailableUpdate(record),
+      updateError: record.updateError ?? null,
     }));
 }
 
@@ -471,6 +583,192 @@ function reloadDependentsOf(pluginId: string) {
   }
 }
 
+// ========== 插件介绍（README.md） ==========
+
+/** 读取插件 README.md 内容；不存在或读取失败返回 null。 */
+export async function readPluginReadme(pluginId: string): Promise<string | null> {
+  const record = records.get(pluginId);
+  if (record?.readmeText) return record.readmeText;
+  if (record?.source === "builtin") {
+    return typeof record.builtinModule?.readme === "string"
+      ? (record.builtinModule.readme as string)
+      : null;
+  }
+  try {
+    return await getPluginReadme(pluginId);
+  } catch (error) {
+    logger.warn(`Failed to read README for '${pluginId}': ${errorMessage(error)}`, "Plugins");
+    return null;
+  }
+}
+
+// ========== 自动更新 ==========
+
+async function fetchUpdateMeta(settings: PluginUpdateSettings): Promise<PluginUpdateMeta> {
+  const response = await pluginHttpRequest({
+    url: settings.url,
+    method: "GET",
+    headers: { Accept: "application/json" },
+    timeoutMs: UPDATE_META_TIMEOUT_MS,
+  });
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(`HTTP ${response.status}`);
+  }
+  let data: any;
+  try {
+    data = JSON.parse(response.body);
+  } catch {
+    throw new Error("更新 meta 不是合法的 JSON");
+  }
+  if (!data || typeof data !== "object") {
+    throw new Error("更新 meta 格式无效");
+  }
+  const version = typeof data.version === "string" ? data.version.trim() : "";
+  if (!version) throw new Error("更新 meta 缺少 version");
+  const zipRaw =
+    typeof data.zipUrl === "string"
+      ? data.zipUrl
+      : typeof data.url === "string"
+        ? data.url
+        : "";
+  if (!zipRaw.trim()) throw new Error("更新 meta 缺少 zipUrl");
+  let zipUrl: string;
+  try {
+    zipUrl = new URL(zipRaw.trim(), settings.url).toString();
+  } catch {
+    throw new Error(`更新 meta 中的 zipUrl 无效：${zipRaw}`);
+  }
+  return {
+    id: typeof data.id === "string" ? data.id : undefined,
+    version,
+    zipUrl,
+    sha256: typeof data.sha256 === "string" ? data.sha256 : undefined,
+    changelog: typeof data.changelog === "string" ? data.changelog : undefined,
+    publishedAt: typeof data.publishedAt === "string" ? data.publishedAt : undefined,
+  };
+}
+
+/**
+ * 检查插件更新。
+ * @param options.auto 发现新版本时是否立即自动更新（仅当清单 update.auto 不为 false）
+ * @returns 是否存在可用更新
+ */
+export async function checkPluginUpdate(
+  pluginId: string,
+  options: { auto?: boolean } = {},
+): Promise<boolean> {
+  const record = records.get(pluginId);
+  if (!record || record.source !== "external" || !record.actionable) return false;
+  const settings = getUpdateSettings(record.manifest);
+  if (!settings) return false;
+  if (record.updateStatus === "checking" || record.updateStatus === "updating") return false;
+
+  record.updateStatus = "checking";
+  record.updateError = null;
+  notify();
+  try {
+    const meta = await fetchUpdateMeta(settings);
+    if (meta.id && meta.id !== record.id) {
+      throw new Error(`更新包 id '${meta.id}' 与插件 '${record.id}' 不一致`);
+    }
+    record.lastUpdateCheck = Date.now();
+    const newer = compareVersions(meta.version, record.manifest.version ?? "0.0.0") > 0;
+    record.updateMeta = newer ? meta : null;
+    record.updateStatus = "idle";
+    record.updateError = null;
+    notify();
+    if (newer) {
+      if ((options.auto ?? false) && settings.auto) {
+        await updatePlugin(pluginId);
+      }
+    }
+    return newer;
+  } catch (error) {
+    record.lastUpdateCheck = Date.now();
+    record.updateStatus = "error";
+    record.updateError = errorMessage(error);
+    notify();
+    logger.warn(`Update check failed for '${pluginId}': ${errorMessage(error)}`, "Plugins");
+    return false;
+  }
+}
+
+/** 下载并安装插件更新（没有可用更新时会先检查一次）。 */
+export async function updatePlugin(pluginId: string): Promise<boolean> {
+  const record = records.get(pluginId);
+  if (!record || record.source !== "external" || !record.actionable) return false;
+  if (record.updateStatus === "updating") return false;
+
+  if (!record.updateMeta) {
+    const available = await checkPluginUpdate(pluginId, { auto: false });
+    if (!available) return false;
+  }
+  const meta = records.get(pluginId)?.updateMeta;
+  const currentRecord = records.get(pluginId);
+  if (!meta?.zipUrl || !currentRecord || !hasAvailableUpdate(currentRecord)) return false;
+
+  currentRecord.updateStatus = "updating";
+  currentRecord.updateError = null;
+  notify();
+  try {
+    await installPluginFromUrl(pluginId, meta.zipUrl, meta.sha256);
+    await refreshExternalPlugins();
+    const loading = records.get(pluginId)?.loading;
+    if (loading) {
+      await Promise.race([
+        loading,
+        new Promise((resolve) => setTimeout(resolve, 3000)),
+      ]);
+    }
+    const updated = records.get(pluginId);
+    if (updated) {
+      updated.updateMeta = null;
+      updated.updateStatus = "idle";
+      updated.updateError = null;
+      updated.lastUpdateCheck = Date.now();
+    }
+    const name = manifestDisplayName(updated?.manifest ?? currentRecord.manifest);
+    addMessage({
+      type: "info",
+      title: i18n.t("plugins.updated_message", { name, version: meta.version }),
+      tag: "plugins",
+    });
+    emitPluginEvent("plugin:updated", { id: pluginId, version: meta.version });
+    notify();
+    return true;
+  } catch (error) {
+    const message = errorMessage(error);
+    const latest = records.get(pluginId);
+    if (latest) {
+      latest.updateStatus = "error";
+      latest.updateError = message;
+    }
+    notify();
+    addMessage({
+      type: "warn",
+      title: i18n.t("plugins.update_failed"),
+      body: message,
+      tag: "plugins",
+    });
+    return false;
+  }
+}
+
+/** 检查所有已到检查周期的外部插件（启动后自动调用 + 后台定时调用）。 */
+function maybeCheckDueUpdates() {
+  const now = Date.now();
+  for (const record of records.values()) {
+    if (record.source !== "external" || !record.actionable) continue;
+    if (!record.enabled || record.status !== "active") continue;
+    const settings = getUpdateSettings(record.manifest);
+    if (!settings) continue;
+    if (record.updateStatus === "checking" || record.updateStatus === "updating") continue;
+    const intervalMs = Math.max(0.001, settings.intervalHours) * 3600_000;
+    if (record.lastUpdateCheck && now - record.lastUpdateCheck < intervalMs) continue;
+    void checkPluginUpdate(record.id, { auto: true });
+  }
+}
+
 // ========== 对外操作 ==========
 
 export async function enablePlugin(pluginId: string): Promise<void> {
@@ -505,6 +803,12 @@ export async function reloadPlugin(pluginId: string): Promise<void> {
   if (!record || !record.actionable) return;
   const wasEnabled = record.enabled;
   deactivateRecord(record);
+  // 重新解析图标资源（作者可能更新了 icon 文件）
+  if (record.source === "external") {
+    record.iconAssetPath = null;
+    record.iconUrl = undefined;
+    syncRecordIcon(record);
+  }
   notify();
   if (!wasEnabled) {
     record.status = "disabled";
@@ -610,7 +914,9 @@ export function refreshExternalPlugins(): Promise<void> {
           error: entryError,
           actionable: true,
           disposers: [],
+          hasReadme: entry.hasReadme,
         };
+        syncRecordIcon(record);
         records.set(id, record);
         if (!entryError && enabled) {
           void activateRecord(record);
@@ -622,6 +928,8 @@ export function refreshExternalPlugins(): Promise<void> {
         existing.dir = entry.dir;
         existing.dirName = entry.dirName;
         existing.fingerprint = entry.fingerprint;
+        existing.hasReadme = entry.hasReadme;
+        syncRecordIcon(existing);
         if (entryError) {
           // 入口缺失：已激活的先卸载
           if (existing.status === "active") {
@@ -703,6 +1011,9 @@ function syncBuiltinPlugins() {
       record.builtinModule = module;
       record.enabled = enabled;
     }
+    record.hasReadme = typeof module?.readme === "string";
+    record.readmeText = typeof module?.readme === "string" ? module.readme : undefined;
+    record.iconUrl = typeof manifest.icon === "string" ? manifest.icon : null;
     if (enabled && record.status !== "active" && record.status !== "loading") {
       void activateRecord(record);
     }
@@ -745,6 +1056,10 @@ export function initPluginSystem(): Promise<void> {
     notify();
     emitPluginEvent("plugins:ready", { count: records.size });
     startWatcher();
+    // 首屏渲染后再检查更新，避免阻塞启动
+    if (typeof window !== "undefined") {
+      window.setTimeout(() => maybeCheckDueUpdates(), 1500);
+    }
   })();
   return initPromise;
 }
@@ -755,7 +1070,7 @@ function startWatcher() {
   watcherTimer = window.setInterval(() => {
     if (typeof document !== "undefined" && document.hidden) return;
     if (refreshPromise) return;
-    void refreshExternalPlugins();
+    void refreshExternalPlugins().then(() => maybeCheckDueUpdates());
   }, WATCH_INTERVAL_MS);
 }
 

@@ -20,6 +20,11 @@ pub fn plugin_read_asset(plugin_id: String, asset_path: String) -> Result<String
 }
 
 #[tauri::command]
+pub fn plugin_read_readme(plugin_id: String) -> Result<Option<String>, String> {
+    plugin_service::read_plugin_readme(&plugin_id)
+}
+
+#[tauri::command]
 pub fn plugin_install_folder(source_path: String) -> Result<PluginManifest, String> {
     plugin_service::install_plugin_from_folder(&source_path)
 }
@@ -27,6 +32,15 @@ pub fn plugin_install_folder(source_path: String) -> Result<PluginManifest, Stri
 #[tauri::command]
 pub fn plugin_install_zip(zip_path: String) -> Result<PluginManifest, String> {
     plugin_service::install_plugin_from_zip(&zip_path)
+}
+
+#[tauri::command]
+pub async fn plugin_install_url(
+    plugin_id: String,
+    url: String,
+    sha256: Option<String>,
+) -> Result<PluginManifest, String> {
+    plugin_service::install_plugin_from_url(&plugin_id, &url, sha256.as_deref()).await
 }
 
 #[tauri::command]

@@ -1,6 +1,6 @@
 # IPC 命令索引（前端 invoke ↔ 后端定义）
 
-> 由脚本扫描 `#[tauri::command]` 与前端 `invoke('...')` 自动生成。共 218 个后端命令，其中 170 个在前端有直接调用；48 个未见前端调用。行号基于当前工作区版本。
+> 由脚本扫描 `#[tauri::command]` 与前端 `invoke('...')` 自动生成。共 220 个后端命令，其中 172 个在前端有直接调用；48 个未见前端调用。行号基于当前工作区版本。
 >
 > 注：`browser_go_back` / `browser_go_forward` / `browser_reload` / `browser_navigate` / `browser_current_url` 经 `src/utils/browserViewService.ts` 的私有 `run(command, args)` 动态调用（`invoke(command, …)`，命令名不是字面量），脚本的字面量正则扫不到，已人工补录。
 >
@@ -171,16 +171,18 @@
 | `pick_steam_icon` | [src-tauri/src/commands/startup.rs:423](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `pick_steam_icon_source` | [src-tauri/src/commands/startup.rs:441](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `pin_skland_feed_comment` | [src-tauri/src/commands/feed_web.rs:100](backend/commands.md) | — |
-| `plugin_dir` | [src-tauri/src/commands/plugin.rs:37](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
+| `plugin_dir` | [src-tauri/src/commands/plugin.rs:51](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
 | `plugin_get_source` | [src-tauri/src/commands/plugin.rs:12](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
-| `plugin_http_request` | [src-tauri/src/commands/plugin.rs:42](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
-| `plugin_install_folder` | [src-tauri/src/commands/plugin.rs:22](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
-| `plugin_install_zip` | [src-tauri/src/commands/plugin.rs:27](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
+| `plugin_http_request` | [src-tauri/src/commands/plugin.rs:56](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
+| `plugin_install_folder` | [src-tauri/src/commands/plugin.rs:27](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
+| `plugin_install_url` | [src-tauri/src/commands/plugin.rs:37](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
+| `plugin_install_zip` | [src-tauri/src/commands/plugin.rs:32](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
 | `plugin_list` | [src-tauri/src/commands/plugin.rs:7](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
-| `plugin_pick_folder` | [src-tauri/src/commands/plugin.rs:57](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
-| `plugin_pick_zip` | [src-tauri/src/commands/plugin.rs:73](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
+| `plugin_pick_folder` | [src-tauri/src/commands/plugin.rs:71](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
+| `plugin_pick_zip` | [src-tauri/src/commands/plugin.rs:87](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
 | `plugin_read_asset` | [src-tauri/src/commands/plugin.rs:17](backend/commands.md) | [src/plugins/hostApi.ts](../../src/plugins/hostApi.ts)<br>[src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
-| `plugin_uninstall` | [src-tauri/src/commands/plugin.rs:32](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
+| `plugin_read_readme` | [src-tauri/src/commands/plugin.rs:22](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
+| `plugin_uninstall` | [src-tauri/src/commands/plugin.rs:46](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
 | `query_role_data` | [src-tauri/src/commands/account.rs:393](backend/commands.md) | [src/utils/roleDataService.ts](../../src/utils/roleDataService.ts)<br>[src/utils/roleDetailService.ts](../../src/utils/roleDetailService.ts) |
 | `read_image_file` | [src-tauri/src/commands/image.rs:187](backend/commands.md) | [src/components/appearance-settings.tsx](../../src/components/appearance-settings.tsx)<br>[src/components/game-launch-settings.tsx](../../src/components/game-launch-settings.tsx)<br>[src/utils/backgroundSettings.ts](../../src/utils/backgroundSettings.ts)<br>[src/utils/imageCacheManager.ts](../../src/utils/imageCacheManager.ts) |
 | `read_system_proxy` | [src-tauri/src/commands/proxy.rs:13](backend/commands.md) | [src/utils/proxyService.ts](../../src/utils/proxyService.ts) |

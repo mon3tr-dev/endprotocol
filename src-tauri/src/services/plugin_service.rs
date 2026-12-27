@@ -17,6 +17,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::utils::http_client;
 use crate::utils::paths;
@@ -58,6 +59,9 @@ pub struct PluginManifest {
     pub dependencies: Vec<String>,
     #[serde(default)]
     pub homepage: Option<String>,
+    /// 自动更新配置：`{ "url": "https://…/update.json", "auto": true, "intervalHours": 24 }` 或直接 URL 字符串。
+    #[serde(default)]
+    pub update: Option<Value>,
 }
 
 /// 扫描到的单个插件目录条目（可能清单损坏）。
@@ -67,6 +71,7 @@ pub struct PluginDirectoryEntry {
     pub dir: String,
     pub manifest: Option<PluginManifest>,
     pub entry_exists: bool,
+    pub has_readme: bool,
     pub error: Option<String>,
     /// 清单 + 入口文件的修改时间指纹，用于热更新检测。
     pub fingerprint: String,
@@ -168,6 +173,7 @@ pub fn scan_plugins() -> Result<PluginScanResult, String> {
         if dir_name.starts_with('.') {
             continue;
         }
+        let has_readme = path.join("README.md").is_file() || path.join("readme.md").is_file();
         match parse_manifest_at(&path) {
             Ok((manifest, entry_exists, fingerprint)) => {
                 let error = if entry_exists {
@@ -180,6 +186,7 @@ pub fn scan_plugins() -> Result<PluginScanResult, String> {
                     dir: path.to_string_lossy().to_string(),
                     manifest: Some(manifest),
                     entry_exists,
+                    has_readme,
                     error,
                     fingerprint,
                 });
@@ -189,6 +196,7 @@ pub fn scan_plugins() -> Result<PluginScanResult, String> {
                 dir: path.to_string_lossy().to_string(),
                 manifest: None,
                 entry_exists: false,
+                has_readme,
                 error: Some(error),
                 fingerprint: String::new(),
             }),
@@ -230,6 +238,23 @@ pub fn read_plugin_source(plugin_id: &str) -> Result<String, String> {
         ));
     }
     fs::read_to_string(&entry_path).map_err(|e| format!("Failed to read plugin source: {e}"))
+}
+
+/// 读取插件的 README.md 介绍内容（不存在时返回 None）。
+pub fn read_plugin_readme(plugin_id: &str) -> Result<Option<String>, String> {
+    let (dir, _manifest) = find_plugin_dir(plugin_id)?;
+    let candidate = [dir.join("README.md"), dir.join("readme.md")]
+        .into_iter()
+        .find(|path| path.is_file());
+    let Some(path) = candidate else {
+        return Ok(None);
+    };
+    let meta = fs::metadata(&path).map_err(|e| format!("Read README metadata failed: {e}"))?;
+    if meta.len() > 2 * 1024 * 1024 {
+        return Err("README.md exceeds size limit (2 MB)".to_string());
+    }
+    let content = fs::read_to_string(&path).map_err(|e| format!("Read README failed: {e}"))?;
+    Ok(Some(content))
 }
 
 /// 读取插件目录内的资源文件并转成 data URL（图标等用）。
@@ -348,6 +373,13 @@ pub fn install_plugin_from_folder(source_path: &str) -> Result<PluginManifest, S
 
 /// 从 zip 压缩包安装插件（支持根目录直接是插件，或包一层顶级目录）。
 pub fn install_plugin_from_zip(zip_path: &str) -> Result<PluginManifest, String> {
+    install_plugin_from_zip_inner(zip_path, None)
+}
+
+fn install_plugin_from_zip_inner(
+    zip_path: &str,
+    expected_id: Option<&str>,
+) -> Result<PluginManifest, String> {
     let file = fs::File::open(zip_path).map_err(|e| format!("Open zip failed: {e}"))?;
     let mut archive =
         zip::ZipArchive::new(file).map_err(|e| format!("Invalid zip archive: {e}"))?;
@@ -400,6 +432,14 @@ pub fn install_plugin_from_zip(zip_path: &str) -> Result<PluginManifest, String>
     }
     if !is_safe_relative(&manifest.entry) {
         return Err(format!("Invalid plugin entry path '{}'", manifest.entry));
+    }
+    if let Some(expected) = expected_id {
+        if manifest.id != expected {
+            return Err(format!(
+                "Update package id '{}' does not match plugin '{}'",
+                manifest.id, expected
+            ));
+        }
     }
 
     let plugins_root = plugins_dir()?;
@@ -469,6 +509,66 @@ pub fn install_plugin_from_zip(zip_path: &str) -> Result<PluginManifest, String>
             Err(e)
         }
     }
+}
+
+/// 从更新服务器下载 zip 并安装（自动更新用）。
+///
+/// 可选 `expected_sha256` 校验下载包的 SHA-256；安装前还会校验包内清单 id 与目标插件一致。
+pub async fn install_plugin_from_url(
+    plugin_id: &str,
+    url: &str,
+    expected_sha256: Option<&str>,
+) -> Result<PluginManifest, String> {
+    if !is_valid_plugin_id(plugin_id) {
+        return Err(format!("Invalid plugin id '{plugin_id}'"));
+    }
+    let client = http_client::create_client();
+    let response = client
+        .get(url)
+        .timeout(Duration::from_secs(180))
+        .send()
+        .await
+        .map_err(|e| format!("Download update failed: {}", http_client::describe_error(&e)))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "Download update failed: HTTP {}",
+            response.status().as_u16()
+        ));
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|e| format!("Read update package failed: {}", http_client::describe_error(&e)))?;
+    if bytes.len() > 100 * 1024 * 1024 {
+        return Err("Update package too large (limit 100 MB)".to_string());
+    }
+    if let Some(expected) = expected_sha256 {
+        let expected = expected.trim();
+        if !expected.is_empty() {
+            let actual = hex::encode(Sha256::digest(&bytes));
+            if !actual.eq_ignore_ascii_case(expected) {
+                return Err(format!(
+                    "Update package checksum mismatch (expected {expected}, got {actual})"
+                ));
+            }
+        }
+    }
+    let plugins_root = plugins_dir()?;
+    let temp_path = plugins_root.join(format!(
+        ".download-{}-{}.zip",
+        plugin_id,
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0)
+    ));
+    fs::write(&temp_path, &bytes).map_err(|e| format!("Write update package failed: {e}"))?;
+    let result = install_plugin_from_zip_inner(
+        temp_path.to_string_lossy().as_ref(),
+        Some(plugin_id),
+    );
+    let _ = fs::remove_file(&temp_path);
+    result
 }
 
 /// 卸载插件（删除插件目录）。

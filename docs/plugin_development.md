@@ -36,7 +36,8 @@ EndProtocol 的插件系统参考 Cordis / DeepSeek Harness 的「一切皆插�
 my-plugin/
 ├─ plugin.json      # 清单（必需）
 ├─ main.js          # 入口脚本（清单 entry 指定，默认 main.js）
-└─ icon.svg / ...   # 可选资源，通过 ctx.readAsset 读取
+├─ README.md        # 可选：插件介绍，插件管理页点击「插件介绍」展开渲染 Markdown
+└─ icon.svg / ...   # 可选资源，通过 ctx.readAsset 读取；也可作为清单 icon
 ```
 
 ### plugin.json
@@ -49,9 +50,14 @@ my-plugin/
   "version": "1.0.0",
   "author": "…",
   "entry": "main.js",
-  "icon": { "asset": "icon.svg" },   // 或外部 URL / data URL
+  "icon": { "asset": "icon.svg" },   // 自定义图标：插件目录内资源，或外部 URL / data URL
   "dependencies": ["other-plugin"],  // 可选：先加载的插件 id
-  "homepage": "https://…"
+  "homepage": "https://…",
+  "update": {                        // 可选：更新服务器（也可直接写 URL 字符串）
+    "url": "https://example.com/my-plugin/update.json",
+    "auto": true,                    // 发现新版本自动更新，默认 true
+    "intervalHours": 24              // 自动检查间隔（小时），默认 24
+  }
 }
 ```
 
@@ -172,6 +178,34 @@ ctx.registerSlot({
 });
 ```
 
+### 3.4 插件介绍（README.md）与自定义图标
+
+- 在插件目录放置 `README.md`（或 `readme.md`）；在插件管理页**点击插件卡片**会打开插件详情弹窗，展示插件信息、目录、更新源以及 `README.md` 介绍内容（支持标题、段落、粗体 / 斜体 / 删除线、行内代码、代码块、列表、引用、分割线、链接与图片；原始 HTML 会被转义，外部链接走应用内浏览器）。没有 README 时详情页显示「暂无介绍」。
+- 自定义图标在清单的 `icon` 中声明：`{ "asset": "icon.svg" }` 读取插件目录内资源（自动转 data URL），也可以直接填外部 URL / data URL；管理页列表会优先展示该图标，未提供时回退到默认插件图标。
+- README 与图标都不需要额外构建步骤，修改后保存文件即可被目录监听热更新。
+
+### 3.5 更新服务器与自动更新
+
+清单中声明 `update` 后，插件运行时会按 `intervalHours`（默认 24 小时）自动检查更新，发现新版本且 `auto` 不为 `false` 时自动下载并热更新（停用旧版本 → 替换文件 → 重新激活）；也可在插件管理页手动点击「检查更新」/「更新到 vX」。
+
+更新服务器返回的 JSON（更新 meta）格式：
+
+```json
+{
+  "id": "my-plugin",                       // 可选；存在时会校验必须与插件 id 一致
+  "version": "1.2.0",                      // 最新版本号（semver 比较，支持 v 前缀与预发布标签）
+  "zipUrl": "https://…/my-plugin-1.2.0.zip", // 新版插件包（与插件目录结构一致的 zip），支持相对 URL
+  "sha256": "…",                           // 可选：下载包 SHA-256，校验不通过会中止更新
+  "changelog": "## 更新内容\n- …",          // 可选
+  "publishedAt": "2026-12-27"              // 可选
+}
+```
+
+- 更新包 zip 的根目录直接是插件内容（或包一层顶级目录），内部 `plugin.json` 的 `id` 必须与正在更新的插件一致。
+- 下载与校验由 Rust 后端完成（`plugin_install_url`，复用全局代理），成功后自动热重载；失败会以消息中心警告提示，不会破坏当前已安装版本。
+- 若 `update.auto` 为 `false`，检查到新版本只展示「可更新」徽标和更新按钮，由用户手动确认。
+- 安全提示：**每次**通过「从文件夹安装」或「从压缩包安装」添加第三方插件前，应用都会弹出风险警告，说明第三方插件不受官方监管与审核、需自行承担可能的后果，用户确认后才会继续。
+
 ---
 
 ## 4. 宿主 API `ctx.api`
@@ -209,18 +243,19 @@ ctx.registerSlot({
 4. **错误隔离**：插件加载 / `apply` 失败只标记该插件为 `error` 并在管理页展示错误，不影响宿主与其他插件；页面 / 槽位组件由 `PluginErrorBoundary` 包裹。
 5. **依赖**：`manifest.dependencies` 按需先激活；依赖被停用 / 卸载时，依赖方会自动重载并报错提示。
 
-后端命令：`plugin_list`、`plugin_get_source`、`plugin_read_asset`、`plugin_install_folder`、`plugin_install_zip`、`plugin_uninstall`、`plugin_dir`、`plugin_http_request`、`plugin_pick_folder`、`plugin_pick_zip`。
+后端命令：`plugin_list`、`plugin_get_source`、`plugin_read_asset`、`plugin_read_readme`、`plugin_install_folder`、`plugin_install_zip`、`plugin_install_url`、`plugin_uninstall`、`plugin_dir`、`plugin_http_request`、`plugin_pick_folder`、`plugin_pick_zip`。
 
 ---
 
 ## 6. 快速体验示例插件
 
 1. 启动应用，进入侧栏「插件」（`/plugins`）；
-2. 点击「从文件夹安装」，选择 `examples/plugins/sample-game`（或直接把它复制到插件目录后等待自动识别）；
+2. 点击「从文件夹安装」，阅读并确认第三方插件风险警告后选择 `examples/plugins/sample-game`（或直接把它复制到插件目录后等待自动识别）；
 3. 安装后立即生效：
    - 侧栏出现「示例数据栏目」页面（`/sample-notes`，数据存 `plugin_config.sample-game.notes`）；
    - 启动器左侧切换栏出现「示例冒险」，游戏页有背景 / 横幅 / 公告，右下面板可模拟启动、校验、安装并显示进度；
    - 设置页底部出现插件设置分区；
+   - 插件列表展示示例插件自定义图标，点击插件卡片打开详情弹窗并渲染 `README.md`；
 4. 在「插件」页可随时停用 / 重载 / 卸载，界面即时回收，无需重启。
 
 ---

@@ -13,6 +13,7 @@ export interface ScannedPluginEntry {
   dir: string;
   manifest: PluginManifest | null;
   entryExists: boolean;
+  hasReadme: boolean;
   error: string | null;
   fingerprint: string;
 }
@@ -29,6 +30,7 @@ interface RawScanResult {
     dir: string;
     manifest: PluginManifest | null;
     entry_exists: boolean;
+    has_readme: boolean;
     error: string | null;
     fingerprint: string;
   }>;
@@ -54,6 +56,7 @@ export async function listPlugins(): Promise<PluginScanResult> {
         dir: entry.dir,
         manifest: entry.manifest,
         entryExists: entry.entry_exists,
+        hasReadme: Boolean(entry.has_readme),
         error: entry.error,
         fingerprint: entry.fingerprint,
       })),
@@ -79,6 +82,30 @@ export async function readPluginAsset(
 ): Promise<string> {
   try {
     return await invoke<string>("plugin_read_asset", { pluginId, assetPath });
+  } catch (error) {
+    throw new Error(errorText(error));
+  }
+}
+
+export async function getPluginReadme(pluginId: string): Promise<string | null> {
+  try {
+    return await invoke<string | null>("plugin_read_readme", { pluginId });
+  } catch (error) {
+    throw new Error(errorText(error));
+  }
+}
+
+export async function installPluginFromUrl(
+  pluginId: string,
+  url: string,
+  sha256?: string,
+): Promise<PluginManifest> {
+  try {
+    return await invoke<PluginManifest>("plugin_install_url", {
+      pluginId,
+      url,
+      sha256: sha256 ?? null,
+    });
   } catch (error) {
     throw new Error(errorText(error));
   }

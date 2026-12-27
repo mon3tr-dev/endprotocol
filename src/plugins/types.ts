@@ -29,7 +29,52 @@ export interface PluginManifest {
   icon?: string | { asset: string };
   dependencies?: string[];
   homepage?: string;
+  /**
+   * 更新服务器配置：
+   * - 字符串：更新 meta 的 URL（默认自动更新，间隔 24 小时）
+   * - 对象：`{ url, auto?: boolean, intervalHours?: number }`
+   */
+  update?: string | PluginUpdateConfig;
 }
+
+export interface PluginUpdateConfig {
+  url: string;
+  /** 发现新版本时是否自动下载安装，默认 true。 */
+  auto?: boolean;
+  /** 自动检查更新的间隔（小时），默认 24。 */
+  intervalHours?: number;
+}
+
+export interface PluginUpdateSettings {
+  url: string;
+  auto: boolean;
+  intervalHours: number;
+}
+
+/**
+ * 更新服务器返回的 meta 格式（JSON）：
+ * ```json
+ * {
+ *   "id": "my-plugin",              // 可选，存在时会校验与插件 id 一致
+ *   "version": "1.1.0",             // 最新版本号（semver）
+ *   "zipUrl": "https://…/pkg.zip",  // 新版本插件包（与插件目录结构一致的 zip）
+ *   "sha256": "…",                  // 可选，下载包校验
+ *   "changelog": "…",               // 可选，更新说明
+ *   "publishedAt": "2026-12-27"     // 可选
+ * }
+ * ```
+ */
+export interface PluginUpdateMeta {
+  id?: string;
+  version: string;
+  zipUrl?: string;
+  url?: string;
+  sha256?: string;
+  changelog?: string;
+  publishedAt?: string;
+}
+
+export type PluginUpdateStatus = "idle" | "checking" | "updating" | "error";
 
 export type PluginSource = "external" | "builtin";
 
@@ -48,6 +93,16 @@ export interface PluginInfo {
   fingerprint?: string;
   /** 找到插件模块时注册的 React 版本等附加信息（预留）。 */
   version?: string;
+  /** 解析后的插件图标（URL / data URL）。 */
+  iconUrl?: string | null;
+  /** 插件目录中是否存在 README.md 介绍文件。 */
+  hasReadme?: boolean;
+  /** 解析后的更新服务器配置。 */
+  update?: PluginUpdateSettings | null;
+  updateStatus?: PluginUpdateStatus;
+  updateMeta?: PluginUpdateMeta | null;
+  updateAvailable?: boolean;
+  updateError?: string | null;
 }
 
 // ========== 页面 / 槽位贡献 ==========
