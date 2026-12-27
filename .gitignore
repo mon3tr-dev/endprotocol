@@ -118,3 +118,4 @@ coverage/
 .env.*.local
 playwright-report/
 test-results/
+.trae*
