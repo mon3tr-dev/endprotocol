@@ -1,7 +1,7 @@
 {
   "name": "endprotocol",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.7-pre10",
   "codename": "wafarin",
   "type": "module",
   "scripts": {
