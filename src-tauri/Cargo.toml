@@ -97,7 +97,7 @@ reqwest = { version = "0.13", features = ["native-tls"] }
 tauri-plugin-single-instance = "~2.5"
 rfd = "0.18"
 # 原生插件宿主子进程通过 libloading 加载编译好的 Rust cdylib（DLL/SO/Dylib）。
-libloading = "0.8"
+libloading = "0.9"
 # Desktop OCR: CPU-only ONNX Runtime. Pin the runtime binding and image decoder
 # because they are part of the model's preprocessing and deployment contract.
 image = { version = "=0.25.10", default-features = false, features = ["bmp", "jpeg", "png", "webp"] }
