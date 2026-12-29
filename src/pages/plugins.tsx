@@ -8,6 +8,7 @@ import {
   type MouseEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 
 import {
@@ -59,7 +60,7 @@ import {
   updatePlugin,
   usePluginInfos,
 } from "@/plugins/runtime";
-import { usePluginPages } from "@/plugins/registry";
+import { usePluginPages, findPluginSettingsPage } from "@/plugins/registry";
 import { useGames } from "@/plugins/gameRegistry";
 import {
   resolveLocalized,
@@ -121,6 +122,7 @@ function countPermissions(p: PluginPermissions): number {
  */
 export default function PluginsPage() {
   const { t, i18n } = useTranslation();
+  const navigate = useNavigate();
   const infos = usePluginInfos();
   const pages = usePluginPages();
   const games = useGames();
@@ -706,6 +708,27 @@ export default function PluginsPage() {
                             </GlassSwitch.Control>
                           </GlassSwitch>
                           <div className="flex items-center gap-1.5">
+                            {(() => {
+                              const settingsPage = findPluginSettingsPage(
+                                info.id,
+                                info.manifest.settingsPageId,
+                              );
+                              if (!settingsPage) return null;
+                              return (
+                                <GlassButton
+                                  size="sm"
+                                  variant="tertiary"
+                                  onPress={() =>
+                                    navigate(settingsPage.path)
+                                  }
+                                  startContent={
+                                    <SettingsIcon className="h-3.5 w-3.5" />
+                                  }
+                                >
+                                  {t("plugins.open_settings")}
+                                </GlassButton>
+                              );
+                            })()}
                             {info.source === "external" && (
                               <GlassButton
                                 size="sm"

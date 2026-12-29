@@ -4,84 +4,182 @@
 
 ## `src/plugins/builtin/cloud/index.tsx`
 
-**职责**：内置插件 `cloud` 的入口。导出 `manifest`、`readme` 并注册数据栏目页面：`id: "cloud"`、`path: "/cloud"`、支持游戏 `endfield` / `arknights`、`order: 120`、组件 `CloudPage`。`manifest` 含作者 `mon3tr-dev`、中英文名称/介绍、版本、主页与 `./icon.svg` 图标（插件管理页、侧边栏、移动端更多工具与「我的」页共用该图标资源，`resolvePluginIcon` 将图片 URL 包装为图标组件）；`readme` 为插件管理页「插件介绍」的 Markdown。图标 `icon.svg` 为透明背景、云朵 + 对勾描边线稿，描边使用 EndProtocol logo 配色渐变（`#4338ca → #6366f1 → #a78bfa`）。导航与路由均由插件系统动态生成（`navKey = plugin:cloud:cloud`），不再硬编码在 `App.tsx` / 侧边栏 / 游戏支持表中。
+**职责**：内置插件 `cloud` 的入口。导出 `manifest`、`readme` 并在 `apply(ctx)` 中注册**两个页面**：
 
-**文件**：`index.tsx`、`CloudPage.tsx`、`GachaSyncSection.tsx`、`icon.svg`。
+| 页面 | id / path | kind | order | 组件 |
+| --- | --- | --- | --- | --- |
+| 概览 | `cloud` / `/cloud` | `page`（缺省） | 120 | `CloudPage` |
+| 设置 | `cloud-settings` / `/cloud/settings` | `settings` | 121 | `CloudSettingsPage` |
+
+两页均支持游戏 `endfield` / `arknights`。`manifest`（version `1.1.0`）含作者 `mon3tr-dev`、中英文名称/介绍、主页、`./icon.svg` 图标与 **`settingsPageId: "cloud-settings"`**——插件管理页据此在卡片上渲染「打开设置」按钮（`findPluginSettingsPage(info.id, info.manifest.settingsPageId)`）。`kind: "settings"` 的页面不进侧栏导航（registry 强制 `nav: false`），统一登记在「设置 → 插件设置」。图标 `icon.svg` 为透明背景、云朵 + 对勾描边线稿，描边使用 EndProtocol logo 配色渐变（`#4338ca → #6366f1 → #a78bfa`）。导航与路由均由插件系统动态生成（`navKey = plugin:cloud:cloud`）。
+
+**文件**：`index.tsx`、`CloudPage.tsx`、`CloudSettingsPage.tsx`、`GachaSyncModal.tsx`、`CheckinRolesModal.tsx`、`badges.tsx`、`widgets.tsx`、`chart.tsx`、`shared.ts`、`syncStore.ts`、`icon.svg`。
 
 **导出**：`manifest`、`readme`、`apply(ctx)`。
 
-**主要依赖**：`@/plugins/types`（`PluginContext`）、`./CloudPage`、`./icon.svg`。
+**主要依赖**：`@/plugins/types`（`PluginContext`）、`./CloudPage`、`./CloudSettingsPage`、`./icon.svg`。
 
 ## `src/plugins/builtin/cloud/CloudPage.tsx`
 
-**文件职责**：`/cloud` 云端签到页面（经 `PluginPageHost` 的 `{ pluginId, pageId, api }` props 渲染），排版面向不了解云服务机制的用户：未登录时先展示「三步简介」引导卡；已登录后顶部为「快速上手」卡（上传数据 / 打开自动签到 / 勾选角色三态进度，未完成步骤可一键滚动定位）。自托管地址、健康探测明细、会话信息（用户 ID、过期时间）、上传细节（协议授权态、修订、凭据状态列表）与「删除云端数据」全部收进「云服务连接」卡的**高级设置**折叠区；账户卡仅保留自定义头像（`user.avatarUrl` 拼接 `config.baseUrl`，未上传或加载失败时隐藏；该头像为用户自传、仅用于 Cloud 服务，与森空岛账号头像/角色头像无关）、邮箱、显示名、自动签到开关与退出；上传卡精简为最近上传时间 + 通俗授权说明 + 上传按钮。管理 Turnstile 登录/注册、同意书与客户端上传、登录后本地/云端数据同步（覆盖云端或覆盖本地）、签到总览、角色云端签到开关与历史详情。**不支持手动签到**；所有提示统一通过 `pushGlobalAlert` / `addMessage` 进入消息队列，不使用内联 `GlassAlert`。所有请求经 `src/utils/cloudService.ts` 转发到后端 22 个 `cloud_*` 命令；不在页面保存密码与 token。页面在角色卡片与历史卡片之间渲染 `<GachaSyncSection />`（抽卡记录同步分区）。
+**文件职责**：`/cloud` 概览仪表盘（经 `PluginPageHost` 的 `{ pluginId, pageId, api }` props 渲染）。设计原则是「提炼信息」：只展示聚合结果与快捷操作，明细下钻到 modal，复杂配置全部移到 `/cloud/settings`。未登录时渲染：简介卡（`cloud_page.intro.*`）+ 登录/注册卡（Turnstile）+「高级配置」引导卡（跳设置页）。已登录后为 **bento 栅格**（`grid grid-cols-1 lg:grid-cols-12 gap-4`）：
 
-**导出**：`export default function CloudPage()`（CloudPage.tsx:158）。
+| 区块（栅格占位） | 内容 |
+| --- | --- |
+| 今日签到（col-span-7） | echarts **环形图**汇总角色状态（成功/已签/失败/待签/未托管，颜色取 `CHECKIN_COLOR`），中心叠加「今日完成 / 已托管」计数；扇区可点击（`checkinEvents`）下钻 `CheckinRolesModal`；下方四枚可点击 `StatTile` 同效；底部为下次任务倒计时与活动任务进度条 |
+| 账号摘要（col-span-5） | 头像/显示名/邮箱、`cloudEnabled` 与已上传徽标、今日主任务/重试计数、入口按钮（设置页 / 数据同步） |
+| 抽卡记录同步（col-span-5） | 小号环形图 + 按状态可点击列表（`GACHA_STATE_COLOR`），点击带初始筛选打开 `GachaSyncModal`；「管理」按钮 |
+| 任务趋势（col-span-7） | 最近 10 次已完成任务（`TREND_RUN_LIMIT`）的堆叠柱（成功/已签/失败），点击柱体打开任务详情 modal |
+| 最近任务（col-span-12） | 最近 5 条运行记录按钮（类型/状态徽标 + 计数 + 相对时间）→ 详情 modal |
+
+其余：顶部服务状态条（健康 chip + 「服务地址在设置页」链接 + 打开网页控制台）；`user && !user.dataUploadedAt` 时展示上传引导横幅（跳设置页）；登录/注册（`TurnstileWidget`，成功后 `refreshCloudSession()`）、登录后自动 `promptSync(true)`（每会话一次）、本地/云端数据差异 modal（覆盖云端/覆盖本地 + 同意勾选，覆盖本地后派发 `accountChanged`）。`activeRun` 存在时每 2.5s 轮询。**不支持手动签到**；所有提示统一经 `pushGlobalAlert` / `addMessage` 进入消息队列。**本页不再内嵌任何配置表单**（自托管地址、会话明细、上传授权、删除数据、账号开关全在 `CloudSettingsPage`）。
+
+**导出**：`export default function CloudPage()`（CloudPage.tsx:92）。
 
 **主要依赖**：
-- `react`（`useCallback` / `useEffect` / `useRef` / `useState` / `ReactNode`）、`react-i18next`（`useTranslation`）、`@tauri-apps/plugin-opener`（`openUrl`）
-- UI：`@/components/ui/glass`（`GlassAlertDialogCompound` as `GlassAlertDialog` / `GlassButton` / `GlassCard` / `GlassCheckbox` / `GlassChip` / `GlassChipTone` / `GlassInput` / `GlassModal` / `GlassSelect` / `GlassSwitch`）、`@/components/page-header`（`PageHeader`）
-- 通知：`@/components/ui/global-alert`（`pushGlobalAlert`，写入 `messageStore` 队列）
-- 图标：`@/components/ui/app-icon`（`AlertTriangleIcon` / `CheckIcon` / `ChevronDownIcon` / `ChevronLeftIcon` / `ChevronRightIcon` / `CloudIcon` / `GlobeIcon` / `InfoIcon` / `LoadingIcon` / `LogInIcon` / `LogOutIcon` / `RefreshIcon` / `ServerIcon` / `UploadIcon`）、`@/components/icons`（`AccountIcon` / `CalendarIcon` / `ExternalLinkIcon` / `SearchIcon` / `TrashIcon` / `UsersIcon`）
-- 业务：`@/components/cloud/turnstile-widget`（`TurnstileWidget`）、`@/utils/cloudService`（全部云端封装与类型）、`@/utils/logger`（`logger.warn`）
+- `react`、`react-i18next`、`react-router-dom`（`useNavigate` 跳 `/cloud/settings`）、`@tauri-apps/plugin-opener`（`openUrl`）
+- UI：`@/components/ui/glass`（`GlassButton` / `GlassCard` / `GlassCheckbox` / `GlassChip` / `GlassInput` / `GlassModal`）、`@/components/ui/page-header`、`@/components/ui/global-alert`
+- 图表：`./chart`（`EChart` / `cssVar` / `useThemeTick`）、`echarts` 类型 `EChartsOption`（三个 option memo 显式标注泛型，trend 为 `EChartsOption | null`）
+- 本插件模块：`./syncStore`（`useCloudSession` / `useGachaSyncStore` / `refreshCloudSession` / `refreshGachaRoles` / `GACHA_SYNC_STATES` / `type GachaSyncState`）、`./shared`（`CHECKIN_COLOR` / `GACHA_STATE_COLOR` / `formatCountdown` / `formatRelative` / `formatTime` / `runStatusTone` 等）、`./widgets`（`InfoTile` / `StatTile` / `CheckinStatusChip` / `SectionHeading`）、`./CheckinRolesModal`、`./GachaSyncModal`
+- 业务：`@/components/cloud/turnstile-widget`、`@/utils/cloudService`（`cloudGetOverview` / `cloudListCheckins` / `cloudHealth` / `cloudLogin` / `cloudRegister` / `cloudSyncStatus` / `cloudSyncOverwriteLocal` / `cloudUploadData` 及类型）、`@/utils/logger`
 
 ### 内部结构与行号
 
 | 区间/符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `ROLE_PAGE_SIZE` | CloudPage.tsx:76 | 角色列表每页 50 条 |
-| `formatTime` / `formatDuration` | :78 / :91 | 按当前语言格式化时间；毫秒转 `Xs` / `Xm Ys` |
-| `InfoTile` / `StatTile` | :95 / :121 | 服务信息块与统计数字块 |
-| `statusTone` / `CheckinStatusChip` | :130 / :144 | 角色签到状态到 `GlassChip` 色调与标签的映射 |
-| `CloudPage` 状态声明 | :160-207 | 加载/忙碌/错误；配置与地址输入、health；登录/注册表单与 Turnstile；用户/me/资料摘要/同意删除；总览；历史与详情；角色筛选分页；同步弹窗状态与 `syncPromptedRef` |
-| 初始化 effect | :397 | 首次读取 `cloud_get_config`、`loadHealth`；已登录时加载账号数据并调用 `promptSync(true)` 自动检查同步差异 |
-| `loadHealth` | :249 | 调 `cloudHealth` 更新服务信息；失败入队 `pushGlobalAlert` |
-| `loadAccountData` | :261 | 调 `cloudMe` / `cloudGetData` / `cloudGetOverview` / `cloudListCheckins`；错误入队；会话失效清空状态 |
-| `loadRoles` | :319 | 调 `cloudListRoles` 并映射筛选/分页；失败入队 |
-| `promptSync` | :350 | 调 `cloudSyncStatus` 比较本地与云端；有差异时打开同步弹窗（自动检查只弹一次）；无差异仅在手动触发时提示 `in_sync` |
-| `refreshAll` | :371 | 重新读取账号数据与当前角色页 |
-| `saveBaseUrl` / `handleSaveUrl` / `handleTestHealth` | :441 / :488 / :495 | 保存或测试自托管地址；结果经 `pushGlobalAlert` |
-| `handleOpenDashboard` | :510 | `openUrl` 打开网页控制台；失败经消息队列 |
-| `resetTurnstile` / `handleAuthSubmit` | :519 / :524 | 重建 Turnstile；校验表单后登录/注册；成功后重置同步提示并加载账号数据与同步状态 |
-| `handleLogout` | :593 | 调 `cloudLogout` 清空页面与同步状态 |
-| `handleSaveName` / `handleToggleCloudEnabled` | :633 / :645 | 调 `cloudUpdateMe` 更新显示名 / 每日自动签到总开关 |
-| `handleUpload` | :657 | 校验同意后调 `cloudUploadData` 上传客户端本地账号 |
-| `handleSyncConfirm` | :684 | 覆盖云端：校验同意后调 `cloudUploadData`；覆盖本地：调 `cloudSyncOverwriteLocal`，随后派发 `accountChanged` 并刷新差异状态 |
-| `handleDeleteData` | :731 | 确认后调 `cloudDeleteData` 撤回并清除云端数据 |
-| `handleToggleRole` / `handleOpenRun` | :749 / :765 | 切换角色 `cloudSign`；打开运行详情 |
-| 渲染：简介/状态/引导/各卡片 | :815+ | 未登录：`intro` 简介卡 + 登录/注册；已登录：`guide` 三步引导卡（`guideDone` 后隐藏）、账户卡（自定义头像/邮箱/显示名/自动签到/退出）、上传卡（授权 + 上传，删除按钮移入高级区）、「云服务连接」卡（`advancedOpen` 折叠：自托管地址、健康信息、会话信息、上传细节与删除云端数据）、签到总览（无手动签到按钮）、角色、`<GachaSyncSection />`、历史记录与删除/详情弹窗 |
+| `TREND_RUN_LIMIT` | CloudPage.tsx:82 | 趋势图取最近 10 次任务 |
+| `EmptyChart` | :84 | 图表空态占位 |
+| `CloudPage` 状态声明 | :92-140 | health / overview / runs / 登录表单 / Turnstile / 同步差异 / modal 开关 / `syncPromptedRef` / `activeRun` 轮询定时器 |
+| 初始化 effect | :141 | 首读 `cloudHealth` + `refreshCloudSession()`；已登录时 `loadAccountData()` 并 `promptSync(true)` |
+| `loadAccountData` | :145 | `Promise.all(cloudGetOverview, cloudListCheckins({limit:10}))` + `refreshGachaRoles()`；失败入队 |
+| `promptSync` | :155 | `cloudSyncStatus` 比较本地/云端；有差异开差异 modal（自动检查每会话只弹一次） |
+| `refreshAll` | :176 | 重载账号数据（含抽卡 store） |
+| activeRun 轮询 / 会话同步 effect | :186-:232 | 任务运行中 2.5s 轮询 overview；登录态变化刷新会话 |
+| `handleAuthSubmit` | :233 | Turnstile 校验后登录/注册；成功后 `refreshCloudSession()` + 加载数据 |
+| `handleSyncConfirm` | :301 | 覆盖云端 `cloudUploadData` / 覆盖本地 `cloudSyncOverwriteLocal`（随后派发 `accountChanged`） |
+| `handleOpenRun` | :346 | `cloudGetCheckin(runId)` 打开任务详情 modal |
+| `openRoles` / `openGacha` | :358 / :363 | 带初始筛选打开下钻 modal |
+| `checkinSegments` / `checkinOption` / `checkinEvents` | :385 / :432 / :467 | 环形图数据（含「未托管」段 = total − cloudSignEnabled）、`EChartsOption`、扇区点击映射 |
+| `gachaSegments` / `gachaOption` / `gachaEvents` | :477 / :488 / :515 | 抽卡同步环形图（按 `GACHA_SYNC_STATES` 计数） |
+| `trendRuns` / `trendOption` | :529 / :534 | 已完成任务倒序堆叠柱；x 轴标签 `MM-DD`（retry 加 `·R`） |
+| 渲染 | :647+ | 状态条 :647、未上传横幅 :902、今日签到 :925、账号 :1017、抽卡 :1109、趋势 :1173、最近任务 :1193；modal：角色 :1246、抽卡 :1254、任务详情 :1261、数据差异 :1393 |
 
 **备注**：
-- 调用命令（均经 `cloudService.ts`）：`cloud_get_config`、`cloud_set_base_url`、`cloud_health`、`cloud_register`、`cloud_login`、`cloud_logout`、`cloud_me`、`cloud_update_me`、`cloud_get_data`、`cloud_upload_data`、`cloud_delete_data`、`cloud_get_overview`、`cloud_list_roles`、`cloud_update_role`、`cloud_sync_status`、`cloud_sync_overwrite_local`、`cloud_list_checkins`、`cloud_get_checkin`；`GachaSyncSection` 额外调用 `cloud_gacha_roles`、`cloud_gacha_upload`、`cloud_gacha_download`、`cloud_gacha_sync`。
+- 调用命令（均经 `cloudService.ts`）：`cloud_get_config`、`cloud_health`、`cloud_register`、`cloud_login`、`cloud_logout`（设置页）、`cloud_get_overview`、`cloud_list_checkins`、`cloud_get_checkin`、`cloud_sync_status`、`cloud_sync_overwrite_local`、`cloud_upload_data`。
 - 无手动签到按钮与 `cloud_create_checkin` 调用；签到仅由服务端 Cron 执行。
-- 所有成功/失败/校验错误提示都经 `pushGlobalAlert` 进入消息队列，页面不渲染内联 `GlassAlert`。
-- 文案全部来自 `cloud_page.*`（`src/locales/{zh,en}/translation.json`）；页面描述已精简，新增 `cloud_page.intro.*`（简介卡）、`cloud_page.status_bar.*`（云服务连接卡与高级区标题）、`cloud_page.guide.*`（三步引导）与 `cloud_page.upload.last_upload_never`。
+- 提示全部经 `pushGlobalAlert` 进入消息队列，页面不渲染内联 `GlassAlert`。
+- 文案：`cloud_page.*`，本次新增 `cloud_page.overview.*`（仪表盘）、`cloud_page.settings.*`（设置页）、`cloud_page.badge.*`（徽标）与 `cloud_page.gacha.modal_title` / `filter_all` / `state_*` / `no_local_short` / `view_result`。
 
-## `src/plugins/builtin/cloud/GachaSyncSection.tsx`
+## `src/plugins/builtin/cloud/CloudSettingsPage.tsx`
 
-**文件职责**：云端页面的「抽卡记录同步」分区（`export function GachaSyncSection()`，约 530 行）。登录后挂载即调用 `cloudGachaRoles` 拉取本地角色与云端摘要清单；每个角色展示昵称/角色 ID、游戏标签、授权状态（未授权时禁用同步与上传）、本地记录数/最近同步时间、云端版本（`v{revision}`）/记录数/来源（`client` 上传或 `web` 网页同步）/更新时间，并提供「对比同步」「上传」「下载」三个操作（下载在云端 `cloudRevision > 0` 时可用）。分区头部下方有「自动同步」设置（关闭 / 自动同步云端 / 自动同步本地），持久化在配置键 `cloud_gacha_auto_sync`；非关闭时，角色列表加载完成后对每个 `localAvailable && authorized` 的角色**依次**执行 `cloudGachaSync(roleKey, preference)`，不弹任何确认（每个挂载周期只跑一轮，`autoSyncStarted` ref 守卫）。操作完成后在角色卡片内展示结果：模式标签、`newer` 判定、当 `authority !== newer`（即方向偏好在冲突/分歧时生效）时额外展示 `authority_*` 提示标签、新增/更新/移除/保留/未变化统计（`merge` 累加角色与武器记录），以及冲突明细（`kind`、`seqId`、`resolution` 标签、差异字段，最多展示 12 条，标题显示总数与截断提示）。
+**文件职责**：`/cloud/settings` 独立设置页（`kind: "settings"`，从「设置 → 插件设置」或概览/徽标 flyout 进入）。以 `SectionHeading` 分四段，复杂配置全部集中于此：
 
-**导出**：`GachaSyncSection`（GachaSyncSection.tsx:136）。
+1. **服务器连接**：自托管地址输入（保存 `cloud_set_base_url` / 测试 `cloudHealth(target)` / 恢复默认），健康探测 `InfoTile`（版本、协议、Turnstile、任务计划），会话信息（用户 ID、token 过期时间）；未登录时仅显示此段 + 登录引导卡。
+2. **账号偏好**：头像预览、显示名保存（`cloudUpdateMe`）、`cloudEnabled` 总开关（`GlassSwitch`）、退出登录。
+3. **数据上传与授权**：授权要点列表 + `GlassCheckbox` 同意（`CONSENT_VERSION`）、`cloudUploadData({consent:true, consentVersion})`、数据摘要 `InfoTile`（修订号、最近上传时间、账号/角色数）、账户凭据状态徽标列表、「删除云端数据」（`GlassAlertDialog` 二次确认）。
+4. **抽卡记录同步策略**：自动同步三态按钮（off/cloud/local，写配置键 `cloud_gacha_auto_sync`）、五种同步状态计数徽标（`GACHA_STATE_COLOR` 着色）、刷新与「管理同步明细」（打开 `GachaSyncModal`）。挂载时对 `localAvailable && authorized` 的角色按偏好执行一轮 `store.runAction("sync", …)`（`autoSyncStarted` ref 守卫，每挂载周期一次）。
 
-**主要依赖**：`react`（`useCallback` / `useEffect` / `useRef` / `useState` / `ReactNode`）、`react-i18next`、`@/components/ui/glass`（`GlassButton` / `GlassCard` / `GlassChip` / `GlassChipTone`）、`@/components/ui/global-alert`（`pushGlobalAlert`）、`@/components/ui/app-icon`（`DownloadIcon` / `LoadingIcon` / `RefreshIcon` / `UploadIcon`）、`@/components/icons`（`GachaIcon`）、`@/utils/configService`（`getConfig` / `setConfig`，键 `cloud_gacha_auto_sync`）、`@/utils/cloudService`（`cloudGachaRoles` / `cloudGachaUpload` / `cloudGachaDownload` / `cloudGachaSync` 及类型）。
+**导出**：`export default function CloudSettingsPage()`（CloudSettingsPage.tsx:67）。
+
+**主要依赖**：`react`、`react-i18next`、`react-router-dom`（返回 `/cloud`）、`@/components/ui/glass`（含 `GlassSwitch` / `GlassCheckbox` / `GlassAlertDialog` / `GlassChip`）、`@/components/ui/page-header`（返回按钮 `ChevronLeftIcon`）、`@/utils/cloudService`（`cloudGetConfig` / `cloudSetBaseUrl` / `cloudHealth` / `cloudMe` / `cloudGetData` / `cloudUpdateMe` / `cloudLogout` / `cloudUploadData` / `cloudDeleteData` 及类型）、`./syncStore`（`useCloudSession` / `useGachaSyncStore` / `useAutoSyncPreference` / `refreshCloudSession` / `refreshGachaRoles` / `GACHA_SYNC_STATES`）、`./shared`、`./widgets`、`./GachaSyncModal`。
 
 ### 内部结构与行号
 
-| 区间/符号 | 位置 | 说明 |
+| 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `AUTO_SYNC_CONFIG_KEY` | :36 | 配置键 `cloud_gacha_auto_sync`（`"off"` / `"cloud"` / `"local"`） |
-| `formatMs` / `formatIsoTime` | :50 / :63 | 毫秒时间戳 / ISO 时间按当前语言格式化 |
-| `mergeStats` | :76 | 把 `CloudGachaMergeResult` 汇总为新增/更新/移除/保留/未变化计数（角色 + 武器） |
-| `conflictsOf` | :102 | 取同步响应中 `merge.conflicts` 或 `conflicts`，截取前 12 条并返回总数/截断标记 |
-| `loadRoles` | :152 | 调 `cloudGachaRoles`，挂载时与刷新按钮触发 |
-| `runAction` | :168 | 依次调用上传/下载/同步（同步可带 `preference`）；成功后写入 `outcomes[roleKey]`、`pushGlobalAlert` 并静默刷新列表 |
-| 自动同步副作用 | :206 | 配置读取完成 + 列表加载后，非 `off` 时对可操作角色逐个执行带偏好的对比同步，每挂载周期一次 |
-| `renderOutcome` | :220 | 渲染单次操作结果卡片（模式、`newer` 判定、`authority_*` 偏好生效标签、统计、冲突明细） |
-| 自动同步设置行 | :349+ | 三态按钮（primary/tertiary），点击即 `setConfig` 持久化 |
-| 角色行与操作按钮 | :400+ | 角色信息与统计、三个操作按钮（`busyKey` 控制加载与禁用） |
-| 文案 | `cloud_page.gacha.*` | 结果模式 `result_mode_*`、判定 `newer_*`、偏好生效 `authority_*`、自动同步设置 `auto_sync_*`、冲突 `conflict_*`、统计 `stat_*` 等中英文文案 |
+| 状态声明 | :67-97 | config / baseUrlInput / health(+error) / user / me / data / consent / 删除确认 / gacha modal |
+| `applyUser` | :99 | 用户信息写入 state 与 `useCloudSession` 快照 |
+| `loadHealth` / `loadAccountData` | :105 / :117 | 健康探测；`cloudGetConfig` + `cloudMe` + `cloudGetData` 并 `refreshCloudSession()` |
+| 自动同步 effect | :155-171 | 偏好非 `off` 且已登录、store 就绪后逐角色 `runAction("sync", role, autoSync)`，一次挂载只跑一轮 |
+| `saveBaseUrl` / `handleTestHealth` | :173 / :209 | 保存自托管地址（会话可能被后端吊销时同步清本地）/ 测试连通性 |
+| `handleLogout` | :224 | `cloudLogout` + 重载配置 + `refreshCloudSession()` |
+| `handleSaveName` / `handleToggleCloudEnabled` | :248 / :260 | `cloudUpdateMe` 显示名 / 自动签到总开关 |
+| `handleUpload` / `handleDeleteData` | :273 / :297 | 同意校验后上传 / 删除云端数据 |
+| `credentialLabel` / `credentialTone` | :314 / :320 | 账户凭据状态 → 标签与色调 |
+| 渲染分区 | :367 / :520 / :614 / :747 | 服务器连接 / 账号偏好 / 数据上传与授权 / 抽卡同步策略 |
 
-**备注**：`cloudGachaRoles` 需要已登录的云端会话（未登录时由 `CloudPage` 不渲染该分区）；后端 `gacha_sync` 已做冲突检测与覆盖策略——某一边明显更新时始终新覆盖旧（偏好被绕过），仅在冲突/分歧（`conflicts` 非空或双向各有独有记录）时按 `preference` 决定权威侧，分区仅负责展示与触发。
+**备注**：文案 `cloud_page.settings.*`；页面标题经 `PageHeader`（`cloud_page.settings.title` + `desc`，返回按钮 `cloud_page.settings.back`）。所有登录态变化都经 `refreshCloudSession()` 广播给概览与徽标。
+
+## `src/plugins/builtin/cloud/syncStore.ts`
+
+**文件职责**：模块级共享 store（`useSyncExternalStore`），让概览、设置页、抽卡 modal、宿主页徽标共用同一份数据与在途请求，不依赖组件树。
+
+**导出**（行号）：
+- `GachaSyncState`（:25）= `localNewer | remoteNewer | upToDate | never | unauthorized`；`GACHA_SYNC_STATES`（:32）固定展示顺序
+- `AutoSyncMode`（:40）= `off | cloud | local`；`AUTO_SYNC_CONFIG_KEY`（:43）= `cloud_gacha_auto_sync`
+- `gachaSyncStateOf(role)`（:45）：`CloudGachaRoleSummary` → 同步状态（先查 `authorized`/`localAvailable`，再比较 `localRevision` 与 `cloudRevision` 与 `lastSyncAt`）
+- `GachaSyncSummary`（:55）/ `summarizeGachaRoles(roles)`（:60）：`byState` 计数 + `pending`（localNewer+remoteNewer）
+- `refreshGachaRoles()`（:108）：调 `cloudGachaRoles`，in-flight promise 去重；失败记录 error
+- `useGachaSyncStore()`（:142）：`{loaded, loading, error, roles, outcomes, summary, runAction(action, role, preference?), roleFor(roleKey)}`；`runAction` 调 `cloudGachaUpload/Download/Sync`、写入 `outcomes[roleKey]`、`pushGlobalAlert` 并静默重拉列表
+- `useAutoSyncPreference()`（:188）：读写 `ConfigService` 键 `cloud_gacha_auto_sync`
+- `refreshCloudSession()`（:217）/ `useCloudSession()`（:233）：`cloudGetConfig` 快照 `{loaded, config, user, loggedIn}`，供所有云端 UI 共享登录态
+- `GachaOutcome`（:74）：单次操作结果 `{roleKey, action, payload, finishedAt, error?}`
+
+**主要依赖**：`react`（`useSyncExternalStore` / `useCallback` / `useEffect` / `useMemo`）、`@/utils/cloudService`（`cloudGachaRoles` 等与类型）、`@/utils/configService`、`@/components/ui/global-alert`。
+
+## `src/plugins/builtin/cloud/shared.ts`
+
+**文件职责**：无 React 依赖的格式化工具与配色常量。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `formatTime` / `formatMsTime` | :5 / :18 | ISO 字符串 / 毫秒时间戳按语言格式化 |
+| `formatRelative` | :32 | 相对时间（超 7 天退回日期） |
+| `formatCountdown` | :52 | 距下次任务的倒计时文本 |
+| `checkinStatusTone` / `runStatusTone` | :68 / :77 | 状态 → `GlassChipTone` |
+| `GACHA_STATE_COLOR` | :85 | 五种抽卡同步状态的图表/圆点色 |
+| `CHECKIN_COLOR` | :94 | success/already/failed/pending/disabled 图表色 |
+
+## `src/plugins/builtin/cloud/chart.tsx`
+
+**文件职责**：echarts 声明式封装（模块化注册 `echarts/core`：PieChart/BarChart + Tooltip/Legend/Grid + CanvasRenderer）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `cssVar(name, fallback)` | :24 | 读取 CSS 变量当前值（图表取主题色） |
+| `useThemeTick()` | :30 | 监听 window `themeChange` 计数，驱动 option 随主题重算 |
+| `EChart({option, className, style, onEvents})` | :44 | `setOption(option, true)` 全量替换；ResizeObserver + rAF 自适应；事件按 `eventNames` 稳定键重绑，处理函数经 ref 转发避免实例重建 |
+
+## `src/plugins/builtin/cloud/widgets.tsx`
+
+**文件职责**：cloud 插件的小型展示件。`InfoTile`（:8，标签+值+图标）、`StatTile`（:35，可点击统计块，传 `onClick` 渲染 button，带 `active` 描边）、`CheckinStatusChip`（:77，`cloud_page.status.*` 标签）、`SectionHeading`（:92，图标+标题+描述+右侧插槽）；再导出 `GlassChipTone` 类型。
+
+## `src/plugins/builtin/cloud/GachaSyncModal.tsx`
+
+**文件职责**：抽卡同步明细下钻 modal（替代旧 `GachaSyncSection.tsx`，后者已删除）。顶部五枚可点击 `StatTile` 状态筛选（全部/本地更新/远端更新/已同步/未同步/不可同步，`cloud_page.gacha.state_*`）+ 自动同步方向按钮（`useAutoSyncPreference`）；角色行显示昵称/游戏/状态圆点（`GACHA_STATE_COLOR`）/本地与云端修订，操作为同步/上传/下载（`store.runAction`，busy 行内转圈）；每行可展开 `OutcomePanel`：结果模式（`result_mode_*`）、`newer_*` / `authority_*` 判定、`mergeStats` 统计（角色+武器新增/更新/移除/保留/未变化）、冲突明细（`conflict_kind_*` / `conflict_resolution_*`，最多 12 条 `CONFLICT_DISPLAY_LIMIT`）。下载/同步成功后派发 `gachaCloudSynced` 事件通知抽卡分析页重载本地记录。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `CONFLICT_DISPLAY_LIMIT` | :28 | 冲突明细展示上限 12 |
+| `mergeStats` | :30 | `CloudGachaMergeResult` → `stat_*` 计数列表 |
+| `conflictsOf` | :56 | 截取冲突列表与截断标记 |
+| `resolutionTone` / `outcomeChips` | :85 / :91 | 冲突解决策略色调；操作结果 → 标题 key/统计/色调 |
+| `OutcomePanel` | :121 | 单次结果展开面板 |
+| `GachaSyncModal({open,onOpenChange,initialFilter})` | :194 | 主体（读 `useGachaSyncStore`） |
+| `stateTone` | :474 | 同步状态 → 徽标色调 |
+
+## `src/plugins/builtin/cloud/CheckinRolesModal.tsx`
+
+**文件职责**：签到角色明细下钻 modal。状态筛选（`RoleStatusFilter`，:26，由概览环形图/StatTile 带入初始值）、关键字搜索（300ms 防抖）、游戏 `GlassSelect` 筛选、分页（`PAGE_SIZE = 20`，:24）、每行 `GlassSwitch` 切换角色 `cloudSign`（`cloudUpdateRole`，成功后回调 `onChanged` 刷新概览）。
+
+**导出**：`CheckinRolesModal({open,onOpenChange,initialStatus,onChanged})`（:32）、`RoleStatusFilter`（类型，:26）。
+
+## `src/plugins/builtin/cloud/badges.tsx`
+
+**文件职责**：注入宿主页面的云端状态徽标（本次新增的跨页面集成点）。因 `GlassTooltip` 是 pointer-events-none，自带 **`HoverFlyout`**（:40）：hover 180ms 延迟关闭、外部 pointerdown 关闭、无 hover 能力时点击开合。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `BadgePill` | :122 | 徽标胶囊（状态圆点 + 标签） |
+| `GachaSyncBadge({game, roleId})` | :156 | **注入抽卡分析页头部**：按 `${game}:${roleId}` 从 `useGachaSyncStore` 解析角色，展示同步状态（含待同步数 `localNewer+remoteNewer`）；flyout 提供该角色 同步/上传/下载、自动同步方向切换、跳 `/cloud/settings` 与 `/cloud`；未登录显示 `cloud_off` 胶囊；会话未就绪显示 loading 胶囊 |
+| `CloudCheckinBadge({overview, cloudEnabled})` | :378 | **注入签到页头部**：托管开/关/今日有失败三态胶囊；flyout 展示成功/已签/失败迷你统计、待签数、下次任务倒计时与入口按钮 |
+| `useCloudCheckinSummary()` | :467 | 等 `useCloudSession().loaded` 后懒加载 `cloudGetOverview`，返回 `{overview, cloudEnabled, ready}`；未登录不请求 |
+
+**主要依赖**：`@/hooks/useMediaQuery`（hover 能力探测）、`@/utils/cloudService`、`./syncStore`、`./shared`、`@/components/ui/glass`、图标来自 `@/components/ui/app-icon` 与 `@/components/icons`。
+
+## 宿主页面注入点（非本目录文件）
+
+- `src/pages/gacha-records.tsx`：头部操作区第一个元素为 `<GachaSyncBadge game={game ?? "endfield"} roleId={roleId} />`；监听 window `gachaCloudSynced` 事件，收到后重载当前角色的本地记录（`loadSaved` / `loadWeaponSaved` / `loadAkCategories`）。
+- `src/pages/attendance.tsx`：头部右侧批量签到按钮旁渲染 `<CloudCheckinBadge>`（数据来自 `useCloudCheckinSummary()`）。
 
 ## `src/components/cloud/turnstile-widget.tsx`
 

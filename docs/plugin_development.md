@@ -59,6 +59,7 @@ my-plugin/
   "icon": { "asset": "icon.svg" },   // 自定义图标：插件目录内资源，或外部 URL / data URL
   "dependencies": ["other-plugin"],  // 可选：先加载的插件 id
   "homepage": "https://…",
+  "settingsPageId": "my-settings",   // 可选：本插件 `kind: "settings"` 设置页的 id，插件管理页据此渲染「打开设置」
   "update": {                        // 可选：更新服务器（也可直接写 URL 字符串）
     "url": "https://example.com/my-plugin/update.json",
     "auto": true,                    // 发现新版本自动更新，默认 true
@@ -136,12 +137,15 @@ ctx.registerPage({
   icon: "Star",                      // 宿主图标名（Star / Chart / Gamepad / Folder…）或 React 组件
   order: 600,                        // 导航排序（越小越靠前）
   nav: true,                         // 缺省 true；false 表示不出现在导航、仅路由可访问
+  kind: "page",                      // "page"（缺省）= 数据栏目页；"settings" = 插件设置页（恒不进导航）
   games: ["endfield"],               // 可选：仅在这些游戏下可见；缺省/空数组 = 所有游戏
   component: MyPage,                 // props: { pluginId, pageId, api }
 });
 ```
 
 宿主自动完成：动态路由注册、侧栏导航项（支持拖拽排序，顺序持久化）、移动端「更多」与「我的」入口、按游戏过滤、页面级错误边界。若页面声明了插件游戏 id（如 `games: ["my-game"]`），不会被当前森空岛账户的游戏过滤掉。
+
+**插件设置页（`kind: "settings"`）**：注册时 registry 强制 `nav: false`，页面不出现在侧栏，但路由仍由宿主生成、可直接 `navigate(path)`。所有设置页统一登记在应用「设置 → 插件设置」分区（`buildSettingsSections({pluginSettingsPages})`，锚点 `settings-plugin-<pluginId>-<pageId>`）。查询接口（`src/plugins/registry.ts`）：`getPluginSettingsPages()` 返回全部设置页，`findPluginSettingsPage(pluginId, pageId?)` 供插件管理页按 `manifest.settingsPageId` 渲染「打开设置」按钮。内置 `cloud` 插件即采用该模式（`/cloud` 概览 + `/cloud/settings` 设置）。
 
 ### 3.2 游戏贡献（启动器 + 数据）
 

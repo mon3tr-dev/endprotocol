@@ -37,6 +37,8 @@ export interface PluginManifest {
   update?: string | PluginUpdateConfig;
   /** 最小权限声明（默认全部拒绝，需用户在插件管理页逐项授权）。 */
   permissions?: PluginPermissions;
+  /** 插件设置页 id（`registerPage` 的 `kind: "settings"` 页面），供插件管理页跳转。 */
+  settingsPageId?: string;
   /** 编译后的 Rust 原生插件路径，或按平台映射（相对插件目录）。 */
   native?: string | Partial<Record<"windows" | "linux" | "macos", string>>;
 }
@@ -177,8 +179,15 @@ export interface PluginPageDefinition {
   /** 图标名（宿主内置图标，如 `Chart` / `Gamepad` / `Star`）、图片 URL / data URL 或 React 组件。 */
   icon?: string | ComponentType<{ className?: string; size?: number }>;
   order?: number;
-  /** 是否作为导航项显示，缺省 true。 */
+  /** 是否作为导航项显示，缺省 true。`kind: "settings"` 的页面恒不显示。 */
   nav?: boolean;
+  /**
+   * 页面类型：
+   * - `page`（缺省）：普通贡献页，可出现在侧栏导航；
+   * - `settings`：插件自己的设置页。不在导航出现，统一登记在应用「设置 → 插件设置」，
+   *   路由仍然可用（宿主负责渲染），供插件页与设置页跳转。
+   */
+  kind?: "page" | "settings";
   /** 允许显示该页面的游戏 id 列表；缺省或空数组表示对所有游戏可见。 */
   games?: string[];
   component: ComponentType<PluginPageProps>;

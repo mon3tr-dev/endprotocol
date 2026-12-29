@@ -145,6 +145,8 @@ export function addPluginPage(
     pluginId,
     pluginName,
     navKey,
+    // 设置页不进主导航，统一由「设置 → 插件设置」入口管理。
+    ...(definition.kind === "settings" ? { nav: false as const } : null),
   };
   pages.set(navKey, registered);
   rebuildPages();
@@ -176,6 +178,23 @@ export function getPluginPageByPath(path: string): RegisteredPage | undefined {
 
 export function isPluginNavKey(navKey: string): boolean {
   return navKey.startsWith("plugin:");
+}
+
+/** 插件贡献的设置页（`kind: "settings"`），由「设置 → 插件设置」统一入口管理。 */
+export function getPluginSettingsPages(): RegisteredPage[] {
+  return pagesSnapshot.filter((page) => page.kind === "settings");
+}
+
+export function findPluginSettingsPage(
+  pluginId: string,
+  pageId?: string,
+): RegisteredPage | undefined {
+  return pagesSnapshot.find(
+    (page) =>
+      page.kind === "settings" &&
+      page.pluginId === pluginId &&
+      (!pageId || page.id === pageId),
+  );
 }
 
 // ========== 槽位 ==========

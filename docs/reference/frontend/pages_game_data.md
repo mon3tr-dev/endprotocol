@@ -75,7 +75,7 @@
 
 ## `src/pages/gacha-records.tsx`
 
-**文件职责**：抽卡（寻访）记录页。支持**终末地与《明日方舟》两种角色**的记录读取、联网同步、分类/卡池/稀有度/关键字筛选、赠送十连分组与分页表格展示，并渲染统计卡片、星级分布图表与保底柱状图。
+**文件职责**：抽卡（寻访）记录页。支持**终末地与《明日方舟》两种角色**的记录读取、联网同步、分类/卡池/稀有度/关键字筛选、赠送十连分组与分页表格展示，并渲染统计卡片、星级分布图表与保底柱状图。头部操作区注入云端插件的 **`GachaSyncBadge`**（同步开关状态 / 本地与远端谁更新，hover flyout 可直接同步，详见 [pages_cloud.md](pages_cloud.md)）。
 
 > ⚠️ **两个游戏的抽卡 API 完全不同**（端点、token 参数名、卡池枚举、翻页游标、稀有度基准、失败语义），
 > 但**后端在入库时已把明日方舟的记录归一化成与终末地相同的 `GachaRecord`**（`rarity` 统一为星数、
@@ -96,6 +96,7 @@
 - UI：`GlassButton` / `GlassCard` / `GlassProgressCircle` / `GlassSelect`（`@/components/ui/glass`）、`SimplePagination`（`@/components/simple-pagination`）、`CustomModal` 系列（`@/components/custom-modal`）、`RefreshIcon` / `ChevronDownIcon` / `CheckIcon`（`@/components/ui/app-icon`）、`SearchIcon`（`@/components/icons`）、`clsx`
 - 图表组件：`GachaPityChart`（`@/components/gacha-pity-chart`）、`GachaStatCharts`（`@/components/gacha-stat-charts`）、**`GachaFunStats`（`@/components/gacha-fun-stats`）**
 - 数据：`getSelectedAccount` / `getAccounts` / `Account` / **`GameId`**（`@/utils/accountService`）、`resolveServerLabel`（`@/types`）、`logError`（`@/utils/logger`）、`addMessage`（`@/utils/messageStore`）、`Img`（`@/utils/imageLoader`）
+- 云端注入：**`GachaSyncBadge`（`@/plugins/builtin/cloud/badges`）** —— 头部操作区第一个元素，展示当前角色的抽卡云同步状态，hover flyout 提供同步/上传/下载与自动同步方向（见 [pages_cloud.md](pages_cloud.md)）；同步完成后页面经 `gachaCloudSynced` 事件重载记录
 - 类型：**`ArknightsGachaCategory`** / `GachaCategory` / `GachaPoolKind` / `GachaRecord` / `GachaSyncProgress` / `GachaSyncResult` / `SavedGachaData` / `SavedWeaponGachaData`（`@/types/gacha`）
 
 ### 内部结构总览
@@ -112,7 +113,7 @@
 | L106–L117 | `tabLabel`：同步进度 tabKey → 中/英显示名 |
 | L119–L203 | `GachaRecordsPage` 状态声明（含 **`game`**、**`akCategories`**）、`loadSaved`、`loadWeaponSaved`、**`loadAkCategories`** |
 | L206–L237 | `initRole`：**先按角色定游戏**，再决定是否拉 `cate` 分类 |
-| L230–L251 | 生命周期 effect：初始化、`accountChanged` 监听、角色下拉点击外部关闭 |
+| L230–L251 | 生命周期 effect：初始化、`accountChanged` 监听、**`gachaCloudSynced` 监听（云端抽卡同步完成后重载本地记录）**、角色下拉点击外部关闭 |
 | L253–L266 | `gacha-sync-progress` 事件监听（Tauri event，**两个游戏共用同一事件名**） |
 | L268–L354 | `handleSync` 同步主流程（调用 invoke、**按游戏决定是否请求武器**、toast、结果/错误处理、完成后重载 + 重新枚举分类） |
 | L494–L509 | `handleSelectRole`（切换角色时同步切游戏与分类、清空旧数据）、`selectedAccount` |

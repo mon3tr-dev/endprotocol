@@ -1121,7 +1121,7 @@ Feed 图片下载（原图保存到指定文件夹）的前端服务。
 
 **备注**：
 - 全部命令经私有 `call(action, command, args)` 以第二参数动态传入命令名，`ipc_index.md` 的字面量扫描无法捕获，已人工补录 22 行（调用方均指向本文件）。
-- 页面侧内置插件 `src/plugins/builtin/cloud/CloudPage.tsx` 与 `GachaSyncSection.tsx` 使用本服务；抽卡相关封装供后者调用；Turnstile 公开配置来自 `cloudHealth` 返回的 `turnstile.siteKey`。
+- 页面侧内置插件 `src/plugins/builtin/cloud/` 使用本服务：概览 `CloudPage.tsx`、设置页 `CloudSettingsPage.tsx`、下钻 `GachaSyncModal.tsx` / `CheckinRolesModal.tsx` 与徽标 `badges.tsx` 共用模块级 store `syncStore.ts`（`cloudGachaRoles` / `cloudGachaSync` 等在 store 的 `runAction` / `refreshGachaRoles` 中调用；store 用 `useSyncExternalStore` 去重并发请求）；Turnstile 公开配置来自 `cloudHealth` 返回的 `turnstile.siteKey`。
 - 无手动签到封装（已移除 `cloudCreateCheckin`）；仅客户端上传与同步读取，`cloudUploadData` / `cloudSyncOverwriteLocal` 对应的后端请求均附带 `X-EndProtocol-Client: endprotocol`。
 
 

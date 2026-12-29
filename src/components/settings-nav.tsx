@@ -13,6 +13,7 @@ import {
   Search,
 } from "lucide";
 import { createMorphIcon } from "@/components/morph-icon";
+import { PluginIcon as PluginSettingsIcon } from "@/components/icons";
 import { GlassInput } from "@/components/ui/glass";
 import { CloseIcon } from "@/components/ui/app-icon";
 
@@ -50,6 +51,8 @@ export interface SettingsItem {
   id: string;
   /** 标签的 i18n key（复用设置行自身的文案） */
   labelKey: string;
+  /** 动态标签（如插件设置页名）；提供时优先于 `labelKey` 翻译 */
+  labelText?: string;
   /** 额外的搜索关键词：英文 / 技术词 / 同义词，便于「proxy」「下载」这类检索 */
   keywords?: string[];
 }
@@ -69,6 +72,16 @@ export interface SettingsSectionFlags {
   supportsLauncher: boolean;
   supportsTray: boolean;
   supportsUpdateChecks: boolean;
+  /** 插件注册的设置页（`registerPage({ kind: "settings" })`），登记进「插件设置」分区。 */
+  pluginSettingsPages?: Array<{ anchor: string; label: string; keywords?: string[] }>;
+}
+
+/** 设置项显示文本：动态 `labelText` 优先于 `labelKey` 翻译。 */
+export function settingsItemLabel(
+  item: SettingsItem,
+  translate: (key: string) => string,
+): string {
+  return item.labelText ?? translate(item.labelKey);
 }
 
 /**
@@ -82,6 +95,7 @@ export function buildSettingsSections({
   supportsLauncher,
   supportsTray,
   supportsUpdateChecks,
+  pluginSettingsPages = [],
 }: SettingsSectionFlags): SettingsSection[] {
   const sections: SettingsSection[] = [
     {
@@ -432,6 +446,22 @@ export function buildSettingsSections({
         },
       ],
     },
+    ...(pluginSettingsPages.length > 0
+      ? [
+          {
+            id: "plugins",
+            anchor: "settings-plugins",
+            labelKey: "settings.plugins_settings.title",
+            icon: PluginSettingsIcon,
+            items: pluginSettingsPages.map((page) => ({
+              id: page.anchor,
+              labelKey: "settings.plugins_settings.title",
+              labelText: page.label,
+              keywords: ["plugin", "插件", "设置", ...(page.keywords ?? [])],
+            })),
+          },
+        ]
+      : []),
   ];
 
   return sections;
@@ -503,7 +533,7 @@ export function searchSettings(
       const haystack = normalize(
         [
           sectionMatches ? "" : translate(section.labelKey),
-          translate(item.labelKey),
+          settingsItemLabel(item, translate),
           ...(item.keywords ?? []),
         ].join(" "),
       );
@@ -702,7 +732,7 @@ function SettingsSearchResults({
               <Icon size={15} className="shrink-0 text-muted" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm text-foreground">
-                  {t(item.labelKey)}
+                  {settingsItemLabel(item, t)}
                 </span>
                 <span className="block truncate text-[11px] text-muted">
                   {t(section.labelKey)}
@@ -833,7 +863,7 @@ export function SettingsSideNav({
                                 onClick={() => onJumpItem(item.id)}
                                 className="block w-full truncate rounded-lg px-2 py-1.5 text-left text-xs text-muted lg-hoverable hover:text-foreground"
                               >
-                                {t(item.labelKey)}
+                                {settingsItemLabel(item, t)}
                               </button>
                             </li>
                           ))}

@@ -4,14 +4,15 @@
 
 ## `src/components/settings-nav.tsx`
 **职责**：设置页的「分区 / 设置项」索引与两种导航形态 —— 宽屏左侧吸附分区栏（`SettingsSideNav`）与窄屏顶部吸附条（`SettingsMobileNav`，搜索框 + 横向分区胶囊），两者共用同一份索引与同一套搜索匹配。设置项总数已达 40+ 且分布在 5 个子组件里，卡片顺序铺下来的长列表在手机上要滑好几屏，这个文件是「好找」的唯一实现点。
-**导出**：`SettingsItem` / `SettingsSection` / `SettingsSectionFlags` / `SettingsSearchHit`（类型）、`buildSettingsSections`、`searchSettings`、`jumpToSettingAnchor`、`useActiveSettingsSection`、`SettingsSideNav`、`SettingsMobileNav`。私有：`SettingsSearchField`、`SettingsSearchResults`、`normalize`，以及 9 个 `createMorphIcon` 图标常量。
+**导出**：`SettingsItem` / `SettingsSection` / `SettingsSectionFlags` / `SettingsSearchHit`（类型）、`buildSettingsSections`、`settingsItemLabel`、`searchSettings`、`jumpToSettingAnchor`、`useActiveSettingsSection`、`SettingsSideNav`、`SettingsMobileNav`。私有：`SettingsSearchField`、`SettingsSearchResults`、`normalize`，以及 9 个 `createMorphIcon` 图标常量（「插件设置」分区图标复用 `@/components/icons` 的 `PluginIcon`）。
 **主要依赖**：`react`（`useCallback`/`useEffect`/`useMemo`/`useRef`/`useState`）、`react-i18next`、`clsx`、`lucide`（`SlidersHorizontal`/`Globe`/`Gamepad2`/`Palette`/`Activity`/`ListChecks`/`Code`/`Info`/`Search`）、`@/components/morph-icon`（`createMorphIcon`）、`@/components/ui/glass`（`GlassInput`）、`@/components/ui/app-icon`（`CloseIcon`）。
 
 | 符号 | 说明 |
 | --- | --- |
-| `SettingsItem` | `{ id: string; labelKey: string; keywords?: string[] }`。`id` **必须**是页面上真实存在的 DOM 锚点；`keywords` 放英文/技术词/同义词（`proxy`、`下载`、`dx11`…），弥补 i18n 文案里不出现的检索词 |
+| `SettingsItem` | `{ id: string; labelKey: string; labelText?: string; keywords?: string[] }`。`id` **必须**是页面上真实存在的 DOM 锚点；`labelText` 为动态标签（如插件设置页名），提供时优先于 `labelKey` 翻译；`keywords` 放英文/技术词/同义词（`proxy`、`下载`、`dx11`…），弥补 i18n 文案里不出现的检索词 |
 | `SettingsSection` | `{ id; anchor; labelKey; icon; items }`，`anchor` 是卡片级锚点 |
-| `buildSettingsSections(flags)` | 按平台能力生成 8 个分区的索引：`supportsLauncher` 为假不登记「游戏启动」；`supportsTray` 为假不登记「关闭窗口时 / 托盘显示用户」（这两行在移动端整段隐藏）；`supportsUpdateChecks` 为假不登记「更新通道 / 更新源」（iOS）。about 分区另登记 `settings-sponsor`（赞助）与 `settings-community`（交流群）。**与页面渲染的分支必须逐条对齐** |
+| `buildSettingsSections(flags)` | 按平台能力生成分区索引（8 个固定分区 + 条件性的「插件设置」）：`supportsLauncher` 为假不登记「游戏启动」；`supportsTray` 为假不登记「关闭窗口时 / 托盘显示用户」（这两行在移动端整段隐藏）；`supportsUpdateChecks` 为假不登记「更新通道 / 更新源」（iOS）。about 分区另登记 `settings-sponsor`（赞助）与 `settings-community`（交流群）。`flags.pluginSettingsPages`（`{anchor,label,keywords?}[]`，来自 `registerPage({kind:"settings"})`）非空时追加 `plugins` 分区（锚点 `settings-plugins`，标签 `settings.plugins_settings.title`，每项锚点 `settings-plugin-<pluginId>-<pageId>`、`labelText` 用页面名）。**与页面渲染的分支必须逐条对齐** |
+| `settingsItemLabel(item, translate)` | 设置项显示文本：动态 `labelText` 优先于 `translate(labelKey)`；`searchSettings` 与两种导航渲染共用 |
 | `searchSettings(sections, query, t)` | 归一化匹配（转小写 + 压掉 `空格 - _ / ·`）。命中分区标签时该分区下所有项一并命中；返回 `{section, item}[]` |
 | `jumpToSettingAnchor(anchorId)` | 先给目标加 `.settings-anchor-flash`（globals.css 的 outline 动画，1.5s 后移除）再 `scrollIntoView({behavior:"smooth", block:"start"})`——长距离滚动要几百毫秒，高亮若等滚动结束才加，用户会先看到「什么都没发生」 |
 | `useActiveSettingsSection(anchorIds)` | 当前分区。rAF 节流的**捕获阶段** `scroll` 监听（`scroll` 不冒泡，靠捕获才能接住任意内部滚动容器）；滚动基准由 `findScrollContainer` 从第一个锚点向上找**真正可滚**的祖先（`overflow-y: auto|scroll` 且 `scrollHeight > clientHeight`），**不能写死 `closest("main")`** —— 宽屏下滚的是右侧卡片列，`<main>` 自己已无滚动余量；按「最后一条顶边越过阈值」判定；滚到底（剩余 <8px）强制选中最后一个分区 |

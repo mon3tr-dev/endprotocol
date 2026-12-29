@@ -58,6 +58,10 @@ import {
   type UpdateSource,
 } from "@/utils/updateService";
 import { pushGlobalAlert } from "@/components/ui/global-alert";
+import { useNavigate } from "react-router-dom";
+import { usePluginPages } from "@/plugins/registry";
+import { resolvePluginIcon } from "@/plugins/iconResolver";
+import { resolveLocalized, type PluginPageDefinition } from "@/plugins/types";
 import { isWindowsPlatform, isMobileApp, isAndroidApp, isIosApp } from "@/utils/platform";
 import { KoFiButton } from "@/components/ko-fi-button";
 
@@ -73,6 +77,12 @@ const QQ_GROUP_BADGE_SRC = "/assets/qq-group-badge.png";
 
 export default function SettingsPage() {
   const { t, i18n } = useTranslation();
+  const navigate = useNavigate();
+  const allPluginPages = usePluginPages();
+  const pluginSettingsPages = useMemo(
+    () => allPluginPages.filter((page) => page.kind === "settings"),
+    [allPluginPages],
+  );
   const supportsLauncher = isWindowsPlatform();
   // 窗口关闭行为 / 托盘展示角色：仅桌面（有系统托盘与窗口关闭按钮）可见。
   const supportsTray = !isMobileApp();
@@ -147,8 +157,12 @@ export default function SettingsPage() {
         supportsLauncher,
         supportsTray,
         supportsUpdateChecks,
+        pluginSettingsPages: pluginSettingsPages.map((page) => ({
+          anchor: `settings-plugin-${page.pluginId}-${page.id}`,
+          label: resolveLocalized(page.name, i18n.language) || page.pluginId,
+        })),
       }),
-    [supportsLauncher, supportsTray, supportsUpdateChecks],
+    [supportsLauncher, supportsTray, supportsUpdateChecks, pluginSettingsPages, i18n.language],
   );
   const sectionAnchors = useMemo(
     () => sections.map((section) => section.anchor),
@@ -1899,6 +1913,76 @@ export default function SettingsPage() {
             </div>
           </div>
         </GlassCard>
+
+        {/* 插件设置页统一入口（ctx.registerPage({ kind: "settings" })） */}
+        {pluginSettingsPages.length > 0 && (
+          <GlassCard
+            id="settings-plugins"
+            className="shrink-0 p-4 sm:p-6 lg-material border border-separator/90"
+          >
+            <h2 className="text-lg font-semibold mb-4 flex items-center gap-3">
+              <div className="w-8 h-8 rounded-xl bg-primary/10 flex items-center justify-center ring-1 ring-primary/20">
+                <svg
+                  className="w-4 h-4 text-primary-text"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                  strokeWidth="1.5"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M14.25 6.087c0-.355.186-.676.401-.959.221-.29.349-.634.349-1.008 0-1.036-1.001-1.75-2.25-1.75s-2.25.714-2.25 1.75c0 .374.128.718.349 1.008.215.283.401.604.401.959a.75.75 0 01-1.5 0c0-1.036-1.001-1.75-2.25-1.75s-2.25.714-2.25 1.75c0 .374.128.718.349 1.008.215.283.401.604.401.959a.75.75 0 01-1.5 0c0-1.036-1.001-1.75-2.25-1.75"
+                  />
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M8.574 12.24c-.716 1.067-1.866 1.76-3.174 1.76a.75.75 0 000 1.5c1.308 0 2.458.693 3.174 1.76.376.56.856 1.036 1.408 1.388A3.75 3.75 0 0016.016 18c.552-.352 1.032-.828 1.408-1.388.716-1.067 1.866-1.76 3.174-1.76a.75.75 0 000-1.5c-1.308 0-2.458-.693-3.174-1.76a4.53 4.53 0 00-1.408-1.388A3.75 3.75 0 0010.0 9.5c-.552.352-1.032.828-1.408 1.388z"
+                  />
+                </svg>
+              </div>
+              {t("settings.plugins_settings.title")}
+            </h2>
+            <div className="space-y-2">
+              {pluginSettingsPages.map((page) => {
+                const PageIcon = resolvePluginIcon(
+                  page.icon as PluginPageDefinition["icon"],
+                );
+                return (
+                  <button
+                    key={page.navKey}
+                    id={`settings-plugin-${page.pluginId}-${page.id}`}
+                    type="button"
+                    onClick={() => navigate(page.path)}
+                    className="w-full flex items-center gap-3 rounded-xl border border-separator/70 px-3 py-2.5 text-left transition-colors hover:border-primary/40 hover:bg-foreground/[0.04]"
+                  >
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-foreground/5 text-foreground/80">
+                      <PageIcon className="h-5 w-5" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium text-foreground">
+                        {resolveLocalized(page.name, i18n.language)}
+                      </span>
+                      <span className="block truncate text-xs text-muted">
+                        {resolveLocalized(page.description, i18n.language) ||
+                          resolveLocalized(page.pluginName, i18n.language)}
+                      </span>
+                    </span>
+                    <svg
+                      className="h-4 w-4 shrink-0 text-muted"
+                      fill="none"
+                      stroke="currentColor"
+                      viewBox="0 0 24 24"
+                      strokeWidth="1.5"
+                    >
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M8.25 4.5l7.5 7.5-7.5 7.5" />
+                    </svg>
+                  </button>
+                );
+              })}
+            </div>
+          </GlassCard>
+        )}
 
         {/* 插件扩展的设置分区（ctx.registerSlot({ slot: "settings.sections" })） */}
         <div className="mt-6 space-y-4">

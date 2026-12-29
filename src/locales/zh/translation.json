@@ -299,6 +299,9 @@
     "all_subAttrs": "全部副能力"
   },
   "settings": {
+    "plugins_settings": {
+    "title": "插件设置"
+    },
     "title": "设置",
     "nav": {
       "search_placeholder": "搜索设置项…",
@@ -1659,6 +1662,7 @@
     }
   },
   "plugins": {
+    "open_settings": "打开设置",
     "title": "插件",
     "description": "管理已安装的扩展：支持运行时启用、停用、重载与卸载，无需重启应用。",
     "summary": "共 {{total}} 个插件 · {{active}} 个运行中",
@@ -1766,6 +1770,60 @@
     }
   },
   "cloud_page": {
+    "overview": {
+    "settings_entry": "设置",
+    "server_config_hint": "服务地址与高级配置在设置页",
+    "advanced_title": "高级配置",
+    "advanced_desc": "服务地址、会话详情、数据上传授权与抽卡同步策略已移至独立设置页，可在「设置 → 插件设置」统一管理。",
+    "upload_hint": "尚未上传本地数据",
+    "upload_hint_desc": "上传账号与角色数据（含凭据，需明确授权）后，云端才能执行定时签到与数据同步。",
+    "upload_action": "前往设置上传",
+    "today_title": "今日签到",
+    "no_roles": "暂无托管角色，先在设置页上传数据",
+    "done_count": "今日完成 / 已托管",
+    "click_segments": "点击扇区或数字查看角色明细",
+    "segment_disabled": "未托管",
+    "manage": "管理",
+    "roles_count": "角色",
+    "trend_title": "任务趋势",
+    "trend_desc": "成功 / 已签 / 失败构成，点击查看任务明细",
+    "recent_title": "最近任务"
+    },
+    "settings": {
+    "title": "云端服务设置",
+    "desc": "服务连接、账号偏好、数据授权与抽卡同步策略",
+    "back": "返回概览",
+    "server_title": "服务器连接",
+    "server_desc": "配置 EndProtocol Cloud 服务地址，查看会话与协议信息",
+    "account_title": "账号偏好",
+    "upload_title": "数据上传与授权",
+    "gacha_title": "抽卡记录同步",
+    "manage_gacha": "管理同步明细",
+    "login_required": "登录后可管理账号与数据设置",
+    "login_required_desc": "服务地址可先配置；其余设置需在概览页登录后修改"
+    },
+    "badge": {
+    "loading": "检查云端状态…",
+    "cloud_off": "云端未开启",
+    "not_logged_in": "登录云端后可用",
+    "gacha_title": "抽卡记录云同步",
+    "gacha_none": "本角色未同步",
+    "gacha_no_role": "当前角色暂无本地记录或未授权",
+    "auto_sync": "自动同步",
+    "pending_count": "{{count}} 待同步",
+    "roles_pending": "{{count}} 个角色待同步",
+    "open_settings": "同步设置",
+    "open_cloud": "打开云端页",
+    "checkin_title": "云端托管签到",
+    "checkin_on": "云端签到正常",
+    "checkin_off": "云端签到未开启",
+    "checkin_failed": "今日签到有失败",
+    "count_success": "成功",
+    "count_already": "已签",
+    "count_failed": "失败",
+    "pending_today": "{{count}} 个待签",
+    "enabled_roles": "{{count}} 个已托管"
+    },
         "gacha": {
             "title": "抽卡记录同步",
             "desc": "把本地抽卡记录上传到云端，或从云端取回并与本地对比，由较新的一份覆盖较旧的一份；同序号内容不同的记录会被标记为冲突。",
@@ -1798,11 +1856,30 @@
             "newer_equal": "本次判定：两侧一致",
             "authority_local": "冲突按设置以本地为准",
             "authority_remote": "冲突按设置以云端为准",
+            "authority_equal": "两端数据一致，无权威侧重",
             "auto_sync_title": "自动同步",
             "auto_sync_desc": "进入本页时自动同步每个可操作角色的抽卡记录，不再询问。某一边明显更新时始终以新覆盖旧；仅当双方存在冲突或分歧时按此方向决定权威侧。",
             "auto_sync_off": "关闭",
             "auto_sync_cloud": "自动同步云端",
             "auto_sync_local": "自动同步本地",
+
+            "modal_title": "抽卡记录同步明细",
+
+            "filter_all": "全部",
+
+            "state_localNewer": "本地更新",
+
+            "state_remoteNewer": "远端更新",
+
+            "state_upToDate": "已同步",
+
+            "state_never": "未同步",
+
+            "state_unauthorized": "不可同步",
+
+            "no_local_short": "无本地记录",
+
+            "view_result": "查看本次结果",
             "stat_added": "新增 {{count}} 条",
             "stat_updated": "更新 {{count}} 条",
             "stat_removed": "移除 {{count}} 条",
@@ -2069,18 +2146,6 @@
       "advanced_desc": "服务地址、连接诊断与数据细节，一般无需修改。",
       "session_title": "会话信息",
       "data_details_title": "上传细节"
-    },
-    "guide": {
-      "title": "三步开始使用",
-      "step_upload": "上传本地账号和角色",
-      "step_upload_desc": "云端需要账号信息才能替你签到。",
-      "step_auto": "打开自动签到",
-      "step_auto_desc": "开启后云端每天定时执行。",
-      "step_roles": "选择要签到的角色",
-      "step_roles_desc": "在下方角色列表中逐个开关。",
-      "done": "已完成",
-      "todo": "未完成",
-      "action": "前往设置"
     }
   }
 }

@@ -299,6 +299,9 @@
     "all_subAttrs": "All Sub Attrs"
   },
   "settings": {
+    "plugins_settings": {
+    "title": "Plugin Settings"
+    },
     "title": "Settings",
     "nav": {
       "search_placeholder": "Search settings…",
@@ -1659,6 +1662,7 @@
     }
   },
   "plugins": {
+    "open_settings": "Open settings",
     "title": "Plugins",
     "description": "Manage installed extensions: enable, disable, reload and uninstall at runtime without restarting the app.",
     "summary": "{{total}} plugins · {{active}} active",
@@ -1766,6 +1770,60 @@
     }
   },
   "cloud_page": {
+    "overview": {
+    "settings_entry": "Settings",
+    "server_config_hint": "Server address and advanced config live in Settings",
+    "advanced_title": "Advanced configuration",
+    "advanced_desc": "Server address, session details, upload consent and the gacha sync policy now live in a dedicated settings page under Settings -> Plugin Settings.",
+    "upload_hint": "Local data not uploaded yet",
+    "upload_hint_desc": "Upload accounts and roles (credentials included, explicit consent required) so the cloud can run scheduled check-ins and sync.",
+    "upload_action": "Upload in Settings",
+    "today_title": "Today's check-in",
+    "no_roles": "No managed roles yet - upload data in Settings first",
+    "done_count": "done today / managed",
+    "click_segments": "Click a segment or a number for role details",
+    "segment_disabled": "Not managed",
+    "manage": "Manage",
+    "roles_count": "Roles",
+    "trend_title": "Run trend",
+    "trend_desc": "Success / already / failed per run - click a bar for details",
+    "recent_title": "Recent runs"
+    },
+    "settings": {
+    "title": "Cloud Settings",
+    "desc": "Server connection, account preferences, data consent and gacha sync policy",
+    "back": "Back to overview",
+    "server_title": "Server connection",
+    "server_desc": "Configure the EndProtocol Cloud address; view session and protocol details",
+    "account_title": "Account preferences",
+    "upload_title": "Data upload & consent",
+    "gacha_title": "Gacha record sync",
+    "manage_gacha": "Manage sync details",
+    "login_required": "Sign in to manage account and data settings",
+    "login_required_desc": "The server address can be set now; other options require signing in on the overview page"
+    },
+    "badge": {
+    "loading": "Checking cloud status...",
+    "cloud_off": "Cloud off",
+    "not_logged_in": "Available after cloud sign-in",
+    "gacha_title": "Gacha cloud sync",
+    "gacha_none": "This role not synced",
+    "gacha_no_role": "No local records or not authorized for this role",
+    "auto_sync": "Auto sync",
+    "pending_count": "{{count}} pending",
+    "roles_pending": "{{count}} roles pending",
+    "open_settings": "Sync settings",
+    "open_cloud": "Open cloud page",
+    "checkin_title": "Cloud check-in",
+    "checkin_on": "Cloud check-in healthy",
+    "checkin_off": "Cloud check-in disabled",
+    "checkin_failed": "Check-in failures today",
+    "count_success": "Success",
+    "count_already": "Already",
+    "count_failed": "Failed",
+    "pending_today": "{{count}} pending today",
+    "enabled_roles": "{{count}} managed"
+    },
         "gacha": {
             "title": "Gacha Record Sync",
             "desc": "Upload local gacha records to the cloud, or download them and compare both copies so the newer one overwrites the older. Records with the same seqId but different content are flagged as conflicts.",
@@ -1798,11 +1856,30 @@
             "newer_equal": "Verdict: both are equal",
             "authority_local": "Conflict resolved for local per setting",
             "authority_remote": "Conflict resolved for cloud per setting",
+            "authority_equal": "Both sides agree, no authority preference",
             "auto_sync_title": "Auto sync",
             "auto_sync_desc": "Syncs every actionable character automatically when this page opens, without asking. When one side is clearly newer it always overwrites the older copy; this direction only decides genuine conflicts or divergence.",
             "auto_sync_off": "Off",
             "auto_sync_cloud": "Prefer cloud",
             "auto_sync_local": "Prefer local",
+
+            "modal_title": "Gacha sync details",
+
+            "filter_all": "All",
+
+            "state_localNewer": "Local newer",
+
+            "state_remoteNewer": "Remote newer",
+
+            "state_upToDate": "Up to date",
+
+            "state_never": "Never synced",
+
+            "state_unauthorized": "Cannot sync",
+
+            "no_local_short": "No local data",
+
+            "view_result": "View result",
             "stat_added": "{{count}} added",
             "stat_updated": "{{count}} updated",
             "stat_removed": "{{count}} removed",
@@ -2069,18 +2146,6 @@
       "advanced_desc": "Server URL, connection diagnostics and data details — usually no need to change.",
       "session_title": "Session info",
       "data_details_title": "Upload details"
-    },
-    "guide": {
-      "title": "Get started in 3 steps",
-      "step_upload": "Upload local accounts and roles",
-      "step_upload_desc": "The cloud needs your accounts before it can sign in for you.",
-      "step_auto": "Turn on auto check-in",
-      "step_auto_desc": "The cloud then runs it on a daily schedule.",
-      "step_roles": "Pick the roles to check in",
-      "step_roles_desc": "Toggle each role in the list below.",
-      "done": "Done",
-      "todo": "To do",
-      "action": "Set up"
     }
   }
 }

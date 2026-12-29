@@ -1,179 +1,107 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
-  type ReactNode,
-  type RefObject,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
-  GlassAlertDialogCompound as GlassAlertDialog,
+
   GlassButton,
   GlassCard,
   GlassCheckbox,
   GlassChip,
   GlassInput,
   GlassModal,
-  GlassSelect,
-  GlassSwitch,
-  type GlassChipTone,
 } from "@/components/ui/glass";
 import { PageHeader } from "@/components/ui/page-header";
 import { pushGlobalAlert } from "@/components/ui/global-alert";
 import {
-  AlertTriangleIcon,
-  CheckIcon,
-  ChevronDownIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
   CloudIcon,
-  GlobeIcon,
-  InfoIcon,
   LoadingIcon,
   LogInIcon,
-  LogOutIcon,
   RefreshIcon,
-  ServerIcon,
   UploadIcon,
 } from "@/components/ui/app-icon";
 import {
   AccountIcon,
   CalendarIcon,
+  ChartIcon,
   ExternalLinkIcon,
+  GachaIcon,
   SearchIcon,
-  TrashIcon,
+  SettingsIcon,
   UsersIcon,
 } from "@/components/icons";
 import { TurnstileWidget } from "@/components/cloud/turnstile-widget";
-import { GachaSyncSection } from "./GachaSyncSection";
 import {
-  cloudDeleteData,
   cloudGetCheckin,
-  cloudGetConfig,
-  cloudGetData,
   cloudGetOverview,
   cloudHealth,
   cloudListCheckins,
-  cloudListRoles,
   cloudLogin,
-  cloudLogout,
-  cloudMe,
   cloudRegister,
-  cloudSetBaseUrl,
   cloudSyncOverwriteLocal,
   cloudSyncStatus,
-  cloudUpdateMe,
-  cloudUpdateRole,
   cloudUploadData,
-  type CloudCheckinStatus,
-  type CloudConfig,
-  type CloudDataSummary,
-  type CloudGame,
+  type CloudAuthResponse,
+
   type CloudHealth,
-  type CloudMeResponse,
   type CloudOverview,
-  type CloudRole,
+  type CloudResult,
   type CloudRunDetailResponse,
-  type CloudRunStatus,
   type CloudRunSummary,
   type CloudSyncStatus,
-  type CloudUser,
 } from "@/utils/cloudService";
 import logger from "@/utils/logger";
+import type { EChartsOption } from "echarts";
+import { EChart, cssVar, useThemeTick } from "./chart";
+import { CheckinRolesModal, type RoleStatusFilter } from "./CheckinRolesModal";
+import { GachaSyncModal } from "./GachaSyncModal";
+import {
+  GACHA_SYNC_STATES,
+  refreshCloudSession,
+  refreshGachaRoles,
+  useCloudSession,
+  useGachaSyncStore,
+  type GachaSyncState,
+} from "./syncStore";
+import {
+  CHECKIN_COLOR,
+  formatCountdown,
+  formatRelative,
+  formatTime,
+  GACHA_STATE_COLOR,
+  runStatusTone,
+} from "./shared";
+import { InfoTile, StatTile } from "./widgets";
 
-const ROLE_PAGE_SIZE = 50;
+const TREND_RUN_LIMIT = 10;
 
-function formatTime(value: string | null | undefined, language: string): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString(language.startsWith("zh") ? "zh-CN" : "en-US", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function formatDuration(ms: number): string {
-  return `${(ms / 1000).toFixed(1)}s`;
-}
-
-function InfoTile({
-  label,
-  value,
-  icon,
-  mono,
-}: {
-  label: string;
-  value: ReactNode;
-  icon?: ReactNode;
-  mono?: boolean;
-}) {
+function EmptyChart({ text }: { text: string }) {
   return (
-    <div className="min-w-0 rounded-xl border border-separator/70 px-3 py-2">
-      <p className="flex items-center gap-1 text-[11px] text-muted">
-        {icon}
-        {label}
-      </p>
-      <div
-        className={`mt-0.5 break-words text-sm font-medium ${mono ? "font-mono text-xs" : ""}`}
-      >
-        {value}
-      </div>
+    <div className="flex h-full min-h-[180px] items-center justify-center text-sm text-muted">
+      {text}
     </div>
-  );
-}
-
-function StatTile({ label, value }: { label: string; value: number }) {
-  return (
-    <div className="rounded-xl border border-separator/70 px-3 py-2.5">
-      <p className="text-lg font-semibold leading-tight text-foreground">{value}</p>
-      <p className="mt-0.5 text-[11px] text-muted">{label}</p>
-    </div>
-  );
-}
-
-function statusTone(status: CloudCheckinStatus | "never" | null): GlassChipTone {
-  if (status === "success") return "success";
-  if (status === "already_signed") return "primary";
-  if (status === "failed") return "danger";
-  return "default";
-}
-
-function runStatusTone(status: CloudRunStatus): GlassChipTone {
-  if (status === "completed") return "success";
-  if (status === "failed") return "danger";
-  if (status === "running") return "primary";
-  return "default";
-}
-
-function CheckinStatusChip({
-  status,
-}: {
-  status: CloudCheckinStatus | "never" | null;
-}) {
-  const { t } = useTranslation();
-  const key = status ?? "never";
-  return (
-    <GlassChip color={statusTone(status)} size="sm" variant="soft">
-      {t(`cloud_page.status.${key}`)}
-    </GlassChip>
   );
 }
 
 export default function CloudPage() {
   const { t, i18n } = useTranslation();
+  const navigate = useNavigate();
+  const session = useCloudSession();
+  const config = session.config;
+  const user = config?.user ?? null;
+  const loggedIn = Boolean(config?.loggedIn);
+
   const [initializing, setInitializing] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const [config, setConfig] = useState<CloudConfig | null>(null);
-  const [baseUrlInput, setBaseUrlInput] = useState("");
   const [health, setHealth] = useState<CloudHealth | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
 
@@ -184,30 +112,15 @@ export default function CloudPage() {
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileKey, setTurnstileKey] = useState(0);
 
-  const [user, setUser] = useState<CloudUser | null>(null);
-  const [me, setMe] = useState<CloudMeResponse | null>(null);
-  const [displayNameInput, setDisplayNameInput] = useState("");
-  const [data, setData] = useState<CloudDataSummary | null>(null);
-  const [dataError, setDataError] = useState<string | null>(null);
-  const [consentChecked, setConsentChecked] = useState(false);
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
-
   const [overview, setOverview] = useState<CloudOverview | null>(null);
-  const [overviewError, setOverviewError] = useState<string | null>(null);
-
   const [runs, setRuns] = useState<CloudRunSummary[]>([]);
-  const [runsError, setRunsError] = useState<string | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [detail, setDetail] = useState<CloudRunDetailResponse | null>(null);
 
-  const [roles, setRoles] = useState<CloudRole[]>([]);
-  const [rolesTotal, setRolesTotal] = useState(0);
-  const [rolesOffset, setRolesOffset] = useState(0);
-  const [rolesLoading, setRolesLoading] = useState(false);
-  const [rolesError, setRolesError] = useState<string | null>(null);
-  const [roleSearch, setRoleSearch] = useState("");
-  const [roleGame, setRoleGame] = useState("all");
-  const [roleStatus, setRoleStatus] = useState("all");
+  const [rolesOpen, setRolesOpen] = useState(false);
+  const [rolesFilter, setRolesFilter] = useState<RoleStatusFilter>("all");
+  const [gachaOpen, setGachaOpen] = useState(false);
+  const [gachaFilter, setGachaFilter] = useState<GachaSyncState | "all">("all");
 
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus | null>(null);
   const [syncOpen, setSyncOpen] = useState(false);
@@ -216,151 +129,28 @@ export default function CloudPage() {
   const [syncBusy, setSyncBusy] = useState<"cloud" | "local" | null>(null);
   const syncPromptedRef = useRef(false);
 
-  const [advancedOpen, setAdvancedOpen] = useState(false);
-  const uploadRef = useRef<HTMLDivElement | null>(null);
-  const accountRef = useRef<HTMLDivElement | null>(null);
-  const rolesRef = useRef<HTMLDivElement | null>(null);
+  const gachaStore = useGachaSyncStore();
+  const themeTick = useThemeTick();
 
-  const loggedIn = Boolean(config?.loggedIn);
   const turnstileEnabled = Boolean(
     health?.turnstile?.enabled && health.turnstile.siteKey,
   );
   const consentVersion =
-    data?.consent.requiredVersion ||
-    me?.requiredConsentVersion ||
-    health?.consentVersion ||
-    "";
-
-  useEffect(() => {
-    setDisplayNameInput(user?.displayName ?? "");
-  }, [user?.displayName]);
+    overview?.requiredConsentVersion || health?.consentVersion || "";
 
   useEffect(() => {
     if (error) pushGlobalAlert("danger", error);
   }, [error]);
-  useEffect(() => {
-    if (healthError) pushGlobalAlert("warning", healthError);
-  }, [healthError]);
-  useEffect(() => {
-    if (dataError) pushGlobalAlert("danger", dataError);
-  }, [dataError]);
-  useEffect(() => {
-    if (overviewError) pushGlobalAlert("warning", overviewError);
-  }, [overviewError]);
-  useEffect(() => {
-    if (rolesError) pushGlobalAlert("danger", rolesError);
-  }, [rolesError]);
-  useEffect(() => {
-    if (runsError) pushGlobalAlert("warning", runsError);
-  }, [runsError]);
 
-  const applyUser = useCallback((next: CloudUser) => {
-    setUser(next);
-    setConfig((prev) => (prev ? { ...prev, user: next, loggedIn: true } : prev));
-    setMe((prev) => (prev ? { ...prev, user: next } : prev));
-    setOverview((prev) => (prev ? { ...prev, user: next } : prev));
+  const loadAccountData = useCallback(async () => {
+    const [overviewResult, runsResult] = await Promise.all([
+      cloudGetOverview(),
+      cloudListCheckins({ limit: TREND_RUN_LIMIT, offset: 0 }),
+    ]);
+    if (overviewResult.ok) setOverview(overviewResult.value);
+    if (runsResult.ok) setRuns(runsResult.value.data);
+    void refreshGachaRoles();
   }, []);
-
-  const loadHealth = useCallback(async (target?: string) => {
-    const result = await cloudHealth(target);
-    if (result.ok) {
-      setHealth(result.value);
-      setHealthError(null);
-      return true;
-    }
-    setHealth(null);
-    setHealthError(result.error);
-    return false;
-  }, []);
-
-  const loadAccountData = useCallback(
-    async (silent = false) => {
-      if (!silent) setRefreshing(true);
-      const meResult = await cloudMe();
-      if (!meResult.ok) {
-        const cfgResult = await cloudGetConfig();
-        if (cfgResult.ok) {
-          setConfig(cfgResult.value);
-          if (!cfgResult.value.loggedIn) {
-            setUser(null);
-            setMe(null);
-            setData(null);
-            setOverview(null);
-            setRuns([]);
-            setRoles([]);
-            setRolesTotal(0);
-            setRolesOffset(0);
-          }
-        }
-        setError(meResult.error);
-        if (!silent) setRefreshing(false);
-        return;
-      }
-
-      const [dataResult, overviewResult, runsResult] = await Promise.all([
-        cloudGetData(),
-        cloudGetOverview(),
-        cloudListCheckins({ limit: 10, offset: 0 }),
-      ]);
-
-      setMe(meResult.value);
-      applyUser(meResult.value.user);
-      setError(null);
-
-      if (dataResult.ok) {
-        setData(dataResult.value);
-        setDataError(null);
-      } else {
-        setDataError(dataResult.error);
-      }
-      if (overviewResult.ok) {
-        setOverview(overviewResult.value);
-        setOverviewError(null);
-      } else {
-        setOverviewError(overviewResult.error);
-      }
-      if (runsResult.ok) {
-        setRuns(runsResult.value.data);
-        setRunsError(null);
-      } else {
-        setRunsError(runsResult.error);
-      }
-
-      if (!silent) setRefreshing(false);
-    },
-    [applyUser],
-  );
-
-  const loadRoles = useCallback(
-    async (
-      filters: { game: string; status: string; search: string },
-      offset: number,
-      silent = false,
-    ) => {
-      if (!silent) setRolesLoading(true);
-      setRolesError(null);
-      const result = await cloudListRoles({
-        limit: ROLE_PAGE_SIZE,
-        offset,
-        game:
-          filters.game === "all" ? undefined : (filters.game as CloudGame),
-        status:
-          filters.status === "all"
-            ? undefined
-            : (filters.status as CloudCheckinStatus | "never"),
-        search: filters.search.trim() || undefined,
-      });
-      if (result.ok) {
-        setRoles(result.value.data);
-        setRolesTotal(result.value.meta.total);
-        setRolesOffset(offset);
-      } else {
-        setRolesError(result.error);
-      }
-      if (!silent) setRolesLoading(false);
-    },
-    [],
-  );
 
   const promptSync = useCallback(
     async (auto = false) => {
@@ -386,150 +176,54 @@ export default function CloudPage() {
   const refreshAll = useCallback(
     async (silent = false) => {
       if (!silent) setRefreshing(true);
-      await loadAccountData(true);
-      if (config?.loggedIn) {
-        await loadRoles(
-          { game: roleGame, status: roleStatus, search: roleSearch },
-          rolesOffset,
-          true,
-        );
-      }
+      await loadAccountData();
+      await refreshCloudSession();
       if (!silent) setRefreshing(false);
     },
-    [
-      config?.loggedIn,
-      loadAccountData,
-      loadRoles,
-      roleGame,
-      roleStatus,
-      roleSearch,
-      rolesOffset,
-    ],
+    [loadAccountData],
   );
 
   useEffect(() => {
     let cancelled = false;
     const init = async () => {
-      const cfgResult = await cloudGetConfig();
+      const healthResult = await cloudHealth();
       if (cancelled) return;
-      if (cfgResult.ok) {
-        setConfig(cfgResult.value);
-        setBaseUrlInput(cfgResult.value.baseUrl);
-        if (cfgResult.value.loggedIn && cfgResult.value.user) {
-          setUser(cfgResult.value.user);
-        }
+      if (healthResult.ok) {
+        setHealth(healthResult.value);
+        setHealthError(null);
       } else {
-        setError(cfgResult.error);
+        setHealth(null);
+        setHealthError(healthResult.error);
       }
-      void loadHealth(cfgResult.ok ? cfgResult.value.baseUrl : undefined);
-      if (cfgResult.ok && cfgResult.value.loggedIn) {
-        await loadAccountData(true);
-        await promptSync(true);
-      }
-      if (!cancelled) setInitializing(false);
+      await refreshCloudSession();
+      if (cancelled) return;
+      setInitializing(false);
     };
     void init();
     return () => {
       cancelled = true;
     };
-  }, [loadAccountData, loadHealth, promptSync]);
+  }, []);
 
   useEffect(() => {
-    if (initializing || !loggedIn) return;
-    const timer = window.setTimeout(() => {
-      void loadRoles(
-        { game: roleGame, status: roleStatus, search: roleSearch },
-        0,
-      );
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [initializing, loggedIn, roleGame, roleStatus, roleSearch, loadRoles]);
+    if (!session.loaded) return;
+    if (loggedIn) void loadAccountData();
+    else setInitializing(false);
+  }, [session.loaded, loggedIn, loadAccountData]);
 
   useEffect(() => {
     if (!loggedIn || !overview?.activeRun) return;
     const timer = window.setTimeout(() => {
-      void refreshAll(true);
+      void loadAccountData();
     }, 2500);
     return () => window.clearTimeout(timer);
-  }, [loggedIn, overview, refreshAll]);
+  }, [loggedIn, overview, loadAccountData]);
 
-  const saveBaseUrl = async (nextValue: string) => {
-    const trimmed = nextValue.trim();
-    if (!trimmed) {
-      pushGlobalAlert("warning", t("cloud_page.server_required"));
-      return;
-    }
-    const hadSession = Boolean(config?.loggedIn);
-    setBusy("save-url");
-    const result = await cloudSetBaseUrl(trimmed);
-    if (result.ok) {
-      const sessionCleared = hadSession && !result.value.loggedIn;
-      setConfig(result.value);
-      setBaseUrlInput(result.value.baseUrl);
-      if (sessionCleared) {
-        setUser(null);
-        setMe(null);
-        setData(null);
-        setDataError(null);
-        setOverview(null);
-        setOverviewError(null);
-        setRuns([]);
-        setRunsError(null);
-        setRoles([]);
-        setRolesTotal(0);
-        setRolesOffset(0);
-        setRolesError(null);
-        setConsentChecked(false);
-        setPassword("");
-        setTurnstileToken("");
-        setTurnstileKey((key) => key + 1);
-      }
-      await loadHealth(result.value.baseUrl);
-      pushGlobalAlert(
-        "success",
-        t(
-          sessionCleared
-            ? "cloud_page.section_server.saved_session_cleared"
-            : "cloud_page.section_server.saved",
-        ),
-      );
-    } else {
-      setError(result.error);
-      pushGlobalAlert("danger", t("cloud_page.section_server.save_failed"));
-    }
-    setBusy(null);
-  };
-
-  const handleSaveUrl = () => saveBaseUrl(baseUrlInput);
-
-  const handleResetUrl = () => {
-    if (!config) return;
-    void saveBaseUrl(config.defaultBaseUrl);
-  };
-
-  const handleTestHealth = async () => {
-    setBusy("test-url");
-    const target = baseUrlInput.trim() || config?.baseUrl;
-    const ok = await loadHealth(target || undefined);
-    pushGlobalAlert(
-      ok ? "success" : "danger",
-      t(
-        ok
-          ? "cloud_page.section_server.tested"
-          : "cloud_page.section_server.test_failed",
-      ),
-    );
-    setBusy(null);
-  };
-
-  const handleOpenDashboard = async () => {
-    try {
-      await openUrl(config?.baseUrl ?? "");
-    } catch (err) {
-      logger.warn("[cloud] open dashboard failed", String(err), "CloudPage");
-      pushGlobalAlert("danger", t("cloud_page.open_dashboard_failed"));
-    }
-  };
+  // 登录后自动提示一次本地/云端数据差异
+  useEffect(() => {
+    if (!session.loaded || !loggedIn) return;
+    void promptSync(true);
+  }, [session.loaded, loggedIn, promptSync]);
 
   const resetTurnstile = () => {
     setTurnstileToken("");
@@ -557,7 +251,7 @@ export default function CloudPage() {
 
     setBusy("auth");
     const token = turnstileToken || undefined;
-    const result =
+    const result: CloudResult<CloudAuthResponse> =
       authMode === "login"
         ? await cloudLogin({
             email: trimmedEmail,
@@ -575,16 +269,6 @@ export default function CloudPage() {
       setEmail("");
       setPassword("");
       setRegisterName("");
-      applyUser(result.value.user);
-      const cfgResult = await cloudGetConfig();
-      if (cfgResult.ok) {
-        setConfig(cfgResult.value);
-        setBaseUrlInput(cfgResult.value.baseUrl);
-      } else {
-        setConfig((prev) =>
-          prev ? { ...prev, loggedIn: true, user: result.value.user } : prev,
-        );
-      }
       pushGlobalAlert(
         "success",
         t(
@@ -593,107 +277,25 @@ export default function CloudPage() {
             : "cloud_page.auth.success_register",
         ),
       );
-      await loadAccountData(true);
       syncPromptedRef.current = false;
-      await promptSync(true);
+      await refreshCloudSession();
+      await loadAccountData();
+      void promptSync(true);
       setError(null);
     } else {
       resetTurnstile();
       setError(result.error);
-      pushGlobalAlert("danger", result.error);
     }
     setBusy(null);
   };
 
-  const handleLogout = async () => {
-    setBusy("logout");
-    const result = await cloudLogout();
-    const cfgResult = await cloudGetConfig();
-    if (cfgResult.ok) {
-      setConfig(cfgResult.value);
-      setBaseUrlInput(cfgResult.value.baseUrl);
-    } else {
-      setConfig((prev) =>
-        prev ? { ...prev, loggedIn: false, user: null, expiresAt: null } : prev,
-      );
+  const handleOpenDashboard = async () => {
+    try {
+      await openUrl(config?.baseUrl ?? "");
+    } catch (err) {
+      logger.warn("[cloud] open dashboard failed", String(err), "CloudPage");
+      pushGlobalAlert("danger", t("cloud_page.open_dashboard_failed"));
     }
-    setUser(null);
-    setMe(null);
-    setData(null);
-    setDataError(null);
-    setOverview(null);
-    setOverviewError(null);
-    setRuns([]);
-    setRunsError(null);
-    setRoles([]);
-    setRolesTotal(0);
-    setRolesOffset(0);
-    setRolesError(null);
-    setConsentChecked(false);
-    setError(null);
-    setPassword("");
-    setSyncStatus(null);
-    setSyncOpen(false);
-    setSyncChoice(null);
-    setSyncConsentChecked(false);
-    syncPromptedRef.current = false;
-    resetTurnstile();
-    pushGlobalAlert(
-      result.ok ? "success" : "danger",
-      t(result.ok ? "cloud_page.account.logout_done" : "cloud_page.account.settings_failed"),
-    );
-    setBusy(null);
-  };
-
-  const handleSaveName = async () => {
-    setBusy("name");
-    const result = await cloudUpdateMe({ displayName: displayNameInput.trim() });
-    if (result.ok) {
-      applyUser(result.value.user);
-      pushGlobalAlert("success", t("cloud_page.account.name_saved"));
-    } else {
-      pushGlobalAlert("danger", result.error);
-    }
-    setBusy(null);
-  };
-
-  const handleToggleCloudEnabled = async (enabled: boolean) => {
-    setBusy("cloud-enabled");
-    const result = await cloudUpdateMe({ cloudEnabled: enabled });
-    if (result.ok) {
-      applyUser(result.value.user);
-      pushGlobalAlert("success", t("cloud_page.account.settings_saved"));
-    } else {
-      pushGlobalAlert("danger", result.error);
-    }
-    setBusy(null);
-  };
-
-  const handleUpload = async () => {
-    if (!consentChecked) {
-      pushGlobalAlert("warning", t("cloud_page.upload.consent_required"));
-      return;
-    }
-    if (!consentVersion) {
-      pushGlobalAlert("warning", t("cloud_page.upload.consent_version_missing"));
-      return;
-    }
-    setBusy("upload");
-    const result = await cloudUploadData({
-      consent: true,
-      consentVersion,
-    });
-    if (result.ok) {
-      setConsentChecked(false);
-      applyUser(result.value.user);
-      pushGlobalAlert("success", t("cloud_page.upload.upload_success"));
-      await loadAccountData(true);
-      await loadRoles({ game: roleGame, status: roleStatus, search: roleSearch }, 0, true);
-    } else {
-      setError(result.error);
-      pushGlobalAlert("danger", t("cloud_page.upload.upload_failed"));
-    }
-    setBusy(null);
   };
 
   const handleSyncConfirm = async () => {
@@ -710,16 +312,11 @@ export default function CloudPage() {
       setSyncBusy("cloud");
       const result = await cloudUploadData({ consent: true, consentVersion });
       if (result.ok) {
-        applyUser(result.value.user);
         setSyncOpen(false);
         setSyncConsentChecked(false);
         pushGlobalAlert("success", t("cloud_page.sync.overwritten_cloud"));
-        await loadAccountData(true);
-        await loadRoles(
-          { game: roleGame, status: roleStatus, search: roleSearch },
-          0,
-          true,
-        );
+        await refreshCloudSession();
+        await loadAccountData();
       } else {
         pushGlobalAlert("danger", result.error);
       }
@@ -730,10 +327,13 @@ export default function CloudPage() {
     const result = await cloudSyncOverwriteLocal();
     if (result.ok) {
       setSyncOpen(false);
-      pushGlobalAlert("success", t("cloud_page.sync.overwritten_local", {
-        accounts: result.value.accounts,
-        roles: result.value.roles,
-      }));
+      pushGlobalAlert(
+        "success",
+        t("cloud_page.sync.overwritten_local", {
+          accounts: result.value.accounts,
+          roles: result.value.roles,
+        }),
+      );
       window.dispatchEvent(new CustomEvent("accountChanged"));
       const statusResult = await cloudSyncStatus();
       if (statusResult.ok) setSyncStatus(statusResult.value);
@@ -741,40 +341,6 @@ export default function CloudPage() {
       pushGlobalAlert("danger", result.error);
     }
     setSyncBusy(null);
-  };
-
-  const handleDeleteData = async () => {
-    setBusy("delete");
-    const result = await cloudDeleteData();
-    if (result.ok) {
-      applyUser(result.value.user);
-      setConsentChecked(false);
-      pushGlobalAlert("success", t("cloud_page.upload.delete_success"));
-      await loadAccountData(true);
-      await loadRoles({ game: roleGame, status: roleStatus, search: roleSearch }, 0, true);
-    } else {
-      setError(result.error);
-      pushGlobalAlert("danger", t("cloud_page.upload.delete_failed"));
-    }
-    setConfirmDeleteOpen(false);
-    setBusy(null);
-  };
-
-
-  const handleToggleRole = async (role: CloudRole, enabled: boolean) => {
-    setBusy(`role:${role.key}`);
-    const result = await cloudUpdateRole(role.key, enabled);
-    if (result.ok) {
-      setRoles((prev) =>
-        prev.map((item) => (item.key === role.key ? result.value.role : item)),
-      );
-      const overviewResult = await cloudGetOverview();
-      if (overviewResult.ok) setOverview(overviewResult.value);
-    } else {
-      setRolesError(result.error);
-      pushGlobalAlert("danger", t("cloud_page.roles.toggle_failed"));
-    }
-    setBusy(null);
   };
 
   const handleOpenRun = async (runId: string) => {
@@ -789,10 +355,15 @@ export default function CloudPage() {
     setBusy(null);
   };
 
-  const gameLabel = (game: string) =>
-    game === "arknights"
-      ? t("cloud_page.checkin.game_arknights")
-      : t("cloud_page.checkin.game_endfield");
+  const openRoles = (filter: RoleStatusFilter) => {
+    setRolesFilter(filter);
+    setRolesOpen(true);
+  };
+
+  const openGacha = (filter: GachaSyncState | "all") => {
+    setGachaFilter(filter);
+    setGachaOpen(true);
+  };
 
   const runKindLabel = (kind: string) => t(`cloud_page.checkin.run_kind_${kind}`);
   const runStatusLabel = (status: string) =>
@@ -805,58 +376,235 @@ export default function CloudPage() {
       total: run.total,
     });
 
-  const credentialLabel = (status: CloudDataSummary["accounts"][number]["credentialStatus"]) => {
-    if (status === "ready") return t("cloud_page.upload.credential_ready");
-    if (status === "refreshable") return t("cloud_page.upload.credential_refreshable");
-    return t("cloud_page.upload.credential_missing");
-  };
-
-  const credentialTone = (
-    status: CloudDataSummary["accounts"][number]["credentialStatus"],
-  ): GlassChipTone => {
-    if (status === "ready") return "success";
-    if (status === "refreshable") return "primary";
-    return "danger";
-  };
-
   const todayRunText = (run: CloudRunSummary | null) =>
     run
       ? `${runStatusLabel(run.status)} · ${runCountsText(run)}`
       : t("cloud_page.checkin.no_run");
 
-  const rolePage = Math.floor(rolesOffset / ROLE_PAGE_SIZE) + 1;
-  const rolePages = Math.max(1, Math.ceil(rolesTotal / ROLE_PAGE_SIZE));
-  const rolesFiltered = Boolean(roleSearch.trim() || roleGame !== "all" || roleStatus !== "all");
-  const displayNameDirty = (user?.displayName ?? "") !== displayNameInput.trim();
+  // ========== 签到环形图 ==========
+  const checkinSegments = useMemo(() => {
+    if (!overview) return [];
+    return [
+      {
+        key: "success",
+        label: t("cloud_page.checkin.stat_success"),
+        value: overview.roles.success,
+        color: CHECKIN_COLOR.success,
+        filter: "success" as RoleStatusFilter,
+      },
+      {
+        key: "already",
+        label: t("cloud_page.checkin.stat_already"),
+        value: overview.roles.alreadySigned,
+        color: CHECKIN_COLOR.already,
+        filter: "already_signed" as RoleStatusFilter,
+      },
+      {
+        key: "failed",
+        label: t("cloud_page.checkin.stat_failed"),
+        value: overview.roles.failed,
+        color: CHECKIN_COLOR.failed,
+        filter: "failed" as RoleStatusFilter,
+      },
+      {
+        key: "pending",
+        label: t("cloud_page.checkin.stat_pending"),
+        value: overview.roles.pendingToday,
+        color: CHECKIN_COLOR.pending,
+        filter: "all" as RoleStatusFilter,
+      },
+      {
+        key: "disabled",
+        label: t("cloud_page.overview.segment_disabled"),
+        value: Math.max(0, overview.roles.total - overview.roles.cloudSignEnabled),
+        color: CHECKIN_COLOR.disabled,
+        filter: "all" as RoleStatusFilter,
+      },
+    ];
+  }, [overview, t]);
 
-  const scrollToSection = (ref: RefObject<HTMLDivElement | null>) => {
-    ref.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
+  const mutedColor = useMemo(() => cssVar("--muted", "#71717a"), [themeTick]);
+  const separatorColor = useMemo(
+    () => cssVar("--separator", "#e4e4e7"),
+    [themeTick],
+  );
 
-  const guideSteps = [
-    {
-      titleKey: "cloud_page.guide.step_upload",
-      descKey: "cloud_page.guide.step_upload_desc",
-      done: Boolean(data?.uploaded),
-      target: uploadRef,
-    },
-    {
-      titleKey: "cloud_page.guide.step_auto",
-      descKey: "cloud_page.guide.step_auto_desc",
-      done: Boolean(user?.cloudEnabled),
-      target: accountRef,
-    },
-    {
-      titleKey: "cloud_page.guide.step_roles",
-      descKey: "cloud_page.guide.step_roles_desc",
-      done: Boolean(overview && overview.roles.cloudSignEnabled > 0),
-      target: rolesRef,
-    },
-  ];
-  const guideDone = guideSteps.every((step) => step.done);
+  const checkinOption = useMemo<EChartsOption>(() => {
+    const data = checkinSegments.filter((segment) => segment.value > 0);
+    return {
+      animationDuration: 420,
+      tooltip: {
+        trigger: "item",
+        formatter: "{b}: {c} ({d}%)",
+      },
+      series: [
+        {
+          type: "pie",
+          radius: ["60%", "82%"],
+          avoidLabelOverlap: true,
+          silent: false,
+          itemStyle: {
+            borderColor: "transparent",
+            borderWidth: 2,
+            borderRadius: 6,
+          },
+          label: { show: false },
+          emphasis: { scaleSize: 4 },
+          data: data.map((segment) => ({
+            name: segment.label,
+            value: segment.value,
+            itemStyle: { color: segment.color },
+          })),
+        },
+      ],
+    };
+  }, [checkinSegments]);
+
+  const checkinEvents = useMemo(
+    () => ({
+      click: (params: { dataIndex?: number }) => {
+        const visible = checkinSegments.filter((segment) => segment.value > 0);
+        const segment =
+          params.dataIndex !== undefined ? visible[params.dataIndex] : undefined;
+        if (segment) openRoles(segment.filter);
+      },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [checkinSegments],
+  );
+
+  // ========== 抽卡同步环形图 ==========
+  const gachaSegments = useMemo(
+    () =>
+      GACHA_SYNC_STATES.map((state) => ({
+        state,
+        label: t(`cloud_page.gacha.state_${state}`),
+        value: gachaStore.summary.byState[state],
+        color: GACHA_STATE_COLOR[state],
+      })),
+    [gachaStore.summary, t],
+  );
+
+  const gachaOption = useMemo<EChartsOption>(() => {
+    const data = gachaSegments.filter((segment) => segment.value > 0);
+    return {
+      animationDuration: 420,
+      tooltip: { trigger: "item", formatter: "{b}: {c}" },
+      series: [
+        {
+          type: "pie",
+          radius: ["60%", "82%"],
+          avoidLabelOverlap: true,
+          itemStyle: {
+            borderColor: "transparent",
+            borderWidth: 2,
+            borderRadius: 6,
+          },
+          label: { show: false },
+          emphasis: { scaleSize: 4 },
+          data: data.map((segment) => ({
+            name: segment.label,
+            value: segment.value,
+            itemStyle: { color: segment.color },
+          })),
+        },
+      ],
+    };
+  }, [gachaSegments]);
+
+  const gachaEvents = useMemo(
+    () => ({
+      click: (params: { dataIndex?: number }) => {
+        const visible = gachaSegments.filter((segment) => segment.value > 0);
+        const segment =
+          params.dataIndex !== undefined ? visible[params.dataIndex] : undefined;
+        openGacha(segment ? segment.state : "all");
+      },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [gachaSegments],
+  );
+
+  // ========== 任务趋势堆叠柱 ==========
+  const trendRuns = useMemo(
+    () => [...runs].filter((run) => run.status !== "running").reverse(),
+    [runs],
+  );
+
+  const trendOption = useMemo<EChartsOption | null>(() => {
+    if (trendRuns.length === 0) return null;
+    const labelStyle = { color: mutedColor, fontSize: 10 };
+    return {
+      animationDuration: 420,
+      grid: { left: 34, right: 10, top: 26, bottom: 24 },
+      tooltip: { trigger: "axis", axisPointer: { type: "shadow" } },
+      legend: {
+        top: 0,
+        right: 0,
+        itemWidth: 10,
+        itemHeight: 10,
+        textStyle: labelStyle,
+      },
+      xAxis: {
+        type: "category",
+        data: trendRuns.map((run) =>
+          `${run.runDate.slice(5)}${run.kind === "retry" ? "·R" : ""}`,
+        ),
+        axisLabel: labelStyle,
+        axisTick: { show: false },
+        axisLine: { lineStyle: { color: separatorColor } },
+      },
+      yAxis: {
+        type: "value",
+        minInterval: 1,
+        axisLabel: labelStyle,
+        splitLine: { lineStyle: { color: separatorColor, opacity: 0.5 } },
+      },
+      series: [
+        {
+          name: t("cloud_page.checkin.stat_success"),
+          type: "bar",
+          stack: "total",
+          barMaxWidth: 22,
+          itemStyle: { color: CHECKIN_COLOR.success, borderRadius: [0, 0, 3, 3] },
+          data: trendRuns.map((run) => run.succeeded),
+        },
+        {
+          name: t("cloud_page.checkin.stat_already"),
+          type: "bar",
+          stack: "total",
+          barMaxWidth: 22,
+          itemStyle: { color: CHECKIN_COLOR.already },
+          data: trendRuns.map((run) => run.alreadySigned),
+        },
+        {
+          name: t("cloud_page.checkin.stat_failed"),
+          type: "bar",
+          stack: "total",
+          barMaxWidth: 22,
+          itemStyle: { color: CHECKIN_COLOR.failed, borderRadius: [3, 3, 0, 0] },
+          data: trendRuns.map((run) => run.failed),
+        },
+      ],
+    };
+  }, [trendRuns, mutedColor, separatorColor, t]);
+
+  const trendEvents = useMemo(
+    () => ({
+      click: (params: { dataIndex?: number }) => {
+        const run =
+          params.dataIndex !== undefined ? trendRuns[params.dataIndex] : undefined;
+        if (run) void handleOpenRun(run.id);
+      },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [trendRuns],
+  );
+
+  const recentRuns = useMemo(() => runs.slice(0, 5), [runs]);
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 pb-12">
+    <div className="mx-auto max-w-6xl space-y-5 pb-12">
       <PageHeader
         id="cloud-page-header"
         title={t("cloud_page.title")}
@@ -879,7 +627,7 @@ export default function CloudPage() {
               size="sm"
               onPress={() => void refreshAll()}
               isLoading={refreshing}
-              isDisabled={initializing || busy !== null || !loggedIn}
+              isDisabled={initializing || !loggedIn}
               startContent={<RefreshIcon className="h-4 w-4" />}
             >
               {t(refreshing ? "cloud_page.refreshing" : "cloud_page.refresh")}
@@ -887,15 +635,54 @@ export default function CloudPage() {
             <GlassButton
               variant="secondary"
               size="sm"
-              onPress={() => void handleOpenDashboard()}
-              isDisabled={!config?.baseUrl}
-              startContent={<ExternalLinkIcon className="h-4 w-4" />}
+              onPress={() => navigate("/cloud/settings")}
+              startContent={<SettingsIcon className="h-4 w-4" />}
             >
-              {t("cloud_page.open_dashboard")}
+              {t("cloud_page.overview.settings_entry")}
             </GlassButton>
           </>
         }
       />
+
+      {/* 服务状态条：健康/不可达 + 快捷入口 */}
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+        <GlassChip
+          size="sm"
+          color={health ? "success" : healthError ? "danger" : "default"}
+          variant="soft"
+        >
+          {health
+            ? t("cloud_page.section_server.connected")
+            : healthError
+              ? t("cloud_page.section_server.unreachable")
+              : "—"}
+        </GlassChip>
+        {health && (
+          <span>
+            {health.service} v{health.version} ·{" "}
+            {config?.baseUrl === config?.defaultBaseUrl
+              ? t("cloud_page.section_server.default_badge")
+              : config?.baseUrl}
+          </span>
+        )}
+        <button
+          type="button"
+          className="text-primary hover:underline"
+          onClick={() => navigate("/cloud/settings")}
+        >
+          {t("cloud_page.overview.server_config_hint")}
+        </button>
+        {config?.baseUrl && (
+          <button
+            type="button"
+            className="ml-auto inline-flex items-center gap-1 text-primary hover:underline"
+            onClick={() => void handleOpenDashboard()}
+          >
+            <ExternalLinkIcon className="h-3.5 w-3.5" />
+            {t("cloud_page.open_dashboard")}
+          </button>
+        )}
+      </div>
 
       {initializing ? (
         <GlassCard className="border border-separator/90 p-4 sm:p-6">
@@ -904,341 +691,54 @@ export default function CloudPage() {
             {t("cloud_page.loading")}
           </div>
         </GlassCard>
-      ) : (
+      ) : !loggedIn ? (
         <>
-          {!loggedIn && (
-            <GlassCard className="space-y-4 border border-separator/90 p-4 sm:p-6">
-              <div className="flex items-start gap-3">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-separator/70 bg-background/40 text-primary">
-                  <CloudIcon className="h-5 w-5" />
-                </div>
-                <div className="min-w-0">
-                  <h2 className="text-base font-semibold">
-                    {t("cloud_page.intro.title")}
-                  </h2>
-                  <p className="mt-1 text-sm leading-relaxed text-muted">
-                    {t("cloud_page.intro.desc")}
-                  </p>
-                </div>
-              </div>
-              <div className="grid gap-2 sm:grid-cols-3">
-                {(
-                  [
-                    ["point_schedule", <CalendarIcon className="h-4 w-4" key="p1" />],
-                    ["point_offline", <CloudIcon className="h-4 w-4" key="p2" />],
-                    ["point_sync", <RefreshIcon className="h-4 w-4" key="p3" />],
-                  ] as const
-                ).map(([key, icon]) => (
-                  <div
-                    key={key}
-                    className="flex items-start gap-2 rounded-xl border border-separator/70 px-3 py-2"
-                  >
-                    <span className="mt-0.5 text-primary">{icon}</span>
-                    <p className="text-xs leading-relaxed text-muted">
-                      {t(`cloud_page.intro.${key}`)}
-                    </p>
-                  </div>
-                ))}
-              </div>
-              <p className="text-xs leading-relaxed text-muted">
-                {t("cloud_page.intro.register_note")}
-              </p>
-            </GlassCard>
-          )}
-
           <GlassCard className="space-y-4 border border-separator/90 p-4 sm:p-6">
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-start gap-3">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-separator/70 bg-background/40 text-primary">
-                <ServerIcon className="h-5 w-5" />
+                <CloudIcon className="h-5 w-5" />
               </div>
-              <div className="min-w-0 flex-1 basis-52">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-base font-semibold">
-                    {t("cloud_page.status_bar.title")}
-                  </h2>
-                  {config && config.baseUrl === config.defaultBaseUrl && (
-                    <GlassChip size="sm" variant="outline">
-                      {t("cloud_page.section_server.default_badge")}
-                    </GlassChip>
-                  )}
-                  <GlassChip
-                    size="sm"
-                    color={health ? "success" : healthError ? "danger" : "default"}
-                    variant="soft"
-                  >
-                    {health
-                      ? t("cloud_page.section_server.connected")
-                      : healthError
-                        ? t("cloud_page.section_server.unreachable")
-                        : "—"}
-                  </GlassChip>
-                </div>
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold">
+                  {t("cloud_page.intro.title")}
+                </h2>
                 <p className="mt-1 text-sm leading-relaxed text-muted">
-                  {health
-                    ? t("cloud_page.status_bar.desc_online")
-                    : t("cloud_page.status_bar.desc_offline")}
+                  {t("cloud_page.intro.desc")}
                 </p>
               </div>
-              <GlassButton
-                variant="tertiary"
-                size="sm"
-                onPress={() => setAdvancedOpen((open) => !open)}
-                endContent={
-                  <ChevronDownIcon
-                    className={`h-4 w-4 transition-transform ${advancedOpen ? "rotate-180" : ""}`}
-                  />
-                }
-              >
-                {t(
-                  advancedOpen
-                    ? "cloud_page.status_bar.collapse"
-                    : "cloud_page.status_bar.advanced",
-                )}
-              </GlassButton>
             </div>
-
-            {advancedOpen && (
-              <div className="space-y-4 border-t border-separator/70 pt-4">
-                <p className="text-xs text-muted">
-                  {t("cloud_page.status_bar.advanced_desc")}
-                </p>
-
-                <div className="space-y-2">
-                  <label
-                    htmlFor="cloud-base-url"
-                    className="block text-sm font-medium text-foreground"
-                  >
-                    {t("cloud_page.section_server.url_label")}
-                  </label>
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    <GlassInput
-                      id="cloud-base-url"
-                      value={baseUrlInput}
-                      onValueChange={setBaseUrlInput}
-                      placeholder={t("cloud_page.section_server.url_placeholder")}
-                      disabled={busy !== null}
-                      startContent={<GlobeIcon className="h-4 w-4" />}
-                    />
-                    <div className="flex shrink-0 gap-2">
-                      <GlassButton
-                        variant="primary"
-                        onPress={() => void handleSaveUrl()}
-                        isLoading={busy === "save-url"}
-                        isDisabled={busy !== null}
-                      >
-                        {t(
-                          busy === "save-url"
-                            ? "cloud_page.section_server.saving"
-                            : "cloud_page.section_server.save",
-                        )}
-                      </GlassButton>
-                      <GlassButton
-                        variant="secondary"
-                        onPress={() => void handleTestHealth()}
-                        isLoading={busy === "test-url"}
-                        isDisabled={busy !== null}
-                        startContent={<RefreshIcon className="h-4 w-4" />}
-                      >
-                        {t(
-                          busy === "test-url"
-                            ? "cloud_page.section_server.testing"
-                            : "cloud_page.section_server.test",
-                        )}
-                      </GlassButton>
-                      {config && config.baseUrl !== config.defaultBaseUrl && (
-                        <GlassButton
-                          variant="tertiary"
-                          onPress={handleResetUrl}
-                          isDisabled={busy !== null}
-                        >
-                          {t("cloud_page.section_server.reset_default")}
-                        </GlassButton>
-                      )}
-                    </div>
-                  </div>
-                  <p className="text-xs text-muted">
-                    {t("cloud_page.section_server.url_hint")}
+            <div className="grid gap-2 sm:grid-cols-3">
+              {(
+                [
+                  ["point_schedule", <CalendarIcon className="h-4 w-4" key="p1" />],
+                  ["point_offline", <CloudIcon className="h-4 w-4" key="p2" />],
+                  ["point_sync", <RefreshIcon className="h-4 w-4" key="p3" />],
+                ] as const
+              ).map(([key, icon]) => (
+                <div
+                  key={key}
+                  className="flex items-start gap-2 rounded-xl border border-separator/70 px-3 py-2"
+                >
+                  <span className="mt-0.5 text-primary">{icon}</span>
+                  <p className="text-xs leading-relaxed text-muted">
+                    {t(`cloud_page.intro.${key}`)}
                   </p>
                 </div>
-
-                {health && (
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                    <InfoTile
-                      label={t("cloud_page.section_server.service")}
-                      value={`${health.service} v${health.version}`}
-                      icon={<CloudIcon className="h-3 w-3" />}
-                    />
-                    <InfoTile
-                      label={t("cloud_page.section_server.consent_version")}
-                      value={health.consentVersion}
-                      icon={<InfoIcon className="h-3 w-3" />}
-                    />
-                    <InfoTile
-                      label={t("cloud_page.section_server.schedule_primary")}
-                      value={`${health.schedule?.primaryClock ?? "08:00"} · ${health.schedule?.timezone ?? "UTC+8"}`}
-                      icon={<CalendarIcon className="h-3 w-3" />}
-                    />
-                    <InfoTile
-                      label={t("cloud_page.section_server.schedule_retry")}
-                      value={health.schedule?.retryClock ?? "16:00"}
-                      icon={<CalendarIcon className="h-3 w-3" />}
-                    />
-                    <InfoTile
-                      label={t("cloud_page.section_server.turnstile")}
-                      value={t(
-                        health.turnstile?.enabled
-                          ? "cloud_page.section_server.turnstile_enabled"
-                          : "cloud_page.section_server.turnstile_disabled",
-                      )}
-                      icon={<AlertTriangleIcon className="h-3 w-3" />}
-                    />
-                    <InfoTile
-                      label={t("cloud_page.section_server.upload_mode")}
-                      value={t(
-                        health.upload?.clientOnly
-                          ? "cloud_page.section_server.upload_client_only"
-                          : "cloud_page.section_server.upload_browser_blocked",
-                      )}
-                      icon={<UploadIcon className="h-3 w-3" />}
-                    />
-                  </div>
-                )}
-
-                {loggedIn && user && (
-                  <div className="space-y-2">
-                    <p className="text-sm font-medium">
-                      {t("cloud_page.status_bar.session_title")}
-                    </p>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                      <InfoTile
-                        label={t("cloud_page.account.email")}
-                        value={user.email}
-                      />
-                      <InfoTile
-                        label={t("cloud_page.account.user_id")}
-                        value={user.id}
-                        mono
-                      />
-                      <InfoTile
-                        label={t("cloud_page.account.expires_at")}
-                        value={formatTime(config?.expiresAt, i18n.language)}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {loggedIn && data && (
-                  <div className="space-y-2">
-                    <p className="text-sm font-medium">
-                      {t("cloud_page.status_bar.data_details_title")}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <GlassChip
-                        size="sm"
-                        color={data.uploaded ? "success" : "default"}
-                        variant="soft"
-                      >
-                        {t(
-                          data.uploaded
-                            ? "cloud_page.upload.status_uploaded"
-                            : "cloud_page.upload.status_not_uploaded",
-                        )}
-                      </GlassChip>
-                      <GlassChip
-                        size="sm"
-                        color={data.consent.granted ? "success" : "warning"}
-                        variant="soft"
-                      >
-                        {t(
-                          data.consent.granted
-                            ? "cloud_page.upload.consent_granted"
-                            : "cloud_page.upload.consent_missing",
-                        )}
-                      </GlassChip>
-                      {data.consent.granted &&
-                        data.consent.version &&
-                        data.consent.version !== consentVersion && (
-                          <GlassChip size="sm" color="warning" variant="soft">
-                            {t("cloud_page.upload.consent_version_mismatch")}
-                          </GlassChip>
-                        )}
-                    </div>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                      <InfoTile
-                        label={t("cloud_page.upload.uploaded_at")}
-                        value={formatTime(data.uploadedAt, i18n.language)}
-                        icon={<CalendarIcon className="h-3 w-3" />}
-                      />
-                      <InfoTile
-                        label={t("cloud_page.upload.revision")}
-                        value={data.revision}
-                        icon={<InfoIcon className="h-3 w-3" />}
-                      />
-                    </div>
-                    {data.accounts.length > 0 && (
-                      <div className="space-y-2">
-                        {data.accounts.map((account) => (
-                          <div
-                            key={account.userId}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-separator/70 px-3 py-2"
-                          >
-                            <div className="min-w-0">
-                              <p className="truncate text-sm font-medium">
-                                {account.nickname || account.userId}
-                              </p>
-                              <p className="text-xs text-muted">
-                                {t("cloud_page.upload.account_games", {
-                                  endfield: account.games.endfield,
-                                  arknights: account.games.arknights,
-                                  roles: account.roleCount,
-                                })}
-                              </p>
-                            </div>
-                            <GlassChip
-                              size="sm"
-                              color={credentialTone(account.credentialStatus)}
-                              variant="soft"
-                            >
-                              {credentialLabel(account.credentialStatus)}
-                            </GlassChip>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    {data.uploaded && (
-                      <div className="flex flex-wrap gap-2">
-                        <GlassButton
-                          variant="outline"
-                          size="sm"
-                          onPress={() => setConfirmDeleteOpen(true)}
-                          isDisabled={busy !== null}
-                          startContent={<TrashIcon className="h-4 w-4" />}
-                        >
-                          {t("cloud_page.upload.delete_button")}
-                        </GlassButton>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
+              ))}
+            </div>
+            <p className="text-xs leading-relaxed text-muted">
+              {t("cloud_page.intro.register_note")}
+            </p>
           </GlassCard>
 
-          {!loggedIn ? (
-            <GlassCard className="space-y-5 border border-separator/90 p-4 sm:p-6">
-              <div className="flex items-start gap-3">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-separator/70 bg-background/40 text-primary">
-                  <LogInIcon className="h-5 w-5" />
-                </div>
-                <div className="min-w-0">
-                  <h2 className="text-base font-semibold">
-                    {t("cloud_page.auth.title")}
-                  </h2>
-                </div>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <GlassCard className="space-y-4 border border-separator/90 p-4 sm:p-6">
+              <div className="flex items-center gap-2">
+                <LogInIcon className="h-5 w-5 text-primary" />
+                <h2 className="text-base font-semibold">
+                  {t("cloud_page.auth.title")}
+                </h2>
               </div>
-
-
-
               <div className="flex gap-2">
                 <GlassButton
                   variant={authMode === "login" ? "primary" : "tertiary"}
@@ -1263,7 +763,6 @@ export default function CloudPage() {
                   {t("cloud_page.auth.register_tab")}
                 </GlassButton>
               </div>
-
               <form
                 className="space-y-4"
                 onSubmit={(event) => {
@@ -1271,7 +770,7 @@ export default function CloudPage() {
                   void handleAuthSubmit();
                 }}
               >
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="space-y-4">
                   <div className="space-y-1.5">
                     <label
                       htmlFor="cloud-email"
@@ -1314,7 +813,7 @@ export default function CloudPage() {
                     )}
                   </div>
                   {authMode === "register" && (
-                    <div className="space-y-1.5 md:col-span-2">
+                    <div className="space-y-1.5">
                       <label
                         htmlFor="cloud-register-name"
                         className="block text-sm font-medium text-foreground"
@@ -1373,309 +872,133 @@ export default function CloudPage() {
                 </GlassButton>
               </form>
             </GlassCard>
-          ) : (
-            <>
-              {!guideDone && (
-                <GlassCard className="space-y-3 border border-separator/90 p-4 sm:p-6">
-                  <div className="flex items-start gap-3">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-separator/70 bg-background/40 text-primary">
-                      <CheckIcon className="h-5 w-5" />
-                    </div>
-                    <div className="min-w-0">
-                      <h2 className="text-base font-semibold">
-                        {t("cloud_page.guide.title")}
-                      </h2>
-                    </div>
-                  </div>
-                  <div className="space-y-2">
-                    {guideSteps.map((step, index) => (
-                      <div
-                        key={step.titleKey}
-                        className="flex flex-wrap items-center gap-3 rounded-xl border border-separator/70 px-3 py-2"
-                      >
-                        <span
-                          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-medium ${
-                            step.done
-                              ? "bg-primary/15 text-primary"
-                              : "border border-separator/70 text-muted"
-                          }`}
-                        >
-                          {step.done ? (
-                            <CheckIcon className="h-3.5 w-3.5" />
-                          ) : (
-                            index + 1
-                          )}
+
+            <GlassCard className="flex flex-col justify-between gap-4 border border-separator/90 p-4 sm:p-6">
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <SettingsIcon className="h-5 w-5 text-primary" />
+                  <h2 className="text-base font-semibold">
+                    {t("cloud_page.overview.advanced_title")}
+                  </h2>
+                </div>
+                <p className="text-sm leading-relaxed text-muted">
+                  {t("cloud_page.overview.advanced_desc")}
+                </p>
+              </div>
+              <GlassButton
+                variant="outline"
+                size="sm"
+                className="self-start"
+                onPress={() => navigate("/cloud/settings")}
+                endContent={<RefreshIcon className="h-4 w-4" />}
+              >
+                {t("cloud_page.overview.settings_entry")}
+              </GlassButton>
+            </GlassCard>
+          </div>
+        </>
+      ) : (
+        <>
+          {/* 未上传数据的一次性引导 */}
+          {user && !user.dataUploadedAt && (
+            <GlassCard className="flex flex-wrap items-center justify-between gap-3 border border-warning/40 p-4">
+              <div className="min-w-0">
+                <p className="text-sm font-medium">
+                  {t("cloud_page.overview.upload_hint")}
+                </p>
+                <p className="mt-0.5 text-xs leading-relaxed text-muted">
+                  {t("cloud_page.overview.upload_hint_desc")}
+                </p>
+              </div>
+              <GlassButton
+                variant="primary"
+                size="sm"
+                onPress={() => navigate("/cloud/settings")}
+                startContent={<UploadIcon className="h-4 w-4" />}
+              >
+                {t("cloud_page.overview.upload_action")}
+              </GlassButton>
+            </GlassCard>
+          )}
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            {/* 今日签到环形图 */}
+            <GlassCard className="space-y-3 border border-separator/90 p-4 sm:p-5 lg:col-span-7">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <CalendarIcon className="h-5 w-5 text-primary" />
+                  <h2 className="text-base font-semibold">
+                    {t("cloud_page.overview.today_title")}
+                  </h2>
+                </div>
+                <GlassChip size="sm" variant="outline">
+                  {overview
+                    ? `${overview.today.date} · ${overview.schedule.timezone}`
+                    : "—"}
+                </GlassChip>
+              </div>
+
+              {!overview ? (
+                <EmptyChart text={t("cloud_page.loading")} />
+              ) : overview.roles.total === 0 ? (
+                <EmptyChart text={t("cloud_page.overview.no_roles")} />
+              ) : (
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                  <div className="relative mx-auto h-44 w-44 shrink-0">
+                    <EChart option={checkinOption} className="h-full w-full" onEvents={checkinEvents} />
+                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                      <span className="text-2xl font-semibold tabular-nums text-foreground">
+                        {overview.roles.success +
+                          overview.roles.alreadySigned +
+                          overview.roles.failed}
+                        <span className="text-sm text-muted">
+                          /{overview.roles.cloudSignEnabled}
                         </span>
-                        <div className="min-w-0 flex-1 basis-48">
-                          <p className="text-sm font-medium">{t(step.titleKey)}</p>
-                          <p className="text-xs leading-relaxed text-muted">
-                            {t(step.descKey)}
-                          </p>
-                        </div>
-                        <GlassChip
-                          size="sm"
-                          variant="soft"
-                          color={step.done ? "success" : "default"}
-                        >
-                          {t(step.done ? "cloud_page.guide.done" : "cloud_page.guide.todo")}
-                        </GlassChip>
-                        {!step.done && (
-                          <GlassButton
-                            variant="outline"
-                            size="sm"
-                            onPress={() => scrollToSection(step.target)}
-                          >
-                            {t("cloud_page.guide.action")}
-                          </GlassButton>
-                        )}
-                      </div>
-                    ))}
+                      </span>
+                      <span className="text-[11px] text-muted">
+                        {t("cloud_page.overview.done_count")}
+                      </span>
+                    </div>
                   </div>
-                </GlassCard>
+                  <div className="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-3">
+                    {checkinSegments
+                      .filter((segment) => segment.key !== "disabled")
+                      .map((segment) => (
+                        <StatTile
+                          key={segment.key}
+                          label={segment.label}
+                          value={segment.value}
+                          color={segment.color}
+                          onClick={() => openRoles(segment.filter)}
+                        />
+                      ))}
+                    <StatTile
+                      label={t("cloud_page.checkin.stat_enabled")}
+                      value={overview.roles.cloudSignEnabled}
+                      onClick={() => openRoles("all")}
+                    />
+                    <StatTile
+                      label={t("cloud_page.checkin.stat_total")}
+                      value={overview.roles.total}
+                      onClick={() => openRoles("all")}
+                    />
+                  </div>
+                </div>
               )}
 
-              <div ref={accountRef} className="scroll-mt-24">
-              <GlassCard className="space-y-4 border border-separator/90 p-4 sm:p-6">
-                <div className="flex items-start gap-3">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-separator/70 bg-background/40 text-primary">
-                    <AccountIcon className="h-5 w-5" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <h2 className="text-base font-semibold">
-                      {t("cloud_page.account.title")}
-                    </h2>
-                  </div>
-                  <GlassButton
-                    variant="outline"
-                    size="sm"
-                    onPress={() => void handleLogout()}
-                    isLoading={busy === "logout"}
-                    isDisabled={busy !== null}
-                    startContent={<LogOutIcon className="h-4 w-4" />}
-                  >
-                    {t(
-                      busy === "logout"
-                        ? "cloud_page.account.logging_out"
-                        : "cloud_page.account.logout",
-                    )}
-                  </GlassButton>
-                </div>
-
-                {user && (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-separator/70 pt-3 text-xs text-muted">
+                <span className="inline-flex items-center gap-1">
+                  <SearchIcon className="h-3.5 w-3.5" />
+                  {t("cloud_page.overview.click_segments")}
+                </span>
+                {overview && (
                   <>
-                    <div className="flex items-center gap-3">
-                      {user.avatarUrl && config?.baseUrl ? (
-                        <img
-                          src={`${config.baseUrl.replace(/\/+$/, "")}${user.avatarUrl}`}
-                          alt=""
-                          className="h-10 w-10 shrink-0 rounded-xl object-cover"
-                          onError={(event) => {
-                            event.currentTarget.style.display = "none";
-                          }}
-                        />
-                      ) : null}
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-foreground">
-                          {user.displayName || user.email}
-                        </p>
-                        <p className="truncate text-sm text-muted">
-                          {user.email}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                      <div className="space-y-1.5">
-                        <label
-                          htmlFor="cloud-display-name"
-                          className="block text-sm font-medium text-foreground"
-                        >
-                          {t("cloud_page.account.display_name")}
-                        </label>
-                        <div className="flex gap-2">
-                          <GlassInput
-                            id="cloud-display-name"
-                            value={displayNameInput}
-                            onValueChange={setDisplayNameInput}
-                            placeholder={t("cloud_page.account.display_name_placeholder")}
-                            disabled={busy === "name"}
-                          />
-                          <GlassButton
-                            variant="secondary"
-                            onPress={() => void handleSaveName()}
-                            isLoading={busy === "name"}
-                            isDisabled={busy !== null || !displayNameDirty}
-                          >
-                            {t("cloud_page.account.save_name")}
-                          </GlassButton>
-                        </div>
-                      </div>
-                      <div className="flex items-center justify-between gap-4 rounded-xl border border-separator/70 p-3">
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium">
-                            {t("cloud_page.account.cloud_enabled")}
-                          </p>
-                          <p className="mt-0.5 text-xs leading-relaxed text-muted">
-                            {t("cloud_page.account.cloud_enabled_desc")}
-                          </p>
-                        </div>
-                        <GlassSwitch
-                          isSelected={user.cloudEnabled}
-                          onValueChange={(value) =>
-                            void handleToggleCloudEnabled(value)
-                          }
-                          isDisabled={busy !== null}
-                        >
-                          <GlassSwitch.Control>
-                            <GlassSwitch.Thumb />
-                          </GlassSwitch.Control>
-                        </GlassSwitch>
-                      </div>
-                    </div>
-                  </>
-                )}
-              </GlassCard>
-              </div>
-
-              <div ref={uploadRef} className="scroll-mt-24">
-              <GlassCard className="space-y-4 border border-separator/90 p-4 sm:p-6">
-                <div className="flex items-start gap-3">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-separator/70 bg-background/40 text-primary">
-                    <UploadIcon className="h-5 w-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <h2 className="text-base font-semibold">
-                      {t("cloud_page.upload.title")}
-                    </h2>
-                  </div>
-                </div>
-
-
-
-                {data && (
-                  <p className="text-sm text-muted">
-                    {data.uploaded
-                      ? `${t("cloud_page.upload.uploaded_at")}: ${formatTime(
-                          data.uploadedAt,
-                          i18n.language,
-                        )}`
-                      : t("cloud_page.upload.last_upload_never")}
-                  </p>
-                )}
-
-                <div className="space-y-2 rounded-xl border border-separator/70 p-3">
-                  <p className="text-sm font-medium">
-                    {t("cloud_page.upload.consent_label")}
-                  </p>
-                  <ul className="list-disc space-y-1.5 pl-4 text-xs leading-relaxed text-muted">
-                    <li>{t("cloud_page.upload.consent_point_credentials")}</li>
-                    <li>{t("cloud_page.upload.consent_point_storage")}</li>
-                    <li>{t("cloud_page.upload.consent_point_client")}</li>
-                    <li>{t("cloud_page.upload.consent_point_revoke")}</li>
-                    <li>{t("cloud_page.upload.consent_point_shared")}</li>
-                  </ul>
-                </div>
-
-                <GlassCheckbox
-                  className="items-start"
-                  isSelected={consentChecked}
-                  onValueChange={setConsentChecked}
-                  disabled={busy === "upload"}
-                >
-                  <span className="text-sm leading-relaxed">
-                    {t("cloud_page.upload.consent_checkbox")}
-                  </span>
-                </GlassCheckbox>
-
-                <div className="flex flex-wrap gap-2">
-                  <GlassButton
-                    variant="primary"
-                    onPress={() => void handleUpload()}
-                    isLoading={busy === "upload"}
-                    isDisabled={busy !== null || !consentVersion}
-                    startContent={<UploadIcon className="h-4 w-4" />}
-                  >
-                    {t(
-                      busy === "upload"
-                        ? "cloud_page.upload.uploading"
-                        : data?.uploaded
-                          ? "cloud_page.upload.update_button"
-                          : "cloud_page.upload.upload_button",
-                    )}
-                  </GlassButton>
-                </div>
-              </GlassCard>
-              </div>
-
-              <GlassCard className="space-y-4 border border-separator/90 p-4 sm:p-6">
-                <div className="flex items-start gap-3">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-separator/70 bg-background/40 text-primary">
-                    <CalendarIcon className="h-5 w-5" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <h2 className="text-base font-semibold">
-                      {t("cloud_page.checkin.title")}
-                    </h2>
-                  </div>
-                </div>
-
-
-                {!overview ? (
-                  <p className="py-6 text-center text-sm text-muted">
-                    {t("cloud_page.loading")}
-                  </p>
-                ) : (
-                  <>
-
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-                      <StatTile
-                        label={t("cloud_page.checkin.stat_total")}
-                        value={overview.roles.total}
-                      />
-                      <StatTile
-                        label={t("cloud_page.checkin.stat_enabled")}
-                        value={overview.roles.cloudSignEnabled}
-                      />
-                      <StatTile
-                        label={t("cloud_page.checkin.stat_success")}
-                        value={overview.roles.success}
-                      />
-                      <StatTile
-                        label={t("cloud_page.checkin.stat_already")}
-                        value={overview.roles.alreadySigned}
-                      />
-                      <StatTile
-                        label={t("cloud_page.checkin.stat_failed")}
-                        value={overview.roles.failed}
-                      />
-                      <StatTile
-                        label={t("cloud_page.checkin.stat_pending")}
-                        value={overview.roles.pendingToday}
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      <InfoTile
-                        label={t("cloud_page.checkin.next_primary")}
-                        value={formatTime(
-                          overview.schedule.nextPrimaryAt,
-                          i18n.language,
-                        )}
-                        icon={<CalendarIcon className="h-3 w-3" />}
-                      />
-                      <InfoTile
-                        label={t("cloud_page.checkin.next_retry")}
-                        value={formatTime(
-                          overview.schedule.nextRetryAt,
-                          i18n.language,
-                        )}
-                        icon={<CalendarIcon className="h-3 w-3" />}
-                      />
-                    </div>
-
-
+                    <span>
+                      {t("cloud_page.checkin.next_primary")}:{" "}
+                      {formatCountdown(overview.schedule.nextPrimaryAt, i18n.language)}
+                    </span>
                     {overview.activeRun && (
-                      <p className="text-xs text-muted">
+                      <span className="text-primary">
                         {t("cloud_page.checkin.active_run", {
                           kind: runKindLabel(overview.activeRun.kind),
                           done:
@@ -1684,10 +1007,73 @@ export default function CloudPage() {
                             overview.activeRun.failed,
                           total: overview.activeRun.total,
                         })}
-                      </p>
+                      </span>
                     )}
+                  </>
+                )}
+              </div>
+            </GlassCard>
 
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {/* 账号摘要 */}
+            <GlassCard className="flex flex-col gap-3 border border-separator/90 p-4 sm:p-5 lg:col-span-5">
+              <div className="flex items-center gap-2">
+                <AccountIcon className="h-5 w-5 text-primary" />
+                <h2 className="text-base font-semibold">
+                  {t("cloud_page.account.title")}
+                </h2>
+              </div>
+              {user && (
+                <>
+                  <div className="flex items-center gap-3">
+                    {user.avatarUrl && config?.baseUrl ? (
+                      <img
+                        src={`${config.baseUrl.replace(/\/+$/, "")}${user.avatarUrl}`}
+                        alt=""
+                        className="h-11 w-11 shrink-0 rounded-xl object-cover"
+                        onError={(event) => {
+                          event.currentTarget.style.display = "none";
+                        }}
+                      />
+                    ) : null}
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-foreground">
+                        {user.displayName || user.email}
+                      </p>
+                      <p className="truncate text-xs text-muted">{user.email}</p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <GlassChip
+                      size="sm"
+                      variant="soft"
+                      color={user.cloudEnabled ? "success" : "warning"}
+                    >
+                      {t(
+                        user.cloudEnabled
+                          ? "cloud_page.account.cloud_enabled"
+                          : "cloud_page.badge.checkin_off",
+                      )}
+                    </GlassChip>
+                    <GlassChip
+                      size="sm"
+                      variant="soft"
+                      color={user.dataUploadedAt ? "success" : "default"}
+                    >
+                      {t(
+                        user.dataUploadedAt
+                          ? "cloud_page.upload.status_uploaded"
+                          : "cloud_page.upload.status_not_uploaded",
+                      )}
+                    </GlassChip>
+                    <GlassChip size="sm" variant="outline">
+                      {t("cloud_page.upload.accounts_count")} {user.accountCount}
+                    </GlassChip>
+                    <GlassChip size="sm" variant="outline">
+                      {t("cloud_page.upload.roles_count")} {user.roleCount}
+                    </GlassChip>
+                  </div>
+                  {overview && (
+                    <div className="grid grid-cols-2 gap-2">
                       <InfoTile
                         label={t("cloud_page.checkin.today_primary")}
                         value={todayRunText(overview.today.primaryRun)}
@@ -1697,385 +1083,182 @@ export default function CloudPage() {
                         value={todayRunText(overview.today.retryRun)}
                       />
                     </div>
-
-                    {overview.latestRun && (
-                      <div className="rounded-xl border border-separator/70 p-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-medium">
-                              {t("cloud_page.checkin.latest_run")}
-                            </span>
-                            <GlassChip size="sm" variant="outline">
-                              {runKindLabel(overview.latestRun.kind)}
-                            </GlassChip>
-                            <GlassChip
-                              size="sm"
-                              color={runStatusTone(overview.latestRun.status)}
-                              variant="soft"
-                            >
-                              {runStatusLabel(overview.latestRun.status)}
-                            </GlassChip>
-                          </div>
-                          <GlassButton
-                            variant="tertiary"
-                            size="sm"
-                            onPress={() =>
-                              void handleOpenRun(overview.latestRun!.id)
-                            }
-                            isLoading={busy === `detail:${overview.latestRun.id}`}
-                            isDisabled={
-                              busy !== null &&
-                              busy !== `detail:${overview.latestRun.id}`
-                            }
-                          >
-                            {t("cloud_page.history.view_detail")}
-                          </GlassButton>
-                        </div>
-                        <p className="mt-1 text-xs text-muted">
-                          {runCountsText(overview.latestRun)} ·{" "}
-                          {formatTime(
-                            overview.latestRun.startedAt,
-                            i18n.language,
-                          )}
-                        </p>
-                        {overview.latestRun.error && (
-                          <p className="mt-1 break-words text-xs text-danger-text">
-                            {overview.latestRun.error}
-                          </p>
-                        )}
-                      </div>
-                    )}
-
-                    <p className="text-xs text-muted">
-                      {t("cloud_page.checkin.by_game")}:{" "}
-                      {t("cloud_page.checkin.game_endfield")}{" "}
-                      {overview.roles.byGame.endfield.total} ·{" "}
-                      {t("cloud_page.checkin.game_arknights")}{" "}
-                      {overview.roles.byGame.arknights.total}
-                    </p>
-                  </>
-                )}
-              </GlassCard>
-
-              <div ref={rolesRef} className="scroll-mt-24">
-              <GlassCard className="space-y-4 border border-separator/90 p-4 sm:p-6">
-                <div className="flex items-start gap-3">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-separator/70 bg-background/40 text-primary">
-                    <UsersIcon className="h-5 w-5" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <h2 className="text-base font-semibold">
-                      {t("cloud_page.roles.title")}
-                    </h2>
-                    <p className="mt-1 text-sm leading-relaxed text-muted">
-                      {t("cloud_page.roles.desc")}
-                    </p>
-                  </div>
-                  <GlassChip size="sm" variant="outline">
-                    {t("cloud_page.roles.total", { total: rolesTotal })}
-                  </GlassChip>
-                </div>
-
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <GlassInput
-                    value={roleSearch}
-                    onValueChange={setRoleSearch}
-                    placeholder={t("cloud_page.roles.search_placeholder")}
-                    startContent={<SearchIcon className="h-4 w-4" />}
-                    className="flex-1"
-                  />
-                  <div className="flex shrink-0 gap-2">
-                    <GlassSelect
-                      value={roleGame}
-                      onChange={setRoleGame}
-                      size="sm"
-                      options={[
-                        { value: "all", label: t("cloud_page.roles.game_all") },
-                        {
-                          value: "endfield",
-                          label: t("cloud_page.roles.game_endfield"),
-                        },
-                        {
-                          value: "arknights",
-                          label: t("cloud_page.roles.game_arknights"),
-                        },
-                      ]}
-                    />
-                    <GlassSelect
-                      value={roleStatus}
-                      onChange={setRoleStatus}
-                      size="sm"
-                      options={[
-                        { value: "all", label: t("cloud_page.roles.status_all") },
-                        {
-                          value: "success",
-                          label: t("cloud_page.roles.status_success"),
-                        },
-                        {
-                          value: "already_signed",
-                          label: t("cloud_page.roles.status_already_signed"),
-                        },
-                        {
-                          value: "failed",
-                          label: t("cloud_page.roles.status_failed"),
-                        },
-                        {
-                          value: "never",
-                          label: t("cloud_page.roles.status_never"),
-                        },
-                      ]}
-                    />
-                  </div>
-                </div>
-
-
-                {rolesLoading ? (
-                  <div className="flex items-center justify-center py-10">
-                    <LoadingIcon className="h-5 w-5 animate-spin text-muted" />
-                  </div>
-                ) : roles.length === 0 ? (
-                  <p className="py-10 text-center text-sm text-muted">
-                    {t(
-                      rolesFiltered
-                        ? "cloud_page.roles.empty_filtered"
-                        : "cloud_page.roles.empty",
-                    )}
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    {roles.map((role) => (
-                      <div
-                        key={role.key}
-                        className="flex flex-col gap-3 rounded-xl border border-separator/70 p-3 sm:flex-row sm:items-center sm:justify-between"
-                      >
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <GlassChip size="sm" variant="outline">
-                              {gameLabel(role.game)}
-                            </GlassChip>
-                            <span className="truncate text-sm font-medium">
-                              {role.nickname || role.roleId}
-                            </span>
-                            <span className="text-xs text-muted">
-                              {role.roleId}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted">
-                            <span>
-                              {t("cloud_page.roles.account")}: {role.accountUserId}
-                            </span>
-                            {role.serverId && (
-                              <span>
-                                {t("cloud_page.roles.server")}: {role.serverId}
-                              </span>
-                            )}
-                            {role.level != null && <span>Lv.{role.level}</span>}
-                            <span>
-                              {t("cloud_page.roles.last_checked")}:{" "}
-                              {role.lastCheckedAt
-                                ? formatTime(role.lastCheckedAt, i18n.language)
-                                : t("cloud_page.roles.never_checked")}
-                            </span>
-                          </div>
-                          {role.lastError && (
-                            <p className="break-words text-xs text-danger-text">
-                              {t("cloud_page.roles.last_error")}: {role.lastError}
-                            </p>
-                          )}
-                        </div>
-                        <div className="flex shrink-0 items-center gap-3">
-                          <CheckinStatusChip status={role.lastStatus} />
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs text-muted">
-                              {t("cloud_page.roles.cloud_sign")}
-                            </span>
-                            <GlassSwitch
-                              isSelected={role.cloudSign}
-                              onValueChange={(value) =>
-                                void handleToggleRole(role, value)
-                              }
-                              isDisabled={busy !== null}
-                            >
-                              <GlassSwitch.Control>
-                                <GlassSwitch.Thumb />
-                              </GlassSwitch.Control>
-                            </GlassSwitch>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {rolesTotal > ROLE_PAGE_SIZE && (
-                  <div className="flex items-center justify-between gap-2 pt-1">
+                  )}
+                  <div className="mt-auto flex flex-wrap justify-end gap-2">
                     <GlassButton
-                      variant="outline"
+                      variant="tertiary"
                       size="sm"
-                      onPress={() =>
-                        void loadRoles(
-                          {
-                            game: roleGame,
-                            status: roleStatus,
-                            search: roleSearch,
-                          },
-                          Math.max(0, rolesOffset - ROLE_PAGE_SIZE),
-                        )
-                      }
-                      isDisabled={rolesLoading || rolesOffset <= 0}
-                      startContent={<ChevronLeftIcon className="h-4 w-4" />}
+                      onPress={() => navigate("/cloud/settings")}
                     >
-                      {t("cloud_page.roles.prev")}
+                      {t("cloud_page.overview.settings_entry")}
                     </GlassButton>
-                    <span className="text-xs text-muted">
-                      {t("cloud_page.roles.page", {
-                        page: rolePage,
-                        pages: rolePages,
-                      })}
-                    </span>
                     <GlassButton
-                      variant="outline"
+                      variant="secondary"
                       size="sm"
-                      onPress={() =>
-                        void loadRoles(
-                          {
-                            game: roleGame,
-                            status: roleStatus,
-                            search: roleSearch,
-                          },
-                          rolesOffset + ROLE_PAGE_SIZE,
-                        )
-                      }
-                      isDisabled={
-                        rolesLoading ||
-                        rolesOffset + ROLE_PAGE_SIZE >= rolesTotal
-                      }
-                      endContent={<ChevronRightIcon className="h-4 w-4" />}
+                      onPress={() => void promptSync()}
+                      isDisabled={busy !== null}
+                      startContent={<CloudIcon className="h-4 w-4" />}
                     >
-                      {t("cloud_page.roles.next")}
+                      {t("cloud_page.sync.button")}
                     </GlassButton>
                   </div>
-                )}
-              </GlassCard>
+                </>
+              )}
+            </GlassCard>
+
+            {/* 抽卡记录同步摘要 */}
+            <GlassCard className="space-y-3 border border-separator/90 p-4 sm:p-5 lg:col-span-5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <GachaIcon className="h-5 w-5 text-primary" />
+                  <h2 className="text-base font-semibold">
+                    {t("cloud_page.gacha.title")}
+                  </h2>
+                </div>
+                <GlassButton
+                  variant="tertiary"
+                  size="sm"
+                  onPress={() => openGacha("all")}
+                  isDisabled={!gachaStore.loaded}
+                >
+                  {t("cloud_page.overview.manage")}
+                </GlassButton>
               </div>
-
-              <GachaSyncSection />
-
-              <GlassCard className="space-y-4 border border-separator/90 p-4 sm:p-6">
-                <div className="flex items-start gap-3">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-separator/70 bg-background/40 text-primary">
-                    <CalendarIcon className="h-5 w-5" />
+              {gachaStore.summary.total === 0 ? (
+                <EmptyChart
+                  text={
+                    gachaStore.error ?? t("cloud_page.gacha.empty")
+                  }
+                />
+              ) : (
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                  <div className="relative mx-auto h-36 w-36 shrink-0">
+                    <EChart option={gachaOption} className="h-full w-full" onEvents={gachaEvents} />
+                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                      <span className="text-xl font-semibold tabular-nums text-foreground">
+                        {gachaStore.summary.total}
+                      </span>
+                      <span className="text-[10px] text-muted">
+                        {t("cloud_page.overview.roles_count")}
+                      </span>
+                    </div>
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <h2 className="text-base font-semibold">
-                      {t("cloud_page.history.title")}
-                    </h2>
-                    <p className="mt-1 text-sm leading-relaxed text-muted">
-                      {t("cloud_page.history.desc")}
-                    </p>
-                  </div>
-                </div>
-
-
-                {runs.length === 0 ? (
-                  <p className="py-8 text-center text-sm text-muted">
-                    {t("cloud_page.history.empty")}
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    {runs.map((run) => (
-                      <div
-                        key={run.id}
-                        className="flex flex-col gap-2 rounded-xl border border-separator/70 p-3 sm:flex-row sm:items-center sm:justify-between"
+                  <div className="flex-1 space-y-1.5">
+                    {gachaSegments.map((segment) => (
+                      <button
+                        key={segment.state}
+                        type="button"
+                        disabled={segment.value === 0}
+                        onClick={() => openGacha(segment.state)}
+                        className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-xs transition-colors enabled:hover:bg-foreground/5 disabled:opacity-50"
                       >
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <GlassChip size="sm" variant="outline">
-                              {runKindLabel(run.kind)}
-                            </GlassChip>
-                            <GlassChip
-                              size="sm"
-                              color={runStatusTone(run.status)}
-                              variant="soft"
-                            >
-                              {runStatusLabel(run.status)}
-                            </GlassChip>
-                            <span className="text-xs text-muted">
-                              {formatTime(run.startedAt, i18n.language)}
-                            </span>
-                          </div>
-                          <p className="text-xs text-muted">
-                            {runCountsText(run)}
-                          </p>
-                          {run.error && (
-                            <p className="break-words text-xs text-danger-text">
-                              {run.error}
-                            </p>
-                          )}
-                        </div>
-                        <GlassButton
-                          variant="outline"
-                          size="sm"
-                          onPress={() => void handleOpenRun(run.id)}
-                          isLoading={busy === `detail:${run.id}`}
-                          isDisabled={
-                            busy !== null && busy !== `detail:${run.id}`
-                          }
-                        >
-                          {t("cloud_page.history.view_detail")}
-                        </GlassButton>
-                      </div>
+                        <span
+                          aria-hidden
+                          className="h-2 w-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: segment.color }}
+                        />
+                        <span className="flex-1 truncate text-muted">
+                          {segment.label}
+                        </span>
+                        <span className="tabular-nums font-medium text-foreground">
+                          {segment.value}
+                        </span>
+                      </button>
                     ))}
                   </div>
-                )}
-              </GlassCard>
-            </>
-          )}
+                </div>
+              )}
+            </GlassCard>
+
+            {/* 任务趋势 */}
+            <GlassCard className="space-y-3 border border-separator/90 p-4 sm:p-5 lg:col-span-7">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ChartIcon className="h-5 w-5 text-primary" />
+                  <h2 className="text-base font-semibold">
+                    {t("cloud_page.overview.trend_title")}
+                  </h2>
+                </div>
+                <span className="text-xs text-muted">
+                  {t("cloud_page.overview.trend_desc")}
+                </span>
+              </div>
+              {!trendOption ? (
+                <EmptyChart text={t("cloud_page.history.empty")} />
+              ) : (
+                <EChart option={trendOption} className="h-48 w-full" onEvents={trendEvents} />
+              )}
+            </GlassCard>
+
+            {/* 最近任务 */}
+            <GlassCard className="space-y-3 border border-separator/90 p-4 sm:p-5 lg:col-span-12">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <UsersIcon className="h-5 w-5 text-primary" />
+                  <h2 className="text-base font-semibold">
+                    {t("cloud_page.overview.recent_title")}
+                  </h2>
+                </div>
+              </div>
+              {recentRuns.length === 0 ? (
+                <p className="py-6 text-center text-sm text-muted">
+                  {t("cloud_page.history.empty")}
+                </p>
+              ) : (
+                <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                  {recentRuns.map((run) => (
+                    <button
+                      key={run.id}
+                      type="button"
+                      onClick={() => void handleOpenRun(run.id)}
+                      className="flex flex-col gap-1.5 rounded-xl border border-separator/70 p-3 text-left transition-colors hover:border-primary/50"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <GlassChip size="sm" variant="outline">
+                          {runKindLabel(run.kind)}
+                        </GlassChip>
+                        <GlassChip
+                          size="sm"
+                          color={runStatusTone(run.status)}
+                          variant="soft"
+                        >
+                          {runStatusLabel(run.status)}
+                        </GlassChip>
+                        <span className="ml-auto text-xs text-muted">
+                          {formatRelative(run.startedAt, i18n.language)}
+                        </span>
+                      </div>
+                      <p className="text-xs text-muted">{runCountsText(run)}</p>
+                      {run.error && (
+                        <p className="line-clamp-2 break-words text-xs text-danger-text">
+                          {run.error}
+                        </p>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </GlassCard>
+          </div>
         </>
       )}
 
-      <GlassAlertDialog
-        isOpen={confirmDeleteOpen}
-        onOpenChange={(open) => {
-          if (!open && busy !== "delete") setConfirmDeleteOpen(false);
-        }}
-      >
-        <GlassAlertDialog.Backdrop>
-          <GlassAlertDialog.Container>
-            <GlassAlertDialog.Dialog className="relative sm:max-w-[440px]">
-              {busy !== "delete" && <GlassAlertDialog.CloseTrigger />}
-              <GlassAlertDialog.Header>
-                <GlassAlertDialog.Icon status="warning" />
-                <GlassAlertDialog.Heading>
-                  {t("cloud_page.upload.delete_title")}
-                </GlassAlertDialog.Heading>
-              </GlassAlertDialog.Header>
-              <GlassAlertDialog.Body>
-                <p className="text-sm leading-relaxed text-muted">
-                  {t("cloud_page.upload.delete_desc")}
-                </p>
-              </GlassAlertDialog.Body>
-              <GlassAlertDialog.Footer>
-                <GlassButton
-                  variant="tertiary"
-                  onPress={() => setConfirmDeleteOpen(false)}
-                  isDisabled={busy === "delete"}
-                >
-                  {t("cloud_page.upload.cancel")}
-                </GlassButton>
-                <GlassButton
-                  variant="danger"
-                  onPress={() => void handleDeleteData()}
-                  isLoading={busy === "delete"}
-                >
-                  {t("cloud_page.upload.delete_confirm")}
-                </GlassButton>
-              </GlassAlertDialog.Footer>
-            </GlassAlertDialog.Dialog>
-          </GlassAlertDialog.Container>
-        </GlassAlertDialog.Backdrop>
-      </GlassAlertDialog>
+      {/* 签到角色下钻 */}
+      <CheckinRolesModal
+        open={rolesOpen}
+        onOpenChange={setRolesOpen}
+        initialStatus={rolesFilter}
+        onChanged={() => void loadAccountData()}
+      />
 
+      {/* 抽卡同步详情 */}
+      <GachaSyncModal
+        open={gachaOpen}
+        onOpenChange={setGachaOpen}
+        initialFilter={gachaFilter}
+      />
+
+      {/* 任务详情 */}
       <GlassModal
         isOpen={detailOpen}
         onOpenChange={(open) => {
@@ -2109,9 +1292,7 @@ export default function CloudPage() {
                         {formatTime(detail.run.startedAt, i18n.language)}
                       </span>
                     </div>
-                    <p className="text-sm text-muted">
-                      {runCountsText(detail.run)}
-                    </p>
+                    <p className="text-sm text-muted">{runCountsText(detail.run)}</p>
                     <div className="space-y-2">
                       <p className="text-sm font-medium">
                         {t("cloud_page.history.items_title", {
@@ -2134,15 +1315,32 @@ export default function CloudPage() {
                                   {item.nickname || item.roleId}
                                 </span>
                                 <GlassChip size="sm" variant="outline">
-                                  {gameLabel(item.game)}
+                                  {t(`cloud_page.roles.game_${item.game}`)}
+                                </GlassChip>
+                                <GlassChip
+                                  size="sm"
+                                  variant="soft"
+                                  color={
+                                    item.status === "success"
+                                      ? "success"
+                                      : item.status === "already_signed"
+                                        ? "primary"
+                                        : item.status === "failed"
+                                          ? "danger"
+                                          : "default"
+                                  }
+                                >
+                                  {t(`cloud_page.status.${item.status}`)}
                                 </GlassChip>
                               </div>
-                              <CheckinStatusChip status={item.status} />
+                              <span className="text-xs text-muted">
+                                {formatTime(item.finishedAt, i18n.language)}
+                              </span>
                             </div>
                             <p className="break-all text-xs text-muted">
                               {t("cloud_page.history.account")}:{" "}
-                              {item.accountUserId} ·{" "}
-                              {t("cloud_page.history.role")}: {item.roleId}
+                              {item.accountUserId} · {t("cloud_page.history.role")}{" "}
+                              {item.roleId}
                             </p>
                             <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted">
                               {item.code != null && (
@@ -2153,12 +1351,9 @@ export default function CloudPage() {
                               {item.durationMs != null && (
                                 <span>
                                   {t("cloud_page.history.duration")}:{" "}
-                                  {formatDuration(item.durationMs)}
+                                  {(item.durationMs / 1000).toFixed(1)}s
                                 </span>
                               )}
-                              <span>
-                                {formatTime(item.finishedAt, i18n.language)}
-                              </span>
                               {item.credentialRefreshed && (
                                 <span>
                                   {t("cloud_page.history.credential_refreshed")}
@@ -2195,6 +1390,7 @@ export default function CloudPage() {
         </GlassModal.Backdrop>
       </GlassModal>
 
+      {/* 本地/云端数据差异 */}
       <GlassModal
         isOpen={syncOpen}
         onOpenChange={(open) => {
@@ -2205,9 +1401,7 @@ export default function CloudPage() {
           <GlassModal.Container size="md" placement="center" scroll="outside">
             <GlassModal.Dialog className="border border-separator/60 p-0">
               <GlassModal.Header className="px-6 pb-2 pt-5">
-                <GlassModal.Heading>
-                  {t("cloud_page.sync.title")}
-                </GlassModal.Heading>
+                <GlassModal.Heading>{t("cloud_page.sync.title")}</GlassModal.Heading>
               </GlassModal.Header>
               <GlassModal.Body className="max-h-[62vh] space-y-4 px-6 py-3">
                 {syncStatus && (

@@ -32,6 +32,7 @@ import {
 import { resolveServerLabel } from "@/types";
 import { logError } from "@/utils/logger";
 import { addMessage } from "@/utils/messageStore";
+import { GachaSyncBadge } from "@/plugins/builtin/cloud/badges";
 import {
   beginTask,
   findRunningTask,
@@ -447,6 +448,18 @@ export default function GachaRecordsPage() {
     window.addEventListener("accountChanged", handleAccountChange);
     return () => window.removeEventListener("accountChanged", handleAccountChange);
   }, [initRole]);
+
+  // 云端同步徽标/modal 下载或合并了记录后，重载本页数据
+  useEffect(() => {
+    const handleCloudSynced = () => {
+      if (!roleId) return;
+      void loadSaved(roleId);
+      void loadWeaponSaved(roleId);
+      if (game === "arknights") void loadAkCategories(roleId);
+    };
+    window.addEventListener("gachaCloudSynced", handleCloudSynced);
+    return () => window.removeEventListener("gachaCloudSynced", handleCloudSynced);
+  }, [roleId, game, loadSaved, loadWeaponSaved, loadAkCategories]);
 
   // 点击外部关闭角色下拉
   useEffect(() => {
@@ -1103,6 +1116,8 @@ export default function GachaRecordsPage() {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {/* 云端抽卡同步徽标（悬停展开快捷操作） */}
+          <GachaSyncBadge game={game ?? "endfield"} roleId={roleId} />
           {/* 角色选择（仅本页生效） */}
           <div className="relative" ref={roleMenuRef}>
             <GlassButton
