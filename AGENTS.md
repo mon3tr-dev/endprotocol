@@ -323,6 +323,17 @@ Before pushing:
 
 ---
 
+## 10.5 Commit, Never Push (Agent Convention — all EndProtocol repos)
+
+Applies to every repo in this workspace: `endprotocol`, `endprotocol-cloud`, `endprotocol-website`, `endprotocol-manage`, `endprotocol-docs`, `endprotocol-promotion`.
+
+- When a change is **complete and verified** (code + checks + doc indexes), commit it immediately — do not leave finished work uncommitted.
+- **Never `git push`** (or otherwise touch remotes: PRs, tags, force ops) unless the user explicitly asks to push in the current conversation. Authorization to push is per-request, not standing.
+- Commit format follows §9 (Conventional Commits, `type(scope): lowercase summary`); local commit language may follow each repo's own history.
+- Network reads (`git fetch` / `pull --rebase` to integrate upstream) are allowed when needed to keep a requested push landable; publishing remains user-gated.
+
+---
+
 ## Agent skills
 
 ### Issue tracker
