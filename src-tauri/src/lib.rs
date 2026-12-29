@@ -203,6 +203,10 @@ pub fn run() {
             commands::cloud::cloud_sync_overwrite_local,
             commands::cloud::cloud_list_checkins,
             commands::cloud::cloud_get_checkin,
+            commands::cloud::cloud_gacha_roles,
+            commands::cloud::cloud_gacha_upload,
+            commands::cloud::cloud_gacha_download,
+            commands::cloud::cloud_gacha_sync,
             // Config commands
             commands::config::get_config,
             commands::config::set_config,

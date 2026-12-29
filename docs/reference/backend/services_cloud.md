@@ -1,10 +1,10 @@
 # `src-tauri/src/services/cloud_service.rs`
 
-**职责**：EndProtocol Cloud 客户端服务。封装与自托管 Cloudflare Worker（默认托管实例 `https://cloud.msk-network.cn`）的全部 HTTP 交互：服务地址读写、健康检查、Turnstile 辅助的注册/登录、会话存取、同意上传本地账号凭据、登录后云/本地数据差异比较与覆盖本地、签到总览/角色/历史。签到仅由服务端定时触发，客户端不提供手动签到。由 `lib.rs` 通过 `app.manage(Arc::new(CloudService::new(config_service.clone())))` 管理为 Tauri State；命令层见 `src-tauri/src/commands/cloud.rs`。
+**职责**：EndProtocol Cloud 客户端服务。封装与自托管 Cloudflare Worker（默认托管实例 `https://cloud.msk-network.cn`）的全部 HTTP 交互：服务地址读写、健康检查、Turnstile 辅助的注册/登录、会话存取、同意上传本地账号凭据、登录后云/本地数据差异比较与覆盖本地、签到总览/角色/历史，以及抽卡记录的云端上传/下载/对比同步。签到仅由服务端定时触发，客户端不提供手动签到。由 `lib.rs` 通过 `app.manage(Arc::new(CloudService::new(config_service.clone())))` 管理为 Tauri State；命令层见 `src-tauri/src/commands/cloud.rs`；抽卡本地文件读写与对比合并在同目录 `cloud_gacha.rs`。
 
 **导出**：`DEFAULT_CLOUD_BASE_URL`、`CloudService`、`error_message`。
 
-**主要依赖**：`ConfigService`（`cloud_config` / `cloud_session` / `account_token_*` / `account_list` / `selected_account_id`）、`utils::http_client::create_client`、`reqwest`、`serde_json`、`url`、`AppError`、`log_info!` / `log_warn!`。
+**主要依赖**：`ConfigService`（`cloud_config` / `cloud_session` / `account_token_*` / `account_list` / `selected_account_id`）、`services::cloud_gacha`、`utils::http_client::create_client`、`reqwest`、`serde_json`、`url`、`AppError`、`log_info!` / `log_warn!`。
 
 ## 配置与机密
 
@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | `cloud_config` | `{ baseUrl }` | 非机密，服务地址；空值/非法时回落到 `DEFAULT_CLOUD_BASE_URL`。修改地址会清除旧地址的会话 |
 | `cloud_session` | `{ token, user, expiresAt, baseUrl }` | `token` 在 `secret_registry.rs` 中登记为机密（存 OS 凭据库）；`user` / `expiresAt` / `baseUrl` 明文。会话仅在 `session.baseUrl == configured_base_url()` 时有效 |
-| `account_token_*` | 本地账户凭据 | 上传与同步时读取：`cred` / `token` / `hytoken` / `user_info.nickname` / `roles`；覆盖本地时写回并重建 `account_list`、修正失效的 `selected_account_id` |
+| `account_token_*` | 本地账户凭据 | 上传与同步时读取：`cred` / `token` / `hytoken` / `user_info.nickname` / `user_info.avatar` / `roles`；覆盖本地时写回并重建 `account_list`、修正失效的 `selected_account_id` |
 | `account_list` / `selected_account_id` | 本地账户角色 ID 索引 / 当前选中角色 | 覆盖本地后自动重建与校正 |
 
 ## 请求约定
@@ -48,7 +48,7 @@
 | `update_me` | :333 | `PATCH /api/v1/me`（`displayName` 空白转 `null`、`cloudEnabled`）；无字段时报校验错误 |
 | `get_data` / `delete_data` | :367 / :371 | `GET /api/v1/data` 摘要；`DELETE /api/v1/data` 撤回同意并清数据（刷新缓存用户） |
 | `upload_data` | :381 | 收集本地账户后 `PUT /api/v1/data`（`consent` / `consentVersion` / `source` / `accounts` / 可选 `autoSignRoleIds`），附客户端标识头；成功后刷新缓存用户并记录计数日志 |
-| `collect_local_accounts` | :426 | 遍历 `account_token_*`，跳过无凭据/无角色项；映射凭据与角色字段，昵称优先 `user_info.nickname` |
+| `collect_local_accounts` | :426 | 遍历 `account_token_*`，跳过无凭据/无角色项；映射凭据与角色字段，昵称优先 `user_info.nickname`，并将 `user_info.avatar`（仅 http/https）作为账号 `avatar` 一并上传 |
 | `overview` | :534 | `GET /api/v1/overview` |
 | `list_roles` | :539 | `GET /api/v1/roles`（`limit` / `offset` / `game` / `status` / `cloudSign` / `search`，空值不发送） |
 | `update_role` | :567 | `PATCH /api/v1/roles/{roleKey}`（`cloudSign`），路径段 URL 编码 |
@@ -58,8 +58,15 @@
 | `sync_overwrite_local` | :609 | 用云端账号与角色覆盖本地凭据；保留本地已有角色的其他缓存字段，移除云端不存在的本地账号，重建 `account_list` 并校正 `selected_account_id` |
 | `list_checkins` | :741 | `GET /api/v1/checkins`（`limit` / `offset` / `kind` / `status`） |
 | `get_checkin` | :764 | `GET /api/v1/checkins/{runId}` |
-| `authed_json` | :775 | 统一带 Bearer 请求；401 时清除会话 |
-| `send_json` | :800 | 创建客户端、发请求、解析 JSON 成功响应或 `parse_api_error` |
+| `local_gacha_role` / `require_gacha_role` | :797 / :813 | 从 `account_token_*` 定位本地角色（`game:roleId`）；`require_gacha_role` 额外要求 `u8Authorized == true` |
+| `gacha_role_path` / `parse_remote_dataset` / `persist_remote_dataset` | :823 / :827 / :839 | `/api/v1/gacha/roles/{roleKey}` 路径、响应 `dataset` 反序列化、写回本地文件 |
+| `gacha_roles` | :849 | `GET /api/v1/gacha` 合并本地角色统计，返回 `{ roles: [...] }`（含本地/云端记录数、最近同步、来源 `client`/`web`） |
+| `gacha_upload` | :916 | 读取本地记录后 `PUT /api/v1/gacha/roles/{roleKey}`（`source: "client"`，追加合并） |
+| `gacha_download` | :946 | `GET` 后直接用云端数据集覆盖本地文件 |
+| `gacha_sync` | :990 | 双向对比同步：本地与远端各取一次，`cloud_gacha::compare_and_merge` 判定较新一方后覆盖较旧一方，并返回 `mode`/`newer`/`authority`/`merge`/`conflicts`；可选 `preference`（`"cloud"`/`"local"`）仅在冲突/分歧时决定权威侧 |
+| `conflicts_json` | :1224 | 把 `SyncConflict` 列表转为带 `resolution` 的 JSON 数组 |
+| `authed_json` | :1150 | 统一带 Bearer 请求；401 时清除会话 |
+| `send_json` | :1175 | 创建客户端、发请求、解析 JSON 成功响应或 `parse_api_error` |
 | `normalize_sync_game` / `role_key` / `role_changed` | :849 / :857 / :861 | 同步比较辅助：游戏名规范化、`game:roleId` 键、角色字段差异判断 |
 | `build_sync_status` | :869 | 生成 `cloud_sync_status` 返回结构（含逐账号差异列表） |
 | `json_string` | :1017 | 可选 JSON 值转 trim 后的字符串 |
@@ -69,7 +76,32 @@
 | `error_message` | :1103 | 把 `AppError` 转为单行展示文案 |
 
 **备注**：
-- 调用命令：`cloud_get_config`、`cloud_set_base_url`、`cloud_health`、`cloud_register`、`cloud_login`、`cloud_logout`、`cloud_me`、`cloud_update_me`、`cloud_get_data`、`cloud_upload_data`、`cloud_delete_data`、`cloud_get_overview`、`cloud_list_roles`、`cloud_update_role`、`cloud_sync_status`、`cloud_sync_overwrite_local`、`cloud_list_checkins`、`cloud_get_checkin`（共 18 个）。
+- 调用命令：`cloud_get_config`、`cloud_set_base_url`、`cloud_health`、`cloud_register`、`cloud_login`、`cloud_logout`、`cloud_me`、`cloud_update_me`、`cloud_get_data`、`cloud_upload_data`、`cloud_delete_data`、`cloud_get_overview`、`cloud_list_roles`、`cloud_update_role`、`cloud_sync_status`、`cloud_sync_overwrite_local`、`cloud_list_checkins`、`cloud_get_checkin`、`cloud_gacha_roles`、`cloud_gacha_upload`、`cloud_gacha_download`、`cloud_gacha_sync`（共 22 个）。
 - 上传只在客户端路径发生：`send_json` 对所有请求都附带 `X-EndProtocol-Client: endprotocol`，服务端据此校验 `PUT /api/v1/data` 与 `GET /api/v1/data/profile`。
-- 不记录密码/Turnstile token/会话 token；仅记录 `[cloud] session established`、`session cleared`、上传计数、覆盖本地计数与缓存用户刷新失败。
+- 不记录密码/Turnstile token/会话 token；仅记录 `[cloud] session established`、`session cleared`、上传计数、覆盖本地计数、抽卡上传/下载/同步摘要与缓存用户刷新失败。
 - 云端 API 文档：独立仓库 `endprotocol-cloud` 的 `API.md` / `openapi.yaml`。
+
+## `src-tauri/src/services/cloud_gacha.rs`（抽卡同步辅助）
+
+**职责**：抽卡记录的本地文件读写、云端数据集转换、双向对比与冲突检测；与云端 `src/gacha.ts` 保持同一套 `seqId` 语义。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `LocalRole` / `LocalGachaData` / `RemoteGachaDataset` / `SyncConflict` / `CompareOutcome` | :25 / :44 / :65 / :103 / :111 | 本地角色、本地数据、云端 `dataset`、冲突项（`kind`/`seqId`/`fields`）、对比结果（含合并视图、双方独有记录数、`metadata_merged`） |
+| `collect_local_roles` | :141 | 遍历 `account_token_*` 提取角色（`roleKey = "{game}:{roleId}"`，读取 `u8Authorized`，缺省 `false`） |
+| `load_local` | :268 | 读取本地文件：明日方舟 `arknights_gacha_records_{bindingUid}.json`；终末地 `gacha_records_{userId}_{serverId}.json`（兼容旧位置回退）+ `gacha_weapon_records_{userId}_{serverId}.json`，`lastSyncTime` 取两者最大 |
+| `save_local` | :324 | 用给定数据集覆盖本地文件（终末地同时写角色/武器两份；明日方舟固定 `serverId = "1"`） |
+| `upload_payload` | :360 | 构造 `PUT /api/v1/gacha/roles/{roleKey}` 请求体（可选 `replaceExisting`） |
+| `normalized_value` / `records_equal` / `differing_fields` | :418 / :453 / :457 | 与云端一致的字段归一化（缺失、`null`、空串等价；对象键排序），用于判断冲突与列出差异字段 |
+| `compare_and_merge` | :568 | 合并本地与远端：并集、按 `seqId` 对比冲突、卡池表并集、`lastSyncTime` 取最大；合并视图在冲突时保留本地值 |
+| `has_local_data` | :616 | 本地是否存在记录 |
+
+**同步判定（`CloudService::gacha_sync`）**：
+
+1. 云端还没有该角色数据集时，直接把本地作为初始版本上传（`mode: "upload"`）。
+2. 比较双方总记录数（角色 + 武器）判定较新方；数量相同再比较 `lastSyncTime`；再相同视为 `equal`。
+3. **方向偏好（自动同步）**：`preference`（`"cloud"`/`"local"`，非法值忽略）仅在「歧义」时生效——即存在同 `seqId` 冲突，或双方各有独有记录（`local_only > 0 && remote_only > 0`）。歧义时 `authority` 取偏好侧（`cloud`→`remote`、`local`→`local`）；非歧义（某一边明显更新）时忽略偏好，`authority` 仍按第 2 步的 `newer` 新覆盖旧。响应同时携带 `newer` 与 `authority`，前端可据此提示偏好是否生效（`forced`）。
+4. 本地较新（或歧义时偏好为 `local`）：以「并集 + 本地值优先」（`replaceExisting: true` + `conflictPolicy: "incoming"`）覆盖云端，并写回本地（`mode: "upload"`）。
+5. 云端较新（或歧义时偏好为 `cloud`）且本地是子集：直接用云端覆盖本地（`mode: "download"`）；云端权威 + 本地独有记录的分歧在偏好为 `cloud` 时同样整体下载覆盖本地；无偏好时若本地仍有云端缺失记录（异常分歧），把本地独有记录补传、云端旧值优先，并写回合并结果（`mode: "merged"`）。
+6. 两侧一致：仅同步卡池表与 `lastSyncTime` 元数据；无任何差异时返回 `mode: "upToDate"`，不写文件。
+7. 任何同 `seqId` 内容不同的记录都会在响应 `conflicts`（并可能出现在 `merge.conflicts`）中返回，供前端提示用户；下载/同步写回本地后调用 `AccountService` 的账号缓存无需清理（抽卡记录由文件直接读取）。

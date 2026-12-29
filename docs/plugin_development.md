@@ -32,7 +32,7 @@ EndProtocol 的插件系统参考 Cordis / DeepSeek Harness 的「一切皆插�
 
 插件目录：`<app_data_dir>/plugins/<plugin-id>/`（应用内「插件」页可一键打开）。
 
-内置插件位于 `src/plugins/builtin/<id>/index.tsx`，与外部插件走同一套运行时与管理界面（Vite 自动发现，不存在时不加载）。
+内置插件位于 `src/plugins/builtin/<id>/index.tsx`，与外部插件走同一套运行时与管理界面（Vite 自动发现，不存在时不加载）。内置插件随应用打包分发，但**默认不启用**：`plugin_enabled` 中没有显式 `true` 时保持关闭，需用户在「插件」页手动开启（外部安装插件仍默认启用）。
 
 ---
 

@@ -40,7 +40,7 @@ export default function RoleSelectModal({
   userId,
   onSuccess,
 }: RoleSelectModalProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(false);
 

@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
@@ -17,6 +24,8 @@ import { PageHeader } from "@/components/ui/page-header";
 import { pushGlobalAlert } from "@/components/ui/global-alert";
 import {
   AlertTriangleIcon,
+  CheckIcon,
+  ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CloudIcon,
@@ -38,6 +47,7 @@ import {
   UsersIcon,
 } from "@/components/icons";
 import { TurnstileWidget } from "@/components/cloud/turnstile-widget";
+import { GachaSyncSection } from "./GachaSyncSection";
 import {
   cloudDeleteData,
   cloudGetCheckin,
@@ -205,6 +215,11 @@ export default function CloudPage() {
   const [syncConsentChecked, setSyncConsentChecked] = useState(false);
   const [syncBusy, setSyncBusy] = useState<"cloud" | "local" | null>(null);
   const syncPromptedRef = useRef(false);
+
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const uploadRef = useRef<HTMLDivElement | null>(null);
+  const accountRef = useRef<HTMLDivElement | null>(null);
+  const rolesRef = useRef<HTMLDivElement | null>(null);
 
   const loggedIn = Boolean(config?.loggedIn);
   const turnstileEnabled = Boolean(
@@ -814,6 +829,32 @@ export default function CloudPage() {
   const rolesFiltered = Boolean(roleSearch.trim() || roleGame !== "all" || roleStatus !== "all");
   const displayNameDirty = (user?.displayName ?? "") !== displayNameInput.trim();
 
+  const scrollToSection = (ref: RefObject<HTMLDivElement | null>) => {
+    ref.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const guideSteps = [
+    {
+      titleKey: "cloud_page.guide.step_upload",
+      descKey: "cloud_page.guide.step_upload_desc",
+      done: Boolean(data?.uploaded),
+      target: uploadRef,
+    },
+    {
+      titleKey: "cloud_page.guide.step_auto",
+      descKey: "cloud_page.guide.step_auto_desc",
+      done: Boolean(user?.cloudEnabled),
+      target: accountRef,
+    },
+    {
+      titleKey: "cloud_page.guide.step_roles",
+      descKey: "cloud_page.guide.step_roles_desc",
+      done: Boolean(overview && overview.roles.cloudSignEnabled > 0),
+      target: rolesRef,
+    },
+  ];
+  const guideDone = guideSteps.every((step) => step.done);
+
   return (
     <div className="mx-auto max-w-6xl space-y-6 pb-12">
       <PageHeader
@@ -865,133 +906,320 @@ export default function CloudPage() {
         </GlassCard>
       ) : (
         <>
+          {!loggedIn && (
+            <GlassCard className="space-y-4 border border-separator/90 p-4 sm:p-6">
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-separator/70 bg-background/40 text-primary">
+                  <CloudIcon className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-base font-semibold">
+                    {t("cloud_page.intro.title")}
+                  </h2>
+                  <p className="mt-1 text-sm leading-relaxed text-muted">
+                    {t("cloud_page.intro.desc")}
+                  </p>
+                </div>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-3">
+                {(
+                  [
+                    ["point_schedule", <CalendarIcon className="h-4 w-4" key="p1" />],
+                    ["point_offline", <CloudIcon className="h-4 w-4" key="p2" />],
+                    ["point_sync", <RefreshIcon className="h-4 w-4" key="p3" />],
+                  ] as const
+                ).map(([key, icon]) => (
+                  <div
+                    key={key}
+                    className="flex items-start gap-2 rounded-xl border border-separator/70 px-3 py-2"
+                  >
+                    <span className="mt-0.5 text-primary">{icon}</span>
+                    <p className="text-xs leading-relaxed text-muted">
+                      {t(`cloud_page.intro.${key}`)}
+                    </p>
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs leading-relaxed text-muted">
+                {t("cloud_page.intro.register_note")}
+              </p>
+            </GlassCard>
+          )}
 
           <GlassCard className="space-y-4 border border-separator/90 p-4 sm:p-6">
-            <div className="flex items-start gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-separator/70 bg-background/40 text-primary">
                 <ServerIcon className="h-5 w-5" />
               </div>
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 basis-52">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-base font-semibold">
-                    {t("cloud_page.section_server.title")}
+                    {t("cloud_page.status_bar.title")}
                   </h2>
                   {config && config.baseUrl === config.defaultBaseUrl && (
                     <GlassChip size="sm" variant="outline">
                       {t("cloud_page.section_server.default_badge")}
                     </GlassChip>
                   )}
+                  <GlassChip
+                    size="sm"
+                    color={health ? "success" : healthError ? "danger" : "default"}
+                    variant="soft"
+                  >
+                    {health
+                      ? t("cloud_page.section_server.connected")
+                      : healthError
+                        ? t("cloud_page.section_server.unreachable")
+                        : "—"}
+                  </GlassChip>
                 </div>
+                <p className="mt-1 text-sm leading-relaxed text-muted">
+                  {health
+                    ? t("cloud_page.status_bar.desc_online")
+                    : t("cloud_page.status_bar.desc_offline")}
+                </p>
               </div>
-              <GlassChip
+              <GlassButton
+                variant="tertiary"
                 size="sm"
-                color={health ? "success" : healthError ? "danger" : "default"}
-                variant="soft"
+                onPress={() => setAdvancedOpen((open) => !open)}
+                endContent={
+                  <ChevronDownIcon
+                    className={`h-4 w-4 transition-transform ${advancedOpen ? "rotate-180" : ""}`}
+                  />
+                }
               >
-                {health
-                  ? t("cloud_page.section_server.connected")
-                  : healthError
-                    ? t("cloud_page.section_server.unreachable")
-                    : "—"}
-              </GlassChip>
+                {t(
+                  advancedOpen
+                    ? "cloud_page.status_bar.collapse"
+                    : "cloud_page.status_bar.advanced",
+                )}
+              </GlassButton>
             </div>
 
-            <div className="space-y-2">
-              <label
-                htmlFor="cloud-base-url"
-                className="block text-sm font-medium text-foreground"
-              >
-                {t("cloud_page.section_server.url_label")}
-              </label>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <GlassInput
-                  id="cloud-base-url"
-                  value={baseUrlInput}
-                  onValueChange={setBaseUrlInput}
-                  placeholder={t("cloud_page.section_server.url_placeholder")}
-                  disabled={busy !== null}
-                  startContent={<GlobeIcon className="h-4 w-4" />}
-                />
-                <div className="flex shrink-0 gap-2">
-                  <GlassButton
-                    variant="primary"
-                    onPress={() => void handleSaveUrl()}
-                    isLoading={busy === "save-url"}
-                    isDisabled={busy !== null}
+            {advancedOpen && (
+              <div className="space-y-4 border-t border-separator/70 pt-4">
+                <p className="text-xs text-muted">
+                  {t("cloud_page.status_bar.advanced_desc")}
+                </p>
+
+                <div className="space-y-2">
+                  <label
+                    htmlFor="cloud-base-url"
+                    className="block text-sm font-medium text-foreground"
                   >
-                    {t(
-                      busy === "save-url"
-                        ? "cloud_page.section_server.saving"
-                        : "cloud_page.section_server.save",
-                    )}
-                  </GlassButton>
-                  <GlassButton
-                    variant="secondary"
-                    onPress={() => void handleTestHealth()}
-                    isLoading={busy === "test-url"}
-                    isDisabled={busy !== null}
-                    startContent={<RefreshIcon className="h-4 w-4" />}
-                  >
-                    {t(
-                      busy === "test-url"
-                        ? "cloud_page.section_server.testing"
-                        : "cloud_page.section_server.test",
-                    )}
-                  </GlassButton>
-                  {config && config.baseUrl !== config.defaultBaseUrl && (
-                    <GlassButton
-                      variant="tertiary"
-                      onPress={handleResetUrl}
-                      isDisabled={busy !== null}
-                    >
-                      {t("cloud_page.section_server.reset_default")}
-                    </GlassButton>
-                  )}
+                    {t("cloud_page.section_server.url_label")}
+                  </label>
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <GlassInput
+                      id="cloud-base-url"
+                      value={baseUrlInput}
+                      onValueChange={setBaseUrlInput}
+                      placeholder={t("cloud_page.section_server.url_placeholder")}
+                      disabled={busy !== null}
+                      startContent={<GlobeIcon className="h-4 w-4" />}
+                    />
+                    <div className="flex shrink-0 gap-2">
+                      <GlassButton
+                        variant="primary"
+                        onPress={() => void handleSaveUrl()}
+                        isLoading={busy === "save-url"}
+                        isDisabled={busy !== null}
+                      >
+                        {t(
+                          busy === "save-url"
+                            ? "cloud_page.section_server.saving"
+                            : "cloud_page.section_server.save",
+                        )}
+                      </GlassButton>
+                      <GlassButton
+                        variant="secondary"
+                        onPress={() => void handleTestHealth()}
+                        isLoading={busy === "test-url"}
+                        isDisabled={busy !== null}
+                        startContent={<RefreshIcon className="h-4 w-4" />}
+                      >
+                        {t(
+                          busy === "test-url"
+                            ? "cloud_page.section_server.testing"
+                            : "cloud_page.section_server.test",
+                        )}
+                      </GlassButton>
+                      {config && config.baseUrl !== config.defaultBaseUrl && (
+                        <GlassButton
+                          variant="tertiary"
+                          onPress={handleResetUrl}
+                          isDisabled={busy !== null}
+                        >
+                          {t("cloud_page.section_server.reset_default")}
+                        </GlassButton>
+                      )}
+                    </div>
+                  </div>
+                  <p className="text-xs text-muted">
+                    {t("cloud_page.section_server.url_hint")}
+                  </p>
                 </div>
-              </div>
-            </div>
 
+                {health && (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                    <InfoTile
+                      label={t("cloud_page.section_server.service")}
+                      value={`${health.service} v${health.version}`}
+                      icon={<CloudIcon className="h-3 w-3" />}
+                    />
+                    <InfoTile
+                      label={t("cloud_page.section_server.consent_version")}
+                      value={health.consentVersion}
+                      icon={<InfoIcon className="h-3 w-3" />}
+                    />
+                    <InfoTile
+                      label={t("cloud_page.section_server.schedule_primary")}
+                      value={`${health.schedule?.primaryClock ?? "08:00"} · ${health.schedule?.timezone ?? "UTC+8"}`}
+                      icon={<CalendarIcon className="h-3 w-3" />}
+                    />
+                    <InfoTile
+                      label={t("cloud_page.section_server.schedule_retry")}
+                      value={health.schedule?.retryClock ?? "16:00"}
+                      icon={<CalendarIcon className="h-3 w-3" />}
+                    />
+                    <InfoTile
+                      label={t("cloud_page.section_server.turnstile")}
+                      value={t(
+                        health.turnstile?.enabled
+                          ? "cloud_page.section_server.turnstile_enabled"
+                          : "cloud_page.section_server.turnstile_disabled",
+                      )}
+                      icon={<AlertTriangleIcon className="h-3 w-3" />}
+                    />
+                    <InfoTile
+                      label={t("cloud_page.section_server.upload_mode")}
+                      value={t(
+                        health.upload?.clientOnly
+                          ? "cloud_page.section_server.upload_client_only"
+                          : "cloud_page.section_server.upload_browser_blocked",
+                      )}
+                      icon={<UploadIcon className="h-3 w-3" />}
+                    />
+                  </div>
+                )}
 
-            {health && (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                <InfoTile
-                  label={t("cloud_page.section_server.service")}
-                  value={`${health.service} v${health.version}`}
-                  icon={<CloudIcon className="h-3 w-3" />}
-                />
-                <InfoTile
-                  label={t("cloud_page.section_server.consent_version")}
-                  value={health.consentVersion}
-                  icon={<InfoIcon className="h-3 w-3" />}
-                />
-                <InfoTile
-                  label={t("cloud_page.section_server.schedule_primary")}
-                  value={`${health.schedule?.primaryClock ?? "08:00"} · ${health.schedule?.timezone ?? "UTC+8"}`}
-                  icon={<CalendarIcon className="h-3 w-3" />}
-                />
-                <InfoTile
-                  label={t("cloud_page.section_server.schedule_retry")}
-                  value={health.schedule?.retryClock ?? "16:00"}
-                  icon={<CalendarIcon className="h-3 w-3" />}
-                />
-                <InfoTile
-                  label={t("cloud_page.section_server.turnstile")}
-                  value={t(
-                    health.turnstile?.enabled
-                      ? "cloud_page.section_server.turnstile_enabled"
-                      : "cloud_page.section_server.turnstile_disabled",
-                  )}
-                  icon={<AlertTriangleIcon className="h-3 w-3" />}
-                />
-                <InfoTile
-                  label={t("cloud_page.section_server.upload_mode")}
-                  value={t(
-                    health.upload?.clientOnly
-                      ? "cloud_page.section_server.upload_client_only"
-                      : "cloud_page.section_server.upload_browser_blocked",
-                  )}
-                  icon={<UploadIcon className="h-3 w-3" />}
-                />
+                {loggedIn && user && (
+                  <div className="space-y-2">
+                    <p className="text-sm font-medium">
+                      {t("cloud_page.status_bar.session_title")}
+                    </p>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                      <InfoTile
+                        label={t("cloud_page.account.email")}
+                        value={user.email}
+                      />
+                      <InfoTile
+                        label={t("cloud_page.account.user_id")}
+                        value={user.id}
+                        mono
+                      />
+                      <InfoTile
+                        label={t("cloud_page.account.expires_at")}
+                        value={formatTime(config?.expiresAt, i18n.language)}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {loggedIn && data && (
+                  <div className="space-y-2">
+                    <p className="text-sm font-medium">
+                      {t("cloud_page.status_bar.data_details_title")}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <GlassChip
+                        size="sm"
+                        color={data.uploaded ? "success" : "default"}
+                        variant="soft"
+                      >
+                        {t(
+                          data.uploaded
+                            ? "cloud_page.upload.status_uploaded"
+                            : "cloud_page.upload.status_not_uploaded",
+                        )}
+                      </GlassChip>
+                      <GlassChip
+                        size="sm"
+                        color={data.consent.granted ? "success" : "warning"}
+                        variant="soft"
+                      >
+                        {t(
+                          data.consent.granted
+                            ? "cloud_page.upload.consent_granted"
+                            : "cloud_page.upload.consent_missing",
+                        )}
+                      </GlassChip>
+                      {data.consent.granted &&
+                        data.consent.version &&
+                        data.consent.version !== consentVersion && (
+                          <GlassChip size="sm" color="warning" variant="soft">
+                            {t("cloud_page.upload.consent_version_mismatch")}
+                          </GlassChip>
+                        )}
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                      <InfoTile
+                        label={t("cloud_page.upload.uploaded_at")}
+                        value={formatTime(data.uploadedAt, i18n.language)}
+                        icon={<CalendarIcon className="h-3 w-3" />}
+                      />
+                      <InfoTile
+                        label={t("cloud_page.upload.revision")}
+                        value={data.revision}
+                        icon={<InfoIcon className="h-3 w-3" />}
+                      />
+                    </div>
+                    {data.accounts.length > 0 && (
+                      <div className="space-y-2">
+                        {data.accounts.map((account) => (
+                          <div
+                            key={account.userId}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-separator/70 px-3 py-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-medium">
+                                {account.nickname || account.userId}
+                              </p>
+                              <p className="text-xs text-muted">
+                                {t("cloud_page.upload.account_games", {
+                                  endfield: account.games.endfield,
+                                  arknights: account.games.arknights,
+                                  roles: account.roleCount,
+                                })}
+                              </p>
+                            </div>
+                            <GlassChip
+                              size="sm"
+                              color={credentialTone(account.credentialStatus)}
+                              variant="soft"
+                            >
+                              {credentialLabel(account.credentialStatus)}
+                            </GlassChip>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {data.uploaded && (
+                      <div className="flex flex-wrap gap-2">
+                        <GlassButton
+                          variant="outline"
+                          size="sm"
+                          onPress={() => setConfirmDeleteOpen(true)}
+                          isDisabled={busy !== null}
+                          startContent={<TrashIcon className="h-4 w-4" />}
+                        >
+                          {t("cloud_page.upload.delete_button")}
+                        </GlassButton>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </GlassCard>
@@ -1147,6 +1375,66 @@ export default function CloudPage() {
             </GlassCard>
           ) : (
             <>
+              {!guideDone && (
+                <GlassCard className="space-y-3 border border-separator/90 p-4 sm:p-6">
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-separator/70 bg-background/40 text-primary">
+                      <CheckIcon className="h-5 w-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <h2 className="text-base font-semibold">
+                        {t("cloud_page.guide.title")}
+                      </h2>
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    {guideSteps.map((step, index) => (
+                      <div
+                        key={step.titleKey}
+                        className="flex flex-wrap items-center gap-3 rounded-xl border border-separator/70 px-3 py-2"
+                      >
+                        <span
+                          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-medium ${
+                            step.done
+                              ? "bg-primary/15 text-primary"
+                              : "border border-separator/70 text-muted"
+                          }`}
+                        >
+                          {step.done ? (
+                            <CheckIcon className="h-3.5 w-3.5" />
+                          ) : (
+                            index + 1
+                          )}
+                        </span>
+                        <div className="min-w-0 flex-1 basis-48">
+                          <p className="text-sm font-medium">{t(step.titleKey)}</p>
+                          <p className="text-xs leading-relaxed text-muted">
+                            {t(step.descKey)}
+                          </p>
+                        </div>
+                        <GlassChip
+                          size="sm"
+                          variant="soft"
+                          color={step.done ? "success" : "default"}
+                        >
+                          {t(step.done ? "cloud_page.guide.done" : "cloud_page.guide.todo")}
+                        </GlassChip>
+                        {!step.done && (
+                          <GlassButton
+                            variant="outline"
+                            size="sm"
+                            onPress={() => scrollToSection(step.target)}
+                          >
+                            {t("cloud_page.guide.action")}
+                          </GlassButton>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </GlassCard>
+              )}
+
+              <div ref={accountRef} className="scroll-mt-24">
               <GlassCard className="space-y-4 border border-separator/90 p-4 sm:p-6">
                 <div className="flex items-start gap-3">
                   <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-separator/70 bg-background/40 text-primary">
@@ -1175,20 +1463,25 @@ export default function CloudPage() {
 
                 {user && (
                   <>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                      <InfoTile
-                        label={t("cloud_page.account.email")}
-                        value={user.email}
-                      />
-                      <InfoTile
-                        label={t("cloud_page.account.user_id")}
-                        value={user.id}
-                        mono
-                      />
-                      <InfoTile
-                        label={t("cloud_page.account.expires_at")}
-                        value={formatTime(config?.expiresAt, i18n.language)}
-                      />
+                    <div className="flex items-center gap-3">
+                      {user.avatarUrl && config?.baseUrl ? (
+                        <img
+                          src={`${config.baseUrl.replace(/\/+$/, "")}${user.avatarUrl}`}
+                          alt=""
+                          className="h-10 w-10 shrink-0 rounded-xl object-cover"
+                          onError={(event) => {
+                            event.currentTarget.style.display = "none";
+                          }}
+                        />
+                      ) : null}
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-foreground">
+                          {user.displayName || user.email}
+                        </p>
+                        <p className="truncate text-sm text-muted">
+                          {user.email}
+                        </p>
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -1242,7 +1535,9 @@ export default function CloudPage() {
                   </>
                 )}
               </GlassCard>
+              </div>
 
+              <div ref={uploadRef} className="scroll-mt-24">
               <GlassCard className="space-y-4 border border-separator/90 p-4 sm:p-6">
                 <div className="flex items-start gap-3">
                   <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-separator/70 bg-background/40 text-primary">
@@ -1258,96 +1553,14 @@ export default function CloudPage() {
 
 
                 {data && (
-                  <>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <GlassChip
-                        size="sm"
-                        color={data.uploaded ? "success" : "default"}
-                        variant="soft"
-                      >
-                        {t(
-                          data.uploaded
-                            ? "cloud_page.upload.status_uploaded"
-                            : "cloud_page.upload.status_not_uploaded",
-                        )}
-                      </GlassChip>
-                      <GlassChip
-                        size="sm"
-                        color={data.consent.granted ? "success" : "warning"}
-                        variant="soft"
-                      >
-                        {t(
-                          data.consent.granted
-                            ? "cloud_page.upload.consent_granted"
-                            : "cloud_page.upload.consent_missing",
-                        )}
-                      </GlassChip>
-                      {data.consent.granted &&
-                        data.consent.version &&
-                        data.consent.version !== consentVersion && (
-                          <GlassChip size="sm" color="warning" variant="soft">
-                            {t("cloud_page.upload.consent_version_mismatch")}
-                          </GlassChip>
-                        )}
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                      <InfoTile
-                        label={t("cloud_page.upload.uploaded_at")}
-                        value={formatTime(data.uploadedAt, i18n.language)}
-                        icon={<CalendarIcon className="h-3 w-3" />}
-                      />
-                      <InfoTile
-                        label={t("cloud_page.upload.revision")}
-                        value={data.revision}
-                        icon={<InfoIcon className="h-3 w-3" />}
-                      />
-                      <InfoTile
-                        label={t("cloud_page.upload.accounts_count")}
-                        value={data.accountCount}
-                        icon={<AccountIcon className="h-3 w-3" />}
-                      />
-                      <InfoTile
-                        label={t("cloud_page.upload.roles_count")}
-                        value={data.roleCount}
-                        icon={<UsersIcon className="h-3 w-3" />}
-                      />
-                    </div>
-
-                    {data.accounts.length > 0 && (
-                      <div className="space-y-2">
-                        <p className="text-sm font-medium">
-                          {t("cloud_page.upload.accounts_title")}
-                        </p>
-                        {data.accounts.map((account) => (
-                          <div
-                            key={account.userId}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-separator/70 px-3 py-2"
-                          >
-                            <div className="min-w-0">
-                              <p className="truncate text-sm font-medium">
-                                {account.nickname || account.userId}
-                              </p>
-                              <p className="text-xs text-muted">
-                                {t("cloud_page.upload.account_games", {
-                                  endfield: account.games.endfield,
-                                  arknights: account.games.arknights,
-                                  roles: account.roleCount,
-                                })}
-                              </p>
-                            </div>
-                            <GlassChip
-                              size="sm"
-                              color={credentialTone(account.credentialStatus)}
-                              variant="soft"
-                            >
-                              {credentialLabel(account.credentialStatus)}
-                            </GlassChip>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </>
+                  <p className="text-sm text-muted">
+                    {data.uploaded
+                      ? `${t("cloud_page.upload.uploaded_at")}: ${formatTime(
+                          data.uploadedAt,
+                          i18n.language,
+                        )}`
+                      : t("cloud_page.upload.last_upload_never")}
+                  </p>
                 )}
 
                 <div className="space-y-2 rounded-xl border border-separator/70 p-3">
@@ -1390,18 +1603,9 @@ export default function CloudPage() {
                           : "cloud_page.upload.upload_button",
                     )}
                   </GlassButton>
-                  {data?.uploaded && (
-                    <GlassButton
-                      variant="outline"
-                      onPress={() => setConfirmDeleteOpen(true)}
-                      isDisabled={busy !== null}
-                      startContent={<TrashIcon className="h-4 w-4" />}
-                    >
-                      {t("cloud_page.upload.delete_button")}
-                    </GlassButton>
-                  )}
                 </div>
               </GlassCard>
+              </div>
 
               <GlassCard className="space-y-4 border border-separator/90 p-4 sm:p-6">
                 <div className="flex items-start gap-3">
@@ -1553,6 +1757,7 @@ export default function CloudPage() {
                 )}
               </GlassCard>
 
+              <div ref={rolesRef} className="scroll-mt-24">
               <GlassCard className="space-y-4 border border-separator/90 p-4 sm:p-6">
                 <div className="flex items-start gap-3">
                   <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-separator/70 bg-background/40 text-primary">
@@ -1752,6 +1957,9 @@ export default function CloudPage() {
                   </div>
                 )}
               </GlassCard>
+              </div>
+
+              <GachaSyncSection />
 
               <GlassCard className="space-y-4 border border-separator/90 p-4 sm:p-6">
                 <div className="flex items-start gap-3">

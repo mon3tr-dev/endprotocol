@@ -3,9 +3,9 @@
 > 逐文件精读源码生成。行号基于当前工作区版本，仅用于快速定位。
 
 ## `src/main.tsx`
-**职责**：主窗口（index.html）的唯一入口。在渲染前从配置服务读取语言、主题、OOBE 完成状态与蒙版引导完成状态并应用（避免闪白/闪黑），随后挂载 React 应用（未完成 OOBE 时以 `needsOobe` 交由 `App` 先渲染引导流程；直接进入主界面但蒙版引导未完成时，渲染前先开启 `guidePreview` 示例数据预览，并以 `needsGuide` 传给 `App`），并在渲染后串行触发卡片注册、启动任务、更新检查（OOBE 期间推迟）、托盘数据拉取等副作用；原生 HTML Splash 覆盖 React 启动与首屏初始数据加载。
+**职责**：主窗口（index.html）的唯一入口。在渲染前从配置服务读取语言、主题、OOBE 完成状态与蒙版引导完成状态并应用（避免闪白/闪黑），随后挂载 React 应用（未完成 OOBE 时以 `needsOobe` 交由 `App` 先渲染引导流程；直接进入主界面但蒙版引导未完成时，渲染前先开启 `guidePreview` 示例数据预览，并以 `needsGuide` 传给 `App`），并在渲染后串行触发卡片注册、启动任务、更新检查（OOBE 期间推迟）、公告检查（OOBE 期间推迟）、托盘数据拉取等副作用；原生 HTML Splash 覆盖 React 启动与首屏初始数据加载。
 **导出**：（无导出）
-**主要依赖**：`react` / `react-dom/client` / `react-router-dom`（BrowserRouter）、`./App.tsx`、`./provider.tsx`、`./i18n`、`@/styles/globals.css`、`@/utils/configService`、`@/utils/theme`（`applyThemeColor`、`applyThemeMode`、`resolveThemeColor` 及类型 `ThemeColor`/`ThemeMode`）、`@/cards/startup-service`、`@/components/cards/registry/loader`、`@/utils/overlayScrollbar`、`@/utils/updateService`、`@/utils/logger`、`@/utils/logSettings`（`initLogSettings`）、`@/utils/trayService`（`refreshTrayUserData`）、`@/utils/backgroundSettings`、`@/utils/launcherService`、`@/utils/startupProgress`、`@/utils/splashSettings`（`applySplashDuration`、`loadSplashDuration`）、`@/utils/accountAvailability`（`loadAccountAvailability`）、`@/utils/platform`（`applyWindowEffectsSupport`）、`@/utils/oobe`（`OOBE_COMPLETED_KEY`、`OOBE_GUIDE_COMPLETED_KEY`）、`@/stores/guidePreview`（`setGuidePreviewActive`）。
+**主要依赖**：`react` / `react-dom/client` / `react-router-dom`（BrowserRouter）、`./App.tsx`、`./provider.tsx`、`./i18n`、`@/styles/globals.css`、`@/utils/configService`、`@/utils/theme`（`applyThemeColor`、`applyThemeMode`、`resolveThemeColor` 及类型 `ThemeColor`/`ThemeMode`）、`@/cards/startup-service`、`@/components/cards/registry/loader`、`@/utils/overlayScrollbar`、`@/utils/updateService`、`@/utils/announcementService`（`checkAnnouncements`）、`@/utils/logger`、`@/utils/logSettings`（`initLogSettings`）、`@/utils/trayService`（`refreshTrayUserData`）、`@/utils/backgroundSettings`、`@/utils/launcherService`、`@/utils/startupProgress`、`@/utils/splashSettings`（`applySplashDuration`、`loadSplashDuration`）、`@/utils/accountAvailability`（`loadAccountAvailability`）、`@/utils/platform`（`applyWindowEffectsSupport`）、`@/utils/oobe`（`OOBE_COMPLETED_KEY`、`OOBE_GUIDE_COMPLETED_KEY`）、`@/stores/guidePreview`（`setGuidePreviewActive`）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
@@ -37,9 +37,9 @@
 - **揭开的缓动是 `easeInOutCubic`**，不是 `easeOutCubic`。`easeOutCubic` 会把大部分进度压在前 1/3 的时间里（x=0.33 时就已到 70%），哪怕把入场时长设成 3 秒，Logo 也只花约 1.2 秒就画完了，剩下 1.8 秒是「画完的 Logo 干站着」，看起来像卡住。`easeInOutCubic` 起步慢、中段快、收尾慢，位移在整段时间里铺开，看上去才是「一笔画完 3 秒」。名称入场仍用 `easeOutCubic`（它有明确的开始时刻，要利落）。
 - **名称与右下角进度区的入场跑在同一条 rAF 时间轴上**（不是另起一套 Web Animations），阶段先后因此是显式的：名称在 **3000ms**（`NAME_START_MS`）开始入场、**5000ms** 播完（与 Logo 的最后 1000ms 重叠，读起来是「Logo 还在收尾，名字已经浮上来了」）；淡入 + 轻微上移 + 字距从 `0.18em` 收紧到 `-0.015em`（读起来像「字被写出来再落定」）；代号与名称同步淡入 + 轻微上移；署名比名称晚 150ms 淡入；右下角进度区比名称晚 100ms 淡入 + 上移。
 - **细线（幕布边缘）是从零长出来的**：它的 dash 长度也纳入时间轴，起始为 0（什么都看不见），在最初 420ms 内长到 90 个单位。于是「线从 Logo 中心冒出来」是连续的，而不是啪地一下蹦出一截线头。`startupProgress.ts` 汇总启动任务、仪表板首载、角色数据 IPC 与公告/背景加载，在请求静稳 650ms 后**等动画末帧站住**再淡出 Splash（420ms crossfade）交给 React；初始化配置异常时保留 Splash 并显示错误文案与 `#startup-splash-error` 操作面板（导出诊断日志/打开日志目录/重新加载）；45 秒超时同样停止加载并展示未完成请求数。
-- 渲染后的四个延时副作用：`loadAllCards()` 立即执行注册启动处理器（main.tsx:95），随后 `setTimeout 0` 调用 `CardStartupService.runAll()`（main.tsx:96-98）；`setTimeout 3000` 调用 `checkAndNotify()` 自动检查更新（仅在 `!needsOobe` 时执行，main.tsx:133-138；未完成 OOBE 时改由进入主界面后的 `<UpdateChecker>` 触发）；`setTimeout 5000` 读取 `tray_user_role_id`，命中时调用 `refreshTrayUserData(trayRoleId)`（main.tsx:106-115）推送托盘数据。
+- 渲染后的四个延时副作用：`loadAllCards()` 立即执行注册启动处理器（main.tsx:95），随后 `setTimeout 0` 调用 `CardStartupService.runAll()`（main.tsx:96-98）；`setTimeout 3000` 调用 `checkAndNotify()` 自动检查更新（仅在 `!needsOobe` 时执行，main.tsx:133-138；未完成 OOBE 时改由进入主界面后的 `<UpdateChecker>` 触发）；`setTimeout 4500` 调用 `checkAnnouncements()` 拉取运营公告（main.tsx:158-161，仅在 `!needsOobe` 时执行；urgent 弹窗由 `AnnouncementHost` 消费、info 进消息中心，详见 [`utils_services_b.md`](utils_services_b.md)）；`setTimeout 5000` 读取 `tray_user_role_id`，命中时调用 `refreshTrayUserData(trayRoleId)`（main.tsx:106-115）推送托盘数据。
 - 托盘数据不再在本文件组装：字段映射（含 `accountLevel` 游戏账号等级）全部下沉到 `@/utils/trayService`（main.tsx:16），本文件只在启动后触发一次刷新，因此 `invoke`/`roleDataService`/`getAccounts` 已不再直接出现在此。
-- 魔数：3000（更新检查延迟 ms）、5000（托盘数据拉取延迟 ms）、0（启动任务延迟 ms）；进度/主题色阶键名 50–900 为 Tailwind 风格约定；OOBE 期间不执行启动更新检查，避免引导页背后弹出更新提示。
+- 魔数：3000（更新检查延迟 ms）、4500（公告检查延迟 ms，保证 Splash 已收起）、5000（托盘数据拉取延迟 ms）、0（启动任务延迟 ms）；进度/主题色阶键名 50–900 为 Tailwind 风格约定；OOBE 期间不执行启动更新检查，避免引导页背后弹出更新提示。
 - `index.html` 的启动动画遵循 `prefers-reduced-motion`（`reduced` 时揭开直接跳到末帧、不做收拢位移，名称与进度区直接显示；转圈动画放慢到 3s），静态启动文案先按浏览器语言显示，配置读取后切换为应用保存语言。另有 30 秒静态兜底计时器 `window.__endprotocolBootTimer`：若前端模块脚本未执行（加载/语法错误），静态展示「启动超时」与重新加载按钮；`main.tsx` 一旦执行即清除该计时器，改由 `armStartupTimeout` 的 45 秒看门狗接管。
 - `index.html` 的启动动画**核心入场固定 3000ms**，默认总时长 3600ms（可配置 3000–6000ms，0 关闭）**只决定末帧停留多久**。配置是异步读到的（内联脚本先于 React 执行），若让总时长影响揭开过程，姗姗来迟的值就会造成跳变或变速；`setDuration(0)` 则立刻隐藏 Logo、名称与进度区并结束动画（相当于关闭启动动画）。
 - 右下角的加载指示器是一个**纯 CSS 的常转圆环**（`@keyframes startup-splash-spin`，1.1s 匀速无限循环，一段 26/100 的短弧绕圆心旋转），**不表示具体进度**，因此既没有百分比读数，也不设 `role="progressbar"`（那会让读屏软件报一个假的百分比）。匀速旋转本就不是缓动驱动的，所以用 CSS animation 而不是 JS 时间轴。
@@ -104,14 +104,14 @@
 **备注**：疑似死代码（未被任何入口 import），后续 Agent 若要清理可整体删除，但需先全局确认无引用。
 
 ## `src/provider.tsx`
-**职责**：应用级 UI 基础设施的组合层：最外层错误边界 + 崩溃/API 熔断提示宿主 + 全局弹窗宿主（全局 Alert、确认对话框、**应用更新弹窗**），子内容包在其中。
+**职责**：应用级 UI 基础设施的组合层：最外层错误边界 + 崩溃/API 熔断提示宿主 + 全局弹窗宿主（全局 Alert、确认对话框、**应用更新弹窗**、**urgent 公告弹窗**），子内容包在其中。
 **导出**：`Provider`（provider.tsx:11）。
-**主要依赖**：`@/components/ui/error-boundary`（ErrorBoundary）、`@/components/ui/global-error-fallback`（GlobalErrorFallback）、`@/components/ui/global-alert`（仅工具函数，提示写入消息队列；不再挂载 Host）、`@/components/ui/confirm-dialog`（ConfirmDialogHost）、`@/components/crash-report-host`（CrashReportHost）、`@/components/update-dialog-host`（UpdateDialogHost）。
+**主要依赖**：`@/components/ui/error-boundary`（ErrorBoundary）、`@/components/ui/global-error-fallback`（GlobalErrorFallback）、`@/components/ui/global-alert`（仅工具函数，提示写入消息队列；不再挂载 Host）、`@/components/ui/confirm-dialog`（ConfirmDialogHost）、`@/components/crash-report-host`（CrashReportHost）、`@/components/update-dialog-host`（UpdateDialogHost）、`@/components/announcement-host`（AnnouncementHost）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
 | `ProviderProps`（接口） | provider.tsx:6 | `children: React.ReactNode` |
-| `Provider` | provider.tsx:11-27 | 结构：`ErrorBoundary(fallback=(error) => <GlobalErrorFallback error={error}/>)` 内依次渲染 `ConfirmDialogHost`、`CrashReportHost`、`UpdateDialogHost`、`children` |
+| `Provider` | provider.tsx:12-30 | 结构：`ErrorBoundary(fallback=(error) => <GlobalErrorFallback error={error}/>)` 内依次渲染 `ConfirmDialogHost`、`CrashReportHost`、`UpdateDialogHost`、`AnnouncementHost`、`children` |
 
 **备注**：仅在 `main.tsx` 中被使用，包在 `BrowserRouter` 内、`App` 外。**`UpdateDialogHost` 必须留在这一层**——消息中心的「立即更新」是全局入口，而设置页是路由懒加载、离开即卸载，挂在页面里的更新弹窗会让该按钮在非设置页时无人接收（见 [`components_settings_panels.md`](components_settings_panels.md#srccomponentsupdate-dialog-hosttsx)）。
 

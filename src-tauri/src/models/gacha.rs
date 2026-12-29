@@ -51,7 +51,7 @@ pub struct GachaRecordData {
 }
 
 /// 单条抽卡记录
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct GachaRecord {
     /// draw / gift_intel_book
@@ -168,7 +168,7 @@ pub struct GachaWeaponRecordData {
 }
 
 /// 单条武器寻访记录
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct GachaWeaponRecord {
     /// draw
@@ -237,7 +237,7 @@ pub struct SavedGachaData {
 }
 
 /// 卡池信息（名称、所属类型）
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct GachaPoolInfo {
     pub pool_name: String,

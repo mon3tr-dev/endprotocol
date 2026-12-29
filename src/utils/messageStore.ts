@@ -65,6 +65,8 @@ export interface AppMessage {
   tag?: string;
   actions?: AppMessageAction[];
   dismissable?: boolean;
+  /** `true` 时 `MessageCard` 用 Markdown 渲染 `body`（当前仅运营公告使用）。 */
+  bodyMarkdown?: boolean;
   /**
    * ⚠️ 消息不再承载**进度**。
    *

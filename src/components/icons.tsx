@@ -10,6 +10,7 @@ import {
   Folder,
   Calendar,
   Bell,
+  Megaphone,
   Settings,
   User,
   Search,
@@ -97,6 +98,7 @@ export const BookmarkIcon = createMorphIcon(Bookmark);
 export const TagIcon = createMorphIcon(Tag);
 export const FolderIcon = createMorphIcon(Folder);
 export const BellIcon = createMorphIcon(Bell);
+export const MegaphoneIcon = createMorphIcon(Megaphone);
 export const PlusIcon = createMorphIcon(Plus);
 export const CheckIcon = createMorphIcon(Check);
 export const ChevronLeftIcon = createMorphIcon(ChevronLeft);

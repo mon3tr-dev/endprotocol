@@ -202,3 +202,42 @@ pub async fn cloud_get_checkin(
 ) -> Result<serde_json::Value, String> {
     state.get_checkin(&run_id).await.map_err(map_error)
 }
+
+/// 列出本地角色与云端抽卡记录摘要（客户端同步面板使用）。
+#[tauri::command]
+pub async fn cloud_gacha_roles(state: CloudState<'_>) -> Result<serde_json::Value, String> {
+    state.gacha_roles().await.map_err(map_error)
+}
+
+/// 上传本地抽卡记录到云端（追加合并，不删除云端已有记录）。
+#[tauri::command]
+pub async fn cloud_gacha_upload(
+    state: CloudState<'_>,
+    role_key: String,
+) -> Result<serde_json::Value, String> {
+    state.gacha_upload(&role_key).await.map_err(map_error)
+}
+
+/// 下载云端抽卡记录并覆盖本地文件。
+#[tauri::command]
+pub async fn cloud_gacha_download(
+    state: CloudState<'_>,
+    role_key: String,
+) -> Result<serde_json::Value, String> {
+    state.gacha_download(&role_key).await.map_err(map_error)
+}
+
+/// 双向对比同步抽卡记录：比较本地与远端哪一份更新并覆盖较旧的一方。
+/// `preference`（`"cloud"`/`"local"`）为自动同步的方向偏好，仅在双方存在
+/// 冲突/分歧时决定权威侧；某一边明显更新时仍以新覆盖旧。
+#[tauri::command]
+pub async fn cloud_gacha_sync(
+    state: CloudState<'_>,
+    role_key: String,
+    preference: Option<String>,
+) -> Result<serde_json::Value, String> {
+    state
+        .gacha_sync(&role_key, preference.as_deref())
+        .await
+        .map_err(map_error)
+}

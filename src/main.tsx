@@ -12,6 +12,7 @@ import { CardStartupService } from "@/cards/startup-service";
 import { loadAllCards } from "@/components/cards/registry/loader";
 import { initOverlayScrollbar } from "@/utils/overlayScrollbar";
 import { checkAndNotify } from "@/utils/updateService";
+import { checkAnnouncements } from "@/utils/announcementService";
 import logger from "@/utils/logger";
 import { initLogSettings } from "@/utils/logSettings";
 import { refreshTrayUserData } from "@/utils/trayService";
@@ -153,6 +154,10 @@ Promise.all([
     setTimeout(() => {
       checkAndNotify();
     }, 3000);
+    // 运营公告：稍晚于更新检查，确保 Splash 已收起、urgent 弹窗不被过场遮挡
+    setTimeout(() => {
+      void checkAnnouncements();
+    }, 4500);
   }
 
   // Fetch tray user data on startup

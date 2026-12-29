@@ -14,6 +14,9 @@ use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::services::cloud_gacha::{
+    self, LocalGachaData, LocalRole, RemoteGachaDataset, SyncConflict,
+};
 use crate::services::config_service::ConfigService;
 use crate::utils::{http_client, AppError};
 use crate::{log_info, log_warn};
@@ -487,6 +490,10 @@ impl CloudService {
                         .get("cloudSign")
                         .and_then(Value::as_bool)
                         .unwrap_or(true);
+                    let u8_authorized = role_obj
+                        .get("u8Authorized")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
                     roles.push(json!({
                         "roleId": role_id,
                         "serverId": server_id,
@@ -495,6 +502,7 @@ impl CloudService {
                         "level": level,
                         "bindingUid": binding_uid,
                         "cloudSign": cloud_sign,
+                        "u8Authorized": u8_authorized,
                     }));
                 }
             }
@@ -519,9 +527,21 @@ impl CloudService {
                 })
                 .unwrap_or_else(|| user_id.to_string());
 
+            // 账号头像（森空岛个人头像 URL）随云端配置一并上传，供网页控制台角色列表展示。
+            let user_avatar = value
+                .pointer("/user_info/avatar")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|url| {
+                    let lower = url.to_ascii_lowercase();
+                    lower.starts_with("https://") || lower.starts_with("http://")
+                })
+                .unwrap_or("");
+
             accounts.push(json!({
                 "userId": user_id,
                 "nickname": user_nickname,
+                "avatar": user_avatar,
                 "cred": cred,
                 "token": token,
                 "hytoken": hytoken,
@@ -772,6 +792,388 @@ impl CloudService {
         self.authed_json(Method::GET, &path, None).await
     }
 
+    /* ------------------------------ 抽卡记录同步 ------------------------------ */
+
+    fn local_gacha_role(&self, role_key: &str) -> Result<LocalRole, AppError> {
+        let key = role_key.trim();
+        if key.is_empty() {
+            return Err(AppError::ValidationError {
+                message: "缺少角色标识".to_string(),
+            });
+        }
+        let all = self.lock_config()?.get_all();
+        cloud_gacha::collect_local_roles(&all)
+            .into_iter()
+            .find(|role| role.role_key == key)
+            .ok_or_else(|| AppError::ValidationError {
+                message: format!("本地找不到角色 {key}，请先在 EndProtocol 中登录该角色"),
+            })
+    }
+
+    fn require_gacha_role(&self, role_key: &str) -> Result<LocalRole, AppError> {
+        let role = self.local_gacha_role(role_key)?;
+        if !role.authorized {
+            return Err(AppError::ValidationError {
+                message: "该角色未开启抽卡记录授权，请先在账号管理中开启后再同步".to_string(),
+            });
+        }
+        Ok(role)
+    }
+
+    fn gacha_role_path(role_key: &str) -> String {
+        format!("/api/v1/gacha/roles/{}", urlencoding::encode(role_key))
+    }
+
+    fn parse_remote_dataset(response: &Value) -> Result<Option<RemoteGachaDataset>, AppError> {
+        match response.get("dataset") {
+            None | Some(Value::Null) => Ok(None),
+            Some(value) => serde_json::from_value(value.clone())
+                .map(Some)
+                .map_err(|error| AppError::ApiError {
+                    code: 500,
+                    message: format!("云端抽卡数据格式无法解析: {error}"),
+                }),
+        }
+    }
+
+    fn persist_remote_dataset(
+        role: &LocalRole,
+        dataset: &RemoteGachaDataset,
+    ) -> Result<LocalGachaData, AppError> {
+        let local = dataset.to_local(&role.game);
+        cloud_gacha::save_local(role, &local)?;
+        Ok(local)
+    }
+
+    /// 列出本地角色与云端抽卡记录摘要（用于客户端同步面板）。
+    pub async fn gacha_roles(&self) -> Result<Value, AppError> {
+        let all = self.lock_config()?.get_all();
+        let local_roles = cloud_gacha::collect_local_roles(&all);
+        let cloud_list = self
+            .authed_json(Method::GET, "/api/v1/gacha", None)
+            .await?;
+        let mut cloud_map: std::collections::BTreeMap<String, Value> =
+            std::collections::BTreeMap::new();
+        if let Some(rows) = cloud_list.get("data").and_then(Value::as_array) {
+            for row in rows {
+                if let Some(key) = row.get("roleKey").and_then(Value::as_str) {
+                    cloud_map.insert(key.to_string(), row.clone());
+                }
+            }
+        }
+
+        let mut seen = std::collections::HashSet::new();
+        let mut entries = Vec::new();
+        for role in &local_roles {
+            seen.insert(role.role_key.clone());
+            let local_stats = cloud_gacha::load_local(role).ok();
+            let cloud = cloud_map.get(&role.role_key);
+            entries.push(json!({
+                "roleKey": role.role_key,
+                "roleId": role.role_id,
+                "game": role.game,
+                "nickname": role.nickname,
+                "authorized": role.authorized,
+                "localAvailable": true,
+                "localRecordCount": local_stats.as_ref().map(|d| d.records.len()).unwrap_or(0),
+                "localWeaponRecordCount": local_stats.as_ref().map(|d| d.weapon_records.len()).unwrap_or(0),
+                "localLastSyncTime": local_stats.as_ref().and_then(|d| d.last_sync_time),
+                "cloudRevision": cloud.and_then(|c| c.get("revision")).cloned().unwrap_or(json!(0)),
+                "cloudRecordCount": cloud.and_then(|c| c.get("recordCount")).cloned().unwrap_or(json!(0)),
+                "cloudWeaponRecordCount": cloud.and_then(|c| c.get("weaponRecordCount")).cloned().unwrap_or(json!(0)),
+                "cloudLastSyncTime": cloud.and_then(|c| c.get("lastSyncTime")).cloned().unwrap_or(Value::Null),
+                "cloudUpdatedAt": cloud.and_then(|c| c.get("updatedAt")).cloned().unwrap_or(Value::Null),
+                "cloudUpdatedBy": cloud.and_then(|c| c.get("updatedBy")).cloned().unwrap_or(Value::Null),
+            }));
+        }
+        // 云端存在但本地配置已不存在的角色也列出来（仅可查看，无法写入本地）。
+        for (key, row) in &cloud_map {
+            if seen.contains(key) {
+                continue;
+            }
+            entries.push(json!({
+                "roleKey": key,
+                "roleId": row.get("roleId").cloned().unwrap_or(Value::Null),
+                "game": row.get("game").cloned().unwrap_or(Value::Null),
+                "nickname": row.get("nickname").cloned().unwrap_or(Value::Null),
+                "authorized": false,
+                "localAvailable": false,
+                "localRecordCount": 0,
+                "localWeaponRecordCount": 0,
+                "localLastSyncTime": Value::Null,
+                "cloudRevision": row.get("revision").cloned().unwrap_or(json!(0)),
+                "cloudRecordCount": row.get("recordCount").cloned().unwrap_or(json!(0)),
+                "cloudWeaponRecordCount": row.get("weaponRecordCount").cloned().unwrap_or(json!(0)),
+                "cloudLastSyncTime": row.get("lastSyncTime").cloned().unwrap_or(Value::Null),
+                "cloudUpdatedAt": row.get("updatedAt").cloned().unwrap_or(Value::Null),
+                "cloudUpdatedBy": row.get("updatedBy").cloned().unwrap_or(Value::Null),
+            }));
+        }
+        Ok(json!({ "roles": entries }))
+    }
+
+    /// 将本地抽卡记录上传到云端（追加上传，不删除云端已有记录）。
+    pub async fn gacha_upload(&self, role_key: &str) -> Result<Value, AppError> {
+        let role = self.require_gacha_role(role_key)?;
+        let local = cloud_gacha::load_local(&role)?;
+        if local.total_records() == 0 {
+            return Err(AppError::ValidationError {
+                message: "本地没有该角色的抽卡记录，请先在客户端同步抽卡记录".to_string(),
+            });
+        }
+        let body = cloud_gacha::upload_payload(&local, "client", false);
+        let response = self
+            .authed_json(
+                Method::PUT,
+                &Self::gacha_role_path(&role.role_key),
+                Some(body),
+            )
+            .await?;
+        log_info!(
+            "[cloud] gacha uploaded: role={}, records={}",
+            role.role_key,
+            local.total_records()
+        );
+        Ok(json!({
+            "mode": "upload",
+            "roleKey": role.role_key,
+            "summary": response.get("summary").cloned().unwrap_or(Value::Null),
+            "merge": response.get("merge").cloned().unwrap_or(Value::Null),
+        }))
+    }
+
+    /// 直接下载云端抽卡记录并覆盖本地文件。
+    pub async fn gacha_download(&self, role_key: &str) -> Result<Value, AppError> {
+        let role = self.local_gacha_role(role_key)?;
+        let response = self
+            .authed_json(
+                Method::GET,
+                &Self::gacha_role_path(&role.role_key),
+                None,
+            )
+            .await?;
+        let Some(dataset) = Self::parse_remote_dataset(&response)? else {
+            return Err(AppError::ValidationError {
+                message: "云端还没有该角色的抽卡记录".to_string(),
+            });
+        };
+        let saved = Self::persist_remote_dataset(&role, &dataset)?;
+        log_info!(
+            "[cloud] gacha downloaded: role={}, records={}",
+            role.role_key,
+            saved.total_records()
+        );
+        Ok(json!({
+            "mode": "download",
+            "roleKey": role.role_key,
+            "summary": response.get("summary").cloned().unwrap_or(Value::Null),
+            "recordCount": saved.records.len(),
+            "weaponRecordCount": saved.weapon_records.len(),
+            "lastSyncTime": saved.last_sync_time,
+        }))
+    }
+
+    /// 双向对比同步：读取本地与远端各一次，判断哪一份更新并覆盖较旧的一方。
+    ///
+    /// - 本地更新（记录更多或 `lastSyncTime` 更大）：以「并集 + 本地值优先」覆盖云端，
+    ///   冲突字段采用本地值（服务端 `merge.conflicts` 标记 `overwritten`）；
+    /// - 云端更新且本地无独有记录：直接用云端覆盖本地；
+    /// - 云端更新但本地有云端缺失的记录（异常分歧）：补传本地独有记录，云端已有值优先；
+    /// - 两侧一致：仅同步卡池表 / `lastSyncTime` 等元数据；
+    /// - 任何同 `seqId` 内容不同的记录都会在 `conflicts` 中返回，供调用方提示用户。
+    ///
+    /// `preference`（`"cloud"` / `"local"`，自动同步时由客户端按设置传入）：
+    /// - 某一边**明显更新**（newer 判定不为 equal、无同 seqId 内容冲突、且不是两侧
+    ///   各有独有记录的分歧）时以新覆盖旧，**绕过**偏好；
+    /// - 存在冲突/分歧时由偏好决定权威侧：`cloud` 用云端整体覆盖本地，
+    ///   `local` 以本地值优先合并上传。
+    pub async fn gacha_sync(
+        &self,
+        role_key: &str,
+        preference: Option<&str>,
+    ) -> Result<Value, AppError> {
+        let role = self.require_gacha_role(role_key)?;
+        let local = cloud_gacha::load_local(&role)?;
+        let path = Self::gacha_role_path(&role.role_key);
+        let response = self.authed_json(Method::GET, &path, None).await?;
+
+        // 云端还没有该角色的数据集：把本地作为初始版本上传。
+        let Some(remote) = Self::parse_remote_dataset(&response)? else {
+            if local.total_records() == 0 {
+                return Err(AppError::ValidationError {
+                    message: "本地与云端都没有该角色的抽卡记录，请先在客户端同步抽卡记录"
+                        .to_string(),
+                });
+            }
+            let body = cloud_gacha::upload_payload(&local, "client", false);
+            let uploaded = self
+                .authed_json(Method::PUT, &path, Some(body))
+                .await?;
+            if let Some(dataset) = Self::parse_remote_dataset(&uploaded)? {
+                Self::persist_remote_dataset(&role, &dataset)?;
+            }
+            log_info!("[cloud] gacha sync: initial upload role={}", role.role_key);
+            return Ok(json!({
+                "mode": "upload",
+                "roleKey": role.role_key,
+                "newer": "local",
+                "summary": uploaded.get("summary").cloned().unwrap_or(Value::Null),
+                "merge": uploaded.get("merge").cloned().unwrap_or(Value::Null),
+                "conflicts": [],
+            }));
+        };
+
+        let outcome = cloud_gacha::compare_and_merge(&role.game, &local, &remote);
+        let remote_local = remote.to_local(&role.game);
+        let local_total = local.total_records();
+        let remote_total = remote_local.total_records();
+        let local_only = outcome.local_only_records + outcome.local_only_weapon_records;
+        let remote_only = outcome.remote_only_records + outcome.remote_only_weapon_records;
+
+        let newer = if local_total > remote_total {
+            "local"
+        } else if remote_total > local_total {
+            "remote"
+        } else if local.last_sync_time > remote_local.last_sync_time {
+            "local"
+        } else if remote_local.last_sync_time > local.last_sync_time {
+            "remote"
+        } else {
+            "equal"
+        };
+
+        // 偏好只在「不是明显新旧」时接管：同 seqId 内容冲突，或两侧各自持有独有记录。
+        let ambiguous = !outcome.conflicts.is_empty() || (local_only > 0 && remote_only > 0);
+        let preference = preference.filter(|p| matches!(*p, "cloud" | "local"));
+        let forced = ambiguous && preference.is_some();
+        let authority: &str = match preference {
+            Some("cloud") if ambiguous => "remote",
+            Some("local") if ambiguous => "local",
+            _ => newer,
+        };
+
+        // 1) 以本地为权威：用「并集 + 本地值优先」覆盖云端，并写回本地（含云端独有卡池/记录）。
+        if authority == "local" {
+            let mut body = cloud_gacha::upload_payload(&outcome.merged, "client", true);
+            body["conflictPolicy"] = json!("incoming");
+            let uploaded = self
+                .authed_json(Method::PUT, &path, Some(body))
+                .await?;
+            if let Some(dataset) = Self::parse_remote_dataset(&uploaded)? {
+                Self::persist_remote_dataset(&role, &dataset)?;
+            } else {
+                cloud_gacha::save_local(&role, &outcome.merged)?;
+            }
+            log_info!(
+                "[cloud] gacha sync: local -> cloud role={}, records={}, conflicts={}, forced={}",
+                role.role_key,
+                local_total,
+                outcome.conflicts.len(),
+                forced
+            );
+            return Ok(json!({
+                "mode": "upload",
+                "roleKey": role.role_key,
+                "newer": newer,
+                "authority": authority,
+                "summary": uploaded.get("summary").cloned().unwrap_or(Value::Null),
+                "merge": uploaded.get("merge").cloned().unwrap_or(Value::Null),
+                "conflicts": conflicts_json(&outcome.conflicts, "incoming"),
+            }));
+        }
+
+        // 2) 以云端为权威
+        if authority == "remote" {
+            if local_only == 0 || forced {
+                // 本地是云端的子集（或偏好强制以云端为准）：直接用云端覆盖本地。
+                let saved = Self::persist_remote_dataset(&role, &remote)?;
+                log_info!(
+                    "[cloud] gacha sync: cloud -> local role={}, records={}, forced={}",
+                    role.role_key,
+                    saved.total_records(),
+                    forced
+                );
+                return Ok(json!({
+                    "mode": "download",
+                    "roleKey": role.role_key,
+                    "newer": newer,
+                    "authority": authority,
+                    "summary": response.get("summary").cloned().unwrap_or(Value::Null),
+                    "recordCount": saved.records.len(),
+                    "weaponRecordCount": saved.weapon_records.len(),
+                    "lastSyncTime": saved.last_sync_time,
+                    "merge": Value::Null,
+                    "conflicts": conflicts_json(&outcome.conflicts, "remote"),
+                }));
+            }
+            // 云端更新但本地仍有云端缺失的记录（异常分歧）：补传本地独有记录，云端已有值优先。
+            let body = cloud_gacha::upload_payload(&local, "client", false);
+            let uploaded = self
+                .authed_json(Method::PUT, &path, Some(body))
+                .await?;
+            if let Some(dataset) = Self::parse_remote_dataset(&uploaded)? {
+                Self::persist_remote_dataset(&role, &dataset)?;
+            }
+            log_info!(
+                "[cloud] gacha sync: merge anomaly role={}, localOnly={}",
+                role.role_key,
+                local_only
+            );
+            return Ok(json!({
+                "mode": "merged",
+                "roleKey": role.role_key,
+                "newer": newer,
+                "authority": authority,
+                "summary": uploaded.get("summary").cloned().unwrap_or(Value::Null),
+                "merge": uploaded.get("merge").cloned().unwrap_or(Value::Null),
+                "conflicts": conflicts_json(&outcome.conflicts, "existing"),
+            }));
+        }
+
+        // 3) 记录一致（数量与同步时间相同）：只同步元数据（卡池表 / lastSyncTime）。
+        let local_stale = local.pools != outcome.merged.pools
+            || local.weapon_pools != outcome.merged.weapon_pools
+            || local.last_sync_time != outcome.merged.last_sync_time;
+        let upload_needed = outcome.metadata_merged
+            || outcome.merged.last_sync_time != remote_local.last_sync_time
+            || local_only > 0
+            || remote_only > 0;
+
+        if upload_needed {
+            let mut body = cloud_gacha::upload_payload(&outcome.merged, "client", false);
+            body["conflictPolicy"] = json!("incoming");
+            let uploaded = self
+                .authed_json(Method::PUT, &path, Some(body))
+                .await?;
+            if let Some(dataset) = Self::parse_remote_dataset(&uploaded)? {
+                Self::persist_remote_dataset(&role, &dataset)?;
+            } else if local_stale {
+                cloud_gacha::save_local(&role, &outcome.merged)?;
+            }
+            return Ok(json!({
+                "mode": "merged",
+                "roleKey": role.role_key,
+                "newer": newer,
+                "authority": authority,
+                "summary": uploaded.get("summary").cloned().unwrap_or(Value::Null),
+                "merge": uploaded.get("merge").cloned().unwrap_or(Value::Null),
+                "conflicts": conflicts_json(&outcome.conflicts, "incoming"),
+            }));
+        }
+        if local_stale {
+            cloud_gacha::save_local(&role, &outcome.merged)?;
+        }
+        Ok(json!({
+            "mode": "upToDate",
+            "roleKey": role.role_key,
+            "newer": newer,
+            "authority": authority,
+            "summary": response.get("summary").cloned().unwrap_or(Value::Null),
+            "merge": Value::Null,
+            "conflicts": [],
+        }))
+    }
+
     async fn authed_json(
         &self,
         method: Method,
@@ -844,6 +1246,22 @@ impl CloudService {
         }
         Err(parse_api_error(status.as_u16() as i32, &text))
     }
+}
+
+fn conflicts_json(conflicts: &[SyncConflict], resolution: &str) -> Value {
+    Value::Array(
+        conflicts
+            .iter()
+            .map(|conflict| {
+                json!({
+                    "kind": conflict.kind,
+                    "seqId": conflict.seq_id,
+                    "fields": conflict.fields,
+                    "resolution": resolution,
+                })
+            })
+            .collect(),
+    )
 }
 
 fn normalize_sync_game(game: &str) -> &'static str {

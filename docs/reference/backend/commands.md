@@ -201,6 +201,10 @@
 | `cloud_sync_overwrite_local` | commands/cloud.rs:173 | `state`、`account_service` | `Result<serde_json::Value, String>` | `CloudService::sync_overwrite_local`，随后清空账号缓存 |
 | `cloud_list_checkins` | commands/cloud.rs:184 | `state`、`limit?`、`offset?`、`kind?`、`status?` | `Result<serde_json::Value, String>` | `CloudService::list_checkins` |
 | `cloud_get_checkin` | commands/cloud.rs:199 | `state`、`run_id: String` | `Result<serde_json::Value, String>` | `CloudService::get_checkin` |
+| `cloud_gacha_roles` | commands/cloud.rs:208 | `state` | `Result<serde_json::Value, String>` | `CloudService::gacha_roles`（本地角色 + 云端抽卡摘要） |
+| `cloud_gacha_upload` | commands/cloud.rs:214 | `state`、`role_key: String` | `Result<serde_json::Value, String>` | `CloudService::gacha_upload` |
+| `cloud_gacha_download` | commands/cloud.rs:223 | `state`、`role_key: String` | `Result<serde_json::Value, String>` | `CloudService::gacha_download` |
+| `cloud_gacha_sync` | commands/cloud.rs:234 | `state`、`role_key: String`、`preference: Option<String>`（`"cloud"`/`"local"` 方向偏好） | `Result<serde_json::Value, String>` | `CloudService::gacha_sync`（对比本地与远端并覆盖较旧一方；一侧明显更新时偏好不生效，仅冲突/分歧时按偏好决定权威侧） |
 | `browser_go_back` | commands/browser.rs:36 | `app: AppHandle<R>`、`webview_label: String` | `Result<(), String>` | `app.get_webview(label)` → `webview.eval("window.history.back();")` |
 | `browser_go_forward` | commands/browser.rs:48 | `app`、`webview_label: String` | `Result<(), String>` | `webview.eval("window.history.forward();")` |
 | `browser_reload` | commands/browser.rs:63 | `app`、`webview_label: String` | `Result<(), String>` | `webview.reload()`（重跑初始化脚本并触发 on_page_load） |
@@ -1437,7 +1441,7 @@ Tauri 的 `emit` 每次调用就是一次 webview 的 `evaluate_script`：序列
 
 ## `src-tauri/src/commands/cloud.rs`
 
-**职责**：EndProtocol Cloud 的 IPC 门面（206 行 / 18 个命令）。除 `cloud_get_config` 为同步读取配置外，其余均为 async，统一把 `AppError` 经 `map_error` → `error_message` 转为单行 `String` 错误；服务本体见 [`services_cloud.md`](services_cloud.md)。`CloudState<'a> = State<'a, Arc<CloudService>>`。
+**职责**：EndProtocol Cloud 的 IPC 门面（237 行 / 22 个命令）。除 `cloud_get_config` 为同步读取配置外，其余均为 async，统一把 `AppError` 经 `map_error` → `error_message` 转为单行 `String` 错误；服务本体见 [`services_cloud.md`](services_cloud.md)。`CloudState<'a> = State<'a, Arc<CloudService>>`。
 
 | 命令 | 位置 | 参数（除 `state`） | 底层调用 | 返回 |
 |---|---|---|---|---|
@@ -1459,8 +1463,12 @@ Tauri 的 `emit` 每次调用就是一次 webview 的 `evaluate_script`：序列
 | `cloud_sync_overwrite_local` | :173 | `account_service`（注入） | `sync_overwrite_local`，随后 `AccountService::clear_all_account_caches` | `Result<Value, String>` |
 | `cloud_list_checkins` | :184 | `limit?, offset?, kind?, status?` | `list_checkins` | `Result<Value, String>` |
 | `cloud_get_checkin` | :199 | `run_id` | `get_checkin` | `Result<Value, String>` |
+| `cloud_gacha_roles` | :208 | — | `gacha_roles` | `Result<Value, String>` |
+| `cloud_gacha_upload` | :214 | `role_key` | `gacha_upload` | `Result<Value, String>` |
+| `cloud_gacha_download` | :223 | `role_key` | `gacha_download` | `Result<Value, String>` |
+| `cloud_gacha_sync` | :234 | `role_key`、`preference` | `gacha_sync`（对比同步并覆盖较旧一方；`preference` 仅冲突/分歧时决定权威侧） | `Result<Value, String>` |
 
-**备注**：参数命名按 Tauri 约定使用 snake_case，前端 `cloudService.ts` 通过 `invoke(command, args)` 传入对应的 camelCase 键；18 个命令全部在 `lib.rs` 的 `generate_handler!` 中注册，`CloudService` 作为 `Arc<CloudService>` managed state 注入。管理员/浏览器控制台不提供上传入口，上传仅经 `cloud_upload_data`；覆盖本地的完整云端配置经 `cloud_sync_overwrite_local` 读取。
+**备注**：参数命名按 Tauri 约定使用 snake_case，前端 `cloudService.ts` 通过 `invoke(command, args)` 传入对应的 camelCase 键；22 个命令全部在 `lib.rs` 的 `generate_handler!` 中注册，`CloudService` 作为 `Arc<CloudService>` managed state 注入。管理员/浏览器控制台不提供上传入口，上传仅经 `cloud_upload_data`；覆盖本地的完整云端配置经 `cloud_sync_overwrite_local` 读取。
 
 ---
 

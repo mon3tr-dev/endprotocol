@@ -21,6 +21,8 @@ export interface CloudUser {
   roleCount: number;
   createdAt: string;
   updatedAt: string;
+  /** 自定义头像 URL（相对路径，如 /api/v1/users/{id}/avatar?v=...；未上传为 null） */
+  avatarUrl?: string | null;
 }
 
 export interface CloudConfig {
@@ -410,4 +412,125 @@ export function cloudGetCheckin(
   runId: string,
 ): Promise<CloudResult<CloudRunDetailResponse>> {
   return call("getCheckin", "cloud_get_checkin", { runId });
+}
+
+/* ------------------------------ 抽卡记录同步 ------------------------------ */
+
+export interface CloudGachaRoleSummary {
+  roleKey: string;
+  roleId: string;
+  game: CloudGame;
+  nickname: string | null;
+  authorized: boolean;
+  localAvailable: boolean;
+  localRecordCount: number;
+  localWeaponRecordCount: number;
+  localLastSyncTime: number | null;
+  cloudRevision: number;
+  cloudRecordCount: number;
+  cloudWeaponRecordCount: number;
+  cloudLastSyncTime: number | null;
+  cloudUpdatedAt: string | null;
+  cloudUpdatedBy: string | null;
+}
+
+export interface CloudGachaRolesResponse {
+  roles: CloudGachaRoleSummary[];
+}
+
+export interface CloudGachaMergeConflict {
+  kind: "char" | "weapon";
+  seqId: string;
+  resolution: "existing" | "incoming" | "merged" | "remote";
+  fields?: string[];
+  overwritten?: boolean;
+}
+
+export interface CloudGachaMergeResult {
+  addedRecords: number;
+  addedWeaponRecords: number;
+  updatedRecords: number;
+  updatedWeaponRecords: number;
+  unchangedRecords: number;
+  unchangedWeaponRecords: number;
+  retainedExistingRecords: number;
+  retainedExistingWeaponRecords: number;
+  removedExistingRecords: number;
+  removedExistingWeaponRecords: number;
+  conflictCount: number;
+  conflicts: CloudGachaMergeConflict[];
+  conflictsTruncated: boolean;
+  replaced: boolean;
+  changed: boolean;
+}
+
+export interface CloudGachaSummary {
+  roleKey: string;
+  roleId: string;
+  game: CloudGame;
+  nickname: string | null;
+  revision: number;
+  recordCount: number;
+  weaponRecordCount: number;
+  lastSyncTime: number | null;
+  updatedAt: string | null;
+  updatedBy: "client" | "web" | null;
+}
+
+export interface CloudGachaUploadResponse {
+  mode: "upload";
+  roleKey: string;
+  summary: CloudGachaSummary | null;
+  merge: CloudGachaMergeResult | null;
+}
+
+export interface CloudGachaDownloadResponse {
+  mode: "download";
+  roleKey: string;
+  summary: CloudGachaSummary | null;
+  recordCount: number;
+  weaponRecordCount: number;
+  lastSyncTime: number | null;
+}
+
+export interface CloudGachaSyncResponse {
+  mode: "upload" | "download" | "merged" | "upToDate";
+  roleKey: string;
+  newer: "local" | "remote" | "equal";
+  /** 实际生效的权威侧；自动同步带方向偏好且双方冲突/分歧时可能不同于 `newer`。 */
+  authority?: "local" | "remote" | "equal";
+  summary: CloudGachaSummary | null;
+  merge: CloudGachaMergeResult | null;
+  conflicts: CloudGachaMergeConflict[];
+  recordCount?: number;
+  weaponRecordCount?: number;
+  lastSyncTime?: number | null;
+}
+
+export function cloudGachaRoles(): Promise<
+  CloudResult<CloudGachaRolesResponse>
+> {
+  return call("gachaRoles", "cloud_gacha_roles");
+}
+
+export function cloudGachaUpload(
+  roleKey: string,
+): Promise<CloudResult<CloudGachaUploadResponse>> {
+  return call("gachaUpload", "cloud_gacha_upload", { roleKey });
+}
+
+export function cloudGachaDownload(
+  roleKey: string,
+): Promise<CloudResult<CloudGachaDownloadResponse>> {
+  return call("gachaDownload", "cloud_gacha_download", { roleKey });
+}
+
+export function cloudGachaSync(
+  roleKey: string,
+  preference?: "cloud" | "local" | null,
+): Promise<CloudResult<CloudGachaSyncResponse>> {
+  return call("gachaSync", "cloud_gacha_sync", {
+    roleKey,
+    preference: preference ?? null,
+  });
 }

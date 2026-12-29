@@ -1269,7 +1269,8 @@ function syncBuiltinPlugins() {
     seen.add(id);
     const manifest = normalizeManifest(rawManifest, id);
     let record = records.get(id);
-    const enabled = enabledState[id] !== false;
+    // 内置插件随应用分发但默认不启用，须由用户在插件页显式开启。
+    const enabled = enabledState[id] === true;
     if (!record) {
       record = {
         id,

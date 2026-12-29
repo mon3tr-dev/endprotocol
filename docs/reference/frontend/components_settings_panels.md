@@ -370,6 +370,18 @@
 
 **备注**：**必须挂在 `provider.tsx`，不能放回 `pages/settings.tsx`**。路由是逐页挂载 `DashboardLayout` 的，设置页为 `lazy` 加载且离开即卸载；早先 `UpdateDialog` 与监听都写在设置页里，于是首页/其他页点消息里的「立即更新」时事件无人接收，按钮完全没反应。window 事件：监听 `openUpdateDialog`。
 
+## `src/components/announcement-host.tsx`
+**职责**：urgent 运营公告的**全局弹窗宿主**——订阅 `@/utils/announcementService` 的 urgent 队列，逐条以 `GlassModal` 强弹（不可点遮罩关闭，Esc/「我知道了」均计为已读并出队）。
+**导出**：`AnnouncementHost`。
+**主要依赖**：`react`（`useSyncExternalStore`）、`react-i18next`、`@/components/ui/glass`（`GlassModal`/`GlassButton`）、`@/components/icons`（`MegaphoneIcon`）、`@/components/plugin-readme`（`PluginReadme`）、`@/utils/announcementService`。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `AnnouncementHost`（export） | announcement-host.tsx:19 | 队列为空时返回 `null`；`current = queue[0]` 逐条展示 |
+| 弹窗结构 | announcement-host.tsx:29-52 | `GlassModal.Backdrop isDismissable={false} z-[105]` → `Container size="md"` → Header（Megaphone + 标题）/ Body（`PluginReadme` 渲染 Markdown 正文）/ Footer（`announcements.got_it` 确认） |
+
+**备注**：挂在 `provider.tsx`（与 `UpdateDialogHost` 同级）。`onOpenChange(false)`（Esc）同样调用 `acknowledgeUrgent` 计已读。正文为 Markdown，`PluginReadme` 内链接点击走应用内浏览器（`openInAppBrowser`）。i18n 键：`announcements.got_it`。数据与已读逻辑见 [`utils_services_b.md`](utils_services_b.md#srcutilsannouncementservicets)。
+
 ## `src/components/system-resource-settings.tsx`
 **职责**：全局设置页「系统资源卡片」分区，配置新增系统资源卡片/卡片组时的默认值。
 **导出**：`SystemResourceSettings`。

@@ -4,6 +4,7 @@ import type { TFunction } from "i18next";
 import { cn } from "@/lib/cn";
 import type { AppMessage } from "@/utils/messageStore";
 import { removeMessage, markRead, resolveMessageAction } from "@/utils/messageStore";
+import { PluginReadme } from "@/components/plugin-readme";
 
 type VisualType = "info" | "warn" | "urgent";
 
@@ -124,7 +125,13 @@ export function MessageCard({
           {msg.title}
         </p>
         {msg.body && bodyExpanded && (
-          <p className="text-[11px] text-muted mt-0.5 leading-relaxed whitespace-pre-line">{msg.body}</p>
+          msg.bodyMarkdown ? (
+            <div className="mt-0.5">
+              <PluginReadme markdown={msg.body} />
+            </div>
+          ) : (
+            <p className="text-[11px] text-muted mt-0.5 leading-relaxed whitespace-pre-line">{msg.body}</p>
+          )
         )}
         {compact && msg.body && (
           <button
