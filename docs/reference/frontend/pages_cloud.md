@@ -11,7 +11,7 @@
 | 概览 | `cloud` / `/cloud` | `page`（缺省） | 120 | `CloudPage` |
 | 设置 | `cloud-settings` / `/cloud/settings` | `settings` | 121 | `CloudSettingsPage` |
 
-两页均支持游戏 `endfield` / `arknights`。`manifest`（version `1.1.0`）含作者 `mon3tr-dev`、中英文名称/介绍、主页、`./icon.svg` 图标与 **`settingsPageId: "cloud-settings"`**——插件管理页据此在卡片上渲染「打开设置」按钮（`findPluginSettingsPage(info.id, info.manifest.settingsPageId)`）。`kind: "settings"` 的页面不进侧栏导航（registry 强制 `nav: false`），统一登记在「设置 → 插件设置」。图标 `icon.svg` 为透明背景、云朵 + 对勾描边线稿，描边使用 EndProtocol logo 配色渐变（`#4338ca → #6366f1 → #a78bfa`）。导航与路由均由插件系统动态生成（`navKey = plugin:cloud:cloud`）。
+两页均支持游戏 `endfield` / `arknights`。`apply(ctx)` 还会经 `ctx.effect(() => startAutoSyncLoop())` 注册**后台自动同步循环**（启用方向偏好后每 10 分钟向服务器同步一轮抽卡记录，插件停用即清理）。`manifest`（version `1.1.0`）含作者 `mon3tr-dev`、中英文名称/介绍、主页、`./icon.svg` 图标与 **`settingsPageId: "cloud-settings"`**——插件管理页据此在卡片上渲染「打开设置」按钮（`findPluginSettingsPage(info.id, info.manifest.settingsPageId)`）。`kind: "settings"` 的页面不进侧栏导航（registry 强制 `nav: false`），统一登记在「设置 → 插件设置」。图标 `icon.svg` 为透明背景、云朵 + 对勾描边线稿，描边使用 EndProtocol logo 配色渐变（`#4338ca → #6366f1 → #a78bfa`）。导航与路由均由插件系统动态生成（`navKey = plugin:cloud:cloud`）。
 
 **文件**：`index.tsx`、`CloudPage.tsx`、`CloudSettingsPage.tsx`、`GachaSyncModal.tsx`、`CheckinRolesModal.tsx`、`badges.tsx`、`widgets.tsx`、`chart.tsx`、`shared.ts`、`syncStore.ts`、`icon.svg`。
 
@@ -76,7 +76,7 @@
 1. **服务器连接**：自托管地址输入（保存 `cloud_set_base_url` / 测试 `cloudHealth(target)` / 恢复默认），健康探测 `InfoTile`（版本、协议、Turnstile、任务计划），会话信息（用户 ID、token 过期时间）；未登录时仅显示此段 + 登录引导卡。
 2. **账号偏好**：头像预览、显示名保存（`cloudUpdateMe`）、`cloudEnabled` 总开关（`GlassSwitch`）、退出登录。
 3. **数据上传与授权**：授权要点列表 + `GlassCheckbox` 同意（`CONSENT_VERSION`）、`cloudUploadData({consent:true, consentVersion})`、数据摘要 `InfoTile`（修订号、最近上传时间、账号/角色数）、账户凭据状态徽标列表、「删除云端数据」（`GlassAlertDialog` 二次确认）。
-4. **抽卡记录同步策略**：自动同步三态按钮（off/cloud/local，写配置键 `cloud_gacha_auto_sync`）、五种同步状态计数徽标（`GACHA_STATE_COLOR` 着色）、刷新与「管理同步明细」（打开 `GachaSyncModal`）。挂载时对 `localAvailable && authorized` 的角色按偏好执行一轮 `store.runAction("sync", …)`（`autoSyncStarted` ref 守卫，每挂载周期一次）。
+4. **抽卡记录同步策略**：自动同步三态按钮（off/cloud/local，写配置键 `cloud_gacha_auto_sync`）、五种同步状态计数徽标（`GACHA_STATE_COLOR` 着色）、刷新与「管理同步明细」（打开 `GachaSyncModal`）。进入本页 / 切换方向即刻调 `runAutoSyncOnce()` 静默同步一轮；周期性同步由插件激活时注册的后台循环负责（每 10 分钟，见 `startAutoSyncLoop`），无需停留在云端页面。
 
 **导出**：`export default function CloudSettingsPage()`（CloudSettingsPage.tsx:67）。
 
@@ -89,7 +89,7 @@
 | 状态声明 | :67-97 | config / baseUrlInput / health(+error) / user / me / data / consent / 删除确认 / gacha modal |
 | `applyUser` | :99 | 用户信息写入 state 与 `useCloudSession` 快照 |
 | `loadHealth` / `loadAccountData` | :105 / :117 | 健康探测；`cloudGetConfig` + `cloudMe` + `cloudGetData` 并 `refreshCloudSession()` |
-| 自动同步 effect | :155-171 | 偏好非 `off` 且已登录、store 就绪后逐角色 `runAction("sync", role, autoSync)`，一次挂载只跑一轮 |
+| 自动同步 effect | :157-164 | 进入设置页或切换方向偏好后立即调 `runAutoSyncOnce()` 静默同步一轮（`autoSyncRunMode` ref 只对新模式触发；在途去重与后台循环共享） |
 | `saveBaseUrl` / `handleTestHealth` | :173 / :209 | 保存自托管地址（会话可能被后端吊销时同步清本地）/ 测试连通性 |
 | `handleLogout` | :224 | `cloudLogout` + 重载配置 + `refreshCloudSession()` |
 | `handleSaveName` / `handleToggleCloudEnabled` | :248 / :260 | `cloudUpdateMe` 显示名 / 自动签到总开关 |
@@ -111,6 +111,8 @@
 - `refreshGachaRoles()`（:108）：调 `cloudGachaRoles`，in-flight promise 去重；失败记录 error
 - `useGachaSyncStore()`（:142）：`{loaded, loading, error, roles, outcomes, summary, runAction(action, role, preference?), roleFor(roleKey)}`；`runAction` 调 `cloudGachaUpload/Download/Sync`、写入 `outcomes[roleKey]`、`pushGlobalAlert` 并静默重拉列表
 - `useAutoSyncPreference()`（:188）：读写 `ConfigService` 键 `cloud_gacha_auto_sync`
+- `AUTO_SYNC_INTERVAL_MS`（:208）= 10 分钟；`runAutoSyncOnce()`（:214）：登录 + 偏好非 off 时对 `localAvailable && authorized` 的角色逐个 `cloudGachaSync(roleKey, mode)`，结果静默写入 `outcomes`（不弹全局提示），结束后重拉摘要并派发 `gachaCloudSynced`；模块级在途去重
+- `startAutoSyncLoop()`（:250）：插件激活时经 `ctx.effect` 注册——启动 30s 后跑首轮，之后每 `AUTO_SYNC_INTERVAL_MS` 一次；返回清理函数（插件停用即停表）
 - `refreshCloudSession()`（:217）/ `useCloudSession()`（:233）：`cloudGetConfig` 快照 `{loaded, config, user, loggedIn}`，供所有云端 UI 共享登录态
 - `GachaOutcome`（:74）：单次操作结果 `{roleKey, action, payload, finishedAt, error?}`
 

@@ -203,6 +203,69 @@ export function useAutoSyncPreference() {
   return { mode, update };
 }
 
+// ========== 后台周期自动同步（不依赖云端页面是否打开） ==========
+
+export const AUTO_SYNC_INTERVAL_MS = 10 * 60 * 1000;
+
+/** 同一时刻只允许一轮自动同步在途（后台循环与设置页共用，互不重复触发）。 */
+let autoSyncPromise: Promise<void> | null = null;
+
+/** 静默执行一轮自动同步：登录后按已保存方向偏好逐个角色对比同步，结果只写入 store，不弹提示。 */
+export function runAutoSyncOnce(): Promise<void> {
+  if (autoSyncPromise) return autoSyncPromise;
+  autoSyncPromise = (async () => {
+    await refreshCloudSession();
+    if (!session.config?.loggedIn) return;
+    const mode = await getConfig<AutoSyncMode>(AUTO_SYNC_CONFIG_KEY);
+    if (mode !== "cloud" && mode !== "local") return;
+    await refreshGachaRoles();
+    const targets = snapshot.roles.filter(
+      (role) => role.localAvailable && role.authorized,
+    );
+    if (targets.length === 0) return;
+    let synced = false;
+    for (const role of targets) {
+      try {
+        const result = await cloudGachaSync(role.roleKey, mode);
+        if (result.ok) {
+          recordOutcome(role.roleKey, { action: "sync", payload: result.value });
+          synced = true;
+        } else {
+          logger.warn(`[cloud] auto sync ${role.roleKey} failed: ${result.error}`, "CloudSyncStore");
+        }
+      } catch (error) {
+        logger.warn(`[cloud] auto sync ${role.roleKey} threw: ${String(error)}`, "CloudSyncStore");
+      }
+    }
+    await refreshGachaRoles();
+    // 同步可能把远端记录落到本地，通知打开中的抽卡分析页重载
+    if (synced) window.dispatchEvent(new CustomEvent("gachaCloudSynced"));
+  })().finally(() => {
+    autoSyncPromise = null;
+  });
+  return autoSyncPromise;
+}
+
+/** 启动周期循环：应用启动 30s 后先跑一轮，之后每 10 分钟一次。返回清理函数。 */
+export function startAutoSyncLoop(): () => void {
+  let firstRun: ReturnType<typeof setTimeout> | null = null;
+  let interval: ReturnType<typeof setInterval> | null = null;
+  const tick = () => {
+    void runAutoSyncOnce().catch((error) => {
+      logger.warn(`[cloud] auto sync loop error: ${String(error)}`, "CloudSyncStore");
+    });
+  };
+  firstRun = setTimeout(() => {
+    firstRun = null;
+    tick();
+    interval = setInterval(tick, AUTO_SYNC_INTERVAL_MS);
+  }, 30_000);
+  return () => {
+    if (firstRun !== null) clearTimeout(firstRun);
+    if (interval !== null) clearInterval(interval);
+  };
+}
+
 // ========== 云端会话状态（登录与否 / baseUrl），徽标用于快速判断是否可用 ==========
 
 interface SessionSnapshot {

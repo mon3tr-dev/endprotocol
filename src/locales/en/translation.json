@@ -1858,7 +1858,7 @@
             "authority_remote": "Conflict resolved for cloud per setting",
             "authority_equal": "Both sides agree, no authority preference",
             "auto_sync_title": "Auto sync",
-            "auto_sync_desc": "Syncs every actionable character automatically when this page opens, without asking. When one side is clearly newer it always overwrites the older copy; this direction only decides genuine conflicts or divergence.",
+            "auto_sync_desc": "When enabled, the app syncs every actionable character in the background every 10 minutes, without asking - no need to open the cloud page. When one side is clearly newer it always overwrites the older copy; this direction only decides genuine conflicts or divergence.",
             "auto_sync_off": "Off",
             "auto_sync_cloud": "Prefer cloud",
             "auto_sync_local": "Prefer local",

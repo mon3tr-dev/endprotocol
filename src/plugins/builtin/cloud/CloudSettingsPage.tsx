@@ -52,9 +52,10 @@ import {
 import { InfoTile, SectionHeading } from "./widgets";
 import { GachaSyncModal } from "./GachaSyncModal";
 import {
-
+  type AutoSyncMode,
   refreshCloudSession,
   refreshGachaRoles,
+  runAutoSyncOnce,
   useAutoSyncPreference,
   useGachaSyncStore,
 } from "./syncStore";
@@ -87,7 +88,7 @@ export default function CloudSettingsPage() {
   const [gachaModalOpen, setGachaModalOpen] = useState(false);
   const store = useGachaSyncStore();
   const { mode: autoSync, update: setAutoSync } = useAutoSyncPreference();
-  const autoSyncStarted = useRef(false);
+  const autoSyncRunMode = useRef<AutoSyncMode | null>(null);
 
   const loggedIn = Boolean(config?.loggedIn);
   const consentVersion =
@@ -153,22 +154,14 @@ export default function CloudSettingsPage() {
     void refreshGachaRoles();
   }, [loadAccountData, loadHealth]);
 
-  // 进入设置页按已保存的方向偏好自动同步一轮（与旧版行为一致，每挂载周期一次）。
+  // 进入设置页 / 切换方向后立即静默同步一轮；后台每 10 分钟的周期循环由插件启动时注册（startAutoSyncLoop）。
+  // runAutoSyncOnce 自带在途去重，与后台循环不会互相重复触发。
   useEffect(() => {
     if (autoSync === null || autoSync === "off" || !loggedIn) return;
-    if (autoSyncStarted.current) return;
-    if (!store.loaded || store.loading) return;
-    const targets = store.roles.filter(
-      (role) => role.localAvailable && role.authorized,
-    );
-    if (targets.length === 0) return;
-    autoSyncStarted.current = true;
-    void (async () => {
-      for (const role of targets) {
-        await store.runAction("sync", role, autoSync);
-      }
-    })();
-  }, [autoSync, loggedIn, store]);
+    if (autoSyncRunMode.current === autoSync) return;
+    autoSyncRunMode.current = autoSync;
+    void runAutoSyncOnce();
+  }, [autoSync, loggedIn]);
 
   const saveBaseUrl = async (nextValue: string) => {
     const trimmed = nextValue.trim();

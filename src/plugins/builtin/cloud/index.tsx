@@ -1,6 +1,7 @@
 import type { PluginContext } from "@/plugins/types";
 import CloudPage from "./CloudPage";
 import CloudSettingsPage from "./CloudSettingsPage";
+import { startAutoSyncLoop } from "./syncStore";
 import cloudIconUrl from "./icon.svg";
 
 export const manifest = {
@@ -26,6 +27,7 @@ EndProtocol Cloud 的官方内置插件：连接托管实例或自建服务，�
 - **定时签到**：每天 UTC+8 08:00 为开启云端签到的角色签到，失败角色于 16:00 自动重试。
 - **概览仪表盘**：环形图汇总今日签到与抽卡同步状态，点击下钻查看具体角色明细。
 - **数据同步**：登录后比较本地与云端数据，出现差异时可选择覆盖云端或覆盖本地。
+- **抽卡记录后台自动同步**：在设置页开启方向偏好后，应用每 10 分钟自动向服务器同步一轮，无需打开云端页面。
 - **角色管理**：按游戏、状态与关键字筛选角色，单独开启或关闭云端签到。
 - **独立设置页**：服务地址、账号偏好、上传授权与抽卡自动同步策略统一在「设置 → 插件设置」管理。
 - **运行历史**：查看每日定时与重试任务记录及逐角色结果。
@@ -38,6 +40,8 @@ EndProtocol Cloud 的官方内置插件：连接托管实例或自建服务，�
 `;
 
 export function apply(ctx: PluginContext) {
+  // 后台自动同步：启用「自动同步」方向后，无需打开云端页面，每 10 分钟向服务器同步一轮抽卡记录。
+  ctx.effect(() => startAutoSyncLoop());
   ctx.registerPage({
     id: "cloud",
     path: "/cloud",
