@@ -424,9 +424,12 @@ export default function CloudSettingsPage() {
               <GlassButton
                 variant="secondary"
                 onPress={() => void handleTestHealth()}
-                isLoading={busy === "test-url"}
                 isDisabled={busy !== null}
-                startContent={<RefreshIcon className="h-4 w-4" />}
+                startContent={
+                  <RefreshIcon
+                    className={`h-4 w-4${busy === "test-url" ? " animate-spin" : ""}`}
+                  />
+                }
               >
                 {t("cloud_page.section_server.test")}
               </GlassButton>
@@ -848,8 +851,11 @@ export default function CloudSettingsPage() {
                 variant="outline"
                 size="sm"
                 onPress={() => void refreshGachaRoles()}
-                isLoading={store.loading}
-                startContent={<RefreshIcon className="h-4 w-4" />}
+                startContent={
+                  <RefreshIcon
+                    className={`h-4 w-4${store.loading ? " animate-spin" : ""}`}
+                  />
+                }
               >
                 {t("cloud_page.gacha.refresh")}
               </GlassButton>

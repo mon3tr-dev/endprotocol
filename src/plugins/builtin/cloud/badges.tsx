@@ -299,9 +299,12 @@ export function GachaSyncBadge({
                 variant="primary"
                 size="sm"
                 isDisabled={!role.localAvailable || !role.authorized || busy !== null}
-                isLoading={busy === "sync"}
+                startContent={
+                  <RefreshIcon
+                    className={`h-3.5 w-3.5${busy === "sync" ? " animate-spin" : ""}`}
+                  />
+                }
                 onPress={() => void doSync(role)}
-                startContent={<RefreshIcon className="h-3.5 w-3.5" />}
               >
                 {t("cloud_page.gacha.action_sync")}
               </GlassButton>

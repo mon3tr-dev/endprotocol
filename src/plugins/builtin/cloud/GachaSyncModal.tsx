@@ -397,9 +397,14 @@ export function GachaSyncModal({
                               variant="primary"
                               size="sm"
                               isDisabled={!canOperate || busyKey !== null}
-                              isLoading={busyKey === `sync:${role.roleKey}`}
                               onPress={() => void runSync(role)}
-                              startContent={<RefreshIcon className="h-3.5 w-3.5" />}
+                              startContent={
+                                <RefreshIcon
+                                  className={`h-3.5 w-3.5${
+                                    busyKey === `sync:${role.roleKey}` ? " animate-spin" : ""
+                                  }`}
+                                />
+                              }
                             >
                               {t("cloud_page.gacha.action_sync")}
                             </GlassButton>
@@ -459,8 +464,11 @@ export function GachaSyncModal({
                   variant="tertiary"
                   size="sm"
                   onPress={() => void refreshGachaRoles()}
-                  isLoading={store.loading}
-                  startContent={<RefreshIcon className="h-4 w-4" />}
+                  startContent={
+                    <RefreshIcon
+                      className={`h-4 w-4${store.loading ? " animate-spin" : ""}`}
+                    />
+                  }
                 >
                   {t("cloud_page.gacha.refresh")}
                 </GlassButton>
