@@ -644,9 +644,10 @@ export default function CloudPage() {
               variant="outline"
               size="sm"
               onPress={() => void refreshAll()}
-              isLoading={refreshing}
               isDisabled={initializing || !loggedIn}
-              startContent={<RefreshIcon className="h-4 w-4" />}
+              startContent={
+                <RefreshIcon className={`h-4 w-4${refreshing ? " animate-spin" : ""}`} />
+              }
             >
               {t(refreshing ? "cloud_page.refreshing" : "cloud_page.refresh")}
             </GlassButton>
