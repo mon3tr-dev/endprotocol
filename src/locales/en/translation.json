@@ -1770,6 +1770,26 @@
     }
   },
   "cloud_page": {
+"agreement": {
+      "link_text": "Cloud Data Processing Agreement",
+      "close": "I've read it"
+    },
+    "consent": {
+      "agree_prefix": "I have read and agree to the",
+      "agreed": "Agreement {{version}} accepted",
+      "no_repeat_hint": "Future uploads won't ask again"
+    },
+    "conflict": {
+      "title": "Gacha records diverged",
+      "badge": "Nothing written",
+      "desc": "Local and cloud records each contain data the other side lacks, so auto sync wrote nothing. Pick which side wins and syncing continues.",
+      "count_local_only": "Local only",
+      "count_remote_only": "Cloud only",
+      "count_field_conflicts": "Field conflicts",
+      "later": "Handle later",
+      "use_local": "Keep local",
+      "use_cloud": "Keep cloud"
+    },
     "overview": {
     "settings_entry": "Settings",
     "server_config_hint": "Server address and advanced config live in Settings",
@@ -1826,7 +1846,7 @@
     },
         "gacha": {
             "title": "Gacha Record Sync",
-            "desc": "Upload local gacha records to the cloud, or download them and compare both copies so the newer one overwrites the older. Records with the same seqId but different content are flagged as conflicts.",
+            "desc": "With auto sync on, local and cloud records stay aligned: a clearly newer side overwrites the older copy. When each side has records the other lacks, or the same seqId differs, a dialog asks you to decide - nothing is written silently.",
             "refresh": "Refresh list",
             "empty": "No roles",
             "local_label": "Local",
@@ -1850,6 +1870,12 @@
             "result_mode_upload": "Local was newer; uploaded and overwrote the cloud copy",
             "result_mode_download": "Cloud was newer; downloaded and overwrote the local copy",
             "result_mode_merged": "Records from both sides were merged",
+"result_mode_conflict": "Diverged records found — nothing was written",
+            "stat_local_only": "{{count}} local-only",
+            "stat_remote_only": "{{count}} cloud-only",
+            "conflict_resolve_hint": "Choose which side wins, then sync again",
+            "conflict_resolution_pending": "Pending your decision",
+            "auto_sync_on": "Enabled",
             "result_mode_upToDate": "Both copies match; nothing to update",
             "newer_local": "Verdict: local is newer",
             "newer_remote": "Verdict: cloud is newer",
@@ -1858,7 +1884,7 @@
             "authority_remote": "Conflict resolved for cloud per setting",
             "authority_equal": "Both sides agree, no authority preference",
             "auto_sync_title": "Auto sync",
-            "auto_sync_desc": "When enabled, the app syncs every actionable character in the background every 10 minutes, without asking - no need to open the cloud page. When one side is clearly newer it always overwrites the older copy; this direction only decides genuine conflicts or divergence.",
+            "auto_sync_desc": "When on, syncing runs in real time: it triggers as soon as local records or account data change, with a 10-minute background fallback (no need to open the cloud page). A clearly newer side overwrites the older one; a dialog asks you to decide only when both sides genuinely diverge.",
             "auto_sync_off": "Off",
             "auto_sync_cloud": "Prefer cloud",
             "auto_sync_local": "Prefer local",
@@ -1983,6 +2009,9 @@
       "settings_failed": "Failed"
     },
     "upload": {
+"auto_title": "Auto-upload profile",
+      "auto_desc": "After the first upload, changes to local account data are uploaded automatically; dynamic fields like login credentials keep the values refreshed by the server.",
+      "in_sync": "Local and cloud are in sync",
       "title": "Upload local data",
       "desc": "Sync your accounts and roles to the cloud so it can check in for you",
       "website_disabled_notice": "Client-only upload",
@@ -2002,7 +2031,6 @@
       "consent_point_client": "Only this desktop app can upload.",
       "consent_point_revoke": "You can revoke and delete the cloud data at any time.",
       "consent_point_shared": "Only roles from your own accounts are uploaded.",
-      "consent_checkbox": "I agree to upload local account data",
       "upload_button": "Upload",
       "update_button": "Update",
       "uploading": "Uploading",
@@ -2106,6 +2134,7 @@
       "never": "Never"
     },
     "sync": {
+"consent_granted": "Cloud Data Processing Agreement {{version}} already accepted — no need to confirm again for this upload",
       "button": "Sync",
       "title": "Sync cloud data",
       "local": "Local",
@@ -2122,7 +2151,6 @@
       "overwrite_cloud_desc": "Replace cloud data with local data",
       "overwrite_local": "Overwrite local",
       "overwrite_local_desc": "Replace local data with cloud data",
-      "consent_checkbox": "I agree to upload local account data",
       "later": "Later",
       "confirm": "Confirm",
       "overwritten_cloud": "Cloud overwritten",

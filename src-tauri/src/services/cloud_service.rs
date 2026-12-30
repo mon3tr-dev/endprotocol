@@ -381,18 +381,44 @@ impl CloudService {
         Ok(response)
     }
 
+    /// 上传本地账号档案。
+    /// `preserve_cloud = true`（自动同步场景）：凭据（cred/token/hytoken，服务端签到时会
+    /// 自行刷新）与既有角色的 cloudSign（服务端 PATCH 才是权威）按字段回填云端值；
+    /// 忽略这些动态字段后若与云端无结构差异，直接跳过上传（返回 `{ skipped: true }`）。
     pub async fn upload_data(
         &self,
         consent: bool,
         consent_version: &str,
         auto_sign_role_ids: Option<Vec<String>>,
+        preserve_cloud: bool,
     ) -> Result<Value, AppError> {
-        let accounts = self.collect_local_accounts()?;
+        let mut accounts = self.collect_local_accounts()?;
         if accounts.is_empty() {
             return Err(AppError::ValidationError {
                 message: "本地没有可上传的账号与角色，请先在 EndProtocol 中登录并选择角色"
                     .to_string(),
             });
+        }
+        if preserve_cloud {
+            let profile = self
+                .authed_json(Method::GET, "/api/v1/data/profile", None)
+                .await?;
+            let cloud_accounts: Vec<Value> = profile
+                .get("accounts")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if profile
+                .get("uploaded")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
+                preserve_cloud_fields(&mut accounts, &cloud_accounts);
+                if profile_structurally_equal(&accounts, &cloud_accounts) {
+                    log_info!("[cloud] auto upload skipped: profile already in sync");
+                    return Ok(json!({ "skipped": true, "accountCount": accounts.len() }));
+                }
+            }
         }
         let mut body = json!({
             "consent": consent,
@@ -982,10 +1008,11 @@ impl CloudService {
     /// - 两侧一致：仅同步卡池表 / `lastSyncTime` 等元数据；
     /// - 任何同 `seqId` 内容不同的记录都会在 `conflicts` 中返回，供调用方提示用户。
     ///
-    /// `preference`（`"cloud"` / `"local"`，自动同步时由客户端按设置传入）：
+    /// `preference`（`"cloud"` / `"local"`，冲突弹窗裁决后由客户端传入）：
     /// - 某一边**明显更新**（newer 判定不为 equal、无同 seqId 内容冲突、且不是两侧
     ///   各有独有记录的分歧）时以新覆盖旧，**绕过**偏好；
-    /// - 存在冲突/分歧时由偏好决定权威侧：`cloud` 用云端整体覆盖本地，
+    /// - 存在冲突/分歧且**未传偏好**时不做任何写入，返回 `mode: "conflict"`
+    ///   交由用户裁决；传入偏好后由它决定权威侧：`cloud` 用云端整体覆盖本地，
     ///   `local` 以本地值优先合并上传。
     pub async fn gacha_sync(
         &self,
@@ -1051,6 +1078,28 @@ impl CloudService {
             Some("local") if ambiguous => "local",
             _ => newer,
         };
+
+        // 双方分歧/冲突且没有方向偏好（自动同步与手动同步的默认场景）：
+        // 不向任何一侧写入，返回 conflict 由调用方弹窗让用户裁决。
+        if ambiguous && preference.is_none() {
+            log_info!(
+                "[cloud] gacha sync: conflict role={}, localOnly={}, remoteOnly={}, conflicts={}",
+                role.role_key,
+                local_only,
+                remote_only,
+                outcome.conflicts.len()
+            );
+            return Ok(json!({
+                "mode": "conflict",
+                "roleKey": role.role_key,
+                "newer": newer,
+                "summary": response.get("summary").cloned().unwrap_or(Value::Null),
+                "merge": Value::Null,
+                "localOnlyRecords": local_only,
+                "remoteOnlyRecords": remote_only,
+                "conflicts": conflicts_json(&outcome.conflicts, "pending"),
+            }));
+        }
 
         // 1) 以本地为权威：用「并集 + 本地值优先」覆盖云端，并写回本地（含云端独有卡池/记录）。
         if authority == "local" {
@@ -1246,6 +1295,134 @@ impl CloudService {
         }
         Err(parse_api_error(status.as_u16() as i32, &text))
     }
+}
+
+/// 自动上传时把云端档案里的动态字段回填到本地上载负载：
+/// 凭据（cred/token/hytoken，服务端签到链路会自行刷新并写回）与既有角色的
+/// cloudSign（服务端 PATCH 才是权威），避免自动上传把云端较新的值覆盖回去。
+fn preserve_cloud_fields(accounts: &mut [Value], cloud_accounts: &[Value]) {
+    for account in accounts.iter_mut() {
+        let Some(object) = account.as_object_mut() else {
+            continue;
+        };
+        let user_id = object
+            .get("userId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let Some(cloud) = cloud_accounts.iter().find(|item| {
+            item.get("userId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                == user_id
+        }) else {
+            continue;
+        };
+        for field in ["cred", "token", "hytoken"] {
+            if let Some(value) = cloud
+                .get(field)
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+            {
+                object.insert(field.to_string(), Value::String(value.to_string()));
+            }
+        }
+        let cloud_signs: Vec<((String, String), bool)> = cloud
+            .get("roles")
+            .and_then(Value::as_array)
+            .map(|roles| {
+                roles
+                    .iter()
+                    .filter_map(|role| {
+                        let role_id = role.get("roleId").and_then(Value::as_str)?;
+                        let game = role.get("game").and_then(Value::as_str)?;
+                        let sign = role.get("cloudSign").and_then(Value::as_bool)?;
+                        Some(((game.to_string(), role_id.to_string()), sign))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(roles) = object.get_mut("roles").and_then(Value::as_array_mut) {
+            for role in roles.iter_mut() {
+                let Some(role_object) = role.as_object_mut() else {
+                    continue;
+                };
+                let key = (
+                    role_object
+                        .get("game")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    role_object
+                        .get("roleId")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                );
+                if let Some((_, sign)) = cloud_signs.iter().find(|(existing, _)| *existing == key) {
+                    role_object.insert("cloudSign".to_string(), json!(sign));
+                }
+            }
+        }
+    }
+}
+
+/// 忽略凭据字段后比较本地负载与云端档案：账号/角色的结构与静态字段全部一致
+/// 才视为同步（可跳过上传）。账号与角色顺序不敏感。
+fn profile_structurally_equal(local: &[Value], cloud: &[Value]) -> bool {
+    fn normalize(accounts: &[Value]) -> Vec<Value> {
+        let mut items: Vec<Value> = accounts
+            .iter()
+            .map(|account| {
+                let mut roles: Vec<Value> = account
+                    .get("roles")
+                    .and_then(Value::as_array)
+                    .map(|roles| {
+                        roles
+                            .iter()
+                            .map(|role| {
+                                json!({
+                                    "roleId": role.get("roleId").and_then(Value::as_str).unwrap_or_default(),
+                                    "game": role.get("game").and_then(Value::as_str).unwrap_or_default(),
+                                    "serverId": role.get("serverId").and_then(Value::as_str).unwrap_or_default(),
+                                    "bindingUid": role.get("bindingUid").and_then(Value::as_str).unwrap_or_default(),
+                                    "nickname": role.get("nickname").and_then(Value::as_str).unwrap_or_default(),
+                                    "level": role.get("level").and_then(Value::as_u64).unwrap_or(0),
+                                    "cloudSign": role.get("cloudSign").and_then(Value::as_bool).unwrap_or(true),
+                                    "u8Authorized": role.get("u8Authorized").and_then(Value::as_bool).unwrap_or(false),
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                roles.sort_by(|left, right| {
+                    (
+                        left.get("game").and_then(Value::as_str).unwrap_or_default(),
+                        left.get("roleId").and_then(Value::as_str).unwrap_or_default(),
+                    )
+                        .cmp(&(
+                            right.get("game").and_then(Value::as_str).unwrap_or_default(),
+                            right.get("roleId").and_then(Value::as_str).unwrap_or_default(),
+                        ))
+                });
+                json!({
+                    "userId": account.get("userId").and_then(Value::as_str).unwrap_or_default(),
+                    "nickname": account.get("nickname").and_then(Value::as_str).unwrap_or_default(),
+                    "avatar": account.get("avatar").and_then(Value::as_str).unwrap_or_default(),
+                    "roles": roles,
+                })
+            })
+            .collect();
+        items.sort_by_key(|account| {
+            account
+                .get("userId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        });
+        items
+    }
+    normalize(local) == normalize(cloud)
 }
 
 fn conflicts_json(conflicts: &[SyncConflict], resolution: &str) -> Value {

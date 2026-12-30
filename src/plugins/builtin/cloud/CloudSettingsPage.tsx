@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import {
@@ -52,13 +52,15 @@ import {
 import { InfoTile, SectionHeading } from "./widgets";
 import { GachaSyncModal } from "./GachaSyncModal";
 import {
-  type AutoSyncMode,
   refreshCloudSession,
   refreshGachaRoles,
   runAutoSyncOnce,
+  runAutoUploadOnce,
   useAutoSyncPreference,
+  useAutoUploadPreference,
   useGachaSyncStore,
 } from "./syncStore";
+import { AgreementLink } from "./AgreementModal";
 import { formatTime, GACHA_STATE_COLOR } from "./shared";
 
 /**
@@ -88,7 +90,7 @@ export default function CloudSettingsPage() {
   const [gachaModalOpen, setGachaModalOpen] = useState(false);
   const store = useGachaSyncStore();
   const { mode: autoSync, update: setAutoSync } = useAutoSyncPreference();
-  const autoSyncRunMode = useRef<AutoSyncMode | null>(null);
+  const { enabled: autoUpload, update: setAutoUpload } = useAutoUploadPreference();
 
   const loggedIn = Boolean(config?.loggedIn);
   const consentVersion =
@@ -96,6 +98,12 @@ export default function CloudSettingsPage() {
     me?.requiredConsentVersion ||
     health?.consentVersion ||
     "";
+  // 一次性同意：服务端已记录有效同意（版本一致）时不再要求勾选协议。
+  const consentAlreadyGranted = Boolean(
+    user?.consentGranted &&
+      user.consentVersion &&
+      (!consentVersion || user.consentVersion === consentVersion),
+  );
 
   const applyUser = useCallback((next: CloudUser) => {
     setUser(next);
@@ -154,14 +162,13 @@ export default function CloudSettingsPage() {
     void refreshGachaRoles();
   }, [loadAccountData, loadHealth]);
 
-  // 进入设置页 / 切换方向后立即静默同步一轮；后台每 10 分钟的周期循环由插件启动时注册（startAutoSyncLoop）。
-  // runAutoSyncOnce 自带在途去重，与后台循环不会互相重复触发。
+  // 进入设置页静默跑一轮档案自动上传与抽卡同步；后台 10 分钟循环由 startAutoSyncLoop 负责，
+  // runAuto*Once 自带在途去重，不会与循环或彼此重复触发。
   useEffect(() => {
-    if (autoSync === null || autoSync === "off" || !loggedIn) return;
-    if (autoSyncRunMode.current === autoSync) return;
-    autoSyncRunMode.current = autoSync;
+    if (!loggedIn) return;
+    void runAutoUploadOnce();
     void runAutoSyncOnce();
-  }, [autoSync, loggedIn]);
+  }, [loggedIn]);
 
   const saveBaseUrl = async (nextValue: string) => {
     const trimmed = nextValue.trim();
@@ -264,7 +271,7 @@ export default function CloudSettingsPage() {
   };
 
   const handleUpload = async () => {
-    if (!consentChecked) {
+    if (!consentAlreadyGranted && !consentChecked) {
       pushGlobalAlert("warning", t("cloud_page.upload.consent_required"));
       return;
     }
@@ -273,11 +280,22 @@ export default function CloudSettingsPage() {
       return;
     }
     setBusy("upload");
-    const result = await cloudUploadData({ consent: true, consentVersion });
+    const result = await cloudUploadData({
+      consent: true,
+      consentVersion,
+      auto: true,
+    });
     if (result.ok) {
       setConsentChecked(false);
-      applyUser(result.value.user);
-      pushGlobalAlert("success", t("cloud_page.upload.upload_success"));
+      if (result.value.user) applyUser(result.value.user);
+      pushGlobalAlert(
+        "success",
+        t(
+          result.value.skipped
+            ? "cloud_page.upload.in_sync"
+            : "cloud_page.upload.upload_success",
+        ),
+      );
       const dataResult = await cloudGetData();
       if (dataResult.ok) setData(dataResult.value);
     } else {
@@ -652,7 +670,8 @@ export default function CloudSettingsPage() {
 
             <div className="space-y-2 rounded-xl border border-separator/70 p-3">
               <p className="text-sm font-medium">
-                {t("cloud_page.upload.consent_label")}
+                {t("cloud_page.upload.consent_label")}{" "}
+                <AgreementLink />
               </p>
               <ul className="list-disc space-y-1.5 pl-4 text-xs leading-relaxed text-muted">
                 <li>{t("cloud_page.upload.consent_point_credentials")}</li>
@@ -663,16 +682,30 @@ export default function CloudSettingsPage() {
               </ul>
             </div>
 
-            <GlassCheckbox
-              className="items-start"
-              isSelected={consentChecked}
-              onValueChange={setConsentChecked}
-              disabled={busy === "upload"}
-            >
-              <span className="text-sm leading-relaxed">
-                {t("cloud_page.upload.consent_checkbox")}
-              </span>
-            </GlassCheckbox>
+            {consentAlreadyGranted ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <GlassChip size="sm" variant="soft" color="success">
+                  {t("cloud_page.consent.agreed", {
+                    version: user?.consentVersion ?? "",
+                  })}
+                </GlassChip>
+                <span className="text-xs text-muted">
+                  {t("cloud_page.consent.no_repeat_hint")}
+                </span>
+              </div>
+            ) : (
+              <GlassCheckbox
+                className="items-start"
+                isSelected={consentChecked}
+                onValueChange={setConsentChecked}
+                disabled={busy === "upload"}
+              >
+                <span className="text-sm leading-relaxed">
+                  {t("cloud_page.consent.agree_prefix")}
+                  <AgreementLink />
+                </span>
+              </GlassCheckbox>
+            )}
 
             <div className="flex flex-wrap gap-2">
               <GlassButton
@@ -700,6 +733,29 @@ export default function CloudSettingsPage() {
                   {t("cloud_page.upload.delete_button")}
                 </GlassButton>
               )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-separator/70 bg-background/30 px-3 py-2.5">
+              <div className="min-w-0">
+                <p className="text-sm font-medium">
+                  {t("cloud_page.upload.auto_title")}
+                </p>
+                <p className="mt-0.5 text-xs leading-relaxed text-muted">
+                  {t("cloud_page.upload.auto_desc")}
+                </p>
+              </div>
+              <GlassSwitch
+                isSelected={autoUpload === true}
+                onValueChange={(value) => {
+                  setAutoUpload(value);
+                  if (value) void runAutoUploadOnce();
+                }}
+                isDisabled={autoUpload === null || !loggedIn}
+              >
+                <GlassSwitch.Control>
+                  <GlassSwitch.Thumb />
+                </GlassSwitch.Control>
+              </GlassSwitch>
             </div>
 
             {data && data.accounts.length > 0 && (
@@ -754,19 +810,18 @@ export default function CloudSettingsPage() {
                   {t("cloud_page.gacha.auto_sync_desc")}
                 </p>
               </div>
-              <div className="flex shrink-0 gap-2">
-                {(["off", "cloud", "local"] as const).map((mode) => (
-                  <GlassButton
-                    key={mode}
-                    variant={(autoSync ?? "off") === mode ? "primary" : "tertiary"}
-                    size="sm"
-                    isDisabled={autoSync === null}
-                    onPress={() => setAutoSync(mode)}
-                  >
-                    {t(`cloud_page.gacha.auto_sync_${mode}`)}
-                  </GlassButton>
-                ))}
-              </div>
+              <GlassSwitch
+                isSelected={autoSync === "on"}
+                onValueChange={(value) => {
+                  setAutoSync(value ? "on" : "off");
+                  if (value && loggedIn) void runAutoSyncOnce();
+                }}
+                isDisabled={autoSync === null || !loggedIn}
+              >
+                <GlassSwitch.Control>
+                  <GlassSwitch.Thumb />
+                </GlassSwitch.Control>
+              </GlassSwitch>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">

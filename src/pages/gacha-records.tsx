@@ -586,6 +586,10 @@ export default function GachaRecordsPage() {
               : `+${newRecords} new, ${totalRecords} total (char ${charRes.newRecords} / weapon ${weaponRes?.newRecords ?? 0})`,
           tag: "gacha",
         });
+        // 本地新增了抽卡记录 → 通知云端插件的自动同步循环立即补跑一轮
+        if (newRecords > 0) {
+          window.dispatchEvent(new CustomEvent("gachaLocalRecordsChanged"));
+        }
       })
       .catch((e) => {
         // 丢弃过期请求的错误

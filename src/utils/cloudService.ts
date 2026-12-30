@@ -108,6 +108,8 @@ export interface CloudUploadResponse {
   roleCount: number;
   consent: CloudConsent;
   user: CloudUser;
+  /** 自动上传时本地与云端已一致：跳过本次 PUT。 */
+  skipped?: boolean;
 }
 
 export interface CloudRevokeResponse {
@@ -306,11 +308,14 @@ export function cloudUploadData(input: {
   consent: boolean;
   consentVersion: string;
   autoSignRoleIds?: string[];
+  /** 自动同步场景：凭据与 cloudSign 回填云端值，无结构差异时跳过上传。 */
+  auto?: boolean;
 }): Promise<CloudResult<CloudUploadResponse>> {
   return call("uploadData", "cloud_upload_data", {
     consent: input.consent,
     consentVersion: input.consentVersion,
     autoSignRoleIds: input.autoSignRoleIds,
+    auto: input.auto ?? false,
   });
 }
 
@@ -441,7 +446,7 @@ export interface CloudGachaRolesResponse {
 export interface CloudGachaMergeConflict {
   kind: "char" | "weapon";
   seqId: string;
-  resolution: "existing" | "incoming" | "merged" | "remote";
+  resolution: "existing" | "incoming" | "merged" | "remote" | "pending";
   fields?: string[];
   overwritten?: boolean;
 }
@@ -494,7 +499,7 @@ export interface CloudGachaDownloadResponse {
 }
 
 export interface CloudGachaSyncResponse {
-  mode: "upload" | "download" | "merged" | "upToDate";
+  mode: "upload" | "download" | "merged" | "upToDate" | "conflict";
   roleKey: string;
   newer: "local" | "remote" | "equal";
   /** 实际生效的权威侧；自动同步带方向偏好且双方冲突/分歧时可能不同于 `newer`。 */
@@ -505,6 +510,9 @@ export interface CloudGachaSyncResponse {
   recordCount?: number;
   weaponRecordCount?: number;
   lastSyncTime?: number | null;
+  /** 仅 `mode === "conflict"`：双方各自独有的记录数（未做任何写入，待用户裁决）。 */
+  localOnlyRecords?: number;
+  remoteOnlyRecords?: number;
 }
 
 export function cloudGachaRoles(): Promise<

@@ -192,19 +192,19 @@
 | `cloud_me` | commands/cloud.rs:79 | `state` | `Result<serde_json::Value, String>` | `CloudService::me` |
 | `cloud_update_me` | commands/cloud.rs:85 | `state`、`display_name?`、`cloud_enabled?` | `Result<serde_json::Value, String>` | `CloudService::update_me` |
 | `cloud_get_data` | commands/cloud.rs:98 | `state` | `Result<serde_json::Value, String>` | `CloudService::get_data` |
-| `cloud_upload_data` | commands/cloud.rs:104 | `state`、`consent: bool`、`consent_version: String`、`auto_sign_role_ids?` | `Result<serde_json::Value, String>` | `CloudService::upload_data`（收集本地账户并附带 `X-EndProtocol-Client: endprotocol` 上传） |
-| `cloud_delete_data` | commands/cloud.rs:118 | `state` | `Result<serde_json::Value, String>` | `CloudService::delete_data` |
-| `cloud_get_overview` | commands/cloud.rs:124 | `state` | `Result<serde_json::Value, String>` | `CloudService::overview` |
-| `cloud_list_roles` | commands/cloud.rs:130 | `state`、`limit?`、`offset?`、`game?`、`status?`、`cloud_sign?`、`search?` | `Result<serde_json::Value, String>` | `CloudService::list_roles` |
-| `cloud_update_role` | commands/cloud.rs:154 | `state`、`role_key: String`、`cloud_sign: bool` | `Result<serde_json::Value, String>` | `CloudService::update_role` |
-| `cloud_sync_status` | commands/cloud.rs:167 | `state` | `Result<serde_json::Value, String>` | `CloudService::sync_status`（比较本地与云端差异） |
+| `cloud_upload_data` | commands/cloud.rs:106 | `state`、`consent: bool`、`consent_version: String`、`auto_sign_role_ids?`、`auto: Option<bool>`（自动上传：回填云端动态凭据、无差异跳过） | `Result<serde_json::Value, String>` | `CloudService::upload_data`（收集本地账户并附带 `X-EndProtocol-Client: endprotocol` 上传） |
+| `cloud_delete_data` | commands/cloud.rs:121 | `state` | `Result<serde_json::Value, String>` | `CloudService::delete_data` |
+| `cloud_get_overview` | commands/cloud.rs:127 | `state` | `Result<serde_json::Value, String>` | `CloudService::overview` |
+| `cloud_list_roles` | commands/cloud.rs:133 | `state`、`limit?`、`offset?`、`game?`、`status?`、`cloud_sign?`、`search?` | `Result<serde_json::Value, String>` | `CloudService::list_roles` |
+| `cloud_update_role` | commands/cloud.rs:157 | `state`、`role_key: String`、`cloud_sign: bool` | `Result<serde_json::Value, String>` | `CloudService::update_role` |
+| `cloud_sync_status` | commands/cloud.rs:170 | `state` | `Result<serde_json::Value, String>` | `CloudService::sync_status`（比较本地与云端差异，仅供手动检查） |
 | `cloud_sync_overwrite_local` | commands/cloud.rs:173 | `state`、`account_service` | `Result<serde_json::Value, String>` | `CloudService::sync_overwrite_local`，随后清空账号缓存 |
 | `cloud_list_checkins` | commands/cloud.rs:184 | `state`、`limit?`、`offset?`、`kind?`、`status?` | `Result<serde_json::Value, String>` | `CloudService::list_checkins` |
 | `cloud_get_checkin` | commands/cloud.rs:199 | `state`、`run_id: String` | `Result<serde_json::Value, String>` | `CloudService::get_checkin` |
-| `cloud_gacha_roles` | commands/cloud.rs:208 | `state` | `Result<serde_json::Value, String>` | `CloudService::gacha_roles`（本地角色 + 云端抽卡摘要） |
-| `cloud_gacha_upload` | commands/cloud.rs:214 | `state`、`role_key: String` | `Result<serde_json::Value, String>` | `CloudService::gacha_upload` |
-| `cloud_gacha_download` | commands/cloud.rs:223 | `state`、`role_key: String` | `Result<serde_json::Value, String>` | `CloudService::gacha_download` |
-| `cloud_gacha_sync` | commands/cloud.rs:234 | `state`、`role_key: String`、`preference: Option<String>`（`"cloud"`/`"local"` 方向偏好） | `Result<serde_json::Value, String>` | `CloudService::gacha_sync`（对比本地与远端并覆盖较旧一方；一侧明显更新时偏好不生效，仅冲突/分歧时按偏好决定权威侧） |
+| `cloud_gacha_roles` | commands/cloud.rs:211 | `state` | `Result<serde_json::Value, String>` | `CloudService::gacha_roles`（本地角色 + 云端抽卡摘要） |
+| `cloud_gacha_upload` | commands/cloud.rs:217 | `state`、`role_key: String` | `Result<serde_json::Value, String>` | `CloudService::gacha_upload` |
+| `cloud_gacha_download` | commands/cloud.rs:226 | `state`、`role_key: String` | `Result<serde_json::Value, String>` | `CloudService::gacha_download` |
+| `cloud_gacha_sync` | commands/cloud.rs:238 | `state`、`role_key: String`、`preference: Option<String>`（`"cloud"`/`"local"` 冲突裁决方向） | `Result<serde_json::Value, String>` | `CloudService::gacha_sync`（对比本地与远端并覆盖较旧一方；一侧明显更新时偏好不生效；歧义且无偏好返回 `mode: "conflict"` 且不写入） |
 | `browser_go_back` | commands/browser.rs:36 | `app: AppHandle<R>`、`webview_label: String` | `Result<(), String>` | `app.get_webview(label)` → `webview.eval("window.history.back();")` |
 | `browser_go_forward` | commands/browser.rs:48 | `app`、`webview_label: String` | `Result<(), String>` | `webview.eval("window.history.forward();")` |
 | `browser_reload` | commands/browser.rs:63 | `app`、`webview_label: String` | `Result<(), String>` | `webview.reload()`（重跑初始化脚本并触发 on_page_load） |
@@ -1454,19 +1454,19 @@ Tauri 的 `emit` 每次调用就是一次 webview 的 `evaluate_script`：序列
 | `cloud_me` | :79 | — | `me`（刷新缓存用户） | `Result<Value, String>` |
 | `cloud_update_me` | :85 | `display_name?, cloud_enabled?` | `update_me` | `Result<Value, String>` |
 | `cloud_get_data` | :98 | — | `get_data` | `Result<Value, String>` |
-| `cloud_upload_data` | :104 | `consent, consent_version, auto_sign_role_ids?` | `upload_data`（读取本地 `account_token_*` 后 `PUT /api/v1/data`） | `Result<Value, String>` |
-| `cloud_delete_data` | :118 | — | `delete_data` | `Result<Value, String>` |
-| `cloud_get_overview` | :124 | — | `overview` | `Result<Value, String>` |
-| `cloud_list_roles` | :130 | `limit?, offset?, game?, status?, cloud_sign?, search?` | `list_roles` | `Result<Value, String>` |
-| `cloud_update_role` | :154 | `role_key, cloud_sign` | `update_role` | `Result<Value, String>` |
-| `cloud_sync_status` | :167 | — | `sync_status`（比较本地与云端差异） | `Result<Value, String>` |
-| `cloud_sync_overwrite_local` | :173 | `account_service`（注入） | `sync_overwrite_local`，随后 `AccountService::clear_all_account_caches` | `Result<Value, String>` |
-| `cloud_list_checkins` | :184 | `limit?, offset?, kind?, status?` | `list_checkins` | `Result<Value, String>` |
-| `cloud_get_checkin` | :199 | `run_id` | `get_checkin` | `Result<Value, String>` |
-| `cloud_gacha_roles` | :208 | — | `gacha_roles` | `Result<Value, String>` |
-| `cloud_gacha_upload` | :214 | `role_key` | `gacha_upload` | `Result<Value, String>` |
-| `cloud_gacha_download` | :223 | `role_key` | `gacha_download` | `Result<Value, String>` |
-| `cloud_gacha_sync` | :234 | `role_key`、`preference` | `gacha_sync`（对比同步并覆盖较旧一方；`preference` 仅冲突/分歧时决定权威侧） | `Result<Value, String>` |
+| `cloud_upload_data` | :106 | `consent, consent_version, auto_sign_role_ids?, auto?` | `upload_data`（读取本地 `account_token_*` 后 `PUT /api/v1/data`；`auto = true` 时回填云端动态凭据并在无结构差异时返回 `{skipped:true}`） | `Result<Value, String>` |
+| `cloud_delete_data` | :121 | — | `delete_data` | `Result<Value, String>` |
+| `cloud_get_overview` | :127 | — | `overview` | `Result<Value, String>` |
+| `cloud_list_roles` | :133 | `limit?, offset?, game?, status?, cloud_sign?, search?` | `list_roles` | `Result<Value, String>` |
+| `cloud_update_role` | :157 | `role_key, cloud_sign` | `update_role` | `Result<Value, String>` |
+| `cloud_sync_status` | :170 | — | `sync_status`（比较本地与云端差异） | `Result<Value, String>` |
+| `cloud_sync_overwrite_local` | :176 | `account_service`（注入） | `sync_overwrite_local`，随后 `AccountService::clear_all_account_caches` | `Result<Value, String>` |
+| `cloud_list_checkins` | :187 | `limit?, offset?, kind?, status?` | `list_checkins` | `Result<Value, String>` |
+| `cloud_get_checkin` | :202 | `run_id` | `get_checkin` | `Result<Value, String>` |
+| `cloud_gacha_roles` | :211 | — | `gacha_roles` | `Result<Value, String>` |
+| `cloud_gacha_upload` | :217 | `role_key` | `gacha_upload` | `Result<Value, String>` |
+| `cloud_gacha_download` | :226 | `role_key` | `gacha_download` | `Result<Value, String>` |
+| `cloud_gacha_sync` | :238 | `role_key`、`preference` | `gacha_sync`（对比同步并覆盖较旧一方；`preference` 仅冲突/分歧时决定权威侧，歧义无偏好返回 `mode: "conflict"` 不写入） | `Result<Value, String>` |
 
 **备注**：参数命名按 Tauri 约定使用 snake_case，前端 `cloudService.ts` 通过 `invoke(command, args)` 传入对应的 camelCase 键；22 个命令全部在 `lib.rs` 的 `generate_handler!` 中注册，`CloudService` 作为 `Arc<CloudService>` managed state 注入。管理员/浏览器控制台不提供上传入口，上传仅经 `cloud_upload_data`；覆盖本地的完整云端配置经 `cloud_sync_overwrite_local` 读取。
 

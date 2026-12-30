@@ -8,22 +8,16 @@ import {
   GlassSpinner,
 } from "@/components/ui/glass";
 import { pushGlobalAlert } from "@/components/ui/global-alert";
-import {
-  CloudIcon,
-  DownloadIcon,
-  RefreshIcon,
-  UploadIcon,
-} from "@/components/ui/app-icon";
+import { CloudIcon, RefreshIcon } from "@/components/ui/app-icon";
 import { useSupportsHover } from "@/hooks/useMediaQuery";
-import {
-  cloudGachaSync,
-  type CloudGachaRoleSummary,
-  type CloudGachaSyncResponse,
-  type CloudOverview,
+import type {
+  CloudGachaRoleSummary,
+  CloudGachaSyncResponse,
+  CloudOverview,
 } from "@/utils/cloudService";
 import {
   gachaSyncStateOf,
-  refreshGachaRoles,
+  notifyGachaSyncConflict,
   useAutoSyncPreference,
   useCloudSession,
   useGachaSyncStore,
@@ -160,7 +154,7 @@ function stateBadgeTone(state: GachaSyncState): GlassChipTone {
 
 /**
  * 抽卡记录云端同步徽标：注入在抽卡分析页头部。
- * 悬停展开 flyout：当前角色对比、同步/上传/下载快捷操作、全部角色摘要。
+ * 悬停展开 flyout：当前角色对比、同步快捷操作（分歧走全局冲突弹窗）、全部角色摘要。
  */
 export function GachaSyncBadge({
   game,
@@ -194,32 +188,23 @@ export function GachaSyncBadge({
 
   const tone = state === "unknown" ? "default" : stateBadgeTone(state);
 
-  const doSync = async (action: "sync" | "upload" | "download", target: CloudGachaRoleSummary) => {
-    setBusy(action);
-    const result =
-      action === "sync"
-        ? await cloudGachaSync(
-            target.roleKey,
-            autoSync === "cloud" || autoSync === "local" ? autoSync : null,
-          )
-        : action === "upload"
-          ? await store.runAction("upload", target)
-          : await store.runAction("download", target);
+  const doSync = async (target: CloudGachaRoleSummary) => {
+    setBusy("sync");
+    const result = await store.runAction("sync", target, null);
     setBusy(null);
-    if (action === "sync") {
-      const r = result as { ok: boolean; error?: string; value?: unknown };
-      if (!r.ok) {
-        pushGlobalAlert("danger", r.error ?? "");
-        return;
-      }
-      const mode = (r.value as CloudGachaSyncResponse).mode;
-      pushGlobalAlert("success", t(`cloud_page.gacha.result_mode_${mode}`));
-      void refreshGachaRoles();
-    } else if (!result.ok) {
+    if (!result.ok) {
       pushGlobalAlert("danger", result.error ?? "");
       return;
     }
-    window.dispatchEvent(new CustomEvent("gachaCloudSynced"));
+    const payload = result.payload as CloudGachaSyncResponse;
+    if (payload.mode === "conflict") {
+      notifyGachaSyncConflict(target, payload);
+      return;
+    }
+    pushGlobalAlert("success", t(`cloud_page.gacha.result_mode_${payload.mode}`));
+    if (payload.mode !== "upToDate") {
+      window.dispatchEvent(new CustomEvent("gachaCloudSynced"));
+    }
   };
 
   if (!session.loaded) {
@@ -315,30 +300,10 @@ export function GachaSyncBadge({
                 size="sm"
                 isDisabled={!role.localAvailable || !role.authorized || busy !== null}
                 isLoading={busy === "sync"}
-                onPress={() => void doSync("sync", role)}
+                onPress={() => void doSync(role)}
                 startContent={<RefreshIcon className="h-3.5 w-3.5" />}
               >
                 {t("cloud_page.gacha.action_sync")}
-              </GlassButton>
-              <GlassButton
-                variant="outline"
-                size="sm"
-                isDisabled={!role.localAvailable || !role.authorized || busy !== null}
-                isLoading={busy === "upload"}
-                onPress={() => void doSync("upload", role)}
-                startContent={<UploadIcon className="h-3.5 w-3.5" />}
-              >
-                {t("cloud_page.gacha.action_upload")}
-              </GlassButton>
-              <GlassButton
-                variant="outline"
-                size="sm"
-                isDisabled={role.cloudRevision <= 0 || busy !== null}
-                isLoading={busy === "download"}
-                onPress={() => void doSync("download", role)}
-                startContent={<DownloadIcon className="h-3.5 w-3.5" />}
-              >
-                {t("cloud_page.gacha.action_download")}
               </GlassButton>
             </div>
           </div>

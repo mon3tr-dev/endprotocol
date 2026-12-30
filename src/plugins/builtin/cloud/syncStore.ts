@@ -7,6 +7,7 @@ import {
   cloudGachaSync,
   cloudGachaUpload,
   cloudGetConfig,
+  cloudUploadData,
   type CloudConfig,
   type CloudGachaDownloadResponse,
   type CloudGachaRoleSummary,
@@ -37,10 +38,17 @@ export const GACHA_SYNC_STATES: GachaSyncState[] = [
   "unauthorized",
 ];
 
-export type AutoSyncMode = "off" | "cloud" | "local";
+export type AutoSyncMode = "off" | "on";
 
-/** 自动同步方向偏好（冲突/分歧时的权威侧；一侧明显更新时仍以新覆盖旧）。 */
+/** 抽卡自动同步开关（开启后实时/周期同步，新覆盖旧，分歧弹窗裁决）。 */
 export const AUTO_SYNC_CONFIG_KEY = "cloud_gacha_auto_sync";
+/** 档案自动上传开关（首次手动上传并获得同意后默认开启）。 */
+export const AUTO_UPLOAD_CONFIG_KEY = "cloud_auto_upload";
+
+/** 旧值 "cloud"/"local"（方向偏好）一律视为开启。 */
+function normalizeAutoSyncMode(value: unknown): AutoSyncMode {
+  return value === "cloud" || value === "local" || value === "on" ? "on" : "off";
+}
 
 export function gachaSyncStateOf(role: CloudGachaRoleSummary): GachaSyncState {
   if (!role.localAvailable || !role.authorized) return "unauthorized";
@@ -153,7 +161,14 @@ export function useGachaSyncStore() {
       action: GachaAction,
       role: CloudGachaRoleSummary,
       preference?: "cloud" | "local" | null,
-    ): Promise<{ ok: boolean; error?: string }> => {
+    ): Promise<{
+      ok: boolean;
+      error?: string;
+      payload?:
+        | CloudGachaUploadResponse
+        | CloudGachaDownloadResponse
+        | CloudGachaSyncResponse;
+    }> => {
       const result =
         action === "upload"
           ? await cloudGachaUpload(role.roleKey)
@@ -163,7 +178,7 @@ export function useGachaSyncStore() {
       if (!result.ok) return { ok: false, error: result.error };
       recordOutcome(role.roleKey, { action, payload: result.value });
       await refreshGachaRoles();
-      return { ok: true };
+      return { ok: true, payload: result.value };
     },
     [],
   );
@@ -184,13 +199,13 @@ export function useGachaSyncStore() {
   return { ...state, summary, runAction, roleFor };
 }
 
-/** 自动同步偏好（off / cloud / local），来自 ConfigService。 */
+/** 抽卡自动同步开关（off / on），来自 ConfigService；旧方向值迁移为 on。 */
 export function useAutoSyncPreference() {
   const [mode, setMode] = useState<AutoSyncMode | null>(null);
   useEffect(() => {
     let cancelled = false;
-    void getConfig<AutoSyncMode>(AUTO_SYNC_CONFIG_KEY).then((value) => {
-      if (!cancelled) setMode(value === "cloud" || value === "local" ? value : "off");
+    void getConfig<string>(AUTO_SYNC_CONFIG_KEY).then((value) => {
+      if (!cancelled) setMode(normalizeAutoSyncMode(value));
     });
     return () => {
       cancelled = true;
@@ -203,21 +218,77 @@ export function useAutoSyncPreference() {
   return { mode, update };
 }
 
+/** 档案自动上传开关，默认开启（仅首次成功上传后才会真正生效）。 */
+export function useAutoUploadPreference() {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void getConfig<boolean>(AUTO_UPLOAD_CONFIG_KEY).then((value) => {
+      if (!cancelled) setEnabled(value !== false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const update = useCallback((next: boolean) => {
+    setEnabled(next);
+    void setConfig(AUTO_UPLOAD_CONFIG_KEY, next);
+  }, []);
+  return { enabled, update };
+}
+
 // ========== 后台周期自动同步（不依赖云端页面是否打开） ==========
 
 export const AUTO_SYNC_INTERVAL_MS = 10 * 60 * 1000;
 
-/** 同一时刻只允许一轮自动同步在途（后台循环与设置页共用，互不重复触发）。 */
-let autoSyncPromise: Promise<void> | null = null;
+/** 本地抽卡记录写入成功（gacha-records 页派发）→ 立即触发一轮同步。 */
+export const GACHA_LOCAL_RECORDS_CHANGED_EVENT = "gachaLocalRecordsChanged";
+/** 抽卡同步返回 conflict（分歧未写入）→ 全局冲突裁决弹窗（GachaConflictHost）监听。 */
+export const GACHA_SYNC_CONFLICT_EVENT = "gachaSyncConflict";
+/** 档案自动上传成功（非 skipped）→ 云端页面刷新展示。 */
+export const CLOUD_PROFILE_AUTO_UPLOADED_EVENT = "cloudProfileAutoUploaded";
 
-/** 静默执行一轮自动同步：登录后按已保存方向偏好逐个角色对比同步，结果只写入 store，不弹提示。 */
+export interface GachaConflictEventDetail {
+  roleKey: string;
+  nickname: string | null;
+  localOnlyRecords: number;
+  remoteOnlyRecords: number;
+  conflictCount: number;
+}
+
+/** 同步结果为 conflict 时派发全局事件，由 GachaConflictHost 弹窗裁决。 */
+export function notifyGachaSyncConflict(
+  role: CloudGachaRoleSummary | null,
+  response: CloudGachaSyncResponse,
+) {
+  const detail: GachaConflictEventDetail = {
+    roleKey: response.roleKey ?? role?.roleKey ?? "",
+    nickname: role?.nickname ?? null,
+    localOnlyRecords: response.localOnlyRecords ?? 0,
+    remoteOnlyRecords: response.remoteOnlyRecords ?? 0,
+    conflictCount: response.conflicts?.length ?? 0,
+  };
+  window.dispatchEvent(
+    new CustomEvent(GACHA_SYNC_CONFLICT_EVENT, { detail }),
+  );
+}
+
+/** 同一时刻只允许一轮自动同步在途；在途期间的再次触发排队补跑一轮。 */
+let autoSyncPromise: Promise<void> | null = null;
+let autoSyncQueued = false;
+
+/** 静默执行一轮抽卡自动同步：新覆盖旧，分歧不写入并派发冲突事件，结果只写入 store。 */
 export function runAutoSyncOnce(): Promise<void> {
-  if (autoSyncPromise) return autoSyncPromise;
+  if (autoSyncPromise) {
+    autoSyncQueued = true;
+    return autoSyncPromise;
+  }
   autoSyncPromise = (async () => {
     await refreshCloudSession();
     if (!session.config?.loggedIn) return;
-    const mode = await getConfig<AutoSyncMode>(AUTO_SYNC_CONFIG_KEY);
-    if (mode !== "cloud" && mode !== "local") return;
+    if (normalizeAutoSyncMode(await getConfig<string>(AUTO_SYNC_CONFIG_KEY)) !== "on") {
+      return;
+    }
     await refreshGachaRoles();
     const targets = snapshot.roles.filter(
       (role) => role.localAvailable && role.authorized,
@@ -226,10 +297,14 @@ export function runAutoSyncOnce(): Promise<void> {
     let synced = false;
     for (const role of targets) {
       try {
-        const result = await cloudGachaSync(role.roleKey, mode);
+        const result = await cloudGachaSync(role.roleKey, null);
         if (result.ok) {
           recordOutcome(role.roleKey, { action: "sync", payload: result.value });
-          synced = true;
+          if (result.value.mode === "conflict") {
+            notifyGachaSyncConflict(role, result.value);
+          } else if (result.value.mode !== "upToDate") {
+            synced = true;
+          }
         } else {
           logger.warn(`[cloud] auto sync ${role.roleKey} failed: ${result.error}`, "CloudSyncStore");
         }
@@ -242,27 +317,97 @@ export function runAutoSyncOnce(): Promise<void> {
     if (synced) window.dispatchEvent(new CustomEvent("gachaCloudSynced"));
   })().finally(() => {
     autoSyncPromise = null;
+    if (autoSyncQueued) {
+      autoSyncQueued = false;
+      void runAutoSyncOnce();
+    }
   });
   return autoSyncPromise;
 }
 
-/** 启动周期循环：应用启动 30s 后先跑一轮，之后每 10 分钟一次。返回清理函数。 */
+/** 档案自动上传在途去重（同 runAutoSyncOnce 模式）。 */
+let autoUploadPromise: Promise<void> | null = null;
+let autoUploadQueued = false;
+
+/**
+ * 静默执行一轮档案自动上传：仅在已同意协议且完成过首次上传后生效。
+ * 动态凭据与签到开关由后端 auto 模式回填云端值；无结构差异时后端直接跳过。
+ */
+export function runAutoUploadOnce(): Promise<void> {
+  if (autoUploadPromise) {
+    autoUploadQueued = true;
+    return autoUploadPromise;
+  }
+  autoUploadPromise = (async () => {
+    await refreshCloudSession();
+    const user = session.config?.user;
+    if (
+      !session.config?.loggedIn ||
+      !user?.consentGranted ||
+      !user.consentVersion ||
+      !user.dataUploadedAt
+    ) {
+      return;
+    }
+    if ((await getConfig<boolean>(AUTO_UPLOAD_CONFIG_KEY)) === false) return;
+    try {
+      const result = await cloudUploadData({
+        consent: true,
+        consentVersion: user.consentVersion,
+        auto: true,
+      });
+      if (!result.ok) {
+        logger.warn(`[cloud] auto profile upload failed: ${result.error}`, "CloudSyncStore");
+        return;
+      }
+      if (!result.value.skipped) {
+        logger.info("[cloud] auto profile uploaded", "CloudSyncStore");
+        await refreshCloudSession();
+        window.dispatchEvent(new CustomEvent(CLOUD_PROFILE_AUTO_UPLOADED_EVENT));
+      }
+    } catch (error) {
+      logger.warn(`[cloud] auto profile upload threw: ${String(error)}`, "CloudSyncStore");
+    }
+  })().finally(() => {
+    autoUploadPromise = null;
+    if (autoUploadQueued) {
+      autoUploadQueued = false;
+      void runAutoUploadOnce();
+    }
+  });
+  return autoUploadPromise;
+}
+
+/** 启动周期循环：应用启动 30s 后先跑一轮，之后每 10 分钟一次；本地数据变化实时补跑。返回清理函数。 */
 export function startAutoSyncLoop(): () => void {
   let firstRun: ReturnType<typeof setTimeout> | null = null;
   let interval: ReturnType<typeof setInterval> | null = null;
+  let localChangeTimer: ReturnType<typeof setTimeout> | null = null;
   const tick = () => {
+    void runAutoUploadOnce().catch((error) => {
+      logger.warn(`[cloud] auto upload loop error: ${String(error)}`, "CloudSyncStore");
+    });
     void runAutoSyncOnce().catch((error) => {
       logger.warn(`[cloud] auto sync loop error: ${String(error)}`, "CloudSyncStore");
     });
+  };
+  const onLocalChanged = () => {
+    if (localChangeTimer !== null) clearTimeout(localChangeTimer);
+    localChangeTimer = setTimeout(tick, 1500);
   };
   firstRun = setTimeout(() => {
     firstRun = null;
     tick();
     interval = setInterval(tick, AUTO_SYNC_INTERVAL_MS);
   }, 30_000);
+  window.addEventListener(GACHA_LOCAL_RECORDS_CHANGED_EVENT, onLocalChanged);
+  window.addEventListener("accountChanged", onLocalChanged);
   return () => {
     if (firstRun !== null) clearTimeout(firstRun);
     if (interval !== null) clearInterval(interval);
+    if (localChangeTimer !== null) clearTimeout(localChangeTimer);
+    window.removeEventListener(GACHA_LOCAL_RECORDS_CHANGED_EVENT, onLocalChanged);
+    window.removeEventListener("accountChanged", onLocalChanged);
   };
 }
 

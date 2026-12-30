@@ -1770,6 +1770,26 @@
     }
   },
   "cloud_page": {
+    "agreement": {
+      "link_text": "《云端数据处理协议》",
+      "close": "我已阅读"
+    },
+    "consent": {
+      "agree_prefix": "我已阅读并同意",
+      "agreed": "已同意协议 {{version}}",
+      "no_repeat_hint": "之后上传无需再次确认"
+    },
+    "conflict": {
+      "title": "抽卡记录存在分歧",
+      "badge": "未写入",
+      "desc": "本地与云端各有对方没有的记录，自动同步没有写入任何数据。选择以哪一侧为准后将继续同步。",
+      "count_local_only": "仅本地",
+      "count_remote_only": "仅云端",
+      "count_field_conflicts": "字段冲突",
+      "later": "稍后处理",
+      "use_local": "以本地为准",
+      "use_cloud": "以云端为准"
+    },
     "overview": {
     "settings_entry": "设置",
     "server_config_hint": "服务地址与高级配置在设置页",
@@ -1826,7 +1846,7 @@
     },
         "gacha": {
             "title": "抽卡记录同步",
-            "desc": "把本地抽卡记录上传到云端，或从云端取回并与本地对比，由较新的一份覆盖较旧的一份；同序号内容不同的记录会被标记为冲突。",
+            "desc": "开启自动同步后本地与云端始终保持一致：一侧明显更新时用新的覆盖旧的；双方各有对方没有的记录、或同序号内容不同时，会弹窗请你裁决，不会静默写入。",
             "refresh": "刷新列表",
             "empty": "暂无角色",
             "local_label": "本地",
@@ -1850,6 +1870,12 @@
             "result_mode_upload": "本地较新，已上传并覆盖云端",
             "result_mode_download": "云端较新，已下载并覆盖本地",
             "result_mode_merged": "已合并双方记录",
+            "result_mode_conflict": "存在分歧，未写入任何数据",
+            "stat_local_only": "仅本地 {{count}} 条",
+            "stat_remote_only": "仅云端 {{count}} 条",
+            "conflict_resolve_hint": "选择以哪一侧为准后重新同步",
+            "conflict_resolution_pending": "待你裁决",
+            "auto_sync_on": "开启",
             "result_mode_upToDate": "两侧记录一致，无需更新",
             "newer_local": "本次判定：本地更新",
             "newer_remote": "本次判定：云端更新",
@@ -1858,7 +1884,7 @@
             "authority_remote": "冲突按设置以云端为准",
             "authority_equal": "两端数据一致，无权威侧重",
             "auto_sync_title": "自动同步",
-            "auto_sync_desc": "开启后应用每 10 分钟在后台自动同步每个可操作角色的抽卡记录，不再询问（无需打开云端页面）。某一边明显更新时始终以新覆盖旧；仅当双方存在冲突或分歧时按此方向决定权威侧。",
+            "auto_sync_desc": "开启后实时同步：本地新增抽卡记录或账号数据变化时立即触发，另有每 10 分钟后台兜底（无需打开云端页面）。一侧明显更新时直接用新的覆盖旧的；仅当双方存在分歧时弹窗由你裁决。",
             "auto_sync_off": "关闭",
             "auto_sync_cloud": "自动同步云端",
             "auto_sync_local": "自动同步本地",
@@ -1983,6 +2009,9 @@
       "settings_failed": "操作失败"
     },
     "upload": {
+      "auto_title": "自动上传档案",
+      "auto_desc": "首次上传后，本地账号数据有变化时自动上传；登录凭据等动态字段沿用云端已刷新的值，不会被覆盖。",
+      "in_sync": "本地与云端一致",
       "title": "上传本地数据",
       "desc": "把本机的账号和角色同步到云端，云端才能替你签到",
       "website_disabled_notice": "仅客户端可上传",
@@ -2002,7 +2031,6 @@
       "consent_point_client": "只能从这个客户端上传。",
       "consent_point_revoke": "可以随时撤回授权，删除云端数据。",
       "consent_point_shared": "只上传你自己账号里的角色。",
-      "consent_checkbox": "同意上传本地账号数据",
       "upload_button": "上传",
       "update_button": "更新",
       "uploading": "上传中",
@@ -2106,6 +2134,7 @@
       "never": "未签到"
     },
     "sync": {
+      "consent_granted": "已同意云端数据处理协议（{{version}}），本次上传无需再次确认",
       "button": "同步",
       "title": "同步云端数据",
       "local": "本地",
@@ -2122,7 +2151,6 @@
       "overwrite_cloud_desc": "用本地数据覆盖云端",
       "overwrite_local": "覆盖本地",
       "overwrite_local_desc": "用云端数据覆盖本地",
-      "consent_checkbox": "同意上传本地账号数据",
       "later": "稍后",
       "confirm": "确认",
       "overwritten_cloud": "已覆盖云端",

@@ -2,7 +2,6 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -63,12 +62,16 @@ import { CheckinRolesModal, type RoleStatusFilter } from "./CheckinRolesModal";
 import { GachaSyncModal } from "./GachaSyncModal";
 import {
   GACHA_SYNC_STATES,
+  CLOUD_PROFILE_AUTO_UPLOADED_EVENT,
   refreshCloudSession,
   refreshGachaRoles,
+  runAutoSyncOnce,
+  runAutoUploadOnce,
   useCloudSession,
   useGachaSyncStore,
   type GachaSyncState,
 } from "./syncStore";
+import { AgreementLink } from "./AgreementModal";
 import {
   CHECKIN_COLOR,
   formatCountdown,
@@ -127,7 +130,6 @@ export default function CloudPage() {
   const [syncChoice, setSyncChoice] = useState<"cloud" | "local" | null>(null);
   const [syncConsentChecked, setSyncConsentChecked] = useState(false);
   const [syncBusy, setSyncBusy] = useState<"cloud" | "local" | null>(null);
-  const syncPromptedRef = useRef(false);
 
   const gachaStore = useGachaSyncStore();
   const themeTick = useThemeTick();
@@ -152,26 +154,21 @@ export default function CloudPage() {
     void refreshGachaRoles();
   }, []);
 
-  const promptSync = useCallback(
-    async (auto = false) => {
-      if (auto && syncPromptedRef.current) return;
-      const result = await cloudSyncStatus();
-      if (!result.ok) {
-        if (!auto) pushGlobalAlert("danger", result.error);
-        return;
-      }
-      setSyncStatus(result.value);
-      if (!result.value.hasDifferences) {
-        if (!auto) pushGlobalAlert("success", t("cloud_page.sync.in_sync"));
-        return;
-      }
-      if (auto) syncPromptedRef.current = true;
-      setSyncChoice(null);
-      setSyncConsentChecked(false);
-      setSyncOpen(true);
-    },
-    [t],
-  );
+  const promptSync = useCallback(async () => {
+    const result = await cloudSyncStatus();
+    if (!result.ok) {
+      pushGlobalAlert("danger", result.error);
+      return;
+    }
+    setSyncStatus(result.value);
+    if (!result.value.hasDifferences) {
+      pushGlobalAlert("success", t("cloud_page.sync.in_sync"));
+      return;
+    }
+    setSyncChoice(null);
+    setSyncConsentChecked(false);
+    setSyncOpen(true);
+  }, [t]);
 
   const refreshAll = useCallback(
     async (silent = false) => {
@@ -219,11 +216,14 @@ export default function CloudPage() {
     return () => window.clearTimeout(timer);
   }, [loggedIn, overview, loadAccountData]);
 
-  // 登录后自动提示一次本地/云端数据差异
+  // 登录后不再自动弹出差异提醒：档案差异由自动上传静默处理，这里只监听其完成事件刷新展示。
   useEffect(() => {
-    if (!session.loaded || !loggedIn) return;
-    void promptSync(true);
-  }, [session.loaded, loggedIn, promptSync]);
+    if (!loggedIn) return;
+    const onAutoUploaded = () => void refreshAll(true);
+    window.addEventListener(CLOUD_PROFILE_AUTO_UPLOADED_EVENT, onAutoUploaded);
+    return () =>
+      window.removeEventListener(CLOUD_PROFILE_AUTO_UPLOADED_EVENT, onAutoUploaded);
+  }, [loggedIn, refreshAll]);
 
   const resetTurnstile = () => {
     setTurnstileToken("");
@@ -277,10 +277,10 @@ export default function CloudPage() {
             : "cloud_page.auth.success_register",
         ),
       );
-      syncPromptedRef.current = false;
       await refreshCloudSession();
       await loadAccountData();
-      void promptSync(true);
+      void runAutoUploadOnce();
+      void runAutoSyncOnce();
       setError(null);
     } else {
       resetTurnstile();
@@ -298,6 +298,13 @@ export default function CloudPage() {
     }
   };
 
+  // 一次性同意：服务端已记录有效同意（版本一致）时不再要求勾选协议。
+  const consentAlreadyGranted = Boolean(
+    user?.consentGranted &&
+      user.consentVersion &&
+      (!consentVersion || user.consentVersion === consentVersion),
+  );
+
   const handleSyncConfirm = async () => {
     if (!syncChoice) return;
     if (syncChoice === "cloud") {
@@ -305,16 +312,27 @@ export default function CloudPage() {
         pushGlobalAlert("warning", t("cloud_page.upload.consent_version_missing"));
         return;
       }
-      if (!syncConsentChecked) {
+      if (!consentAlreadyGranted && !syncConsentChecked) {
         pushGlobalAlert("warning", t("cloud_page.upload.consent_required"));
         return;
       }
       setSyncBusy("cloud");
-      const result = await cloudUploadData({ consent: true, consentVersion });
+      const result = await cloudUploadData({
+        consent: true,
+        consentVersion,
+        auto: true,
+      });
       if (result.ok) {
         setSyncOpen(false);
         setSyncConsentChecked(false);
-        pushGlobalAlert("success", t("cloud_page.sync.overwritten_cloud"));
+        pushGlobalAlert(
+          "success",
+          t(
+            result.value.skipped
+              ? "cloud_page.sync.in_sync"
+              : "cloud_page.sync.overwritten_cloud",
+          ),
+        );
         await refreshCloudSession();
         await loadAccountData();
       } else {
@@ -1497,18 +1515,27 @@ export default function CloudPage() {
                       </button>
                     </div>
 
-                    {syncChoice === "cloud" && (
-                      <GlassCheckbox
-                        className="items-start"
-                        isSelected={syncConsentChecked}
-                        onValueChange={setSyncConsentChecked}
-                        disabled={syncBusy !== null}
-                      >
-                        <span className="text-xs leading-relaxed text-muted">
-                          {t("cloud_page.sync.consent_checkbox")}
-                        </span>
-                      </GlassCheckbox>
-                    )}
+                    {syncChoice === "cloud" &&
+                      (consentAlreadyGranted ? (
+                        <p className="text-xs text-muted">
+                          {t("cloud_page.sync.consent_granted", {
+                            version: user?.consentVersion ?? "",
+                          })}{" "}
+                          <AgreementLink />
+                        </p>
+                      ) : (
+                        <GlassCheckbox
+                          className="items-start"
+                          isSelected={syncConsentChecked}
+                          onValueChange={setSyncConsentChecked}
+                          disabled={syncBusy !== null}
+                        >
+                          <span className="text-xs leading-relaxed text-muted">
+                            {t("cloud_page.consent.agree_prefix")}
+                            <AgreementLink />
+                          </span>
+                        </GlassCheckbox>
+                      ))}
                   </>
                 )}
               </GlassModal.Body>

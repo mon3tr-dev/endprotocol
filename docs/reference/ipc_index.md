@@ -59,7 +59,7 @@
 | `cloud_sync_status` | [src-tauri/src/commands/cloud.rs:167](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
 | `cloud_update_me` | [src-tauri/src/commands/cloud.rs:85](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
 | `cloud_update_role` | [src-tauri/src/commands/cloud.rs:154](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
-| `cloud_upload_data` | [src-tauri/src/commands/cloud.rs:104](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
+| `cloud_upload_data` | [src-tauri/src/commands/cloud.rs:106](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
 | `collect_skland_feed_item` | [src-tauri/src/commands/feed.rs:599](backend/commands.md) | [src/utils/feedService.ts](../../src/utils/feedService.ts) |
 | `collect_skland_volume` | [src-tauri/src/commands/feed.rs:553](backend/commands.md) | [src/utils/feedService.ts](../../src/utils/feedService.ts) |
 | `create_game_shortcut` | [src-tauri/src/commands/startup.rs:457](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |

@@ -100,15 +100,18 @@ pub async fn cloud_get_data(state: CloudState<'_>) -> Result<serde_json::Value, 
 }
 
 /// 把本地账号与角色凭据上传到云端（仅客户端路径，附带客户端标识头）。
+/// `auto = true`（后台自动同步）：动态凭据与既有角色的 cloudSign 沿用云端值，
+/// 无结构差异时跳过上传（返回 `{ skipped: true }`）。
 #[tauri::command]
 pub async fn cloud_upload_data(
     state: CloudState<'_>,
     consent: bool,
     consent_version: String,
     auto_sign_role_ids: Option<Vec<String>>,
+    auto: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     state
-        .upload_data(consent, &consent_version, auto_sign_role_ids)
+        .upload_data(consent, &consent_version, auto_sign_role_ids, auto.unwrap_or(false))
         .await
         .map_err(map_error)
 }
@@ -228,8 +231,9 @@ pub async fn cloud_gacha_download(
 }
 
 /// 双向对比同步抽卡记录：比较本地与远端哪一份更新并覆盖较旧的一方。
-/// `preference`（`"cloud"`/`"local"`）为自动同步的方向偏好，仅在双方存在
-/// 冲突/分歧时决定权威侧；某一边明显更新时仍以新覆盖旧。
+/// `preference`（`"cloud"`/`"local"`）为冲突裁决方向，仅在双方存在冲突/分歧时
+/// 决定权威侧；某一边明显更新时仍以新覆盖旧。分歧且未传偏好时不写入，
+/// 返回 `mode: "conflict"` 由前端弹窗让用户选择后重试。
 #[tauri::command]
 pub async fn cloud_gacha_sync(
     state: CloudState<'_>,

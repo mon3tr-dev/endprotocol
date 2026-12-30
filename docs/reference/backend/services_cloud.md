@@ -37,36 +37,38 @@
 | `configured_base_url` | :132 | 读取并规范化 `cloud_config.baseUrl`，失败回落默认地址 |
 | `load_session` / `require_session` / `clear_session` | :142 / :153 / :159 | 会话校验、取会话或报未登录、删除会话 |
 | `save_session` / `update_cached_user` | :165 / :183 | 写入 `cloud_session`；刷新缓存的 `user` |
-| `config_payload` / `get_config_payload` | :198 / :211 | 返回 `{ baseUrl, defaultBaseUrl, loggedIn, user, expiresAt }` |
-| `set_base_url` | :217 | 规范化并写入 `cloud_config.baseUrl`；地址变化时清除 `cloud_session` |
-| `health` | :235 | `GET /api/v1/health`（可传临时 `base_url`，不要求登录） |
-| `register` | :244 | `POST /api/v1/auth/register`，附带可选 `displayName` 与 `turnstileToken`，成功后保存会话 |
-| `login` | :269 | `POST /api/v1/auth/login`，附带可选 `turnstileToken`，成功后保存会话 |
-| `store_auth_response` | :290 | 校验响应 `token` 并写 `cloud_session`（`log_info!` 不输出 token） |
-| `logout` | :306 | 尝试 `POST /api/v1/auth/logout`（忽略失败），随后无条件清除本地会话 |
-| `me` | :323 | `GET /api/v1/me`，刷新缓存用户 |
-| `update_me` | :333 | `PATCH /api/v1/me`（`displayName` 空白转 `null`、`cloudEnabled`）；无字段时报校验错误 |
-| `get_data` / `delete_data` | :367 / :371 | `GET /api/v1/data` 摘要；`DELETE /api/v1/data` 撤回同意并清数据（刷新缓存用户） |
-| `upload_data` | :381 | 收集本地账户后 `PUT /api/v1/data`（`consent` / `consentVersion` / `source` / `accounts` / 可选 `autoSignRoleIds`），附客户端标识头；成功后刷新缓存用户并记录计数日志 |
-| `collect_local_accounts` | :426 | 遍历 `account_token_*`，跳过无凭据/无角色项；映射凭据与角色字段，昵称优先 `user_info.nickname`，并将 `user_info.avatar`（仅 http/https）作为账号 `avatar` 一并上传 |
-| `overview` | :534 | `GET /api/v1/overview` |
-| `list_roles` | :539 | `GET /api/v1/roles`（`limit` / `offset` / `game` / `status` / `cloudSign` / `search`，空值不发送） |
-| `update_role` | :567 | `PATCH /api/v1/roles/{roleKey}`（`cloudSign`），路径段 URL 编码 |
-| `fetch_cloud_profile` | :584 | `GET /api/v1/data/profile`，获取云端完整配置用于同步比较/覆盖本地 |
-| `local_sync_accounts` | :594 | 将 `collect_local_accounts` 结果反序列化为 `SyncAccount` 列表 |
-| `sync_status` | :602 | 对比本地与云端，返回非敏感差异摘要（账号/角色计数、`localOnly`/`cloudOnly`/`changed`、凭据/昵称/角色差异） |
-| `sync_overwrite_local` | :609 | 用云端账号与角色覆盖本地凭据；保留本地已有角色的其他缓存字段，移除云端不存在的本地账号，重建 `account_list` 并校正 `selected_account_id` |
-| `list_checkins` | :741 | `GET /api/v1/checkins`（`limit` / `offset` / `kind` / `status`） |
-| `get_checkin` | :764 | `GET /api/v1/checkins/{runId}` |
-| `local_gacha_role` / `require_gacha_role` | :797 / :813 | 从 `account_token_*` 定位本地角色（`game:roleId`）；`require_gacha_role` 额外要求 `u8Authorized == true` |
-| `gacha_role_path` / `parse_remote_dataset` / `persist_remote_dataset` | :823 / :827 / :839 | `/api/v1/gacha/roles/{roleKey}` 路径、响应 `dataset` 反序列化、写回本地文件 |
-| `gacha_roles` | :849 | `GET /api/v1/gacha` 合并本地角色统计，返回 `{ roles: [...] }`（含本地/云端记录数、最近同步、来源 `client`/`web`） |
-| `gacha_upload` | :916 | 读取本地记录后 `PUT /api/v1/gacha/roles/{roleKey}`（`source: "client"`，追加合并） |
-| `gacha_download` | :946 | `GET` 后直接用云端数据集覆盖本地文件 |
-| `gacha_sync` | :990 | 双向对比同步：本地与远端各取一次，`cloud_gacha::compare_and_merge` 判定较新一方后覆盖较旧一方，并返回 `mode`/`newer`/`authority`/`merge`/`conflicts`；可选 `preference`（`"cloud"`/`"local"`）仅在冲突/分歧时决定权威侧 |
-| `conflicts_json` | :1224 | 把 `SyncConflict` 列表转为带 `resolution` 的 JSON 数组 |
-| `authed_json` | :1150 | 统一带 Bearer 请求；401 时清除会话 |
-| `send_json` | :1175 | 创建客户端、发请求、解析 JSON 成功响应或 `parse_api_error` |
+| `config_payload` / `get_config_payload` | :201 / :214 | 返回 `{ baseUrl, defaultBaseUrl, loggedIn, user, expiresAt }` |
+| `set_base_url` | :220 | 规范化并写入 `cloud_config.baseUrl`；地址变化时清除 `cloud_session` |
+| `health` | :238 | `GET /api/v1/health`（可传临时 `base_url`，不要求登录） |
+| `register` | :247 | `POST /api/v1/auth/register`，附带可选 `displayName` 与 `turnstileToken`，成功后保存会话 |
+| `login` | :272 | `POST /api/v1/auth/login`，附带可选 `turnstileToken`，成功后保存会话 |
+| `store_auth_response` | :293 | 校验响应 `token` 并写 `cloud_session`（`log_info!` 不输出 token） |
+| `logout` | :309 | 尝试 `POST /api/v1/auth/logout`（忽略失败），随后无条件清除本地会话 |
+| `me` | :326 | `GET /api/v1/me`，刷新缓存用户 |
+| `update_me` | :336 | `PATCH /api/v1/me`（`displayName` 空白转 `null`、`cloudEnabled`）；无字段时报校验错误 |
+| `get_data` / `delete_data` | :370 / :374 | `GET /api/v1/data` 摘要；`DELETE /api/v1/data` 撤回同意并清数据（刷新缓存用户） |
+| `upload_data` | :388 | 收集本地账户后 `PUT /api/v1/data`（`consent` / `consentVersion` / `source` / `accounts` / 可选 `autoSignRoleIds`），附客户端标识头；`preserve_cloud = true`（自动上传）时先拉云端完整档案，用 `preserve_cloud_fields` 回填动态凭据（cred/token/hytoken 与角色 cloudSign 以云端非空值为准），归一化后无结构差异直接返回 `{ skipped: true }`；成功后刷新缓存用户并记录计数日志 |
+| `collect_local_accounts` | :455 | 遍历 `account_token_*`，跳过无凭据/无角色项；映射凭据与角色字段，昵称优先 `user_info.nickname`，并将 `user_info.avatar`（仅 http/https）作为账号 `avatar` 一并上传 |
+| `overview` | :580 | `GET /api/v1/overview` |
+| `list_roles` | :585 | `GET /api/v1/roles`（`limit` / `offset` / `game` / `status` / `cloudSign` / `search`，空值不发送） |
+| `update_role` | :613 | `PATCH /api/v1/roles/{roleKey}`（`cloudSign`），路径段 URL 编码 |
+| `fetch_cloud_profile` | :630 | `GET /api/v1/data/profile`，获取云端完整配置用于同步比较/覆盖本地/自动上传回填 |
+| `local_sync_accounts` | :640 | 将 `collect_local_accounts` 结果反序列化为 `SyncAccount` 列表 |
+| `sync_status` | :648 | 对比本地与云端，返回非敏感差异摘要（账号/角色计数、`localOnly`/`cloudOnly`/`changed`、凭据/昵称/角色差异） |
+| `sync_overwrite_local` | :655 | 用云端账号与角色覆盖本地凭据；保留本地已有角色的其他缓存字段，移除云端不存在的本地账号，重建 `account_list` 并校正 `selected_account_id` |
+| `list_checkins` | :787 | `GET /api/v1/checkins`（`limit` / `offset` / `kind` / `status`） |
+| `get_checkin` | :810 | `GET /api/v1/checkins/{runId}` |
+| `local_gacha_role` / `require_gacha_role` | :823 / :839 | 从 `account_token_*` 定位本地角色（`game:roleId`）；`require_gacha_role` 额外要求 `u8Authorized == true` |
+| `gacha_role_path` / `parse_remote_dataset` / `persist_remote_dataset` | :849 / :853 / :865 | `/api/v1/gacha/roles/{roleKey}` 路径、响应 `dataset` 反序列化、写回本地文件 |
+| `gacha_roles` | :875 | `GET /api/v1/gacha` 合并本地角色统计，返回 `{ roles: [...] }`（含本地/云端记录数、最近同步、来源 `client`/`web`） |
+| `gacha_upload` | :942 | 读取本地记录后 `PUT /api/v1/gacha/roles/{roleKey}`（`source: "client"`，追加合并） |
+| `gacha_download` | :972 | `GET` 后直接用云端数据集覆盖本地文件 |
+| `gacha_sync` | :1017 | 双向对比同步：本地与远端各取一次，`cloud_gacha::compare_and_merge` 判定较新一方后覆盖较旧一方，并返回 `mode`/`newer`/`authority`/`merge`/`conflicts`；`preference`（`"cloud"`/`"local"`）仅在冲突/分歧时决定权威侧；**歧义且无偏好时不写入**，返回 `mode: "conflict"`（`localOnlyRecords`/`remoteOnlyRecords`/`conflicts` resolution=`pending`）交前端弹窗裁决 |
+| `conflicts_json` | :1428 | 把 `SyncConflict` 列表转为带 `resolution` 的 JSON 数组 |
+| `preserve_cloud_fields` | :1303 | 模块级：按 `userId` 把云端非空 `cred`/`token`/`hytoken` 回填进本地账户，按 `(game, roleId)` 回填角色 `cloudSign`；服务端签到流程会自行刷新凭据，自动上传不得用本地陈旧值覆盖 |
+| `profile_structurally_equal` | :1372 | 模块级：两侧账号（按 userId 排序）与角色（按 game+roleId 排序）做字段归一化比较（忽略 cred/token/hytoken 等动态字段），用于自动上传的无差异跳过 |
+| `authed_json` | :1226 | 统一带 Bearer 请求；401 时清除会话 |
+| `send_json` | :1251 | 创建客户端、发请求、解析 JSON 成功响应或 `parse_api_error` |
 | `normalize_sync_game` / `role_key` / `role_changed` | :849 / :857 / :861 | 同步比较辅助：游戏名规范化、`game:roleId` 键、角色字段差异判断 |
 | `build_sync_status` | :869 | 生成 `cloud_sync_status` 返回结构（含逐账号差异列表） |
 | `json_string` | :1017 | 可选 JSON 值转 trim 后的字符串 |
@@ -100,8 +102,8 @@
 
 1. 云端还没有该角色数据集时，直接把本地作为初始版本上传（`mode: "upload"`）。
 2. 比较双方总记录数（角色 + 武器）判定较新方；数量相同再比较 `lastSyncTime`；再相同视为 `equal`。
-3. **方向偏好（自动同步）**：`preference`（`"cloud"`/`"local"`，非法值忽略）仅在「歧义」时生效——即存在同 `seqId` 冲突，或双方各有独有记录（`local_only > 0 && remote_only > 0`）。歧义时 `authority` 取偏好侧（`cloud`→`remote`、`local`→`local`）；非歧义（某一边明显更新）时忽略偏好，`authority` 仍按第 2 步的 `newer` 新覆盖旧。响应同时携带 `newer` 与 `authority`，前端可据此提示偏好是否生效（`forced`）。
+3. **方向偏好（冲突裁决）**：`preference`（`"cloud"`/`"local"`，非法值忽略）仅在「歧义」时生效——即存在同 `seqId` 冲突，或双方各有独有记录（`local_only > 0 && remote_only > 0`）。歧义时 `authority` 取偏好侧（`cloud`→`remote`、`local`→`local`）；非歧义（某一边明显更新）时忽略偏好，`authority` 仍按第 2 步的 `newer` 新覆盖旧。响应同时携带 `newer` 与 `authority`，前端可据此提示偏好是否生效（`forced`）。
 4. 本地较新（或歧义时偏好为 `local`）：以「并集 + 本地值优先」（`replaceExisting: true` + `conflictPolicy: "incoming"`）覆盖云端，并写回本地（`mode: "upload"`）。
-5. 云端较新（或歧义时偏好为 `cloud`）且本地是子集：直接用云端覆盖本地（`mode: "download"`）；云端权威 + 本地独有记录的分歧在偏好为 `cloud` 时同样整体下载覆盖本地；无偏好时若本地仍有云端缺失记录（异常分歧），把本地独有记录补传、云端旧值优先，并写回合并结果（`mode: "merged"`）。
+5. 云端较新（或歧义时偏好为 `cloud`）：直接用云端覆盖本地（`mode: "download"`）；歧义且**无偏好**（实时自动同步场景）时不写入任何一侧，返回 `mode: "conflict"` 与分歧统计（`localOnlyRecords` / `remoteOnlyRecords` / `conflicts` 标记为 `pending`），由前端 `GachaConflictHost` 弹窗让用户裁决后带 `preference` 重跑。
 6. 两侧一致：仅同步卡池表与 `lastSyncTime` 元数据；无任何差异时返回 `mode: "upToDate"`，不写文件。
 7. 任何同 `seqId` 内容不同的记录都会在响应 `conflicts`（并可能出现在 `merge.conflicts`）中返回，供前端提示用户；下载/同步写回本地后调用 `AccountService` 的账号缓存无需清理（抽卡记录由文件直接读取）。

@@ -5,19 +5,17 @@ import {
   GlassChip,
   GlassModal,
   GlassSpinner,
+  GlassSwitch,
   type GlassChipTone,
 } from "@/components/ui/glass";
 import { pushGlobalAlert } from "@/components/ui/global-alert";
-import {
-  DownloadIcon,
-  RefreshIcon,
-  UploadIcon,
-} from "@/components/ui/app-icon";
+import { RefreshIcon } from "@/components/ui/app-icon";
 import type { CloudGachaMergeConflict, CloudGachaMergeResult, CloudGachaRoleSummary, CloudGachaSyncResponse, CloudGachaUploadResponse, CloudGachaDownloadResponse } from "@/utils/cloudService";
 import {
   GACHA_SYNC_STATES,
   gachaSyncStateOf,
   refreshGachaRoles,
+  runAutoSyncOnce,
   useAutoSyncPreference,
   useGachaSyncStore,
   type GachaOutcome,
@@ -84,6 +82,7 @@ function conflictsOf(outcome: GachaOutcome) {
 
 function resolutionTone(resolution: CloudGachaMergeConflict["resolution"]): GlassChipTone {
   if (resolution === "merged") return "primary";
+  if (resolution === "pending") return "danger";
   if (resolution === "existing" || resolution === "remote") return "warning";
   return "default";
 }
@@ -104,21 +103,35 @@ function outcomeChips(outcome: GachaOutcome) {
     stats.push({ key: "stat_char_records", count: download.recordCount });
     stats.push({ key: "stat_weapon_records", count: download.weaponRecordCount });
   }
+  if (sync?.mode === "conflict") {
+    stats.push({ key: "stat_local_only", count: sync.localOnlyRecords ?? 0 });
+    stats.push({ key: "stat_remote_only", count: sync.remoteOnlyRecords ?? 0 });
+  }
   if (merge) stats.push(...mergeStats(merge));
 
   const tone: GlassChipTone =
-    action === "download"
-      ? "success"
-      : sync?.mode === "upToDate"
-        ? "default"
-        : sync?.newer === "remote"
-          ? "primary"
-          : "success";
+    sync?.mode === "conflict"
+      ? "warning"
+      : action === "download"
+        ? "success"
+        : sync?.mode === "upToDate"
+          ? "default"
+          : sync?.newer === "remote"
+            ? "primary"
+            : "success";
 
   return { titleKey, stats, tone, sync, conflictInfo: conflictsOf(outcome) };
 }
 
-function OutcomePanel({ outcome }: { outcome: GachaOutcome }) {
+function OutcomePanel({
+  outcome,
+  onResolve,
+  resolving,
+}: {
+  outcome: GachaOutcome;
+  onResolve?: (preference: "cloud" | "local") => void;
+  resolving?: boolean;
+}) {
   const { t } = useTranslation();
   const { titleKey, stats, tone, sync, conflictInfo } = outcomeChips(outcome);
   return (
@@ -143,6 +156,29 @@ function OutcomePanel({ outcome }: { outcome: GachaOutcome }) {
           </GlassChip>
         ))}
       </div>
+      {sync?.mode === "conflict" && onResolve && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/40 bg-warning/5 px-3 py-2">
+          <p className="mr-auto text-xs text-warning">
+            {t("cloud_page.gacha.conflict_resolve_hint")}
+          </p>
+          <GlassButton
+            variant="secondary"
+            size="sm"
+            isDisabled={resolving}
+            onPress={() => onResolve("local")}
+          >
+            {t("cloud_page.conflict.use_local")}
+          </GlassButton>
+          <GlassButton
+            variant="primary"
+            size="sm"
+            isLoading={resolving}
+            onPress={() => onResolve("cloud")}
+          >
+            {t("cloud_page.conflict.use_cloud")}
+          </GlassButton>
+        </div>
+      )}
       {conflictInfo.total > 0 ? (
         <div className="space-y-1.5">
           <p className="text-xs font-medium text-warning">
@@ -189,7 +225,7 @@ function OutcomePanel({ outcome }: { outcome: GachaOutcome }) {
 
 /**
  * 抽卡记录同步详情：概览页摘要磁贴点击后打开。
- * 按状态分组，逐角色展示本地/云端对比与同步、上传、下载操作。
+ * 按状态分组，逐角色展示本地/云端对比；操作只有「同步」（新覆盖旧，分歧弹窗裁决）。
  */
 export function GachaSyncModal({
   open,
@@ -223,31 +259,20 @@ export function GachaSyncModal({
     [filter, store.roles],
   );
 
-  const runAction = async (
-    action: "upload" | "download" | "sync",
-    role: CloudGachaRoleSummary,
-  ) => {
-    setBusyKey(`${action}:${role.roleKey}`);
-    const result = await store.runAction(action, role, autoSync === "cloud" || autoSync === "local" ? autoSync : undefined);
+  const runSync = async (role: CloudGachaRoleSummary, preference?: "cloud" | "local") => {
+    setBusyKey(`sync:${role.roleKey}`);
+    const result = await store.runAction("sync", role, preference ?? null);
     setBusyKey(null);
     if (!result.ok) {
       pushGlobalAlert("danger", result.error ?? "");
       return;
     }
     setExpanded(role.roleKey);
-    if (action === "upload") {
-      pushGlobalAlert("success", t("cloud_page.gacha.upload_done"));
-    } else if (action === "download") {
-      pushGlobalAlert("success", t("cloud_page.gacha.download_done"));
+    const mode = (result.payload as CloudGachaSyncResponse | undefined)?.mode;
+    if (mode === "conflict") {
+      pushGlobalAlert("warning", t("cloud_page.gacha.result_mode_conflict"));
     } else {
-      const outcome = store.outcomes[role.roleKey];
-      const mode =
-        outcome?.action === "sync"
-          ? (outcome.payload as CloudGachaSyncResponse).mode
-          : "merged";
-      pushGlobalAlert("success", t(`cloud_page.gacha.result_mode_${mode}`));
-    }
-    if (action === "download" || action === "sync") {
+      pushGlobalAlert("success", t(`cloud_page.gacha.result_mode_${mode ?? "merged"}`));
       window.dispatchEvent(new CustomEvent("gachaCloudSynced"));
     }
   };
@@ -305,7 +330,7 @@ export function GachaSyncModal({
                 ))}
               </div>
 
-              {/* 自动同步方向 */}
+              {/* 抽卡自动同步开关：开启后实时同步，新覆盖旧，分歧弹窗裁决 */}
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-separator/70 bg-background/30 px-3 py-2.5">
                 <div className="min-w-0">
                   <p className="text-sm font-medium">{t("cloud_page.gacha.auto_sync_title")}</p>
@@ -313,19 +338,18 @@ export function GachaSyncModal({
                     {t("cloud_page.gacha.auto_sync_desc")}
                   </p>
                 </div>
-                <div className="flex shrink-0 gap-2">
-                  {(["off", "cloud", "local"] as const).map((mode) => (
-                    <GlassButton
-                      key={mode}
-                      variant={(autoSync ?? "off") === mode ? "primary" : "tertiary"}
-                      size="sm"
-                      isDisabled={autoSync === null}
-                      onPress={() => setAutoSync(mode)}
-                    >
-                      {t(`cloud_page.gacha.auto_sync_${mode}`)}
-                    </GlassButton>
-                  ))}
-                </div>
+                <GlassSwitch
+                  isSelected={autoSync === "on"}
+                  isDisabled={autoSync === null}
+                  onValueChange={(value) => {
+                    setAutoSync(value ? "on" : "off");
+                    if (value) void runAutoSyncOnce();
+                  }}
+                >
+                  <GlassSwitch.Control>
+                    <GlassSwitch.Thumb />
+                  </GlassSwitch.Control>
+                </GlassSwitch>
               </div>
 
               {store.loading && store.roles.length === 0 ? (
@@ -347,8 +371,6 @@ export function GachaSyncModal({
                     const state = gachaSyncStateOf(role);
                     const outcome = store.outcomes[role.roleKey];
                     const canOperate = role.localAvailable && role.authorized;
-                    const canDownload =
-                      role.localAvailable && role.cloudRevision > 0;
                     const openRow = expanded === role.roleKey;
                     return (
                       <div
@@ -376,30 +398,10 @@ export function GachaSyncModal({
                               size="sm"
                               isDisabled={!canOperate || busyKey !== null}
                               isLoading={busyKey === `sync:${role.roleKey}`}
-                              onPress={() => void runAction("sync", role)}
+                              onPress={() => void runSync(role)}
                               startContent={<RefreshIcon className="h-3.5 w-3.5" />}
                             >
                               {t("cloud_page.gacha.action_sync")}
-                            </GlassButton>
-                            <GlassButton
-                              variant="outline"
-                              size="sm"
-                              isDisabled={!canOperate || busyKey !== null}
-                              isLoading={busyKey === `upload:${role.roleKey}`}
-                              onPress={() => void runAction("upload", role)}
-                              startContent={<UploadIcon className="h-3.5 w-3.5" />}
-                            >
-                              {t("cloud_page.gacha.action_upload")}
-                            </GlassButton>
-                            <GlassButton
-                              variant="outline"
-                              size="sm"
-                              isDisabled={!canDownload || busyKey !== null}
-                              isLoading={busyKey === `download:${role.roleKey}`}
-                              onPress={() => void runAction("download", role)}
-                              startContent={<DownloadIcon className="h-3.5 w-3.5" />}
-                            >
-                              {t("cloud_page.gacha.action_download")}
                             </GlassButton>
                           </div>
                         </div>
@@ -429,7 +431,13 @@ export function GachaSyncModal({
                             })}
                           </span>
                         </div>
-                        {openRow && outcome && <OutcomePanel outcome={outcome} />}
+                        {openRow && outcome && (
+                          <OutcomePanel
+                            outcome={outcome}
+                            resolving={busyKey === `sync:${role.roleKey}`}
+                            onResolve={(preference) => void runSync(role, preference)}
+                          />
+                        )}
                         {!openRow && outcome && (
                           <button
                             type="button"

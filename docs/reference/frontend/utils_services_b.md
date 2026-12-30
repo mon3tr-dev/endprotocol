@@ -1101,7 +1101,7 @@ Feed 图片下载（原图保存到指定文件夹）的前端服务。
 | `cloudMe` | :285 | `cloud_me` |
 | `cloudUpdateMe` | :289 | `cloud_update_me`，可选 `displayName` / `cloudEnabled` |
 | `cloudGetData` | :299 | `cloud_get_data`（云端数据摘要，不含凭据） |
-| `cloudUploadData` | :303 | `cloud_upload_data`，`consent` / `consentVersion` / 可选 `autoSignRoleIds` |
+| `cloudUploadData` | :307 | `cloud_upload_data`，`consent` / `consentVersion` / 可选 `autoSignRoleIds`、`auto`（自动上传：后端回填云端动态凭据并在无结构差异时返回 `skipped`；`CloudUploadResponse.skipped` 见 :112） |
 | `cloudDeleteData` | :315 | `cloud_delete_data`（撤回同意并清云端数据） |
 | `cloudGetOverview` | :319 | `cloud_get_overview` |
 | `cloudListRoles` | :323 | `cloud_list_roles`，可选 `limit` / `offset` / `game` / `status` / `cloudSign` / `search` |
@@ -1110,14 +1110,14 @@ Feed 图片下载（原图保存到指定文件夹）的前端服务。
 | `cloudSyncOverwriteLocal` | :389 | `cloud_sync_overwrite_local`（用云端配置覆盖本地凭据） |
 | `cloudListCheckins` | :395 | `cloud_list_checkins`，可选 `limit` / `offset` / `kind` / `status` |
 | `cloudGetCheckin` | :409 | `cloud_get_checkin`，参数 `runId` |
-| `CloudGachaRoleSummary` / `CloudGachaRolesResponse` | :417 / :435 | 抽卡列表项（本地/云端记录数、最近同步、`cloudUpdatedBy` 等）与响应 |
-| `CloudGachaMergeConflict` / `CloudGachaMergeResult` | :439 / :447 | 合并冲突项（`kind`/`seqId`/`resolution`/`fields`/`overwritten`）与合并统计 |
-| `CloudGachaSummary` / `CloudGachaUploadResponse` / `CloudGachaDownloadResponse` | :465 / :478 / :485 | 云端抽卡摘要、上传响应、下载响应 |
-| `CloudGachaSyncResponse` | :496 | 对比同步响应：`mode`（`upload`/`download`/`merged`/`upToDate`）、`newer`（`local`/`remote`/`equal`）、`authority`（实际生效的权威侧，自动同步带方向偏好且冲突/分歧时可能不同于 `newer`）、`summary`、`merge`、`conflicts` |
-| `cloudGachaRoles` | :506 | `cloud_gacha_roles` |
-| `cloudGachaUpload` | :512 | `cloud_gacha_upload`，参数 `roleKey` |
-| `cloudGachaDownload` | :518 | `cloud_gacha_download`，参数 `roleKey` |
-| `cloudGachaSync` | :528 | `cloud_gacha_sync`，参数 `roleKey`、`preference`（可选 `"cloud"`/`"local"`，自动同步的方向偏好） |
+| `CloudGachaRoleSummary` / `CloudGachaRolesResponse` | :424 / :442 | 抽卡列表项（本地/云端记录数、最近同步、`cloudUpdatedBy` 等）与响应 |
+| `CloudGachaMergeConflict` / `CloudGachaMergeResult` | :446 / :454 | 合并冲突项（`kind`/`seqId`/`resolution`（含 `pending` = 分歧未裁决）/`fields`/`overwritten`）与合并统计 |
+| `CloudGachaSummary` / `CloudGachaUploadResponse` / `CloudGachaDownloadResponse` | :472 / :485 / :492 | 云端抽卡摘要、上传响应、下载响应 |
+| `CloudGachaSyncResponse` | :501 | 对比同步响应：`mode`（`upload`/`download`/`merged`/`upToDate`/`conflict`）、`newer`、`authority`、`summary`、`merge`、`conflicts`；`mode: "conflict"`（歧义且无偏好，未写入）时附 `localOnlyRecords` / `remoteOnlyRecords` |
+| `cloudGachaRoles` | :518 | `cloud_gacha_roles` |
+| `cloudGachaUpload` | :524 | `cloud_gacha_upload`，参数 `roleKey` |
+| `cloudGachaDownload` | :530 | `cloud_gacha_download`，参数 `roleKey` |
+| `cloudGachaSync` | :536 | `cloud_gacha_sync`，参数 `roleKey`、`preference`（可选 `"cloud"`/`"local"`，仅在冲突/分歧时决定权威侧；不传且分歧时返回 `mode: "conflict"` 不写入） |
 
 **备注**：
 - 全部命令经私有 `call(action, command, args)` 以第二参数动态传入命令名，`ipc_index.md` 的字面量扫描无法捕获，已人工补录 22 行（调用方均指向本文件）。
