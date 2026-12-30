@@ -25,6 +25,8 @@
 - **日志记录**: 使用 `src/utils/logger.ts` 的 `logger` / `logInfo` / `logError` / `logDebug`，**禁止 `console.log`**；日志级别由开发者模式下的 `log_level` 控制（关闭开发者模式时 DEBUG 自动屏蔽）。
 - **IPC 调用**: 页面/组件不直接散写 `invoke`，统一走 `src/utils/*Service.ts` 封装；需要新增命令时先在封装层加函数（含类型与错误兜底）。
 - **错误处理**: 封装层统一 `try/catch` + `logError`，并明确失败时的返回值约定（空数组/`false`/`null`）。
+- **徽标/状态标签**: 一律用 `GlassChip`（`@/components/ui/glass`，`size="sm"` + `variant="soft"` + `color` 取 `GlassChipTone` 语义色，参考 `ui/status-badge.tsx`），**禁止自绘胶囊**（自定义 border/padding/字号的裸 span）；插件注入宿主页面的状态徽标同样适用。
+- **小浮层（hover flyout / 下拉）**: 展开与收起必须播 `globals.css` 的 `lg-float-in-sm` / `lg-float-out-sm`（入场只做 transform，退出才淡出），采用「关闭后保持挂载约 200ms 播完退出动画再卸载」模式（见 `feed-comment-composer.tsx`、`plugins/builtin/cloud/badges.tsx` 的 `HoverFlyout`），不得无动画瞬间出现/消失。
 
 ## 3. 拓展位置与方法
 

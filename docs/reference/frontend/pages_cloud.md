@@ -167,14 +167,14 @@
 
 ## `src/plugins/builtin/cloud/badges.tsx`
 
-**文件职责**：注入宿主页面的云端状态徽标（本次新增的跨页面集成点）。因 `GlassTooltip` 是 pointer-events-none，自带 **`HoverFlyout`**（:40）：hover 180ms 延迟关闭、外部 pointerdown 关闭、无 hover 能力时点击开合。
+**文件职责**：注入宿主页面的云端状态徽标（本次新增的跨页面集成点）。因 `GlassTooltip` 是 pointer-events-none，自带 **`HoverFlyout`**（:47）：hover 180ms 延迟关闭、外部 pointerdown 关闭、无 hover 能力时点击开合；面板进出场按站内小浮层标准播 `lg-float-in-sm` / `lg-float-out-sm`（关闭后保持挂载 200ms 播完退出动画再卸载，同 feed-comment-composer）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `BadgePill` | :122 | 徽标胶囊（状态圆点 + 标签） |
-| `GachaSyncBadge({game, roleId})` | :156 | **注入抽卡分析页头部**：按 `${game}:${roleId}` 从 `useGachaSyncStore` 解析角色，展示同步状态（含待同步数 `localNewer+remoteNewer`）；flyout 提供该角色 同步/上传/下载、自动同步方向切换、跳 `/cloud/settings` 与 `/cloud`；未登录显示 `cloud_off` 胶囊；会话未就绪显示 loading 胶囊 |
-| `CloudCheckinBadge({overview, cloudEnabled})` | :378 | **注入签到页头部**：托管开/关/今日有失败三态胶囊；flyout 展示成功/已签/失败迷你统计、待签数、下次任务倒计时与入口按钮 |
-| `useCloudCheckinSummary()` | :467 | 等 `useCloudSession().loaded` 后懒加载 `cloudGetOverview`，返回 `{overview, cloudEnabled, ready}`；未登录不请求 |
+| `BadgePill` | :140 | 徽标胶囊：直接复用站内 `GlassChip`（soft / sm / `GlassChipTone` 语义色），不自绘胶囊样式；状态圆点/图标作为 children 传入 |
+| `GachaSyncBadge({game, roleId})` | :165 | **注入抽卡分析页头部**：按 `${game}:${roleId}` 从 `useGachaSyncStore` 解析角色，展示同步状态（含待同步数 `localNewer+remoteNewer`）；flyout 提供该角色 同步/上传/下载、自动同步方向切换、跳 `/cloud/settings` 与 `/cloud`；未登录显示 `cloud_off` 胶囊；会话未就绪显示 loading 胶囊 |
+| `CloudCheckinBadge({overview, cloudEnabled})` | :387 | **注入签到页头部**：托管开/关/今日有失败三态胶囊；flyout 展示成功/已签/失败迷你统计、待签数、下次任务倒计时与入口按钮 |
+| `useCloudCheckinSummary()` | :476 | 等 `useCloudSession().loaded` 后懒加载 `cloudGetOverview`，返回 `{overview, cloudEnabled, ready}`；未登录不请求 |
 
 **主要依赖**：`@/hooks/useMediaQuery`（hover 能力探测）、`@/utils/cloudService`、`./syncStore`、`./shared`、`@/components/ui/glass`、图标来自 `@/components/ui/app-icon` 与 `@/components/icons`。
 

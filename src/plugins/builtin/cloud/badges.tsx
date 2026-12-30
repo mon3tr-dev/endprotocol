@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { GlassButton, GlassChip, GlassSpinner } from "@/components/ui/glass";
+import {
+  GlassButton,
+  GlassChip,
+  type GlassChipTone,
+  GlassSpinner,
+} from "@/components/ui/glass";
 import { pushGlobalAlert } from "@/components/ui/global-alert";
 import {
   CloudIcon,
@@ -36,6 +41,8 @@ import {
  *
  * 不用 GlassTooltip：它的浮层是 `pointer-events-none` 的纯提示，这里需要
  * 用户把鼠标移进浮层点按钮。窄屏（无悬停能力）退化为点击展开。
+ * 进出场沿用站内小浮层标准：`lg-float-in-sm` / `lg-float-out-sm`，
+ * 关闭后保持挂载 200ms 让退出动画播完再卸载（同 feed-comment-composer）。
  */
 function HoverFlyout({
   trigger,
@@ -48,6 +55,7 @@ function HoverFlyout({
 }) {
   const canHover = useSupportsHover();
   const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const closeTimer = useRef<number | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
@@ -68,6 +76,16 @@ function HoverFlyout({
     },
     [],
   );
+
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      return;
+    }
+    if (!mounted) return;
+    const timer = window.setTimeout(() => setMounted(false), 200);
+    return () => window.clearTimeout(timer);
+  }, [open, mounted]);
 
   useEffect(() => {
     if (!open) return;
@@ -105,11 +123,11 @@ function HoverFlyout({
       >
         {trigger(open)}
       </button>
-      {open && (
+      {mounted && (
         <div
           className={`lg-regular absolute top-full z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-separator/60 p-3 shadow-lg ${
             align === "end" ? "right-0" : "left-0"
-          }`}
+          } ${open ? "lg-float-in-sm" : "lg-float-out-sm"}`}
         >
           {children}
         </div>
@@ -118,31 +136,22 @@ function HoverFlyout({
   );
 }
 
-/** 徽标共用的小胶囊外形。 */
+/** 徽标统一复用站内 GlassChip（soft/sm 语义色），不自绘胶囊样式。 */
 function BadgePill({
   tone,
   children,
 }: {
-  tone: "success" | "primary" | "warning" | "danger" | "default";
+  tone: GlassChipTone;
   children: React.ReactNode;
 }) {
-  const toneClass = {
-    success: "border-success/40 bg-success/10 text-success-text",
-    primary: "border-primary/40 bg-primary/10 text-primary-text",
-    warning: "border-warning/40 bg-warning/10 text-warning-text",
-    danger: "border-danger/40 bg-danger/10 text-danger-text",
-    default: "border-separator/70 bg-foreground/5 text-muted",
-  }[tone];
   return (
-    <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium leading-none ${toneClass}`}
-    >
+    <GlassChip size="sm" variant="soft" color={tone} className="gap-1.5 font-medium">
       {children}
-    </span>
+    </GlassChip>
   );
 }
 
-function stateBadgeTone(state: GachaSyncState): "success" | "primary" | "warning" | "danger" | "default" {
+function stateBadgeTone(state: GachaSyncState): GlassChipTone {
   if (state === "upToDate") return "success";
   if (state === "localNewer" || state === "remoteNewer") return "primary";
   if (state === "unauthorized") return "warning";
@@ -270,7 +279,7 @@ export function GachaSyncBadge({
           <p className="text-xs font-semibold text-foreground">
             {t("cloud_page.badge.gacha_title")}
           </p>
-          <GlassChip size="sm" variant="soft" color={tone === "default" ? "default" : tone}>
+          <GlassChip size="sm" variant="soft" color={tone}>
             {t(labelKey)}
           </GlassChip>
         </div>
@@ -390,7 +399,7 @@ export function CloudCheckinBadge({
 
   const stats = overview.roles;
   const failed = stats.failed;
-  const tone: "success" | "primary" | "warning" | "danger" | "default" =
+  const tone: GlassChipTone =
     !cloudEnabled
       ? "default"
       : failed > 0
@@ -419,7 +428,7 @@ export function CloudCheckinBadge({
           <p className="text-xs font-semibold text-foreground">
             {t("cloud_page.badge.checkin_title")}
           </p>
-          <GlassChip size="sm" variant="soft" color={tone === "default" ? "default" : tone}>
+          <GlassChip size="sm" variant="soft" color={tone}>
             {t(cloudEnabled ? "cloud_page.account.cloud_enabled" : "cloud_page.badge.checkin_off")}
           </GlassChip>
         </div>
