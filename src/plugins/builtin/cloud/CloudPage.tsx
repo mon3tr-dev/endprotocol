@@ -6,7 +6,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openInAppBrowser } from "@/stores/inAppBrowser";
 import {
 
   GlassButton,
@@ -46,6 +46,7 @@ import {
   cloudSyncOverwriteLocal,
   cloudSyncStatus,
   cloudUploadData,
+  cloudCreateWebTicket,
   type CloudAuthResponse,
 
   type CloudHealth,
@@ -290,8 +291,27 @@ export default function CloudPage() {
   };
 
   const handleOpenDashboard = async () => {
+    const base = (config?.baseUrl ?? "").replace(/\/+$/, "");
+    if (!base) {
+      pushGlobalAlert("danger", t("cloud_page.open_dashboard_failed"));
+      return;
+    }
     try {
-      await openUrl(config?.baseUrl ?? "");
+      // 已登录时签发一次性票据放 URL fragment，Dashboard 启动即兑换会话，免再次登录
+      let url = base;
+      if (config?.loggedIn) {
+        const ticket = await cloudCreateWebTicket();
+        if (ticket.ok) {
+          url = `${base}/#ep-ticket=${encodeURIComponent(ticket.value.ticket)}`;
+        } else {
+          logger.warn(
+            "[cloud] web ticket failed, opening without login",
+            ticket.error ?? "",
+            "CloudPage",
+          );
+        }
+      }
+      openInAppBrowser(url);
     } catch (err) {
       logger.warn("[cloud] open dashboard failed", String(err), "CloudPage");
       pushGlobalAlert("danger", t("cloud_page.open_dashboard_failed"));

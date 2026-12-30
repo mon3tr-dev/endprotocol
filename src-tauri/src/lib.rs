@@ -192,6 +192,7 @@ pub fn run() {
             commands::cloud::cloud_login,
             commands::cloud::cloud_logout,
             commands::cloud::cloud_me,
+            commands::cloud::cloud_create_web_ticket,
             commands::cloud::cloud_update_me,
             commands::cloud::cloud_get_data,
             commands::cloud::cloud_upload_data,

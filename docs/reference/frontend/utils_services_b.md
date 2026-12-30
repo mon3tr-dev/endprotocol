@@ -1081,7 +1081,7 @@ Feed 图片下载（原图保存到指定文件夹）的前端服务。
 
 **职责**：EndProtocol Cloud 的前端服务封装（528 行）。全部通过 Tauri `invoke` 调用后端 22 个 `cloud_*` 命令，统一返回显式失败结果 `CloudResult<T>`；不在前端持久化 token，也不直接发 HTTP 请求。包含登录后同步差异查询与覆盖本地封装，以及抽卡记录列表/上传/下载/对比同步封装。
 
-**导出**：类型 `CloudGame`、`CloudCheckinStatus`、`CloudRunKind`、`CloudRunStatus`、`CloudUser`（含可选 `avatarUrl`，云服务自定义头像相对路径）、`CloudConfig`、`CloudTurnstileConfig`、`CloudUploadConfig`、`CloudHealth`、`CloudAuthResponse`、`CloudMeResponse`、`CloudConsent`、`CloudDataAccount`、`CloudDataSummary`、`CloudUploadResponse`、`CloudRevokeResponse`、`CloudScheduleInfo`、`CloudRoleStats`、`CloudRunSummary`、`CloudOverview`、`CloudRole`、`CloudRoleListResponse`、`CloudRunItem`、`CloudRunDetailResponse`、`CloudCheckinListResponse`、`CloudSyncAccountDiff`、`CloudSyncStatus`、`CloudOverwriteLocalResponse`、`CloudGachaRoleSummary`、`CloudGachaRolesResponse`、`CloudGachaMergeConflict`、`CloudGachaMergeResult`、`CloudGachaSummary`、`CloudGachaUploadResponse`、`CloudGachaDownloadResponse`、`CloudGachaSyncResponse`、`CloudResult<T>`；函数 `cloudGachaRoles`、`cloudGachaUpload`、`cloudGachaDownload`、`cloudGachaSync`、`cloudGetConfig`、`cloudSetBaseUrl`、`cloudHealth`、`cloudRegister`、`cloudLogin`、`cloudLogout`、`cloudMe`、`cloudUpdateMe`、`cloudGetData`、`cloudUploadData`、`cloudDeleteData`、`cloudGetOverview`、`cloudListRoles`、`cloudUpdateRole`、`cloudSyncStatus`、`cloudSyncOverwriteLocal`、`cloudListCheckins`、`cloudGetCheckin`。
+**导出**：类型 `CloudGame`、`CloudCheckinStatus`、`CloudRunKind`、`CloudRunStatus`、`CloudUser`（含可选 `avatarUrl`，云服务自定义头像相对路径）、`CloudConfig`、`CloudTurnstileConfig`、`CloudUploadConfig`、`CloudHealth`、`CloudAuthResponse`、`CloudMeResponse`、`CloudWebTicketResponse`、`CloudConsent`、`CloudDataAccount`、`CloudDataSummary`、`CloudUploadResponse`、`CloudRevokeResponse`、`CloudScheduleInfo`、`CloudRoleStats`、`CloudRunSummary`、`CloudOverview`、`CloudRole`、`CloudRoleListResponse`、`CloudRunItem`、`CloudRunDetailResponse`、`CloudCheckinListResponse`、`CloudSyncAccountDiff`、`CloudSyncStatus`、`CloudOverwriteLocalResponse`、`CloudGachaRoleSummary`、`CloudGachaRolesResponse`、`CloudGachaMergeConflict`、`CloudGachaMergeResult`、`CloudGachaSummary`、`CloudGachaUploadResponse`、`CloudGachaDownloadResponse`、`CloudGachaSyncResponse`、`CloudResult<T>`；函数 `cloudGachaRoles`、`cloudGachaUpload`、`cloudGachaDownload`、`cloudGachaSync`、`cloudGetConfig`、`cloudSetBaseUrl`、`cloudHealth`、`cloudRegister`、`cloudLogin`、`cloudLogout`、`cloudMe`、`cloudCreateWebTicket`、`cloudUpdateMe`、`cloudGetData`、`cloudUploadData`、`cloudDeleteData`、`cloudGetOverview`、`cloudListRoles`、`cloudUpdateRole`、`cloudSyncStatus`、`cloudSyncOverwriteLocal`、`cloudListCheckins`、`cloudGetCheckin`。
 
 **主要依赖**：`@tauri-apps/api/core`（`invoke`）、`@/utils/logger`（失败时 `logger.warn`）。
 
@@ -1099,6 +1099,7 @@ Feed 图片下载（原图保存到指定文件夹）的前端服务。
 | `cloudLogin` | :269 | `cloud_login`，`email` / `password` / 可选 `turnstileToken` |
 | `cloudLogout` | :281 | `cloud_logout` |
 | `cloudMe` | :285 | `cloud_me` |
+| `cloudCreateWebTicket` | :299 | `cloud_create_web_ticket`，返回 `{ ticket, expiresAt }`（`CloudWebTicketResponse`，一次性网页登录票据） |
 | `cloudUpdateMe` | :289 | `cloud_update_me`，可选 `displayName` / `cloudEnabled` |
 | `cloudGetData` | :299 | `cloud_get_data`（云端数据摘要，不含凭据） |
 | `cloudUploadData` | :307 | `cloud_upload_data`，`consent` / `consentVersion` / 可选 `autoSignRoleIds`、`auto`（自动上传：后端回填云端动态凭据并在无结构差异时返回 `skipped`；`CloudUploadResponse.skipped` 见 :112） |

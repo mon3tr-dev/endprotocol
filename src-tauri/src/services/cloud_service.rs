@@ -333,6 +333,12 @@ impl CloudService {
         Ok(response)
     }
 
+    /// 签发一次性网页登录票据（60 秒、单次兑换），供内置浏览器免密打开云端 Dashboard。
+    pub async fn create_web_ticket(&self) -> Result<Value, AppError> {
+        self.authed_json(Method::POST, "/api/v1/auth/web-ticket", None)
+            .await
+    }
+
     pub async fn update_me(
         &self,
         display_name: Option<&str>,

@@ -287,23 +287,23 @@ export function GachaSyncModal({
                 {t("cloud_page.gacha.modal_title")}
               </GlassModal.Heading>
             </GlassModal.Header>
-            <GlassModal.Body className="max-h-[64vh] space-y-4 px-6 py-3">
-              {/* 状态摘要（可点击过滤） */}
-              <div className="flex flex-wrap gap-2">
+            <GlassModal.Body className="max-h-[64vh] space-y-3 px-6 py-3">
+              {/* 状态摘要（可点击过滤）：紧凑单行胶囊 */}
+              <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
                   onClick={() => setFilter("all")}
-                  className={`rounded-xl border px-3 py-1.5 text-left transition-colors ${
+                  className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 transition-colors ${
                     filter === "all"
                       ? "border-primary bg-primary/10"
                       : "border-separator/70 hover:border-primary/50"
                   }`}
                 >
-                  <span className="block text-sm font-semibold text-foreground">
-                    {store.summary.total}
-                  </span>
-                  <span className="block text-[11px] text-muted">
+                  <span className="text-xs text-muted">
                     {t("cloud_page.gacha.filter_all")}
+                  </span>
+                  <span className="text-xs font-semibold tabular-nums text-foreground">
+                    {store.summary.total}
                   </span>
                 </button>
                 {GACHA_SYNC_STATES.map((state) => (
@@ -311,30 +311,30 @@ export function GachaSyncModal({
                     key={state}
                     type="button"
                     onClick={() => setFilter(state)}
-                    className={`rounded-xl border px-3 py-1.5 text-left transition-colors ${
+                    className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 transition-colors ${
                       filter === state
                         ? "border-primary bg-primary/10"
                         : "border-separator/70 hover:border-primary/50"
                     }`}
                   >
+                    <span className="text-xs text-muted">
+                      {t(`cloud_page.gacha.state_${state}`)}
+                    </span>
                     <span
-                      className="block text-sm font-semibold tabular-nums"
+                      className="text-xs font-semibold tabular-nums"
                       style={{ color: GACHA_STATE_COLOR[state] }}
                     >
                       {store.summary.byState[state]}
-                    </span>
-                    <span className="block text-[11px] text-muted">
-                      {t(`cloud_page.gacha.state_${state}`)}
                     </span>
                   </button>
                 ))}
               </div>
 
               {/* 抽卡自动同步开关：开启后实时同步，新覆盖旧，分歧弹窗裁决 */}
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-separator/70 bg-background/30 px-3 py-2.5">
-                <div className="min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-xl border border-separator/70 bg-background/30 px-3.5 py-2.5">
+                <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium">{t("cloud_page.gacha.auto_sync_title")}</p>
-                  <p className="mt-0.5 text-xs leading-relaxed text-muted">
+                  <p className="mt-0.5 text-[11px] leading-snug text-muted">
                     {t("cloud_page.gacha.auto_sync_desc")}
                   </p>
                 </div>
@@ -375,66 +375,84 @@ export function GachaSyncModal({
                     return (
                       <div
                         key={role.roleKey}
-                        className="rounded-xl border border-separator/70 p-3"
+                        className="rounded-xl border border-separator/70 px-3.5 py-2.5"
                       >
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex items-center gap-2.5">
                           <span
                             aria-hidden
                             className="h-2.5 w-2.5 shrink-0 rounded-full"
                             style={{ backgroundColor: GACHA_STATE_COLOR[state] }}
                           />
-                          <span className="truncate text-sm font-medium">
-                            {role.nickname || role.roleId}
-                          </span>
-                          <GlassChip size="sm" variant="outline">
-                            {t(`cloud_page.roles.game_${role.game}`)}
-                          </GlassChip>
-                          <GlassChip size="sm" variant="soft" color={stateTone(state)}>
-                            {t(`cloud_page.gacha.state_${state}`)}
-                          </GlassChip>
-                          <div className="ml-auto flex flex-wrap items-center gap-1.5">
-                            <GlassButton
-                              variant="primary"
-                              size="sm"
-                              isDisabled={!canOperate || busyKey !== null}
-                              onPress={() => void runSync(role)}
-                              startContent={
-                                <RefreshIcon
-                                  className={`h-3.5 w-3.5${
-                                    busyKey === `sync:${role.roleKey}` ? " animate-spin" : ""
-                                  }`}
-                                />
-                              }
-                            >
-                              {t("cloud_page.gacha.action_sync")}
-                            </GlassButton>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                              <span className="max-w-[16rem] truncate text-sm font-medium">
+                                {role.nickname || role.roleId}
+                              </span>
+                              <GlassChip size="sm" variant="outline">
+                                {t(`cloud_page.roles.game_${role.game}`)}
+                              </GlassChip>
+                              <GlassChip size="sm" variant="soft" color={stateTone(state)}>
+                                {t(`cloud_page.gacha.state_${state}`)}
+                              </GlassChip>
+                            </div>
+                            <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted">
+                              <span>
+                                {t("cloud_page.gacha.local_label")}:{" "}
+                                {role.localAvailable
+                                  ? t("cloud_page.gacha.stat_char_records", {
+                                      count: role.localRecordCount,
+                                    })
+                                  : t("cloud_page.gacha.no_local_short")}
+                              </span>
+                              <span aria-hidden className="text-separator">
+                                ·
+                              </span>
+                              <span>
+                                {t("cloud_page.gacha.cloud_label")}:{" "}
+                                {role.cloudRevision > 0
+                                  ? t("cloud_page.gacha.stat_char_records", {
+                                      count: role.cloudRecordCount,
+                                    })
+                                  : t("cloud_page.gacha.not_uploaded")}
+                              </span>
+                              <span aria-hidden className="text-separator">
+                                ·
+                              </span>
+                              <span>
+                                {t("cloud_page.gacha.last_sync_time", {
+                                  time: formatMsTime(
+                                    role.cloudLastSyncTime ?? role.localLastSyncTime,
+                                    i18n.language,
+                                  ),
+                                })}
+                              </span>
+                              {!openRow && outcome && (
+                                <button
+                                  type="button"
+                                  onClick={() => setExpanded(role.roleKey)}
+                                  className="ml-auto shrink-0 text-xs text-primary hover:underline"
+                                >
+                                  {t("cloud_page.gacha.view_result")}
+                                </button>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                        <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted">
-                          <span>
-                            {t("cloud_page.gacha.local_label")}:{" "}
-                            {role.localAvailable
-                              ? t("cloud_page.gacha.stat_char_records", {
-                                  count: role.localRecordCount,
-                                })
-                              : t("cloud_page.gacha.no_local_short")}
-                          </span>
-                          <span>
-                            {t("cloud_page.gacha.cloud_label")}:{" "}
-                            {role.cloudRevision > 0
-                              ? t("cloud_page.gacha.stat_char_records", {
-                                  count: role.cloudRecordCount,
-                                })
-                              : t("cloud_page.gacha.not_uploaded")}
-                          </span>
-                          <span>
-                            {t("cloud_page.gacha.last_sync_time", {
-                              time: formatMsTime(
-                                role.cloudLastSyncTime ?? role.localLastSyncTime,
-                                i18n.language,
-                              ),
-                            })}
-                          </span>
+                          <GlassButton
+                            variant="primary"
+                            size="sm"
+                            className="shrink-0"
+                            isDisabled={!canOperate || busyKey !== null}
+                            onPress={() => void runSync(role)}
+                            startContent={
+                              <RefreshIcon
+                                className={`h-3.5 w-3.5${
+                                  busyKey === `sync:${role.roleKey}` ? " animate-spin" : ""
+                                }`}
+                              />
+                            }
+                          >
+                            {t("cloud_page.gacha.action_sync")}
+                          </GlassButton>
                         </div>
                         {openRow && outcome && (
                           <OutcomePanel
@@ -442,15 +460,6 @@ export function GachaSyncModal({
                             resolving={busyKey === `sync:${role.roleKey}`}
                             onResolve={(preference) => void runSync(role, preference)}
                           />
-                        )}
-                        {!openRow && outcome && (
-                          <button
-                            type="button"
-                            onClick={() => setExpanded(role.roleKey)}
-                            className="mt-1.5 text-xs text-primary hover:underline"
-                          >
-                            {t("cloud_page.gacha.view_result")}
-                          </button>
                         )}
                       </div>
                     );

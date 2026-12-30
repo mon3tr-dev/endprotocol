@@ -4,7 +4,7 @@
 >
 > 注：`browser_go_back` / `browser_go_forward` / `browser_reload` / `browser_navigate` / `browser_current_url` 经 `src/utils/browserViewService.ts` 的私有 `run(command, args)` 动态调用（`invoke(command, …)`，命令名不是字面量），脚本的字面量正则扫不到，已人工补录。
 >
-> 注：`cloud_*` 共 18 个命令经 `src/utils/cloudService.ts` 的私有 `call(action, command, args)` 动态调用（命令名为第二参数，不是字面量 `invoke('...')`），脚本的字面量正则扫不到，已人工补录。
+> 注：`cloud_*` 共 19 个命令经 `src/utils/cloudService.ts` 的私有 `call(action, command, args)` 动态调用（命令名为第二参数，不是字面量 `invoke('...')`），脚本的字面量正则扫不到，已人工补录。
 >
 > 注：`get_arknights_cultivate` 目前**没有前端调用方** —— 后端数据链路先落地（含真实联网测试），前端展示待后续接入。
 >
@@ -42,6 +42,7 @@
 | `check_update_endpoint` | [src-tauri/src/commands/updater.rs:300](backend/commands.md) | [src/utils/updateService.ts](../../src/utils/updateService.ts) |
 | `clear_proxy_settings` | [src-tauri/src/commands/proxy.rs:85](backend/commands.md) | [src/utils/proxyService.ts](../../src/utils/proxyService.ts) |
 | `close_window` | [src-tauri/src/commands/window.rs:64](backend/commands.md) | — |
+| `cloud_create_web_ticket` | [src-tauri/src/commands/cloud.rs:85](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
 | `cloud_delete_data` | [src-tauri/src/commands/cloud.rs:118](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
 | `cloud_get_checkin` | [src-tauri/src/commands/cloud.rs:199](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
 | `cloud_get_config` | [src-tauri/src/commands/cloud.rs:15](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
