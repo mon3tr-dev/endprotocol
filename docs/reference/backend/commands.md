@@ -190,8 +190,8 @@
 | `cloud_login` | commands/cloud.rs:59 | `state`、`email`、`password`、`turnstile_token?` | `Result<serde_json::Value, String>` | `CloudService::login` |
 | `cloud_logout` | commands/cloud.rs:73 | `state` | `Result<serde_json::Value, String>` | `CloudService::logout`（忽略服务端失败并清本地会话） |
 | `cloud_me` | commands/cloud.rs:79 | `state` | `Result<serde_json::Value, String>` | `CloudService::me` |
-| `cloud_create_web_ticket` | commands/cloud.rs:85 | `state` | `Result<serde_json::Value, String>` | `CloudService::create_web_ticket`（签发一次性网页登录票据，供内置浏览器免密打开云端网页） |
-| `cloud_update_me` | commands/cloud.rs:93 | `state`、`display_name?`、`cloud_enabled?` | `Result<serde_json::Value, String>` | `CloudService::update_me` |
+| `cloud_get_session_token` | commands/cloud.rs:85 | `state` | `Option<String>` | `CloudService::session_token`（同步返回当前会话令牌，未登录为 null；供内置浏览器注入云端网页登录态） |
+| `cloud_update_me` | commands/cloud.rs:91 | `state`、`display_name?`、`cloud_enabled?` | `Result<serde_json::Value, String>` | `CloudService::update_me` |
 | `cloud_get_data` | commands/cloud.rs:98 | `state` | `Result<serde_json::Value, String>` | `CloudService::get_data` |
 | `cloud_upload_data` | commands/cloud.rs:106 | `state`、`consent: bool`、`consent_version: String`、`auto_sign_role_ids?`、`auto: Option<bool>`（自动上传：回填云端动态凭据、无差异跳过） | `Result<serde_json::Value, String>` | `CloudService::upload_data`（收集本地账户并附带 `X-EndProtocol-Client: endprotocol` 上传） |
 | `cloud_delete_data` | commands/cloud.rs:121 | `state` | `Result<serde_json::Value, String>` | `CloudService::delete_data` |
@@ -206,11 +206,12 @@
 | `cloud_gacha_upload` | commands/cloud.rs:217 | `state`、`role_key: String` | `Result<serde_json::Value, String>` | `CloudService::gacha_upload` |
 | `cloud_gacha_download` | commands/cloud.rs:226 | `state`、`role_key: String` | `Result<serde_json::Value, String>` | `CloudService::gacha_download` |
 | `cloud_gacha_sync` | commands/cloud.rs:238 | `state`、`role_key: String`、`preference: Option<String>`（`"cloud"`/`"local"` 冲突裁决方向） | `Result<serde_json::Value, String>` | `CloudService::gacha_sync`（对比本地与远端并覆盖较旧一方；一侧明显更新时偏好不生效；歧义且无偏好返回 `mode: "conflict"` 且不写入） |
-| `browser_go_back` | commands/browser.rs:36 | `app: AppHandle<R>`、`webview_label: String` | `Result<(), String>` | `app.get_webview(label)` → `webview.eval("window.history.back();")` |
-| `browser_go_forward` | commands/browser.rs:48 | `app`、`webview_label: String` | `Result<(), String>` | `webview.eval("window.history.forward();")` |
-| `browser_reload` | commands/browser.rs:63 | `app`、`webview_label: String` | `Result<(), String>` | `webview.reload()`（重跑初始化脚本并触发 on_page_load） |
-| `browser_navigate` | commands/browser.rs:77 | `app`、`webview_label: String`、`url: String` | `Result<(), String>` | `Url::parse` → 校验 http/https → `webview.navigate(url)` |
-| `browser_current_url` | commands/browser.rs:92 | `app`、`webview_label: String` | `Result<String, String>` | `webview.url()` → `to_string()` |
+| `browser_go_back` | commands/browser.rs:37 | `app: AppHandle<R>`、`webview_label: String` | `Result<(), String>` | `app.get_webview(label)` → `webview.eval("window.history.back();")` |
+| `browser_go_forward` | commands/browser.rs:49 | `app`、`webview_label: String` | `Result<(), String>` | `webview.eval("window.history.forward();")` |
+| `browser_reload` | commands/browser.rs:64 | `app`、`webview_label: String` | `Result<(), String>` | `webview.reload()`（重跑初始化脚本并触发 on_page_load） |
+| `browser_navigate` | commands/browser.rs:78 | `app`、`webview_label: String`、`url: String` | `Result<(), String>` | `Url::parse` → 校验 http/https → `webview.navigate(url)` |
+| `browser_eval` | commands/browser.rs:96 | `app`、`webview_label: String`、`script: String` | `Result<(), String>` | `webview.eval(script)`（登录态注入等一次性脚本；脚本由主 webview 组装） |
+| `browser_current_url` | commands/browser.rs:107 | `app`、`webview_label: String` | `Result<String, String>` | `webview.url()` → `to_string()` |
 
 ---
 
@@ -512,8 +513,12 @@
 - 逻辑：`Url::parse` → **校验 scheme 必须是 http/https**（`WindowConfig.url` 的反序列化会把其它 scheme 当 `CustomProtocol`，而 `Webview::navigate` 只接受 http/https）→ `webview.navigate(url)`。就地导航保留实例与浏览历史，避免销毁重建。
 
 ### `browser_current_url`
-- 位置：browser.rs:92（async）；返回：`Result<String, String>`
+- 位置：browser.rs:107（async）；返回：`Result<String, String>`
 - 逻辑：`webview.url()` → `to_string()`。用于地址栏聚焦时回读真实地址（补 SPA `pushState` 不触发 `on_page_load` 的盲区）。
+
+### `browser_eval`
+- 位置：browser.rs:96（async）；参数：`app`、`webview_label: String`、`script: String`；返回：`Result<(), String>`
+- 逻辑：`webview.eval(script)`。供「打开站点后注入登录态」这类一次性脚本（`src/stores/inAppBrowser.ts` 的 inject 参数 → `in-app-browser.tsx` 在目标源 page-load 完成后调用）。安全边界与其余 browser 命令相同：只有主 webview（local origin）能调用。
 
 **安全边界**：`webview_label` 只能由主 webview（local origin）指定。子 webview 加载的是远程站点，属 remote origin，Tauri ACL 会直接拒绝它调用任何 app command（没有匹配 `remote` context 的 capability），因此远程页面无法用这些命令操纵自身或其它 webview。
 
@@ -1453,8 +1458,8 @@ Tauri 的 `emit` 每次调用就是一次 webview 的 `evaluate_script`：序列
 | `cloud_login` | :59 | `email, password, turnstile_token?` | `login` | `Result<Value, String>`（Turnstile `login` action） |
 | `cloud_logout` | :73 | — | `logout` | `Result<Value, String>` |
 | `cloud_me` | :79 | — | `me`（刷新缓存用户） | `Result<Value, String>` |
-| `cloud_create_web_ticket` | :85 | — | `create_web_ticket`（`POST /api/v1/auth/web-ticket`） | `Result<Value, String>` |
-| `cloud_update_me` | :93 | `display_name?, cloud_enabled?` | `update_me` | `Result<Value, String>` |
+| `cloud_get_session_token` | :85 | — | `session_token`（当前会话令牌，未登录 null） | `Option<String>` |
+| `cloud_update_me` | :91 | `display_name?, cloud_enabled?` | `update_me` | `Result<Value, String>` |
 | `cloud_get_data` | :98 | — | `get_data` | `Result<Value, String>` |
 | `cloud_upload_data` | :106 | `consent, consent_version, auto_sign_role_ids?, auto?` | `upload_data`（读取本地 `account_token_*` 后 `PUT /api/v1/data`；`auto = true` 时回填云端动态凭据并在无结构差异时返回 `{skipped:true}`） | `Result<Value, String>` |
 | `cloud_delete_data` | :121 | — | `delete_data` | `Result<Value, String>` |

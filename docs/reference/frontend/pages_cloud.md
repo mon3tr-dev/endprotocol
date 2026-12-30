@@ -40,32 +40,33 @@
 - UI：`@/components/ui/glass`（`GlassButton` / `GlassCard` / `GlassCheckbox` / `GlassChip` / `GlassInput` / `GlassModal`）、`@/components/ui/page-header`、`@/components/ui/global-alert`
 - 图表：`./chart`（`EChart` / `cssVar` / `useThemeTick`）、`echarts` 类型 `EChartsOption`（三个 option memo 显式标注泛型，trend 为 `EChartsOption | null`）
 - 本插件模块：`./syncStore`（`useCloudSession` / `useGachaSyncStore` / `refreshCloudSession` / `refreshGachaRoles` / `runAutoSyncOnce` / `runAutoUploadOnce` / `CLOUD_PROFILE_AUTO_UPLOADED_EVENT` / `GACHA_SYNC_STATES` / `type GachaSyncState`）、`./shared`（`CHECKIN_COLOR` / `GACHA_STATE_COLOR` / `formatCountdown` / `formatRelative` / `formatTime` / `runStatusTone` 等）、`./widgets`（`InfoTile` / `StatTile` / `CheckinStatusChip` / `SectionHeading`）、`./CheckinRolesModal`、`./GachaSyncModal`、`./AgreementModal`（`AgreementLink`）
-- 业务：`@/components/cloud/turnstile-widget`、`@/utils/cloudService`（`cloudGetOverview` / `cloudListCheckins` / `cloudHealth` / `cloudLogin` / `cloudRegister` / `cloudSyncStatus` / `cloudSyncOverwriteLocal` / `cloudUploadData` / `cloudCreateWebTicket` 及类型）、`@/utils/logger`
+- 业务：`@/components/cloud/turnstile-widget`、`@/utils/cloudService`（`cloudGetOverview` / `cloudListCheckins` / `cloudHealth` / `cloudLogin` / `cloudRegister` / `cloudSyncStatus` / `cloudSyncOverwriteLocal` / `cloudUploadData` / `cloudGetSessionToken` 及类型）、`@/utils/logger`
 
 ### 内部结构与行号
 
 | 区间/符号 | 位置 | 说明 |
 | --- | --- | --- |
 | `TREND_RUN_LIMIT` | CloudPage.tsx:85 | 趋势图取最近 10 次任务 |
-| `EmptyChart` | :87 | 图表空态占位 |
-| `CloudPage` 状态声明 | :95-145 | health / overview / runs / 登录表单 / Turnstile / 同步差异 / modal 开关 / `activeRun` 轮询定时器 |
-| 初始化 effect | :141 起 | 首读 `cloudHealth` + `refreshCloudSession()`；已登录时 `loadAccountData()`（**不再自动 `promptSync`**） |
-| `loadAccountData` | :147 | `Promise.all(cloudGetOverview, cloudListCheckins({limit:10}))` + `refreshGachaRoles()`；失败入队 |
-| `promptSync` | :157 | `cloudSyncStatus` 比较本地/云端；有差异开差异 modal（仅手动入口调用） |
-| `refreshAll` | :173 | 重载账号数据（含抽卡 store） |
-| activeRun 轮询 / 会话与自动上传事件 effect | :186-:232 | 任务运行中 2.5s 轮询 overview；监听 `CLOUD_PROFILE_AUTO_UPLOADED_EVENT` → `refreshAll(true)` |
-| `handleAuthSubmit` | :234 | Turnstile 校验后登录/注册；成功后 `refreshCloudSession()` + `loadAccountData()` + `runAutoUploadOnce()` / `runAutoSyncOnce()` |
-| `handleOpenDashboard` | :293 | 已登录时 `cloudCreateWebTicket()` 签发一次性票据，以 `baseUrl/#ep-ticket=<ticket>` 调 `openInAppBrowser` 免密打开云端网页；票据失败或未登录则直接打开首页 |
-| `consentAlreadyGranted` | :322 | `user.consentGranted && consentVersion` 与服务端版本一致 → 差异 modal 不再要求勾选 |
-| `handleSyncConfirm` | :328 | 覆盖云端 `cloudUploadData({consent:true, consentVersion, auto:true})`（`skipped` → 一致提示）/ 覆盖本地 `cloudSyncOverwriteLocal`（随后派发 `accountChanged`） |
-| `handleOpenRun` | :384+ | `cloudGetCheckin(runId)` 打开任务详情 modal |
+| `CLOUD_DASHBOARD_TOKEN_KEY` / `buildDashboardTokenScript` | :88 / :94 | 注入脚本常量与构造函数；键名必须与 endprotocol-cloud `dashboard/src/api.ts` 的 `TOKEN_KEY` 一致（跨仓库契约） |
+| `EmptyChart` | :100 | 图表空态占位 |
+| `CloudPage` 状态声明 | :108-158 | health / overview / runs / 登录表单 / Turnstile / 同步差异 / modal 开关 / `activeRun` 轮询定时器 |
+| 初始化 effect | :156 起 | 首读 `cloudHealth` + `refreshCloudSession()`；已登录时 `loadAccountData()`（**不再自动 `promptSync`**） |
+| `loadAccountData` | :160 | `Promise.all(cloudGetOverview, cloudListCheckins({limit:10}))` + `refreshGachaRoles()`；失败入队 |
+| `promptSync` | :170 | `cloudSyncStatus` 比较本地/云端；有差异开差异 modal（仅手动入口调用） |
+| `refreshAll` | :186 | 重载账号数据（含抽卡 store） |
+| activeRun 轮询 / 会话与自动上传事件 effect | :196-:245 | 任务运行中 2.5s 轮询 overview；监听 `CLOUD_PROFILE_AUTO_UPLOADED_EVENT` → `refreshAll(true)` |
+| `handleAuthSubmit` | :246 | Turnstile 校验后登录/注册；成功后 `refreshCloudSession()` + `loadAccountData()` + `runAutoUploadOnce()` / `runAutoSyncOnce()` |
+| `handleOpenDashboard` | :305 | 已登录时 `cloudGetSessionToken()` 取会话令牌，`openInAppBrowser(base, { script })` 在目标源加载完成后注入写站点 localStorage 并刷新，免网页端再次登录；未登录或取令牌失败则直接打开 |
+| `consentAlreadyGranted` | :335 | `user.consentGranted && consentVersion` 与服务端版本一致 → 差异 modal 不再要求勾选 |
+| `handleSyncConfirm` | :341 | 覆盖云端 `cloudUploadData({consent:true, consentVersion, auto:true})`（`skipped` → 一致提示）/ 覆盖本地 `cloudSyncOverwriteLocal`（随后派发 `accountChanged`） |
+| `handleOpenRun` | :397+ | `cloudGetCheckin(runId)` 打开任务详情 modal |
 | `checkinSegments` / `checkinOption` / `checkinEvents` | :390 起 | 环形图数据（含「未托管」段 = total − cloudSignEnabled）、`EChartsOption`、扇区点击映射 |
 | `gachaSegments` / `gachaOption` / `gachaEvents` | :480 起 | 抽卡同步环形图（按 `GACHA_SYNC_STATES` 计数） |
 | `trendRuns` / `trendOption` | :530 起 | 已完成任务倒序堆叠柱；x 轴标签 `MM-DD`（retry 加 `·R`） |
 | 渲染 | :620+ | 状态条、未上传横幅、今日签到、账号、抽卡、趋势、最近任务；modal：角色、抽卡、任务详情、数据差异（含 `AgreementLink` / `consent_granted`） |
 
 **备注**：
-- 调用命令（均经 `cloudService.ts`）：`cloud_get_config`、`cloud_health`、`cloud_register`、`cloud_login`、`cloud_logout`（设置页）、`cloud_get_overview`、`cloud_list_checkins`、`cloud_get_checkin`、`cloud_sync_status`、`cloud_sync_overwrite_local`、`cloud_upload_data`、`cloud_create_web_ticket`。
+- 调用命令（均经 `cloudService.ts`）：`cloud_get_config`、`cloud_health`、`cloud_register`、`cloud_login`、`cloud_logout`（设置页）、`cloud_get_overview`、`cloud_list_checkins`、`cloud_get_checkin`、`cloud_sync_status`、`cloud_sync_overwrite_local`、`cloud_upload_data`、`cloud_get_session_token`。
 - 无手动签到按钮与 `cloud_create_checkin` 调用；签到仅由服务端 Cron 执行。
 - 提示全部经 `pushGlobalAlert` 进入消息队列，页面不渲染内联 `GlassAlert`。
 - 文案：`cloud_page.*`，本次新增 `cloud_page.overview.*`（仪表盘）、`cloud_page.settings.*`（设置页）、`cloud_page.badge.*`（徽标）、`cloud_page.gacha.modal_title` / `filter_all` / `state_*` / `no_local_short` / `view_result`，以及 `cloud_page.agreement.*`（协议弹窗）、`cloud_page.consent.*`（一次同意）、`cloud_page.conflict.*`（冲突裁决弹窗）、`cloud_page.sync.consent_granted`、`cloud_page.upload.auto_*` / `in_sync`、`cloud_page.gacha.result_mode_conflict` / `stat_local_only` / `stat_remote_only` / `conflict_resolve_hint` / `conflict_resolution_pending` / `auto_sync_on` / `auto_sync_off`。协议正文不在 translation.json，见 `agreement.ts`。

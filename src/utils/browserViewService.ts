@@ -69,6 +69,14 @@ export async function browserCurrentUrl(label: string): Promise<string | null> {
   }
 }
 
+/** 在当前页面注入执行一段脚本（登录态注入等一次性用途） */
+export function browserEval(
+  label: string,
+  script: string,
+): Promise<BrowserActionResult> {
+  return run("browser_eval", { webviewLabel: label, script });
+}
+
 /** `browser://page-load` 事件负载（后端 lib.rs on_page_load 桥接发出） */
 export interface BrowserPageLoadPayload {
   label: string;

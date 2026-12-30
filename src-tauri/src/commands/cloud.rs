@@ -80,12 +80,10 @@ pub async fn cloud_me(state: CloudState<'_>) -> Result<serde_json::Value, String
     state.me().await.map_err(map_error)
 }
 
-/// 签发一次性网页登录票据，用于内置浏览器免密打开云端网页。
+/// 读取当前云服务会话令牌（未登录返回 null），供内置浏览器注入云端网页免登录。
 #[tauri::command]
-pub async fn cloud_create_web_ticket(
-    state: CloudState<'_>,
-) -> Result<serde_json::Value, String> {
-    state.create_web_ticket().await.map_err(map_error)
+pub fn cloud_get_session_token(state: CloudState<'_>) -> Option<String> {
+    state.session_token()
 }
 
 /// 更新云端账户显示名称或总开关 `cloudEnabled`。

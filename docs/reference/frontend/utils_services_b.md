@@ -720,7 +720,7 @@
 
 ## `src/utils/browserViewService.ts`
 **职责**：in-app browser 原生子 Webview 的后端导航服务封装。JS 侧 `@tauri-apps/api/webview` 的 `Webview` 类只有生命周期与布局方法（无 back/forward/reload/navigate/url），这些能力由 `src-tauri/src/commands/browser.rs` 以 app command 暴露，本文件统一加类型并把失败显式转成返回值，不抛给 UI 层。
-**导出**：`BrowserActionResult`（接口）、`browserGoBack`、`browserGoForward`、`browserReload`、`browserNavigate`、`browserCurrentUrl`、`BrowserPageLoadPayload`（接口）。
+**导出**：`BrowserActionResult`（接口）、`browserGoBack`、`browserGoForward`、`browserReload`、`browserNavigate`、`browserEval`、`browserCurrentUrl`、`BrowserPageLoadPayload`（接口）。
 **主要依赖**：`@tauri-apps/api/core`（`invoke`）、`@/utils/logger`。
 
 | 符号 | 说明 |
@@ -731,10 +731,11 @@
 | `browserGoForward(label)` | `invoke("browser_go_forward", { webviewLabel })` |
 | `browserReload(label)` | `invoke("browser_reload", { webviewLabel })` |
 | `browserNavigate(label, url)` | `invoke("browser_navigate", { webviewLabel, url })`，就地导航保留实例与历史 |
+| `browserEval(label, script)` | `invoke("browser_eval", { webviewLabel, script })`，页面内注入执行一次性脚本（登录态注入） |
 | `browserCurrentUrl(label)` | `invoke<string>("browser_current_url", …)`，失败返回 `null` |
 | `BrowserPageLoadPayload` | `browser://page-load` 负载 `{ label, url, event: "started" \| "finished" }` |
 
-**备注**：`invoke` 命令 `browser_go_back` / `browser_go_forward` / `browser_reload` / `browser_navigate` / `browser_current_url`；`browser://page-load` 事件由后端 `lib.rs` 的 `on_page_load` 发出。调用方仅 `components/in-app-browser.tsx`。
+**备注**：`invoke` 命令 `browser_go_back` / `browser_go_forward` / `browser_reload` / `browser_navigate` / `browser_eval` / `browser_current_url`；`browser://page-load` 事件由后端 `lib.rs` 的 `on_page_load` 发出。调用方仅 `components/in-app-browser.tsx`。
 
 ## `src/utils/redact.ts`
 **职责**：前端敏感信息遮罩工具。账户详情等界面不应把完整凭据渲染进 DOM —— 任何能读取 DOM 的脚本（被注入的第三方脚本、浏览器扩展）都能直接读到明文。
@@ -1081,7 +1082,7 @@ Feed 图片下载（原图保存到指定文件夹）的前端服务。
 
 **职责**：EndProtocol Cloud 的前端服务封装（528 行）。全部通过 Tauri `invoke` 调用后端 22 个 `cloud_*` 命令，统一返回显式失败结果 `CloudResult<T>`；不在前端持久化 token，也不直接发 HTTP 请求。包含登录后同步差异查询与覆盖本地封装，以及抽卡记录列表/上传/下载/对比同步封装。
 
-**导出**：类型 `CloudGame`、`CloudCheckinStatus`、`CloudRunKind`、`CloudRunStatus`、`CloudUser`（含可选 `avatarUrl`，云服务自定义头像相对路径）、`CloudConfig`、`CloudTurnstileConfig`、`CloudUploadConfig`、`CloudHealth`、`CloudAuthResponse`、`CloudMeResponse`、`CloudWebTicketResponse`、`CloudConsent`、`CloudDataAccount`、`CloudDataSummary`、`CloudUploadResponse`、`CloudRevokeResponse`、`CloudScheduleInfo`、`CloudRoleStats`、`CloudRunSummary`、`CloudOverview`、`CloudRole`、`CloudRoleListResponse`、`CloudRunItem`、`CloudRunDetailResponse`、`CloudCheckinListResponse`、`CloudSyncAccountDiff`、`CloudSyncStatus`、`CloudOverwriteLocalResponse`、`CloudGachaRoleSummary`、`CloudGachaRolesResponse`、`CloudGachaMergeConflict`、`CloudGachaMergeResult`、`CloudGachaSummary`、`CloudGachaUploadResponse`、`CloudGachaDownloadResponse`、`CloudGachaSyncResponse`、`CloudResult<T>`；函数 `cloudGachaRoles`、`cloudGachaUpload`、`cloudGachaDownload`、`cloudGachaSync`、`cloudGetConfig`、`cloudSetBaseUrl`、`cloudHealth`、`cloudRegister`、`cloudLogin`、`cloudLogout`、`cloudMe`、`cloudCreateWebTicket`、`cloudUpdateMe`、`cloudGetData`、`cloudUploadData`、`cloudDeleteData`、`cloudGetOverview`、`cloudListRoles`、`cloudUpdateRole`、`cloudSyncStatus`、`cloudSyncOverwriteLocal`、`cloudListCheckins`、`cloudGetCheckin`。
+**导出**：类型 `CloudGame`、`CloudCheckinStatus`、`CloudRunKind`、`CloudRunStatus`、`CloudUser`（含可选 `avatarUrl`，云服务自定义头像相对路径）、`CloudConfig`、`CloudTurnstileConfig`、`CloudUploadConfig`、`CloudHealth`、`CloudAuthResponse`、`CloudMeResponse`、`CloudConsent`、`CloudDataAccount`、`CloudDataSummary`、`CloudUploadResponse`、`CloudRevokeResponse`、`CloudScheduleInfo`、`CloudRoleStats`、`CloudRunSummary`、`CloudOverview`、`CloudRole`、`CloudRoleListResponse`、`CloudRunItem`、`CloudRunDetailResponse`、`CloudCheckinListResponse`、`CloudSyncAccountDiff`、`CloudSyncStatus`、`CloudOverwriteLocalResponse`、`CloudGachaRoleSummary`、`CloudGachaRolesResponse`、`CloudGachaMergeConflict`、`CloudGachaMergeResult`、`CloudGachaSummary`、`CloudGachaUploadResponse`、`CloudGachaDownloadResponse`、`CloudGachaSyncResponse`、`CloudResult<T>`；函数 `cloudGachaRoles`、`cloudGachaUpload`、`cloudGachaDownload`、`cloudGachaSync`、`cloudGetConfig`、`cloudSetBaseUrl`、`cloudHealth`、`cloudRegister`、`cloudLogin`、`cloudLogout`、`cloudMe`、`cloudGetSessionToken`、`cloudUpdateMe`、`cloudGetData`、`cloudUploadData`、`cloudDeleteData`、`cloudGetOverview`、`cloudListRoles`、`cloudUpdateRole`、`cloudSyncStatus`、`cloudSyncOverwriteLocal`、`cloudListCheckins`、`cloudGetCheckin`。
 
 **主要依赖**：`@tauri-apps/api/core`（`invoke`）、`@/utils/logger`（失败时 `logger.warn`）。
 
@@ -1099,7 +1100,7 @@ Feed 图片下载（原图保存到指定文件夹）的前端服务。
 | `cloudLogin` | :269 | `cloud_login`，`email` / `password` / 可选 `turnstileToken` |
 | `cloudLogout` | :281 | `cloud_logout` |
 | `cloudMe` | :285 | `cloud_me` |
-| `cloudCreateWebTicket` | :299 | `cloud_create_web_ticket`，返回 `{ ticket, expiresAt }`（`CloudWebTicketResponse`，一次性网页登录票据） |
+| `cloudGetSessionToken` | :294 | `cloud_get_session_token`，返回当前会话令牌（未登录 `null`），供内置浏览器注入云端网页登录态 |
 | `cloudUpdateMe` | :289 | `cloud_update_me`，可选 `displayName` / `cloudEnabled` |
 | `cloudGetData` | :299 | `cloud_get_data`（云端数据摘要，不含凭据） |
 | `cloudUploadData` | :307 | `cloud_upload_data`，`consent` / `consentVersion` / 可选 `autoSignRoleIds`、`auto`（自动上传：后端回填云端动态凭据并在无结构差异时返回 `skipped`；`CloudUploadResponse.skipped` 见 :112） |

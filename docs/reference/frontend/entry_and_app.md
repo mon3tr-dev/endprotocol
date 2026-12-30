@@ -455,26 +455,28 @@
 **备注**：魔数——默认长按 1200ms（注释注明由 800ms 改为规范要求的 1200ms）、进度刷新 40ms、完成后进度隐藏延时 150ms、模拟 pointerdown 延时 50ms；日志 tag 为 `"useLongPressDrag"`。
 
 ## `src/stores/inAppBrowser.ts`
-**职责**：应用内置浏览器（WebView 覆盖层）的极简可订阅状态 store（模块级单例，无依赖框架），支持打开/关闭/挂起/恢复/跳转。
-**导出**：`InAppBrowserState`（接口，:1）、`getInAppBrowserUrl`（:15）、`isBrowserOpen`（:19）、`isBrowserSuspended`（:23）、`openInAppBrowser`（:27）、`closeInAppBrowser`（:34）、`suspendInAppBrowser`（:41）、`resumeInAppBrowser`（:49）、`navigateInAppBrowser`（:57）、`subscribeInAppBrowser`（:62）。
+**职责**：应用内置浏览器（WebView 覆盖层）的极简可订阅状态 store（模块级单例，无依赖框架），支持打开/关闭/挂起/恢复/跳转，并可携带一份「页面注入」描述（如云端网页登录态脚本）。
+**导出**：`InAppBrowserState`（接口，:1）、`InAppBrowserInject`（接口，:7）、`getInAppBrowserUrl`（:21）、`getInAppBrowserInject`（:25）、`isBrowserOpen`（:29）、`isBrowserSuspended`（:33）、`openInAppBrowser`（:37，可选第二参 `inject`）、`closeInAppBrowser`（:45）、`suspendInAppBrowser`（:53）、`resumeInAppBrowser`（:61）、`navigateInAppBrowser`（:69）、`subscribeInAppBrowser`（:74）。
 **主要依赖**：无。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
 | `InAppBrowserState`（接口） | inAppBrowser.ts:1-4 | `{ url: string; isOpen: boolean }`（注意：该类型当前未被本文件任何函数返回） |
-| 模块内状态 | inAppBrowser.ts:6-9 | `currentUrl`、`isOpen`、`isSuspended`、`listeners` |
-| `emit` | inAppBrowser.ts:11-13 | 遍历通知所有 listener（无参） |
-| `getInAppBrowserUrl` | inAppBrowser.ts:15-17 | 返回当前 URL |
-| `isBrowserOpen` | inAppBrowser.ts:19-21 | 是否处于打开态 |
-| `isBrowserSuspended` | inAppBrowser.ts:23-25 | 是否处于挂起态 |
-| `openInAppBrowser` | inAppBrowser.ts:27-32 | 设置 url、`isOpen=true`、清除挂起态并通知 |
-| `closeInAppBrowser` | inAppBrowser.ts:34-39 | 全部复位（url 清空）并通知 |
-| `suspendInAppBrowser` | inAppBrowser.ts:41-47 | 仅当打开时：转为挂起、`isOpen=false`、通知（URL 保留以便恢复） |
-| `resumeInAppBrowser` | inAppBrowser.ts:49-55 | 仅当挂起且有 URL 时恢复打开 |
-| `navigateInAppBrowser` | inAppBrowser.ts:57-60 | 只换 URL（不改开关状态）并通知 |
-| `subscribeInAppBrowser` | inAppBrowser.ts:62-67 | 注册回调，返回退订函数 |
+| `InAppBrowserInject`（接口） | inAppBrowser.ts:7-9 | `{ script: string }`：页面加载完成后要在目标源注入执行一次的脚本（由 `in-app-browser.tsx` 消费，脚本需自身幂等） |
+| 模块内状态 | inAppBrowser.ts:11-15 | `currentUrl`、`currentInject`、`isOpen`、`isSuspended`、`listeners` |
+| `emit` | inAppBrowser.ts:17-19 | 遍历通知所有 listener（无参） |
+| `getInAppBrowserUrl` | inAppBrowser.ts:21-23 | 返回当前 URL |
+| `getInAppBrowserInject` | inAppBrowser.ts:25-27 | 返回当前待注入项（未设置/已关闭为 `null`） |
+| `isBrowserOpen` | inAppBrowser.ts:29-31 | 是否处于打开态 |
+| `isBrowserSuspended` | inAppBrowser.ts:33-35 | 是否处于挂起态 |
+| `openInAppBrowser` | inAppBrowser.ts:37-43 | 设置 url、可选 `inject`、`isOpen=true`、清除挂起态并通知 |
+| `closeInAppBrowser` | inAppBrowser.ts:45-51 | 全部复位（url 与 inject 清空）并通知 |
+| `suspendInAppBrowser` | inAppBrowser.ts:53-59 | 仅当打开时：转为挂起、`isOpen=false`、通知（URL 保留以便恢复） |
+| `resumeInAppBrowser` | inAppBrowser.ts:61-67 | 仅当挂起且有 URL 时恢复打开 |
+| `navigateInAppBrowser` | inAppBrowser.ts:69-72 | 只换 URL（不改开关状态与 inject）并通知 |
+| `subscribeInAppBrowser` | inAppBrowser.ts:74-79 | 注册回调，返回退订函数 |
 
-**备注**：状态机为 `closed ↔ open ↔ suspended`；`suspend` 不清 URL，`close` 清 URL。
+**备注**：状态机为 `closed ↔ open ↔ suspended`；`suspend` 不清 URL，`close` 清 URL 与 inject。inject 只存脚本本身，目标源匹配与消费时机由组件侧处理（见 [components_settings_panels.md](components_settings_panels.md) 的 `in-app-browser.tsx`）。
 
 ## `src/stores/screenshotGallery.ts`
 **职责**：截图图库「是否打开」的模块级可订阅 store，是这份状态的**唯一数据源**。

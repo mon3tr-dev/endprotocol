@@ -45,7 +45,7 @@
 | `store_auth_response` | :293 | 校验响应 `token` 并写 `cloud_session`（`log_info!` 不输出 token） |
 | `logout` | :309 | 尝试 `POST /api/v1/auth/logout`（忽略失败），随后无条件清除本地会话 |
 | `me` | :326 | `GET /api/v1/me`，刷新缓存用户 |
-| `create_web_ticket` | :337 | `POST /api/v1/auth/web-ticket`，签发一次性网页登录票据（60 秒有效、云端兑换即失效），供内置浏览器免密打开云端网页 |
+| `session_token` | :338 | 同步返回当前会话 `token`（未登录 `None`），仅供内置浏览器注入云端网页登录态 |
 | `update_me` | :336 | `PATCH /api/v1/me`（`displayName` 空白转 `null`、`cloudEnabled`）；无字段时报校验错误 |
 | `get_data` / `delete_data` | :370 / :374 | `GET /api/v1/data` 摘要；`DELETE /api/v1/data` 撤回同意并清数据（刷新缓存用户） |
 | `upload_data` | :388 | 收集本地账户后 `PUT /api/v1/data`（`consent` / `consentVersion` / `source` / `accounts` / 可选 `autoSignRoleIds`），附客户端标识头；`preserve_cloud = true`（自动上传）时先拉云端完整档案，用 `preserve_cloud_fields` 回填动态凭据（cred/token/hytoken 与角色 cloudSign 以云端非空值为准），归一化后无结构差异直接返回 `{ skipped: true }`；成功后刷新缓存用户并记录计数日志 |
@@ -79,7 +79,7 @@
 | `error_message` | :1103 | 把 `AppError` 转为单行展示文案 |
 
 **备注**：
-- 调用命令：`cloud_get_config`、`cloud_set_base_url`、`cloud_health`、`cloud_register`、`cloud_login`、`cloud_logout`、`cloud_me`、`cloud_create_web_ticket`、`cloud_update_me`、`cloud_get_data`、`cloud_upload_data`、`cloud_delete_data`、`cloud_get_overview`、`cloud_list_roles`、`cloud_update_role`、`cloud_sync_status`、`cloud_sync_overwrite_local`、`cloud_list_checkins`、`cloud_get_checkin`、`cloud_gacha_roles`、`cloud_gacha_upload`、`cloud_gacha_download`、`cloud_gacha_sync`（共 23 个）。
+- 调用命令：`cloud_get_config`、`cloud_set_base_url`、`cloud_health`、`cloud_register`、`cloud_login`、`cloud_logout`、`cloud_me`、`cloud_get_session_token`、`cloud_update_me`、`cloud_get_data`、`cloud_upload_data`、`cloud_delete_data`、`cloud_get_overview`、`cloud_list_roles`、`cloud_update_role`、`cloud_sync_status`、`cloud_sync_overwrite_local`、`cloud_list_checkins`、`cloud_get_checkin`、`cloud_gacha_roles`、`cloud_gacha_upload`、`cloud_gacha_download`、`cloud_gacha_sync`（共 23 个）。
 - 上传只在客户端路径发生：`send_json` 对所有请求都附带 `X-EndProtocol-Client: endprotocol`，服务端据此校验 `PUT /api/v1/data` 与 `GET /api/v1/data/profile`。
 - 不记录密码/Turnstile token/会话 token；仅记录 `[cloud] session established`、`session cleared`、上传计数、覆盖本地计数、抽卡上传/下载/同步摘要与缓存用户刷新失败。
 - 云端 API 文档：独立仓库 `endprotocol-cloud` 的 `API.md` / `openapi.yaml`。

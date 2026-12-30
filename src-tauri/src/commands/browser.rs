@@ -88,6 +88,20 @@ pub async fn browser_navigate<R: Runtime>(
     webview.navigate(parsed).map_err(|error| error.to_string())
 }
 
+/// 在当前子 webview 内注入执行一段脚本。
+///
+/// 供「打开站点后写入登录态」这类一次性注入使用（见 `src/stores/inAppBrowser.ts`
+/// 的 inject 参数）；脚本由受信任的主 webview 组装，远程页面自身无法调用本命令。
+#[tauri::command]
+pub async fn browser_eval<R: Runtime>(
+    app: AppHandle<R>,
+    webview_label: String,
+    script: String,
+) -> Result<(), String> {
+    let webview = get_webview(&app, &webview_label)?;
+    webview.eval(&script).map_err(|error| error.to_string())
+}
+
 /// 读取子 webview 当前地址，用于工具栏地址栏与实际页面同步。
 #[tauri::command]
 pub async fn browser_current_url<R: Runtime>(

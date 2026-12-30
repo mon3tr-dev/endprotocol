@@ -6,8 +6,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { openInAppBrowser } from "@/stores/inAppBrowser";
-import {
+import { openInAppBrowser } from "@/stores/inAppBrowser";import {
 
   GlassButton,
   GlassCard,
@@ -46,7 +45,7 @@ import {
   cloudSyncOverwriteLocal,
   cloudSyncStatus,
   cloudUploadData,
-  cloudCreateWebTicket,
+  cloudGetSessionToken,
   type CloudAuthResponse,
 
   type CloudHealth,
@@ -84,6 +83,19 @@ import {
 import { InfoTile, StatTile } from "./widgets";
 
 const TREND_RUN_LIMIT = 10;
+
+/** 必须与 endprotocol-cloud `dashboard/src/api.ts` 的 `TOKEN_KEY` 保持一致 */
+const CLOUD_DASHBOARD_TOKEN_KEY = "endprotocol-cloud-token";
+
+/**
+ * 内置浏览器打开云端网页后的登录态注入脚本：目标源页面加载完成时执行，
+ * 令牌不同才写入并刷新一次（幂等，避免与页面自身登录态互相触发循环刷新）。
+ */
+function buildDashboardTokenScript(token: string): string {
+  const key = JSON.stringify(CLOUD_DASHBOARD_TOKEN_KEY);
+  const value = JSON.stringify(token);
+  return `try{if(localStorage.getItem(${key})!==${value}){localStorage.setItem(${key},${value});window.location.reload();}}catch(e){}`;
+}
 
 function EmptyChart({ text }: { text: string }) {
   return (
@@ -297,21 +309,22 @@ export default function CloudPage() {
       return;
     }
     try {
-      // 已登录时签发一次性票据放 URL fragment，Dashboard 启动即兑换会话，免再次登录
-      let url = base;
+      // 已登录时把会话令牌注入内置浏览器（页面加载后写站点 localStorage 并刷新），
+      // 免去网页端再次登录；未登录或取令牌失败则直接打开
+      let inject: { script: string } | undefined;
       if (config?.loggedIn) {
-        const ticket = await cloudCreateWebTicket();
-        if (ticket.ok) {
-          url = `${base}/#ep-ticket=${encodeURIComponent(ticket.value.ticket)}`;
+        const token = await cloudGetSessionToken();
+        if (token.ok && token.value) {
+          inject = { script: buildDashboardTokenScript(token.value) };
         } else {
           logger.warn(
-            "[cloud] web ticket failed, opening without login",
-            ticket.error ?? "",
+            "[cloud] session token unavailable, opening without login",
+            token.ok ? "" : (token.error ?? ""),
             "CloudPage",
           );
         }
       }
-      openInAppBrowser(url);
+      openInAppBrowser(base, inject);
     } catch (err) {
       logger.warn("[cloud] open dashboard failed", String(err), "CloudPage");
       pushGlobalAlert("danger", t("cloud_page.open_dashboard_failed"));

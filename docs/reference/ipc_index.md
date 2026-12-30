@@ -2,7 +2,7 @@
 
 > 由脚本扫描 `#[tauri::command]` 与前端 `invoke('...')` 自动生成。共 250 个后端命令，其中 208 个在前端有调用；42 个未见前端调用。行号基于当前工作区版本。
 >
-> 注：`browser_go_back` / `browser_go_forward` / `browser_reload` / `browser_navigate` / `browser_current_url` 经 `src/utils/browserViewService.ts` 的私有 `run(command, args)` 动态调用（`invoke(command, …)`，命令名不是字面量），脚本的字面量正则扫不到，已人工补录。
+> 注：`browser_go_back` / `browser_go_forward` / `browser_reload` / `browser_navigate` / `browser_eval` / `browser_current_url` 经 `src/utils/browserViewService.ts` 的私有 `run(command, args)` 动态调用（`invoke(command, …)`，命令名不是字面量），脚本的字面量正则扫不到，已人工补录。
 >
 > 注：`cloud_*` 共 19 个命令经 `src/utils/cloudService.ts` 的私有 `call(action, command, args)` 动态调用（命令名为第二参数，不是字面量 `invoke('...')`），脚本的字面量正则扫不到，已人工补录。
 >
@@ -24,7 +24,8 @@
 | `auto_detect_proxy` | [src-tauri/src/commands/proxy.rs:55](backend/commands.md) | [src/utils/proxyService.ts](../../src/utils/proxyService.ts) |
 | `batch_logout` | [src-tauri/src/commands/account.rs:183](backend/commands.md) | [src/utils/accountService.ts](../../src/utils/accountService.ts) |
 | `block_skland_user` | [src-tauri/src/commands/feed_web.rs:118](backend/commands.md) | — |
-| `browser_current_url` | [src-tauri/src/commands/browser.rs:92](backend/commands.md) | [src/utils/browserViewService.ts](../../src/utils/browserViewService.ts) |
+| `browser_current_url` | [src-tauri/src/commands/browser.rs:107](backend/commands.md) | [src/utils/browserViewService.ts](../../src/utils/browserViewService.ts) |
+| `browser_eval` | [src-tauri/src/commands/browser.rs:96](backend/commands.md) | [src/utils/browserViewService.ts](../../src/utils/browserViewService.ts) |
 | `browser_go_back` | [src-tauri/src/commands/browser.rs:36](backend/commands.md) | [src/utils/browserViewService.ts](../../src/utils/browserViewService.ts) |
 | `browser_go_forward` | [src-tauri/src/commands/browser.rs:48](backend/commands.md) | [src/utils/browserViewService.ts](../../src/utils/browserViewService.ts) |
 | `browser_navigate` | [src-tauri/src/commands/browser.rs:77](backend/commands.md) | [src/utils/browserViewService.ts](../../src/utils/browserViewService.ts) |
@@ -42,12 +43,12 @@
 | `check_update_endpoint` | [src-tauri/src/commands/updater.rs:300](backend/commands.md) | [src/utils/updateService.ts](../../src/utils/updateService.ts) |
 | `clear_proxy_settings` | [src-tauri/src/commands/proxy.rs:85](backend/commands.md) | [src/utils/proxyService.ts](../../src/utils/proxyService.ts) |
 | `close_window` | [src-tauri/src/commands/window.rs:64](backend/commands.md) | — |
-| `cloud_create_web_ticket` | [src-tauri/src/commands/cloud.rs:85](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
 | `cloud_delete_data` | [src-tauri/src/commands/cloud.rs:118](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
 | `cloud_get_checkin` | [src-tauri/src/commands/cloud.rs:199](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
 | `cloud_get_config` | [src-tauri/src/commands/cloud.rs:15](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
 | `cloud_get_data` | [src-tauri/src/commands/cloud.rs:98](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
 | `cloud_get_overview` | [src-tauri/src/commands/cloud.rs:124](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
+| `cloud_get_session_token` | [src-tauri/src/commands/cloud.rs:85](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
 | `cloud_health` | [src-tauri/src/commands/cloud.rs:30](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
 | `cloud_list_checkins` | [src-tauri/src/commands/cloud.rs:184](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
 | `cloud_list_roles` | [src-tauri/src/commands/cloud.rs:130](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |

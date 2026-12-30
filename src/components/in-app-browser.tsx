@@ -22,6 +22,7 @@ import { ExternalLinkIcon } from "@/components/icons";
 import {
   isBrowserOpen,
   getInAppBrowserUrl,
+  getInAppBrowserInject,
   closeInAppBrowser,
   subscribeInAppBrowser,
 } from "@/stores/inAppBrowser";
@@ -30,6 +31,7 @@ import {
   browserGoForward,
   browserReload,
   browserNavigate,
+  browserEval,
   browserCurrentUrl,
   type BrowserPageLoadPayload,
 } from "@/utils/browserViewService";
@@ -65,6 +67,14 @@ interface WebviewHandle {
   settled: Promise<void>;
 }
 
+function originOf(value: string): string | null {
+  try {
+    return new URL(value).origin;
+  } catch {
+    return null;
+  }
+}
+
 export function InAppBrowser() {
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(isBrowserOpen);
@@ -79,6 +89,11 @@ export function InAppBrowser() {
    */
   const toolbarRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<WebviewHandle | null>(null);
+  /**
+   * 待注入脚本（如云端网页登录态）：打开时记录，目标源首次加载完成后执行一次
+   * 即清空。脚本自身需幂等（先比对再写），页面刷新不会重复注入。
+   */
+  const pendingInjectRef = useRef<{ script: string; origin: string } | null>(null);
   /** 非 Tauri 环境（纯浏览器开发调试）的降级分支 */
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
@@ -207,6 +222,7 @@ export function InAppBrowser() {
       // 注意：hide() 需要 `core:webview:allow-webview-hide` 权限（capabilities/default.json），
       // 缺权限时会被 ACL 拒绝——这里 catch 住继续走原流程，最坏退化为旧行为。
       if (!open && handleRef.current) {
+        pendingInjectRef.current = null;
         const handle = handleRef.current;
         void handle.webview
           .hide()
@@ -226,9 +242,20 @@ export function InAppBrowser() {
       setIsOpen(open);
       setUrl(u);
       setLoading(true);
+      // 打开/就地跳转时刷新待注入脚本（关闭或无 inject 即清空）
+      const inject = open ? getInAppBrowserInject() : null;
+      const injectOrigin = u ? originOf(u) : null;
+      pendingInjectRef.current =
+        inject && injectOrigin ? { script: inject.script, origin: injectOrigin } : null;
       // 浏览器已打开时再次跳转（点另一条公告）：就地导航，不重建生命周期
       if (open && u && u !== urlRef.current && handleRef.current) {
         void navigateHandle(handleRef.current, u);
+      } else if (open && pendingInjectRef.current && handleRef.current) {
+        // 地址未变、不会再触发 page-load：直接注入（脚本幂等，重复执行无副作用）
+        const label = handleRef.current.webview.label;
+        void browserEval(label, pendingInjectRef.current.script).then((result) => {
+          if (result.ok) pendingInjectRef.current = null;
+        });
       }
       urlRef.current = u;
     });
@@ -432,6 +459,12 @@ export function InAppBrowser() {
         return;
       }
       setLoading(false);
+      // 目标源加载完成：执行一次性注入脚本（如写入云端登录态后由脚本自行刷新）
+      const inject = pendingInjectRef.current;
+      if (inject && payload.url && originOf(payload.url) === inject.origin) {
+        pendingInjectRef.current = null;
+        void browserEval(payload.label, inject.script);
+      }
       // 加载完成后布局可能已经变化（loading 条收起、页面撑开滚动条），
       // 而原生层矩形不会自己跟随 DOM —— 这里主动重贴一次，避免它停在旧位置上
       // 盖住工具栏（工具栏是 DOM，原生子 Webview 永远画在它上面，z-index 无效）。

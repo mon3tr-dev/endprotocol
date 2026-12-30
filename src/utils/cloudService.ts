@@ -290,16 +290,9 @@ export function cloudMe(): Promise<CloudResult<CloudMeResponse>> {
   return call("me", "cloud_me");
 }
 
-/** 一次性网页登录票据（60 秒有效、云端兑换即失效），用于内置浏览器免密打开云端网页。 */
-export interface CloudWebTicketResponse {
-  ticket: string;
-  expiresAt: string;
-}
-
-export function cloudCreateWebTicket(): Promise<
-  CloudResult<CloudWebTicketResponse>
-> {
-  return call("createWebTicket", "cloud_create_web_ticket");
+/** 当前云服务会话令牌（未登录为 null）。仅用于内置浏览器打开云端网页时注入登录态。 */
+export function cloudGetSessionToken(): Promise<CloudResult<string | null>> {
+  return call("getSessionToken", "cloud_get_session_token");
 }
 
 export function cloudUpdateMe(input: {

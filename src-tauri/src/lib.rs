@@ -192,7 +192,7 @@ pub fn run() {
             commands::cloud::cloud_login,
             commands::cloud::cloud_logout,
             commands::cloud::cloud_me,
-            commands::cloud::cloud_create_web_ticket,
+            commands::cloud::cloud_get_session_token,
             commands::cloud::cloud_update_me,
             commands::cloud::cloud_get_data,
             commands::cloud::cloud_upload_data,
@@ -366,6 +366,7 @@ pub fn run() {
             commands::browser::browser_go_forward,
             commands::browser::browser_reload,
             commands::browser::browser_navigate,
+            commands::browser::browser_eval,
             commands::browser::browser_current_url,
             // Color picker commands
             commands::color_picker::capture_screen,
