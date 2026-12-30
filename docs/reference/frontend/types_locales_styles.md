@@ -202,7 +202,7 @@
 | `building_page.*` | 基地数据页面（**明日方舟**）：无人机（距补满 `{{time}}`）、宿舍休息、疲劳干员、各设施 `room_*`、`facility_room`/`facility_rooms`/`level_short`（槽位文案）、`facility_not_built`、`hire_refresh_next`/`hire_refresh_ready`、心情/订单/线索、训练室 | :175 |
 | `gamedata_page.*` | 游戏数据页面（**明日方舟**）：主线进度、章节分组 `chapter_type_*`（别传 Side Story / 故事集 Story Collection / 插曲 Intermezzo / 活动 Event）、行内状态 `state_done`/`state_ongoing`、`max_kills`、`medal_progress`、`bp_level`、`relics`（Collectibles）、`bank_invest`（Investments）、`bossrush_name`（Trials for Navigator）、`bossrush_season`（第 N 期 / Season N）、`not_played`（暂无记录） | :214 |
 | `oobe.*` | 首次启动引导（OOBE）：步骤标题/描述/导航、语言与功能卡片、账户空态/连接、偏好设置、完成摘要、动作按钮；以及主界面蒙版引导 `oobe.guide.*`（步骤计数/跳过/返回/下一步/开始使用与 17 个功能页面/视图步骤文案，39 个叶子 key）与静态模板角标 `oobe.sample.badge`（1 个叶子 key）（共 90 个 key） | :1474 |
-| `cloud_page.*` | 云端签到插件页面：服务地址、登录/注册、云端账户、上传/撤回、同步差异与覆盖云端/覆盖本地弹窗、签到总览/角色/历史/详情、Turnstile 加载失败；文案已精简（zh/en 叶子 key 对称） | :1757 |
+| `cloud_page.*` | 云服务插件页面（原「云端签到」）：服务地址、登录/注册、云端账户、上传/撤回、同步差异与覆盖云端/覆盖本地弹窗、签到总览/角色/历史/详情、Turnstile 加载失败；文案已精简（zh/en 叶子 key 对称） | :1757 |
 
 - **与 en/translation.json 的 key 差异**：无。zh 与 en 叶子 key 均为 1464 个，键集合完全一致，且两文件结构逐行对齐（行号一一对应）；`media_feed_page` 共 280 个 key。`media_feed_page.expand_body` / `collapse_body`（zh「展开全文」/「收起全文」，en「Read full post」/「Collapse post」）只给帖子详情正文折叠按钮用。
 - **异常（两边共有）**：`settings.update` 内存在重复键 —— `latest_version` 同时出现于 :177 与 :187、`release_date` 同时出现于 :179 与 :188。JSON 解析时后者覆盖前者（zh 实际生效值为 :187 的“远端最新版本”、:188 的“发布日期”；en 同理）。建议后续合并为 `latest_version_remote` 之类的独立键。

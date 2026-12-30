@@ -6,10 +6,10 @@ import cloudIconUrl from "./icon.svg";
 
 export const manifest = {
   id: "cloud",
-  name: { zh: "云端签到", en: "Cloud Check-in" },
+  name: { zh: "云服务", en: "Cloud Services" },
   description: {
-    zh: "EndProtocol Cloud 云端定时签到与数据同步",
-    en: "Scheduled cloud check-in and data sync for EndProtocol Cloud",
+    zh: "EndProtocol Cloud 云服务：定时签到、档案托管与抽卡记录同步",
+    en: "EndProtocol Cloud hosting: scheduled check-in, profile sync and gacha records",
   },
   version: "1.2.0",
   author: "mon3tr-dev",
@@ -18,9 +18,9 @@ export const manifest = {
   settingsPageId: "cloud-settings",
 };
 
-export const readme = `# 云端签到
+export const readme = `# 云服务
 
-EndProtocol Cloud 的官方内置插件：连接托管实例或自建服务，在云端定时完成每日签到，并与本地数据同步。
+EndProtocol Cloud 的官方内置插件：连接托管实例或自建服务，提供云端定时签到、档案自动上传与抽卡记录同步。
 
 ## 功能
 

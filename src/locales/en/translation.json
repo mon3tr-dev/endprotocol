@@ -94,7 +94,7 @@
     "help": "Help & Feedback",
     "mediafeed": "Media Feed",
     "plugins": "Plugins",
-    "cloud": "Cloud Check-in"
+    "cloud": "Cloud Services"
   },
   "common": {
     "pagination": {
@@ -1671,6 +1671,8 @@
     "open_dir": "Open plugins folder",
     "refresh": "Refresh",
     "plugins_dir": "Plugins folder",
+    "section_builtin": "Built-in plugins",
+    "section_external": "External plugins",
     "installed_message": "Installed plugin \"{{name}}\"",
     "uninstalled_message": "Uninstalled plugin \"{{name}}\"",
     "operation_failed": "Plugin operation failed",
@@ -1924,7 +1926,7 @@
             "conflict_fields": "Differing fields: {{fields}}",
             "no_conflicts": "No conflicts found"
         },
-    "title": "Cloud Check-in",
+    "title": "Cloud Services",
     "description": "Daily scheduled check-in on EndProtocol Cloud, with account data synced across devices",
     "refresh": "Refresh",
     "refreshing": "Refreshing",

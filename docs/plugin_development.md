@@ -27,7 +27,7 @@ EndProtocol 的插件系统参考 Cordis / DeepSeek Harness 的「一切皆插�
 | 宿主 API | `src/plugins/hostApi.ts` | `ctx.api` 暴露的原生能力集合 |
 | 页面宿主 | `src/components/plugin-page-host.tsx`、`plugin-slot.tsx`、`plugin-error-boundary.tsx` | 渲染插件页面 / 槽位并隔离错误 |
 | 插件游戏面板 | `src/components/plugin-game-action-panel.tsx` | 插件游戏的 HUD 原生操作面板 |
-| 管理界面 | `src/pages/plugins.tsx`（路由 `/plugins`） | 安装、启停、重载、卸载、查看错误 |
+| 管理界面 | `src/pages/plugins.tsx`（路由 `/plugins`） | 安装、启停、重载、卸载、查看错误（内置 / 外部插件分栏展示） |
 | 示例插件 | `examples/plugins/sample-game/` | 页面 + 游戏 + 槽位完整示例 |
 
 插件目录：`<app_data_dir>/plugins/<plugin-id>/`（应用内「插件」页可一键打开）。

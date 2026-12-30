@@ -94,7 +94,7 @@
     "help": "帮助与反馈",
     "mediafeed": "媒体推送",
     "plugins": "插件",
-    "cloud": "云端签到"
+    "cloud": "云服务"
   },
   "common": {
     "pagination": {
@@ -1671,6 +1671,8 @@
     "open_dir": "打开插件目录",
     "refresh": "刷新",
     "plugins_dir": "插件目录",
+    "section_builtin": "内置插件",
+    "section_external": "外部插件",
     "installed_message": "已安装插件「{{name}}」",
     "uninstalled_message": "已卸载插件「{{name}}」",
     "operation_failed": "插件操作失败",
@@ -1924,7 +1926,7 @@
             "conflict_fields": "差异字段：{{fields}}",
             "no_conflicts": "未发现冲突"
         },
-    "title": "云端签到",
+    "title": "云服务",
     "description": "云端每天定时替你完成签到，账号与角色数据多设备同步",
     "refresh": "刷新",
     "refreshing": "刷新中",

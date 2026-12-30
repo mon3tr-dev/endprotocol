@@ -1,4 +1,4 @@
-# 云端签到插件与 Turnstile 组件 — 功能参考
+# 云服务插件与 Turnstile 组件 — 功能参考
 
 > 逐行精读源码生成。行号基于当前工作区版本，仅用于快速定位。
 
@@ -11,7 +11,7 @@
 | 概览 | `cloud` / `/cloud` | `page`（缺省） | 120 | `CloudPage` |
 | 设置 | `cloud-settings` / `/cloud/settings` | `settings` | 121 | `CloudSettingsPage` |
 
-两页均支持游戏 `endfield` / `arknights`。`apply(ctx)` 还会经 `ctx.effect(() => startAutoSyncLoop())` 注册**后台自动循环**（档案自动上传 + 抽卡实时/周期同步：启动 30s 后首轮、每 10 分钟兜底、本地数据变化即时补跑；插件停用即清理）。`manifest`（version `1.2.0`）含作者 `mon3tr-dev`、中英文名称/介绍、主页、`./icon.svg` 图标与 **`settingsPageId: "cloud-settings"`**——插件管理页据此在卡片上渲染「打开设置」按钮（`findPluginSettingsPage(info.id, info.manifest.settingsPageId)`）。`kind: "settings"` 的页面不进侧栏导航（registry 强制 `nav: false`），统一登记在「设置 → 插件设置」。图标 `icon.svg` 为透明背景、云朵 + 对勾描边线稿，描边使用 EndProtocol logo 配色渐变（`#4338ca → #6366f1 → #a78bfa`）。导航与路由均由插件系统动态生成（`navKey = plugin:cloud:cloud`）。`readme` 描述当前行为：首次上传后档案自动上传、协议一次同意、抽卡实时同步 + 分歧弹窗裁决。
+两页均支持游戏 `endfield` / `arknights`。`apply(ctx)` 还会经 `ctx.effect(() => startAutoSyncLoop())` 注册**后台自动循环**（档案自动上传 + 抽卡实时/周期同步：启动 30s 后首轮、每 10 分钟兜底、本地数据变化即时补跑；插件停用即清理）。`manifest`（version `1.2.0`，显示名「云服务 / Cloud Services」）含作者 `mon3tr-dev`、中英文名称/介绍、主页、`./icon.svg` 图标与 **`settingsPageId: "cloud-settings"`**——插件管理页据此在卡片上渲染「打开设置」按钮（`findPluginSettingsPage(info.id, info.manifest.settingsPageId)`）。`kind: "settings"` 的页面不进侧栏导航（registry 强制 `nav: false`），统一登记在「设置 → 插件设置」。图标 `icon.svg` 为透明背景、云朵 + 对勾描边线稿，描边使用 EndProtocol logo 配色渐变（`#4338ca → #6366f1 → #a78bfa`）；viewBox 收紧至描边包围盒（`21 -4 238 238`），使侧栏视觉尺寸与其他导航图标一致。导航与路由均由插件系统动态生成（`navKey = plugin:cloud:cloud`）。`readme` 描述当前行为：首次上传后档案自动上传、协议一次同意、抽卡实时同步 + 分歧弹窗裁决。
 
 **文件**：`index.tsx`、`CloudPage.tsx`、`CloudSettingsPage.tsx`、`GachaSyncModal.tsx`、`CheckinRolesModal.tsx`、`badges.tsx`、`widgets.tsx`、`chart.tsx`、`shared.ts`、`syncStore.ts`、`agreement.ts`、`AgreementModal.tsx`、`GachaConflictHost.tsx`、`icon.svg`。
 

@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -476,6 +477,8 @@ export default function PluginsPage() {
   ).length;
   const validCount = infos.length - invalidCount;
   const activeCount = infos.filter((info) => info.status === "active").length;
+  // 内置 / 外部插件分栏展示（运行时快照已按 builtin 优先排序）
+  const builtinCount = infos.filter((info) => info.source === "builtin").length;
   const detailIsInvalid = detailInfo?.id.startsWith("__invalid__:") ?? false;
   const detailName = detailInfo
     ? resolveLocalized(detailInfo.manifest.name, i18n.language) || detailInfo.id
@@ -571,7 +574,7 @@ export default function PluginsPage() {
           </GlassCard>
         ) : (
           <div className="space-y-3">
-            {infos.map((info) => {
+            {infos.map((info, index) => {
               const isInvalid = info.id.startsWith("__invalid__:");
               const name =
                 resolveLocalized(info.manifest.name, i18n.language) || info.id;
@@ -584,9 +587,26 @@ export default function PluginsPage() {
                 games: 0,
               };
               const busy = busyId === info.id;
+              const isBuiltin = info.source === "builtin";
+              const prev = infos[index - 1];
+              const showSectionHeader = !prev || prev.source !== info.source;
               return (
-                <GlassCard
-                  key={info.id}
+                <Fragment key={info.id}>
+                  {showSectionHeader && (
+                    <div className="flex items-center gap-2 px-1 pt-2">
+                      <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
+                        {isBuiltin
+                          ? t("plugins.section_builtin")
+                          : t("plugins.section_external")}
+                      </h2>
+                      <span className="rounded-full bg-foreground/5 px-2 py-0.5 text-[10px] tabular-nums text-muted">
+                        {isBuiltin
+                          ? builtinCount
+                          : infos.length - builtinCount}
+                      </span>
+                    </div>
+                  )}
+                  <GlassCard
                   onClick={(event: MouseEvent<HTMLDivElement>) => {
                     const target = event.target as HTMLElement | null;
                     if (
@@ -845,6 +865,7 @@ export default function PluginsPage() {
                       </div>
                     )}
                 </GlassCard>
+                </Fragment>
               );
             })}
           </div>
