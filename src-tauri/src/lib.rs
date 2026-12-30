@@ -194,6 +194,8 @@ pub fn run() {
             commands::cloud::cloud_me,
             commands::cloud::cloud_get_session_token,
             commands::cloud::cloud_update_me,
+            commands::cloud::cloud_upload_avatar,
+            commands::cloud::cloud_remove_avatar,
             commands::cloud::cloud_get_data,
             commands::cloud::cloud_upload_data,
             commands::cloud::cloud_delete_data,

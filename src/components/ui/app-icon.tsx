@@ -23,6 +23,8 @@ import {
   ZoomIn,
   ZoomOut,
   RotateCcw,
+  Camera,
+  Trash2,
   RotateCw,
   Scan,
   Play,
@@ -97,6 +99,8 @@ export const ExitFullscreenIcon = createMorphIcon(Minimize2);
 export const GalleryIcon = createMorphIcon(Images);
 export const CommentIcon = createMorphIcon(MessageCircle);
 export const EyeIcon = createMorphIcon(Eye);
+export const CameraIcon = createMorphIcon(Camera);
+export const TrashIcon = createMorphIcon(Trash2);
 
 export function StatusDot({
   tone = "default",

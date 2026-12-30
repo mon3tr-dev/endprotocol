@@ -305,6 +305,22 @@ export function cloudUpdateMe(input: {
   });
 }
 
+/** 上传本地头像：`dataBase64` 为裁剪压缩后的 256×256 JPEG（标准 base64），令牌来自 Turnstile 动作 `avatar`。 */
+export function cloudUploadAvatar(input: {
+  dataBase64: string;
+  turnstileToken?: string;
+}): Promise<CloudResult<{ user: CloudUser }>> {
+  return call("uploadAvatar", "cloud_upload_avatar", {
+    dataBase64: input.dataBase64,
+    turnstileToken: input.turnstileToken,
+  });
+}
+
+/** 删除云端自定义头像。 */
+export function cloudRemoveAvatar(): Promise<CloudResult<{ user: CloudUser }>> {
+  return call("removeAvatar", "cloud_remove_avatar");
+}
+
 export function cloudGetData(): Promise<CloudResult<CloudDataSummary>> {
   return call("getData", "cloud_get_data");
 }

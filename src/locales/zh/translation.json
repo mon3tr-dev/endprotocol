@@ -1988,6 +1988,28 @@
       "success_login": "已登录",
       "success_register": "已注册"
     },
+    "avatar": {
+      "title": "上传头像",
+      "hint": "支持 JPEG / PNG / WebP，≤20 MB；上传前自动裁剪为 256×256",
+      "pick": "选择图片",
+      "replace": "更换图片",
+      "preview": "预览",
+      "zoom": "缩放",
+      "zoom_in": "放大",
+      "zoom_out": "缩小",
+      "reset": "重置",
+      "verification": "人机验证",
+      "verification_hint": "请先完成人机验证再上传",
+      "upload": "上传头像",
+      "uploading": "上传中…",
+      "uploaded": "头像已更新",
+      "remove": "移除头像",
+      "removed": "已移除头像，恢复默认展示",
+      "error_type": "请选择图片文件",
+      "error_size": "图片不能超过 20 MB",
+      "error_load": "图片读取失败，请更换一张图片",
+      "error_encode": "头像处理失败，请重试"
+    },
     "turnstile": {
       "label": "人机验证",
       "load_failed": "人机验证加载失败"

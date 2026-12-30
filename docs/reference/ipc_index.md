@@ -1,10 +1,10 @@
 # IPC 命令索引（前端 invoke ↔ 后端定义）
 
-> 由脚本扫描 `#[tauri::command]` 与前端 `invoke('...')` 自动生成。共 250 个后端命令，其中 208 个在前端有调用；42 个未见前端调用。行号基于当前工作区版本。
+> 由脚本扫描 `#[tauri::command]` 与前端 `invoke('...')` 自动生成。共 252 个后端命令，其中 210 个在前端有调用；42 个未见前端调用。行号基于当前工作区版本。
 >
 > 注：`browser_go_back` / `browser_go_forward` / `browser_reload` / `browser_navigate` / `browser_eval` / `browser_current_url` 经 `src/utils/browserViewService.ts` 的私有 `run(command, args)` 动态调用（`invoke(command, …)`，命令名不是字面量），脚本的字面量正则扫不到，已人工补录。
 >
-> 注：`cloud_*` 共 19 个命令经 `src/utils/cloudService.ts` 的私有 `call(action, command, args)` 动态调用（命令名为第二参数，不是字面量 `invoke('...')`），脚本的字面量正则扫不到，已人工补录。
+> 注：`cloud_*` 共 21 个命令经 `src/utils/cloudService.ts` 的私有 `call(action, command, args)` 动态调用（命令名为第二参数，不是字面量 `invoke('...')`），脚本的字面量正则扫不到，已人工补录。
 >
 > 注：`get_arknights_cultivate` 目前**没有前端调用方** —— 后端数据链路先落地（含真实联网测试），前端展示待后续接入。
 >
@@ -56,12 +56,14 @@
 | `cloud_logout` | [src-tauri/src/commands/cloud.rs:73](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
 | `cloud_me` | [src-tauri/src/commands/cloud.rs:79](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
 | `cloud_register` | [src-tauri/src/commands/cloud.rs:39](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
+| `cloud_remove_avatar` | [src-tauri/src/commands/cloud.rs:122](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
 | `cloud_set_base_url` | [src-tauri/src/commands/cloud.rs:21](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
 | `cloud_sync_overwrite_local` | [src-tauri/src/commands/cloud.rs:173](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
 | `cloud_sync_status` | [src-tauri/src/commands/cloud.rs:167](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
-| `cloud_update_me` | [src-tauri/src/commands/cloud.rs:85](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
+| `cloud_update_me` | [src-tauri/src/commands/cloud.rs:91](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
 | `cloud_update_role` | [src-tauri/src/commands/cloud.rs:154](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
 | `cloud_upload_data` | [src-tauri/src/commands/cloud.rs:106](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
+| `cloud_upload_avatar` | [src-tauri/src/commands/cloud.rs:105](backend/commands.md) | [src/utils/cloudService.ts](../../src/utils/cloudService.ts) |
 | `collect_skland_feed_item` | [src-tauri/src/commands/feed.rs:599](backend/commands.md) | [src/utils/feedService.ts](../../src/utils/feedService.ts) |
 | `collect_skland_volume` | [src-tauri/src/commands/feed.rs:553](backend/commands.md) | [src/utils/feedService.ts](../../src/utils/feedService.ts) |
 | `create_game_shortcut` | [src-tauri/src/commands/startup.rs:457](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |

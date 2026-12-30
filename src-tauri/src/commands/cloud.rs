@@ -99,6 +99,30 @@ pub async fn cloud_update_me(
         .map_err(map_error)
 }
 
+/// 上传本地头像。`data_base64` 为前端裁剪压缩后的 256×256 JPEG（标准 base64），
+/// `turnstile_token` 为 Turnstile（动作 `avatar`）令牌；服务端未启用 Turnstile 时可省略。
+#[tauri::command]
+pub async fn cloud_upload_avatar(
+    state: CloudState<'_>,
+    data_base64: String,
+    turnstile_token: Option<String>,
+) -> Result<serde_json::Value, String> {
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data_base64.as_bytes())
+        .map_err(|_| "头像数据解析失败，请重新选择图片".to_string())?;
+    state
+        .upload_avatar(bytes, turnstile_token.as_deref())
+        .await
+        .map_err(map_error)
+}
+
+/// 删除云端自定义头像（恢复默认展示）。
+#[tauri::command]
+pub async fn cloud_remove_avatar(state: CloudState<'_>) -> Result<serde_json::Value, String> {
+    state.delete_avatar().await.map_err(map_error)
+}
+
 /// 查看云端托管数据摘要（账号、同意状态、上传时间、修订号）。
 #[tauri::command]
 pub async fn cloud_get_data(state: CloudState<'_>) -> Result<serde_json::Value, String> {

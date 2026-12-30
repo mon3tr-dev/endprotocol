@@ -192,6 +192,8 @@
 | `cloud_me` | commands/cloud.rs:79 | `state` | `Result<serde_json::Value, String>` | `CloudService::me` |
 | `cloud_get_session_token` | commands/cloud.rs:85 | `state` | `Option<String>` | `CloudService::session_token`（同步返回当前会话令牌，未登录为 null；供内置浏览器注入云端网页登录态） |
 | `cloud_update_me` | commands/cloud.rs:91 | `state`、`display_name?`、`cloud_enabled?` | `Result<serde_json::Value, String>` | `CloudService::update_me` |
+| `cloud_upload_avatar` | commands/cloud.rs:105 | `state`、`data_base64: String`、`turnstile_token?` | `Result<serde_json::Value, String>` | `CloudService::upload_avatar`（`PUT /api/v1/me/avatar` multipart，Turnstile `avatar` action） |
+| `cloud_remove_avatar` | commands/cloud.rs:122 | `state` | `Result<serde_json::Value, String>` | `CloudService::delete_avatar` |
 | `cloud_get_data` | commands/cloud.rs:98 | `state` | `Result<serde_json::Value, String>` | `CloudService::get_data` |
 | `cloud_upload_data` | commands/cloud.rs:106 | `state`、`consent: bool`、`consent_version: String`、`auto_sign_role_ids?`、`auto: Option<bool>`（自动上传：回填云端动态凭据、无差异跳过） | `Result<serde_json::Value, String>` | `CloudService::upload_data`（收集本地账户并附带 `X-EndProtocol-Client: endprotocol` 上传） |
 | `cloud_delete_data` | commands/cloud.rs:121 | `state` | `Result<serde_json::Value, String>` | `CloudService::delete_data` |
@@ -1460,6 +1462,8 @@ Tauri 的 `emit` 每次调用就是一次 webview 的 `evaluate_script`：序列
 | `cloud_me` | :79 | — | `me`（刷新缓存用户） | `Result<Value, String>` |
 | `cloud_get_session_token` | :85 | — | `session_token`（当前会话令牌，未登录 null） | `Option<String>` |
 | `cloud_update_me` | :91 | `display_name?, cloud_enabled?` | `update_me` | `Result<Value, String>` |
+| `cloud_upload_avatar` | :105 | `data_base64, turnstile_token?` | `upload_avatar`（base64 解码为前端裁剪好的 256×256 JPEG，multipart 上传；401 清除会话；成功后刷新缓存用户） | `Result<Value, String>` |
+| `cloud_remove_avatar` | :122 | — | `delete_avatar`（刷新缓存用户） | `Result<Value, String>` |
 | `cloud_get_data` | :98 | — | `get_data` | `Result<Value, String>` |
 | `cloud_upload_data` | :106 | `consent, consent_version, auto_sign_role_ids?, auto?` | `upload_data`（读取本地 `account_token_*` 后 `PUT /api/v1/data`；`auto = true` 时回填云端动态凭据并在无结构差异时返回 `{skipped:true}`） | `Result<Value, String>` |
 | `cloud_delete_data` | :121 | — | `delete_data` | `Result<Value, String>` |

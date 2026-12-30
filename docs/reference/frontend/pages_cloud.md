@@ -26,7 +26,7 @@
 | 区块（栅格占位） | 内容 |
 | --- | --- |
 | 今日签到（col-span-7） | echarts **环形图**汇总角色状态（成功/已签/失败/待签/未托管，颜色取 `CHECKIN_COLOR`），中心叠加「今日完成 / 已托管」计数；扇区可点击（`checkinEvents`）下钻 `CheckinRolesModal`；下方四枚可点击 `StatTile` 同效；底部为下次任务倒计时与活动任务进度条 |
-| 账号摘要（col-span-5） | 头像/显示名/邮箱、`cloudEnabled` 与已上传徽标、今日主任务/重试计数、入口按钮（设置页 / 数据同步） |
+| 账号摘要（col-span-5） | 头像为按钮（悬停显相机角标，点击打开 `AvatarUploadModal` 本地上传/移除头像）、显示名/邮箱、`cloudEnabled` 与已上传徽标、今日主任务/重试计数、入口按钮（设置页 / 数据同步） |
 | 抽卡记录同步（col-span-5） | 小号环形图 + 按状态可点击列表（`GACHA_STATE_COLOR`），点击带初始筛选打开 `GachaSyncModal`；「管理」按钮 |
 | 任务趋势（col-span-7） | 最近 10 次已完成任务（`TREND_RUN_LIMIT`）的堆叠柱（成功/已签/失败），点击柱体打开任务详情 modal |
 | 最近任务（col-span-12） | 最近 5 条运行记录按钮（类型/状态徽标 + 计数 + 相对时间）→ 详情 modal |
@@ -39,7 +39,7 @@
 - `react`、`react-i18next`、`react-router-dom`（`useNavigate` 跳 `/cloud/settings`）、`@/stores/inAppBrowser`（`openInAppBrowser` 内置浏览器打开云端网页）
 - UI：`@/components/ui/glass`（`GlassButton` / `GlassCard` / `GlassCheckbox` / `GlassChip` / `GlassInput` / `GlassModal`）、`@/components/ui/page-header`、`@/components/ui/global-alert`
 - 图表：`./chart`（`EChart` / `cssVar` / `useThemeTick`）、`echarts` 类型 `EChartsOption`（三个 option memo 显式标注泛型，trend 为 `EChartsOption | null`）
-- 本插件模块：`./syncStore`（`useCloudSession` / `useGachaSyncStore` / `refreshCloudSession` / `refreshGachaRoles` / `runAutoSyncOnce` / `runAutoUploadOnce` / `CLOUD_PROFILE_AUTO_UPLOADED_EVENT` / `GACHA_SYNC_STATES` / `type GachaSyncState`）、`./shared`（`CHECKIN_COLOR` / `GACHA_STATE_COLOR` / `formatCountdown` / `formatRelative` / `formatTime` / `runStatusTone` 等）、`./widgets`（`InfoTile` / `StatTile` / `CheckinStatusChip` / `SectionHeading`）、`./CheckinRolesModal`、`./GachaSyncModal`、`./AgreementModal`（`AgreementLink`）
+- 本插件模块：`./syncStore`（`useCloudSession` / `useGachaSyncStore` / `refreshCloudSession` / `refreshGachaRoles` / `runAutoSyncOnce` / `runAutoUploadOnce` / `CLOUD_PROFILE_AUTO_UPLOADED_EVENT` / `GACHA_SYNC_STATES` / `type GachaSyncState`）、`./shared`（`CHECKIN_COLOR` / `GACHA_STATE_COLOR` / `formatCountdown` / `formatRelative` / `formatTime` / `runStatusTone` 等）、`./widgets`（`InfoTile` / `StatTile` / `CheckinStatusChip` / `SectionHeading`）、`./CheckinRolesModal`、`./GachaSyncModal`、`./AvatarUploadModal`、`./AgreementModal`（`AgreementLink`）
 - 业务：`@/components/cloud/turnstile-widget`、`@/utils/cloudService`（`cloudGetOverview` / `cloudListCheckins` / `cloudHealth` / `cloudLogin` / `cloudRegister` / `cloudSyncStatus` / `cloudSyncOverwriteLocal` / `cloudUploadData` / `cloudGetSessionToken` 及类型）、`@/utils/logger`
 
 ### 内部结构与行号
@@ -166,6 +166,21 @@
 | `GachaSyncModal({open,onOpenChange,initialFilter})` | :230 | 主体（读 `useGachaSyncStore` / `useAutoSyncPreference`） |
 | `stateTone` | :499 | 同步状态 → 徽标色调 |
 
+## `src/plugins/builtin/cloud/AvatarUploadModal.tsx`
+
+**文件职责**：本地头像上传弹窗。选图（JPEG/PNG/WebP，≤20 MB）→ 方形裁剪舞台（拖拽平移、滚轮/滑杆缩放 1×–4×、重置、三分参考线、白底补色）→ canvas 输出 256×256 JPEG（质量 0.9，所见即所得的 canvas 预览）→ 服务端启用 Turnstile 时须先完成动作 `avatar` 验证 → `cloudUploadAvatar`（base64 经 IPC 提交）。已有头像时提供「移除头像」（`cloudRemoveAvatar`）。成功派发 `addMessage`（tag `cloud:avatar`）并回调 `onChanged` 刷新会话。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `OUTPUT_SIZE` / `MAX_SOURCE_BYTES` / `MIN_ZOOM` / `MAX_ZOOM` | AvatarUploadModal.tsx:18-22 | 256 输出、20 MB 选图上限、缩放范围 |
+| `blobToBase64` | :35 | Data URL 去前缀取纯 base64 |
+| `AvatarUploadModal({isOpen,onClose,siteKey,hasAvatar,onChanged})` | :55 | 主体；`siteKey=null` 表示 Turnstile 未启用 |
+| `cover` / `scale` / `clampOffset` / `applyZoom` | :84 / :85 / :131 / :145 | 短边铺满基准缩放与平移钳制（图片始终盖满裁剪框） |
+| `handleFile` | :154 | 校验类型/大小、`createImageBitmap` 取尺寸并留存位图；换图后递增 `turnstileKey` 重建验证 |
+| `drawCrop(canvas, size)` | :215 | 按 stage 实测边长换算视口→源图矩形，绘制到任意 canvas（导出与预览共用） |
+
+**备注**：`invoke` 命令：`cloud_upload_avatar`、`cloud_remove_avatar`；配置来源：`/api/v1/health` 的 `turnstile.siteKey`（CloudPage 传入）；关闭与卸载时释放 object URL 与 ImageBitmap；上传失败（含 Turnstile 校验失败）清空 token 并重建 widget。i18n 命名空间 `cloud_page.avatar.*`。
+
 ## `src/plugins/builtin/cloud/agreement.ts`
 
 **文件职责**：云端数据处理协议**全文**（中文/英文各一份完整十节文档：处理范围与数据类别、目的、自动化处理行为、存储与安全、第三方接口、自动上传与同步边界、保留与删除、用户权利、协议变更、责任限制）。协议是法务文本而非 UI 字符串，**刻意不放进 translation.json**，按语言由 `getCloudAgreement(language)` 选取。**`CLOUD_AGREEMENT_VERSION` 必须与服务端 `endprotocol-cloud/src/db.ts` 的 `DEFAULT_CONSENT_VERSION` 保持一致**（改协议 = 同步改版本号，服务端会据此要求重新同意）。
@@ -216,14 +231,14 @@
 
 ## `src/components/cloud/turnstile-widget.tsx`
 
-**职责**：桌面端 Cloudflare Turnstile 显式渲染组件（`action` 为 `login` / `register`）。动态按需加载 Turnstile 脚本，按 `siteKey` / `action` / `theme` 渲染 widget，回调 token/过期/超时/错误；卸载或键变化时移除 widget。
+**职责**：桌面端 Cloudflare Turnstile 显式渲染组件（`action` 为 `login` / `register` / `avatar`）。动态按需加载 Turnstile 脚本，按 `siteKey` / `action` / `theme` 渲染 widget，回调 token/过期/超时/错误；卸载或键变化时移除 widget。
 
 **导出**：`TurnstileWidget`（turnstile-widget.tsx:57）、`TurnstileWidgetProps`（类型）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
 | `loadTurnstileScript` | turnstile-widget.tsx:29 | 单例 `scriptPromise` 复用脚本加载；失败重置以便重试 |
-| `TurnstileWidgetProps` | :48 | `siteKey`、`action: "login" \| "register"`、`theme?`、`onToken(token)`、`onError?` |
+| `TurnstileWidgetProps` | :48 | `siteKey`、`action: "login" \| "register" \| "avatar"`、`theme?`、`onToken(token)`、`onError?` |
 | `TurnstileWidget` | :57 | 回调 ref 保存最新回调；effect 依赖 `[siteKey, action, theme]`；加载失败时通过 `addMessage` 入队通知（tag `cloud:turnstile-load`），不渲染内联错误；容器保持 `min-h-[65px]` |
 
 **备注**：Turnstile 令牌单次有效（服务端约 300s）；提交失败后父页面通过 `resetTurnstile` 递增 `key` 重建组件获取新 token。`siteKey` 来自 `/api/v1/health` 的 `turnstile.siteKey`，`turnstile.enabled=false` 时不渲染该组件。

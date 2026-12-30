@@ -373,6 +373,86 @@ impl CloudService {
         Ok(response)
     }
 
+    /// 上传本地头像：`bytes` 为前端已裁剪压缩的 256×256 JPEG（≤1 MB），
+    /// `turnstile_token` 为 Turnstile 动作 `avatar` 的人机验证令牌。
+    /// 401 时清除本地会话（与 `authed_json` 一致）。
+    pub async fn upload_avatar(
+        &self,
+        bytes: Vec<u8>,
+        turnstile_token: Option<&str>,
+    ) -> Result<Value, AppError> {
+        if bytes.is_empty() {
+            return Err(AppError::ValidationError {
+                message: "头像数据为空".to_string(),
+            });
+        }
+        let session = self.require_session()?;
+        let size = bytes.len();
+        let file = reqwest::multipart::Part::bytes(bytes)
+            .file_name("avatar.jpg")
+            .mime_str("image/jpeg")
+            .map_err(|error| AppError::ApiError {
+                code: 500,
+                message: format!("构造头像请求失败: {error}"),
+            })?;
+        let mut form = reqwest::multipart::Form::new().part("file", file);
+        if let Some(token) = turnstile_token.map(str::trim).filter(|token| !token.is_empty()) {
+            form = form.text("turnstileToken", token.to_string());
+        }
+
+        let url = format!("{}/api/v1/me/avatar", session.base_url);
+        let client = http_client::create_client();
+        let request = client
+            .request(Method::PUT, &url)
+            .timeout(Duration::from_secs(30))
+            .bearer_auth(&session.token)
+            .header("Accept", "application/json")
+            .header(CLIENT_HEADER_NAME, CLIENT_HEADER_VALUE)
+            .header(
+                "User-Agent",
+                concat!("EndProtocol/", env!("CARGO_PKG_VERSION")),
+            )
+            .multipart(form);
+
+        let response = request
+            .send()
+            .await
+            .map_err(|error| AppError::network("CloudService", &error))?;
+        let status = response.status();
+        let text = response
+            .text()
+            .await
+            .map_err(|error| AppError::network("CloudService", &error))?;
+
+        if status == reqwest::StatusCode::UNAUTHORIZED {
+            self.clear_session();
+            return Err(parse_api_error(401, &text));
+        }
+        if !status.is_success() {
+            return Err(parse_api_error(status.as_u16() as i32, &text));
+        }
+        let value: Value = serde_json::from_str(&text).map_err(|_| AppError::ApiError {
+            code: status.as_u16() as i32,
+            message: "云端返回了无法解析的响应".to_string(),
+        })?;
+        if let Some(user) = value.get("user") {
+            self.update_cached_user(user);
+        }
+        log_info!("[cloud] avatar uploaded ({size} bytes)");
+        Ok(value)
+    }
+
+    /// 删除云端自定义头像。
+    pub async fn delete_avatar(&self) -> Result<Value, AppError> {
+        let response = self
+            .authed_json(Method::DELETE, "/api/v1/me/avatar", None)
+            .await?;
+        if let Some(user) = response.get("user") {
+            self.update_cached_user(user);
+        }
+        Ok(response)
+    }
+
     pub async fn get_data(&self) -> Result<Value, AppError> {
         self.authed_json(Method::GET, "/api/v1/data", None).await
     }

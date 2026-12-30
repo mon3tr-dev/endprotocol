@@ -1988,6 +1988,28 @@
       "success_login": "Signed in",
       "success_register": "Registered"
     },
+    "avatar": {
+      "title": "Upload Avatar",
+      "hint": "JPEG / PNG / WebP, up to 20 MB; cropped to 256×256 before upload",
+      "pick": "Choose Image",
+      "replace": "Replace",
+      "preview": "Preview",
+      "zoom": "Zoom",
+      "zoom_in": "Zoom in",
+      "zoom_out": "Zoom out",
+      "reset": "Reset",
+      "verification": "Verification",
+      "verification_hint": "Complete verification before uploading",
+      "upload": "Upload Avatar",
+      "uploading": "Uploading…",
+      "uploaded": "Avatar updated",
+      "remove": "Remove Avatar",
+      "removed": "Avatar removed, default restored",
+      "error_type": "Please choose an image file",
+      "error_size": "Image must be under 20 MB",
+      "error_load": "Failed to read image, try another one",
+      "error_encode": "Avatar processing failed, please retry"
+    },
     "turnstile": {
       "label": "Verification",
       "load_failed": "Verification failed to load"

@@ -47,7 +47,7 @@ function loadTurnstileScript(): Promise<void> {
 
 export interface TurnstileWidgetProps {
   siteKey: string;
-  action: "login" | "register";
+  action: "login" | "register" | "avatar";
   theme?: "light" | "dark" | "auto";
   onToken: (token: string) => void;
   onError?: () => void;

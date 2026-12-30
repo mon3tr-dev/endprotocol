@@ -23,6 +23,7 @@ import {
   LogInIcon,
   RefreshIcon,
   UploadIcon,
+  CameraIcon,
 } from "@/components/ui/app-icon";
 import {
   AccountIcon,
@@ -35,6 +36,7 @@ import {
   UsersIcon,
 } from "@/components/icons";
 import { TurnstileWidget } from "@/components/cloud/turnstile-widget";
+import { AvatarUploadModal } from "./AvatarUploadModal";
 import {
   cloudGetCheckin,
   cloudGetOverview,
@@ -136,6 +138,7 @@ export default function CloudPage() {
   const [rolesOpen, setRolesOpen] = useState(false);
   const [rolesFilter, setRolesFilter] = useState<RoleStatusFilter>("all");
   const [gachaOpen, setGachaOpen] = useState(false);
+  const [avatarOpen, setAvatarOpen] = useState(false);
   const [gachaFilter, setGachaFilter] = useState<GachaSyncState | "all">("all");
 
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus | null>(null);
@@ -1077,16 +1080,29 @@ export default function CloudPage() {
               {user && (
                 <>
                   <div className="flex items-center gap-3">
-                    {user.avatarUrl && config?.baseUrl ? (
-                      <img
-                        src={`${config.baseUrl.replace(/\/+$/, "")}${user.avatarUrl}`}
-                        alt=""
-                        className="h-11 w-11 shrink-0 rounded-xl object-cover"
-                        onError={(event) => {
-                          event.currentTarget.style.display = "none";
-                        }}
-                      />
-                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => setAvatarOpen(true)}
+                      title={t("cloud_page.avatar.title")}
+                      className="group relative h-11 w-11 shrink-0 cursor-pointer overflow-hidden rounded-xl border border-separator/70"
+                    >
+                      <span className="flex h-full w-full items-center justify-center bg-primary/10 text-primary">
+                        <AccountIcon className="h-5 w-5" />
+                      </span>
+                      {user.avatarUrl && config?.baseUrl ? (
+                        <img
+                          src={`${config.baseUrl.replace(/\/+$/, "")}${user.avatarUrl}`}
+                          alt=""
+                          className="absolute inset-0 h-full w-full object-cover"
+                          onError={(event) => {
+                            event.currentTarget.style.display = "none";
+                          }}
+                        />
+                      ) : null}
+                      <span className="absolute inset-0 flex items-center justify-center bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100">
+                        <CameraIcon className="h-4 w-4" />
+                      </span>
+                    </button>
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium text-foreground">
                         {user.displayName || user.email}
@@ -1308,6 +1324,15 @@ export default function CloudPage() {
         open={gachaOpen}
         onOpenChange={setGachaOpen}
         initialFilter={gachaFilter}
+      />
+
+      {/* 本地头像上传（裁剪缩放 + Turnstile） */}
+      <AvatarUploadModal
+        isOpen={avatarOpen}
+        onClose={() => setAvatarOpen(false)}
+        siteKey={turnstileEnabled ? (health?.turnstile?.siteKey ?? null) : null}
+        hasAvatar={Boolean(user?.avatarUrl)}
+        onChanged={() => void refreshCloudSession()}
       />
 
       {/* 任务详情 */}
