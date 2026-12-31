@@ -1492,6 +1492,7 @@
     "downloading": "Downloading…",
     "downloaded": "Downloaded",
     "download_saved_title": "Image saved",
+    "download_open_folder": "Open folder",
     "download_failed": "Download failed: {{message}}"
   },
   "image_viewer": {

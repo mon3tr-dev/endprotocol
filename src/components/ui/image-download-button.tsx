@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+
 import {
   CheckIcon,
   DownloadIcon,
@@ -9,6 +11,7 @@ import {
 import { pushGlobalAlert } from "@/components/ui/global-alert";
 import { cn } from "@/lib/utils";
 import { downloadImageToFolder } from "@/utils/imageDownloadService";
+import { logError } from "@/utils/logger";
 import { addMessage } from "@/utils/messageStore";
 
 interface ImageDownloadButtonProps {
@@ -65,11 +68,26 @@ export function ImageDownloadButton({
     setBusy(false);
     if (result.ok) {
       setSaved(true);
-      // 成功走应用内消息通知（消息中心 + 标题栏弹窗），带完整保存路径可回看。
+      // 成功走应用内消息通知（消息中心 + 标题栏弹窗），带完整保存路径可回看，
+      // 并提供「打开所在文件夹」动作（在资源管理器中定位该图片）。
+      const savedPath = result.path;
       addMessage({
         type: "info",
         title: t("media_feed_page.download_saved_title"),
-        body: result.path,
+        body: savedPath,
+        actions: [
+          {
+            label: t("media_feed_page.download_open_folder"),
+            variant: "secondary",
+            onClick: async () => {
+              try {
+                await revealItemInDir(savedPath);
+              } catch (error) {
+                logError(`Failed to reveal ${savedPath}`, error);
+              }
+            },
+          },
+        ],
       });
       if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
       resetTimerRef.current = setTimeout(() => setSaved(false), 1600);

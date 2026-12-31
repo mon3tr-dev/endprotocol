@@ -130,7 +130,7 @@ export function MessageCard({
               <PluginReadme markdown={msg.body} />
             </div>
           ) : (
-            <p className="text-[11px] text-muted mt-0.5 leading-relaxed whitespace-pre-line">{msg.body}</p>
+            <p className="text-[11px] text-muted mt-0.5 leading-relaxed whitespace-pre-line break-words">{msg.body}</p>
           )
         )}
         {compact && msg.body && (

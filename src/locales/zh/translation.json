@@ -1492,6 +1492,7 @@
     "downloading": "正在下载…",
     "downloaded": "已下载",
     "download_saved_title": "图片已保存",
+    "download_open_folder": "打开所在文件夹",
     "download_failed": "下载失败：{{message}}"
   },
   "image_viewer": {
