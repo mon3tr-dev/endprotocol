@@ -208,13 +208,13 @@
 | `cloud_gacha_upload` | commands/cloud.rs:217 | `state`、`role_key: String` | `Result<serde_json::Value, String>` | `CloudService::gacha_upload` |
 | `cloud_gacha_download` | commands/cloud.rs:226 | `state`、`role_key: String` | `Result<serde_json::Value, String>` | `CloudService::gacha_download` |
 | `cloud_gacha_sync` | commands/cloud.rs:238 | `state`、`role_key: String`、`preference: Option<String>`（`"cloud"`/`"local"` 冲突裁决方向） | `Result<serde_json::Value, String>` | `CloudService::gacha_sync`（对比本地与远端并覆盖较旧一方；一侧明显更新时偏好不生效；歧义且无偏好返回 `mode: "conflict"` 且不写入） |
-| `browser_go_back` | commands/browser.rs:62 | `app: AppHandle<R>`、`webview_label: String` | `Result<(), String>` | `app.get_webview(label)` → `webview.eval("window.history.back();")` |
-| `browser_go_forward` | commands/browser.rs:74 | `app`、`webview_label: String` | `Result<(), String>` | `webview.eval("window.history.forward();")` |
-| `browser_reload` | commands/browser.rs:89 | `app`、`webview_label: String` | `Result<(), String>` | `webview.reload()`（重跑初始化脚本并触发 on_page_load） |
-| `browser_navigate` | commands/browser.rs:103 | `app`、`webview_label: String`、`url: String` | `Result<(), String>` | `Url::parse` → 校验 http/https → `webview.navigate(url)` |
-| `browser_eval` | commands/browser.rs:121 | `app`、`webview_label: String`、`script: String` | `Result<(), String>` | `webview.eval(script)`（登录态注入等一次性脚本；脚本由主 webview 组装） |
-| `browser_current_url` | commands/browser.rs:132 | `app`、`webview_label: String` | `Result<String, String>` | `webview.url()` → `to_string()` |
-| `browser_set_skland_session` | commands/browser.rs:157 | `app`、`state: State<'_, Arc<Mutex<AccountService>>>`、`user_id: String` | `Result<(), String>` | `AccountService::skland_credentials_for_feed(user_id)` → `app.get_webview("main").set_cookie(SK_ADMIN_CRED_KEY @ .skland.com)` |
+| `browser_go_back` | commands/browser.rs:69 | `app: AppHandle<R>`、`webview_label: String` | `Result<(), String>` | `app.get_webview(label)` → `webview.eval("window.history.back();")` |
+| `browser_go_forward` | commands/browser.rs:81 | `app`、`webview_label: String` | `Result<(), String>` | `webview.eval("window.history.forward();")` |
+| `browser_reload` | commands/browser.rs:96 | `app`、`webview_label: String` | `Result<(), String>` | `webview.reload()`（重跑初始化脚本并触发 on_page_load） |
+| `browser_navigate` | commands/browser.rs:110 | `app`、`webview_label: String`、`url: String` | `Result<(), String>` | `Url::parse` → 校验 http/https → `webview.navigate(url)` |
+| `browser_eval` | commands/browser.rs:128 | `app`、`webview_label: String`、`script: String` | `Result<(), String>` | `webview.eval(script)`（登录态注入等一次性脚本；脚本由主 webview 组装） |
+| `browser_current_url` | commands/browser.rs:139 | `app`、`webview_label: String` | `Result<String, String>` | `webview.url()` → `to_string()` |
+| `browser_set_skland_session` | commands/browser.rs:177 | `app`、`state`、`webview_label: String`、`user_id: String` | `Result<bool, String>` | `skland_credentials_for_feed(user_id)` → `webview.eval("document.cookie = …")` → 轮询 `cookies_for_url` 确认 → `webview.reload()` |
 
 ---
 
@@ -495,41 +495,42 @@
 ---
 
 ## `src-tauri/src/commands/browser.rs`
-**职责**：in-app browser 原生子 Webview 的导航能力门面（216 行 / 7 个命令）+ 森空岛网页会话凭证注入。前端 `@tauri-apps/api/webview` 的 `Webview` 类只有生命周期与布局方法（无 `eval`/`navigate`/`reload`/`url`/`onPageLoad`），这些能力只在 Rust 侧 `tauri::Webview` 上存在，故在此以 app command 暴露；页面加载事件则由 `lib.rs` 的 `Builder::on_page_load` 反向桥接成 `browser://page-load` 事件。
+**职责**：in-app browser 原生子 Webview 的导航能力门面（265 行 / 7 个命令）+ 森空岛网页会话凭证注入。前端 `@tauri-apps/api/webview` 的 `Webview` 类只有生命周期与布局方法（无 `eval`/`navigate`/`reload`/`url`/`onPageLoad`），这些能力只在 Rust 侧 `tauri::Webview` 上存在，故在此以 app command 暴露；页面加载事件则由 `lib.rs` 的 `Builder::on_page_load` 反向桥接成 `browser://page-load` 事件。
 
-### 共享辅助函数 `get_webview`（browser.rs:48-54，非命令）
+### 共享辅助函数 `get_webview`（browser.rs:55-61，非命令）
 `app.get_webview(label)` 取子 webview 实例，取不到返回 `webview not found: {label}`。
 
 ### `browser_go_back`
-- 位置：browser.rs:62（async）；参数：`app: AppHandle<R>`、`webview_label: String`；返回：`Result<(), String>`
+- 位置：browser.rs:69（async）；参数：`app: AppHandle<R>`、`webview_label: String`；返回：`Result<(), String>`
 - 逻辑：`webview.eval("window.history.back();")`。Rust 侧没有 `back()`，走 eval；在子 webview 内执行的是该页同源 history，不受宿主跨域限制（对应 iframe 方案里静默失败的能力）。
 
 ### `browser_go_forward`
-- 位置：browser.rs:74（async）；同上，`eval("window.history.forward();")`。
+- 位置：browser.rs:81（async）；同上，`eval("window.history.forward();")`。
 
 ### `browser_reload`
-- 位置：browser.rs:89（async）；返回：`Result<(), String>`
+- 位置：browser.rs:96（async）；返回：`Result<(), String>`
 - 逻辑：`webview.reload()`。不用 `eval("location.reload()")`：`reload()` 会重跑 Tauri 注入的初始化脚本并照常触发 `on_page_load`，前端 loading 状态才能正确回落。
 
 ### `browser_navigate`
-- 位置：browser.rs:103（async）；参数：`app`、`webview_label: String`、`url: String`；返回：`Result<(), String>`
+- 位置：browser.rs:110（async）；参数：`app`、`webview_label: String`、`url: String`；返回：`Result<(), String>`
 - 逻辑：`Url::parse` → **校验 scheme 必须是 http/https**（`WindowConfig.url` 的反序列化会把其它 scheme 当 `CustomProtocol`，而 `Webview::navigate` 只接受 http/https）→ `webview.navigate(url)`。就地导航保留实例与浏览历史，避免销毁重建。
 
 ### `browser_current_url`
-- 位置：browser.rs:132（async）；返回：`Result<String, String>`
+- 位置：browser.rs:139（async）；返回：`Result<String, String>`
 - 逻辑：`webview.url()` → `to_string()`。用于地址栏聚焦时回读真实地址（补 SPA `pushState` 不触发 `on_page_load` 的盲区）。
 
 ### `browser_eval`
-- 位置：browser.rs:121（async）；参数：`app`、`webview_label: String`、`script: String`；返回：`Result<(), String>`
+- 位置：browser.rs:128（async）；参数：`app`、`webview_label: String`、`script: String`；返回：`Result<(), String>`
 - 逻辑：`webview.eval(script)`。供「打开站点后注入登录态」这类一次性脚本（`src/stores/inAppBrowser.ts` 的 inject 参数 → `in-app-browser.tsx` 在目标源 page-load 完成后调用）。安全边界与其余 browser 命令相同：只有主 webview（local origin）能调用。
 
 ### `browser_set_skland_session`
-- 位置：browser.rs:157（async）；参数：`app`、`state: State<'_, Arc<Mutex<AccountService>>>`、`user_id: String`；返回：`Result<(), String>`
-- 逻辑：`AccountService::skland_credentials_for_feed(user_id)`（browser.rs:165，与 Feed 同一条凭据链路：先按需 `check_and_refresh_user_cred` 用 hytoken 续期，再读 cred/token）取 cred → `app.get_webview("main")` → `tauri::webview::cookie::Cookie::build` 构造 cookie（`domain = SKLAND_COOKIE_DOMAIN`、`path = /`、`http_only(false)`、`secure(true)`、`SameSite::Strict`、**不带 expires/max_age**）→ `Webview::set_cookie`。
-- 常量：`SKLAND_CRED_COOKIE = "SK_ADMIN_CRED_KEY"`（browser.rs:40）、`SKLAND_COOKIE_DOMAIN = ".skland.com"`（browser.rs:43）。
+- 位置：browser.rs:177（async）；参数：`app`、`state: State<'_, Arc<Mutex<AccountService>>>`、`webview_label: String`、`user_id: String`；返回：`Result<bool, String>`（`true` = 写入新值并触发刷新，`false` = jar 里已是同一把凭证、无需刷新）
+- 逻辑：`AccountService::skland_credentials_for_feed(user_id)`（browser.rs:187，与 Feed 同一条凭据链路：先按需 `check_and_refresh_user_cred` 用 hytoken 续期，再读 cred/token）取 cred → `js_encode_uri_component(cred)`（browser.rs:252）→ 与 `cookies_for_url(当前 url)` 里的现值比对（相同直接返回 `false`）→ `webview.eval("document.cookie = <JSON 字面量>")`（browser.rs:219，属性为 `domain=.skland.com; path=/; secure; samesite=strict`，**会话级**、不带 expires）→ 轮询 `cookies_for_url` 确认写入（browser.rs:224）→ `webview.reload()`。
+- 常量：`SKLAND_CRED_COOKIE = "SK_ADMIN_CRED_KEY"`（browser.rs:41）、`SKLAND_COOKIE_DOMAIN = ".skland.com"`（browser.rs:44）、`SKLAND_INJECT_POLL_TRIES = 8` / `SKLAND_INJECT_POLL_INTERVAL = 200ms`（browser.rs:49-50）。
 - **为什么是 admin 键**：森空岛网页 SDK 按 `SK_OAUTH_CRED_KEY` → `SK_ADMIN_CRED_KEY` 顺序取凭证。写正常登录那把（`SK_OAUTH_CRED_KEY`）后站点必定再向鹰角 Passport 做 `inheritSession`；我们给不了 Passport 会话，站点会判定「Passport 未登录但社区有 cred」并调 `/web/v1/user/auth/logout` 清掉这把 cred —— cred 与桌面端共用一把，等于每次开网页就把账号登出、客户端数据接口一起废掉。`SK_ADMIN_CRED_KEY` 是站点自身的免检入口，读到即装进 `cred` 请求头并跳过 Passport。副作用：站点把本次会话当作官方账号会话（`isAdmin` / `isOfficial`，影响头像角标、分享渠道、图片上传上限提示）。
-- **为什么用 cookie 而不是 `browser_eval` 脚本**：WebView2 的 CookieManager 属于 profile 而非单个 webview，主 webview 写入即对随后创建的子 webview 生效，所以能在**创建之前**完成注入 —— 首屏就是登录态，无刷新、无闪烁，且作用域覆盖站内全部子域与后续跳转；子 webview 也不保证拿到 Tauri 的 init script，eval 路径在远程页上更脆弱。签名 token（`SK_TOKEN_CACHE_KEY`）与时间偏移（`SK_TIME_CACHE_KEY`）**不注入**：站点会用 `/web/v1/auth/refresh` 自举，不注入可避免 web 与桌面两侧轮换耦合。
-- **写后回读**：`set_cookie` 之后用 `Webview::cookies_for_url("https://www.skland.com/")` 确认这把 cookie 真的出现在 profile cookie jar 里（WebView2 写失败是静默的，前端只能观察到「页面仍未登录」），回读不到即返回错误；回读本身失败只 `log_warn`，不否定一次成功的写入。`cookies_for_url` 在 Windows 上会 pump 消息，因此只能在 **async 命令**里调用（同步命令会死锁，见 tauri 文档）。
+- **为什么必须在页面内写 `document.cookie`（时机由 WebView2 决定）**：原生 `Webview::set_cookie` 只接受「当前页面 host 自己」的 cookie——在 `about:blank`、`tauri.localhost`、`act.skland.com` 三种上下文写 `domain=.skland.com` / `domain=skland.com` 全是**调用返回 Ok 但 cookie 不进 jar**（离线实测：wry 0.58.2 + 独立 profile，同时写一把同属性的哑 cookie 也没进，排除取值/编码因素；改写成 `domain=act.skland.com` 的 host-only cookie 则进得了，证明卡点是 host 边界）。页面内 `document.cookie` 不受这条限制，写出来就是域内 cookie，一次生效覆盖全部森空岛子域（实测注入后 hop 到 www.skland.com，jar 仍带 `SK_ADMIN_CRED_KEY(domain=skland.com)`、页面「登录」入口消失、`localStorage` 出现 `SK_TOKEN_CACHE_KEY`/`SK_TIME_CACHE_KEY`）。所以只能在**首屏落地之后**注入，代价是多一次刷新；同一 profile 内后续打开命中「jar 已是同一把」分支，不再刷新。cookie 读取方向不受此限制，`cookies_for_url` 从任一 webview 都能读任意 origin 的 jar，回读校验才成立。
+- **编码与会话级**：站点用 js-cookie 读写（写 `encodeURIComponent`、读 `decodeURIComponent`），cred 必须按同一规则编码，否则站点解出的是错值；`percent_encoding::NON_ALPHANUMERIC` 会把 `-_.!~*'()` 一并编掉，故自带 `js_encode_uri_component`。用会话级 cookie 而非站点正常登录的 14 天：桌面 cred 会轮换，随应用结束才不会让网页留着一把过期旧凭证；每次进入森空岛页面都比对 jar 与当前 cred，不同就覆写并刷新，换账号/过期自愈。
+- **写后回读**：`eval` 投递即返回，只能靠轮询 `Webview::cookies_for_url(url)` 判断是否真写进去（WebView2 写失败是静默的，前端只能观察到「页面仍未登录」），8×200ms 内仍读不到就返回错误、不刷新。`cookies_for_url` 在 Windows 上会 pump 消息，因此只能在 **async 命令**里调用（同步命令会死锁，见 tauri 文档）。
 - 失败返回可读错误，由前端降级为「不注入直接打开」，不阻塞浏览；非 Windows 平台（wry 无 cookie 写入）同样降级。
 
 **安全边界**：`webview_label` 只能由主 webview（local origin）指定。子 webview 加载的是远程站点，属 remote origin，Tauri ACL 会直接拒绝它调用任何 app command（没有匹配 `remote` context 的 capability），因此远程页面无法用这些命令操纵自身或其它 webview。

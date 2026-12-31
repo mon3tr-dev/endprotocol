@@ -2,11 +2,16 @@
  * 内置浏览器打开森空岛网页时的登录态注入。
  *
  * 站点（www / game / act / wiki 共用同一套前端 SDK）用 js-cookie 读 `.skland.com`
- * 上的凭证键，读到就把它塞进后续请求的 `cred` 头。所以我们不必伪造任何请求头、
- * 也不必在页面加载后再注入脚本：只要在创建子 Webview **之前**把 cred 写成
- * `.skland.com` 的会话 cookie，首屏就已经是登录态，且站内跳转到任何森空岛子域
- * 都继续有效。写哪把键、为什么不是「正常登录」那把，见
- * `src-tauri/src/commands/browser.rs` 的 `SKLAND_CRED_COOKIE`。
+ * 上的凭证键，读到就把它塞进后续请求的 `cred` 头，并在首个 401 后用
+ * `/web/v1/auth/refresh` 自己换取签名用的 token —— 所以我们只需要让那把 cookie
+ * 出现在页面的 `document.cookie` 里，不必伪造请求头、也不必替站点管 token。
+ *
+ * 时机由 WebView2 决定，不由我们决定：原生 `Webview::set_cookie` 只能写「当前页面
+ * host 自己」的 cookie，写 `.skland.com` 这类跨子域作用域会被静默丢弃（实测调用返回
+ * Ok 但 jar 里没有）。因此注入必须发生在**页面已经站在森空岛上之后**，即首屏加载
+ * 完成时在页面里执行 `document.cookie = ...`，再刷新一次；写出来的是域内 cookie，
+ * 覆盖全部森空岛子域，所以整个应用会话内只有第一次打开会多一次刷新。
+ * 详见 `src-tauri/src/commands/browser.rs` 的 `browser_set_skland_session`。
  *
  * 账号取「动态默认账号」（设置里的固定账户，未固定则为第一个森空岛账户），
  * 与 Feed 用的是同一个概念。
@@ -44,25 +49,29 @@ async function resolveDefaultSklandUserId(): Promise<string> {
 }
 
 /**
- * 打开森空岛网页前写入登录凭证。
+ * 在已加载森空岛页面的子 Webview 里写入登录凭证（必要时刷新一次）。
  *
- * 永不抛出：拿不到账户、cred 续期失败、平台不支持写 cookie 时只记日志，
- * 页面照旧以未登录状态打开 —— 注入是便利特性，不能变成打不开网页的理由。
+ * 永不抛出：拿不到账户、cred 续期失败、平台不支持时只记日志，页面照旧以未登录状态
+ * 展示 —— 注入是便利特性，不能变成打不开网页的理由。
  */
-export async function ensureSklandWebSession(url: string): Promise<void> {
-  if (!isSklandWebUrl(url) || isGuidePreviewActive()) return;
+export async function injectSklandWebSession(webviewLabel: string): Promise<void> {
+  if (isGuidePreviewActive()) return;
   try {
     const userId = await resolveDefaultSklandUserId();
     if (!userId) {
       logger.info("[browser] no Skland account available, opening logged out");
       return;
     }
-    await invoke("browser_set_skland_session", { userId });
-    logger.info(`[browser] Skland web session ready for ${userId}`);
-  } catch (error) {
-    logger.warn(
-      "[browser] Skland web session injection failed, opening logged out",
-      String(error),
+    const reloaded = await invoke<boolean>("browser_set_skland_session", {
+      webviewLabel,
+      userId,
+    });
+    logger.info(
+      reloaded
+        ? `[browser] Skland web session injected for ${userId} (page reloaded)`
+        : `[browser] Skland web session already present for ${userId}`,
     );
+  } catch (error) {
+    logger.warn("[browser] Skland web session injection failed", String(error));
   }
 }

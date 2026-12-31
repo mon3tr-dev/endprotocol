@@ -35,7 +35,7 @@ import {
   browserCurrentUrl,
   type BrowserPageLoadPayload,
 } from "@/utils/browserViewService";
-import { ensureSklandWebSession } from "@/utils/sklandWebAuthService";
+import { injectSklandWebSession, isSklandWebUrl } from "@/utils/sklandWebAuthService";
 
 /** 子 Webview 的 label 前缀，后端 lib.rs 的 on_page_load 按此前缀过滤转发事件 */
 const WEBVIEW_LABEL_PREFIX = "inapp-browser-";
@@ -95,6 +95,8 @@ export function InAppBrowser() {
    * 即清空。脚本自身需幂等（先比对再写），页面刷新不会重复注入。
    */
   const pendingInjectRef = useRef<{ script: string; origin: string } | null>(null);
+  /** 已经注入过森空岛登录态的子 Webview label：每个原生实例只做一次，避免反复刷新 */
+  const sklandInjectedRef = useRef<string | null>(null);
   /** 非 Tauri 环境（纯浏览器开发调试）的降级分支 */
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
@@ -413,34 +415,23 @@ export function InAppBrowser() {
   destroyRef.current = destroyWebview;
 
   // 生命周期：isOpen 转 false（关闭或挂起）即销毁；转 true 则以当前 URL 创建。
-  //
-  // 森空岛页面要在**创建之前**把凭证写成 cookie，否则首屏会以未登录渲染、之后还得
-  // 刷新一次才能看到内容，所以创建动作被放到一个 await 之后。期间的卸载（快速开关、
-  // StrictMode 双挂载）由 disposed 标记拦下，不会留下野生的原生实例。
   useEffect(() => {
     if (!isOpen || !isTauri()) return;
 
-    let disposed = false;
-    let observer: ResizeObserver | null = null;
+    const handle = createWebview(urlRef.current);
+    if (!handle) return;
+    handleRef.current = handle;
+
+    const container = containerRef.current;
+    const observer = container
+      ? new ResizeObserver(() => void syncBounds())
+      : null;
+    observer?.observe(container!);
+    // DPI 变化（拖到不同缩放率的显示器）时 ResizeObserver 不一定触发，resize 兜底
     const onWindowResize = () => void syncBounds();
-
-    void (async () => {
-      await ensureSklandWebSession(urlRef.current);
-      if (disposed) return;
-
-      const handle = createWebview(urlRef.current);
-      if (!handle || disposed) return;
-      handleRef.current = handle;
-
-      const container = containerRef.current;
-      observer = container ? new ResizeObserver(() => void syncBounds()) : null;
-      observer?.observe(container!);
-      // DPI 变化（拖到不同缩放率的显示器）时 ResizeObserver 不一定触发，resize 兜底
-      window.addEventListener("resize", onWindowResize);
-    })();
+    window.addEventListener("resize", onWindowResize);
 
     return () => {
-      disposed = true;
       observer?.disconnect();
       window.removeEventListener("resize", onWindowResize);
       destroyWebview();
@@ -476,6 +467,18 @@ export function InAppBrowser() {
       if (inject && payload.url && originOf(payload.url) === inject.origin) {
         pendingInjectRef.current = null;
         void browserEval(payload.label, inject.script);
+      }
+      // 森空岛地址：登录态只能在页面内写（WebView2 的原生 cookie 接口拒绝跨 host），
+      // 所以首屏必然以未登录渲染，这里让后端在页面里补写 cookie 并自动刷新一次。
+      // 每个原生实例只试一次；同一 profile 内后续打开会命中后端的「已注入」分支，
+      // 不再刷新。
+      if (
+        payload.url &&
+        isSklandWebUrl(payload.url) &&
+        sklandInjectedRef.current !== payload.label
+      ) {
+        sklandInjectedRef.current = payload.label;
+        void injectSklandWebSession(payload.label);
       }
       // 加载完成后布局可能已经变化（loading 条收起、页面撑开滚动条），
       // 而原生层矩形不会自己跟随 DOM —— 这里主动重贴一次，避免它停在旧位置上

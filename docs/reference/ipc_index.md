@@ -2,7 +2,7 @@
 
 > 由脚本扫描 `#[tauri::command]` 与前端 `invoke('...')` 自动生成。共 253 个后端命令，其中 211 个在前端有调用；42 个未见前端调用。行号基于当前工作区版本。
 >
-> 注：`browser_go_back` / `browser_go_forward` / `browser_reload` / `browser_navigate` / `browser_eval` / `browser_current_url` 经 `src/utils/browserViewService.ts` 的私有 `run(command, args)` 动态调用（`invoke(command, …)`，命令名不是字面量），脚本的字面量正则扫不到，已人工补录；`browser_set_skland_session` 也是人工补录，它的调用方是 `src/utils/sklandWebAuthService.ts`（字面量 `invoke("browser_set_skland_session", { userId })`）。
+> 注：`browser_go_back` / `browser_go_forward` / `browser_reload` / `browser_navigate` / `browser_eval` / `browser_current_url` 经 `src/utils/browserViewService.ts` 的私有 `run(command, args)` 动态调用（`invoke(command, …)`，命令名不是字面量），脚本的字面量正则扫不到，已人工补录；`browser_set_skland_session` 也是人工补录，它的调用方是 `src/utils/sklandWebAuthService.ts`（字面量 `invoke("browser_set_skland_session", { webviewLabel, userId })`）。
 >
 > 注：`cloud_*` 共 21 个命令经 `src/utils/cloudService.ts` 的私有 `call(action, command, args)` 动态调用（命令名为第二参数，不是字面量 `invoke('...')`），脚本的字面量正则扫不到，已人工补录。
 >
@@ -24,13 +24,13 @@
 | `auto_detect_proxy` | [src-tauri/src/commands/proxy.rs:55](backend/commands.md) | [src/utils/proxyService.ts](../../src/utils/proxyService.ts) |
 | `batch_logout` | [src-tauri/src/commands/account.rs:183](backend/commands.md) | [src/utils/accountService.ts](../../src/utils/accountService.ts) |
 | `block_skland_user` | [src-tauri/src/commands/feed_web.rs:118](backend/commands.md) | — |
-| `browser_current_url` | [src-tauri/src/commands/browser.rs:132](backend/commands.md) | [src/utils/browserViewService.ts](../../src/utils/browserViewService.ts) |
-| `browser_eval` | [src-tauri/src/commands/browser.rs:121](backend/commands.md) | [src/utils/browserViewService.ts](../../src/utils/browserViewService.ts) |
-| `browser_go_back` | [src-tauri/src/commands/browser.rs:62](backend/commands.md) | [src/utils/browserViewService.ts](../../src/utils/browserViewService.ts) |
-| `browser_go_forward` | [src-tauri/src/commands/browser.rs:74](backend/commands.md) | [src/utils/browserViewService.ts](../../src/utils/browserViewService.ts) |
-| `browser_navigate` | [src-tauri/src/commands/browser.rs:103](backend/commands.md) | [src/utils/browserViewService.ts](../../src/utils/browserViewService.ts) |
-| `browser_reload` | [src-tauri/src/commands/browser.rs:89](backend/commands.md) | [src/utils/browserViewService.ts](../../src/utils/browserViewService.ts) |
-| `browser_set_skland_session` | [src-tauri/src/commands/browser.rs:157](backend/commands.md) | [src/utils/sklandWebAuthService.ts](../../src/utils/sklandWebAuthService.ts) |
+| `browser_current_url` | [src-tauri/src/commands/browser.rs:139](backend/commands.md) | [src/utils/browserViewService.ts](../../src/utils/browserViewService.ts) |
+| `browser_eval` | [src-tauri/src/commands/browser.rs:128](backend/commands.md) | [src/utils/browserViewService.ts](../../src/utils/browserViewService.ts) |
+| `browser_go_back` | [src-tauri/src/commands/browser.rs:69](backend/commands.md) | [src/utils/browserViewService.ts](../../src/utils/browserViewService.ts) |
+| `browser_go_forward` | [src-tauri/src/commands/browser.rs:81](backend/commands.md) | [src/utils/browserViewService.ts](../../src/utils/browserViewService.ts) |
+| `browser_navigate` | [src-tauri/src/commands/browser.rs:110](backend/commands.md) | [src/utils/browserViewService.ts](../../src/utils/browserViewService.ts) |
+| `browser_reload` | [src-tauri/src/commands/browser.rs:96](backend/commands.md) | [src/utils/browserViewService.ts](../../src/utils/browserViewService.ts) |
+| `browser_set_skland_session` | [src-tauri/src/commands/browser.rs:177](backend/commands.md) | [src/utils/sklandWebAuthService.ts](../../src/utils/sklandWebAuthService.ts) |
 | `cancel_download` | [src-tauri/src/commands/updater.rs:350](backend/commands.md) | [src/utils/updateService.ts](../../src/utils/updateService.ts) |
 | `capture_delete_session` | [src-tauri/src/commands/capture.rs:32](backend/commands.md) | [src/pages/developer.tsx](../../src/pages/developer.tsx) |
 | `capture_dir` | [src-tauri/src/commands/capture.rs:37](backend/commands.md) | [src/pages/developer.tsx](../../src/pages/developer.tsx) |
