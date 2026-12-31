@@ -53,8 +53,12 @@ export async function ensureSklandWebSession(url: string): Promise<void> {
   if (!isSklandWebUrl(url) || isGuidePreviewActive()) return;
   try {
     const userId = await resolveDefaultSklandUserId();
-    if (!userId) return;
+    if (!userId) {
+      logger.info("[browser] no Skland account available, opening logged out");
+      return;
+    }
     await invoke("browser_set_skland_session", { userId });
+    logger.info(`[browser] Skland web session ready for ${userId}`);
   } catch (error) {
     logger.warn(
       "[browser] Skland web session injection failed, opening logged out",

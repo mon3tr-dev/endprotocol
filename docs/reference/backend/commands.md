@@ -495,7 +495,7 @@
 ---
 
 ## `src-tauri/src/commands/browser.rs`
-**职责**：in-app browser 原生子 Webview 的导航能力门面（186 行 / 7 个命令）+ 森空岛网页会话凭证注入。前端 `@tauri-apps/api/webview` 的 `Webview` 类只有生命周期与布局方法（无 `eval`/`navigate`/`reload`/`url`/`onPageLoad`），这些能力只在 Rust 侧 `tauri::Webview` 上存在，故在此以 app command 暴露；页面加载事件则由 `lib.rs` 的 `Builder::on_page_load` 反向桥接成 `browser://page-load` 事件。
+**职责**：in-app browser 原生子 Webview 的导航能力门面（216 行 / 7 个命令）+ 森空岛网页会话凭证注入。前端 `@tauri-apps/api/webview` 的 `Webview` 类只有生命周期与布局方法（无 `eval`/`navigate`/`reload`/`url`/`onPageLoad`），这些能力只在 Rust 侧 `tauri::Webview` 上存在，故在此以 app command 暴露；页面加载事件则由 `lib.rs` 的 `Builder::on_page_load` 反向桥接成 `browser://page-load` 事件。
 
 ### 共享辅助函数 `get_webview`（browser.rs:48-54，非命令）
 `app.get_webview(label)` 取子 webview 实例，取不到返回 `webview not found: {label}`。
@@ -529,6 +529,7 @@
 - 常量：`SKLAND_CRED_COOKIE = "SK_ADMIN_CRED_KEY"`（browser.rs:40）、`SKLAND_COOKIE_DOMAIN = ".skland.com"`（browser.rs:43）。
 - **为什么是 admin 键**：森空岛网页 SDK 按 `SK_OAUTH_CRED_KEY` → `SK_ADMIN_CRED_KEY` 顺序取凭证。写正常登录那把（`SK_OAUTH_CRED_KEY`）后站点必定再向鹰角 Passport 做 `inheritSession`；我们给不了 Passport 会话，站点会判定「Passport 未登录但社区有 cred」并调 `/web/v1/user/auth/logout` 清掉这把 cred —— cred 与桌面端共用一把，等于每次开网页就把账号登出、客户端数据接口一起废掉。`SK_ADMIN_CRED_KEY` 是站点自身的免检入口，读到即装进 `cred` 请求头并跳过 Passport。副作用：站点把本次会话当作官方账号会话（`isAdmin` / `isOfficial`，影响头像角标、分享渠道、图片上传上限提示）。
 - **为什么用 cookie 而不是 `browser_eval` 脚本**：WebView2 的 CookieManager 属于 profile 而非单个 webview，主 webview 写入即对随后创建的子 webview 生效，所以能在**创建之前**完成注入 —— 首屏就是登录态，无刷新、无闪烁，且作用域覆盖站内全部子域与后续跳转；子 webview 也不保证拿到 Tauri 的 init script，eval 路径在远程页上更脆弱。签名 token（`SK_TOKEN_CACHE_KEY`）与时间偏移（`SK_TIME_CACHE_KEY`）**不注入**：站点会用 `/web/v1/auth/refresh` 自举，不注入可避免 web 与桌面两侧轮换耦合。
+- **写后回读**：`set_cookie` 之后用 `Webview::cookies_for_url("https://www.skland.com/")` 确认这把 cookie 真的出现在 profile cookie jar 里（WebView2 写失败是静默的，前端只能观察到「页面仍未登录」），回读不到即返回错误；回读本身失败只 `log_warn`，不否定一次成功的写入。`cookies_for_url` 在 Windows 上会 pump 消息，因此只能在 **async 命令**里调用（同步命令会死锁，见 tauri 文档）。
 - 失败返回可读错误，由前端降级为「不注入直接打开」，不阻塞浏览；非 Windows 平台（wry 无 cookie 写入）同样降级。
 
 **安全边界**：`webview_label` 只能由主 webview（local origin）指定。子 webview 加载的是远程站点，属 remote origin，Tauri ACL 会直接拒绝它调用任何 app command（没有匹配 `remote` context 的 capability），因此远程页面无法用这些命令操纵自身或其它 webview。

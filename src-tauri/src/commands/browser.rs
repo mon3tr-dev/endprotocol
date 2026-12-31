@@ -182,5 +182,35 @@ pub async fn browser_set_skland_session<R: Runtime>(
         .same_site(tauri::webview::cookie::SameSite::Strict)
         .build();
 
-    webview.set_cookie(cookie).map_err(|error| error.to_string())
+    webview.set_cookie(cookie).map_err(|error| error.to_string())?;
+
+    // 回读确认：WebView2 写 cookie 失败是静默的（profile 共享、线程模型都可能让它不落地），
+    // 而前端只能观察到「页面仍未登录」这种没有信息量的现象，所以在这里把结果坐实成日志。
+    // 回读本身失败不作为错误（它只用于诊断，不能反过来否定一次成功的写入）。
+    match Url::parse("https://www.skland.com/")
+        .map_err(|error| error.to_string())
+        .and_then(|probe| {
+            webview
+                .cookies_for_url(probe)
+                .map_err(|error| error.to_string())
+        }) {
+        Ok(cookies) => {
+            let injected = cookies
+                .iter()
+                .any(|cookie| cookie.name() == SKLAND_CRED_COOKIE);
+            if !injected {
+                return Err(format!(
+                    "cookie {} written but not visible in the profile cookie jar ({} cookies for skland.com)",
+                    SKLAND_CRED_COOKIE,
+                    cookies.len()
+                ));
+            }
+            crate::log_info!("[browser] Skland web session injected for {user_id}");
+        }
+        Err(error) => {
+            crate::log_warn!("[browser] Skland cookie read-back failed (ignored): {error}");
+        }
+    }
+
+    Ok(())
 }
