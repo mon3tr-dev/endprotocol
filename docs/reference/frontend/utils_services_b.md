@@ -1152,3 +1152,21 @@ Feed 图片下载（原图保存到指定文件夹）的前端服务。
 - 配置键：`announcement_read_ids`（字符串数组，跨重启记录已读，上限 200）。
 - 消息 tag：`announcement-<id>`（`addMessage` 按 tag 去重）。
 - 服务端数据契约由 endprotocol-manage Worker 的 KV 键 `announcements` 定义（无独立链接字段，链接直接写在 Markdown 正文里），客户端对条目做形状校验，任何解析失败静默降级为空列表。
+
+## `src/utils/sklandWebAuthService.ts`
+**职责**：内置浏览器打开森空岛网页时的登录态注入。森空岛网页端（www / game / act / wiki 共用同一套前端 SDK）用 js-cookie 读 `.skland.com` 上的凭证键，读到就把它塞进后续请求的 `cred` 头 —— 因此不必伪造请求头，也不必等页面加载后再 eval 脚本：在创建子 Webview **之前**把 cred 写成 `.skland.com` 会话 cookie，首屏即为登录态，站内跳转到任何森空岛子域继续有效。账号取「动态默认账号」（设置里的固定账户，未固定则第一个森空岛账户），与 Feed 同一概念。
+**导出**：`isSklandWebUrl`、`ensureSklandWebSession`。
+**主要依赖**：`@tauri-apps/api/core`（`invoke`）、`@/utils/logger`、`@/stores/guidePreview`（`isGuidePreviewActive`）、`@/utils/accountService`（`getSklandAccounts`）、`@/utils/feedAccountService`（`getFeedPinnedAccount`、`resolveFeedAccount`）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `SKLAND_ROOT_DOMAIN` | sklandWebAuthService.ts:22 | 私有常量 `"skland.com"`；根域与其全部子域都算「森空岛相关网页」 |
+| `isSklandWebUrl(url)` | :25-34 | `new URL` 后比对 hostname，仅 http/https 为真；非法 URL 返回 false |
+| `resolveDefaultSklandUserId()`（私有） | :37-44 | `getSklandAccounts()` 的 userId 候选 + `getFeedPinnedAccount()` → `resolveFeedAccount`；无账户返回空串 |
+| `ensureSklandWebSession(url)` | :52-64 | 非森空岛地址 / 引导预览态直接返回；否则 `invoke("browser_set_skland_session", { userId })`。**永不抛出**：失败只 `logger.warn`，页面照旧以未登录打开 |
+
+**备注**：
+- `invoke` 命令：`browser_set_skland_session`（字面量调用；其余 `browser_*` 走 `browserViewService.ts` 的动态 `run()`）。写哪把 cookie、为什么不是「正常登录」那把，见 [../backend/commands.md](../backend/commands.md) 的 `browser.rs` 一节 —— 写错键会让站点侧 Passport `inheritSession` 失败分支触发服务端登出，把桌面端共用的 cred 一起作废。
+- 调用方仅 `src/components/in-app-browser.tsx`（创建原生子 Webview 前 `await`）。不在每次页面加载后重复注入：凭据链路要联网 `/api/v1/user/check`，而会话 cookie 作用域已是 `.skland.com`，站内跳转本就生效。
+- 引导预览（离线快照，`isGuidePreviewActive()`）期间不注入：没有真实账户，也不该为此联网。
+- 非 Windows 平台（wry 没有 cookie 写入能力）会失败并降级为未登录打开。

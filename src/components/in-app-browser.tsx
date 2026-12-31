@@ -35,6 +35,7 @@ import {
   browserCurrentUrl,
   type BrowserPageLoadPayload,
 } from "@/utils/browserViewService";
+import { ensureSklandWebSession } from "@/utils/sklandWebAuthService";
 
 /** 子 Webview 的 label 前缀，后端 lib.rs 的 on_page_load 按此前缀过滤转发事件 */
 const WEBVIEW_LABEL_PREFIX = "inapp-browser-";
@@ -412,23 +413,34 @@ export function InAppBrowser() {
   destroyRef.current = destroyWebview;
 
   // 生命周期：isOpen 转 false（关闭或挂起）即销毁；转 true 则以当前 URL 创建。
+  //
+  // 森空岛页面要在**创建之前**把凭证写成 cookie，否则首屏会以未登录渲染、之后还得
+  // 刷新一次才能看到内容，所以创建动作被放到一个 await 之后。期间的卸载（快速开关、
+  // StrictMode 双挂载）由 disposed 标记拦下，不会留下野生的原生实例。
   useEffect(() => {
     if (!isOpen || !isTauri()) return;
 
-    const handle = createWebview(urlRef.current);
-    if (!handle) return;
-    handleRef.current = handle;
-
-    const container = containerRef.current;
-    const observer = container
-      ? new ResizeObserver(() => void syncBounds())
-      : null;
-    observer?.observe(container!);
-    // DPI 变化（拖到不同缩放率的显示器）时 ResizeObserver 不一定触发，resize 兜底
+    let disposed = false;
+    let observer: ResizeObserver | null = null;
     const onWindowResize = () => void syncBounds();
-    window.addEventListener("resize", onWindowResize);
+
+    void (async () => {
+      await ensureSklandWebSession(urlRef.current);
+      if (disposed) return;
+
+      const handle = createWebview(urlRef.current);
+      if (!handle || disposed) return;
+      handleRef.current = handle;
+
+      const container = containerRef.current;
+      observer = container ? new ResizeObserver(() => void syncBounds()) : null;
+      observer?.observe(container!);
+      // DPI 变化（拖到不同缩放率的显示器）时 ResizeObserver 不一定触发，resize 兜底
+      window.addEventListener("resize", onWindowResize);
+    })();
 
     return () => {
+      disposed = true;
       observer?.disconnect();
       window.removeEventListener("resize", onWindowResize);
       destroyWebview();

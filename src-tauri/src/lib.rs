@@ -370,6 +370,7 @@ pub fn run() {
             commands::browser::browser_navigate,
             commands::browser::browser_eval,
             commands::browser::browser_current_url,
+            commands::browser::browser_set_skland_session,
             // Color picker commands
             commands::color_picker::capture_screen,
             commands::color_picker::finish_screen_pick,

@@ -253,41 +253,41 @@
 ## `src/components/in-app-browser.tsx`
 **职责**：应用内嵌浏览器覆盖层——玻璃工具栏（后退/前进/刷新/外部打开/地址栏/关闭）+ **窗口控制组**（最小化/最大化-还原/关闭，接管被覆盖的标题栏）+ 加载进度条 + **原生子 Webview**（Tauri `new Webview()`，用于加载被 `X-Frame-Options` / CSP 禁止内嵌的站点），非 Tauri 环境降级为沙箱 `iframe`。开合与地址由 `@/stores/inAppBrowser` 状态驱动。
 **导出**：`InAppBrowser`。
-**主要依赖**：`react`、`react-i18next`、`@tauri-apps/api/core`（`isTauri`/`invoke`）、`@tauri-apps/api/webview`（`Webview`）、`@tauri-apps/api/dpi`（`LogicalPosition`/`LogicalSize`）、`@tauri-apps/api/window`（`getCurrentWindow`）、`@tauri-apps/api/event`（`listen`）、`@tauri-apps/plugin-opener`（`openUrl`）、`@/utils/logger`、`@/utils/configService`（`getConfig`）、`@/components/close-confirm-dialog`、`@/components/ui/app-icon`（`MinimizeIcon`/`MaximizeIcon`/`RestoreIcon`/`CloseIcon`）、`@/components/icons`（`ExternalLinkIcon`）、`@/stores/inAppBrowser`（`isBrowserOpen`、`getInAppBrowserUrl`、`getInAppBrowserInject`、`closeInAppBrowser`、`subscribeInAppBrowser`）、`@/utils/browserViewService`（`browserGoBack`/`browserGoForward`/`browserReload`/`browserNavigate`/`browserCurrentUrl`/`browserEval`、`BrowserPageLoadPayload`）。
+**主要依赖**：`react`、`react-i18next`、`@tauri-apps/api/core`（`isTauri`/`invoke`）、`@tauri-apps/api/webview`（`Webview`）、`@tauri-apps/api/dpi`（`LogicalPosition`/`LogicalSize`）、`@tauri-apps/api/window`（`getCurrentWindow`）、`@tauri-apps/api/event`（`listen`）、`@tauri-apps/plugin-opener`（`openUrl`）、`@/utils/logger`、`@/utils/configService`（`getConfig`）、`@/components/close-confirm-dialog`、`@/components/ui/app-icon`（`MinimizeIcon`/`MaximizeIcon`/`RestoreIcon`/`CloseIcon`）、`@/components/icons`（`ExternalLinkIcon`）、`@/stores/inAppBrowser`（`isBrowserOpen`、`getInAppBrowserUrl`、`getInAppBrowserInject`、`closeInAppBrowser`、`subscribeInAppBrowser`）、`@/utils/browserViewService`（`browserGoBack`/`browserGoForward`/`browserReload`/`browserNavigate`/`browserCurrentUrl`/`browserEval`、`BrowserPageLoadPayload`）、`@/utils/sklandWebAuthService`（`ensureSklandWebSession`）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `WEBVIEW_LABEL_PREFIX` | 40 | 子 Webview label 前缀，后端 `on_page_load` 按此前缀过滤转发事件 |
-| `webviewSeq` | 43 | label 递增序列，避免新旧实例撞 label |
-| `TOOLBAR_MIN_HEIGHT` | 51 | `h-11` 逻辑像素兜底下限 |
-| `WEBVIEW_BACKGROUND` | 61 | 创建参数里的原生层底色（RGBA 元组，白色不透明）：未绘制区须与站点色调一致，否则深色底配深色字不可读 |
-| `originOf` | 70-76 | 取 URL 的 origin（非法 URL 返回 `null`），注入脚本的目标源比对 |
-| `WebviewHandle`（接口） | 64-68 | `{ webview, settled }`；`settled` 在 `tauri://created` / `tauri://error` 任一落定后 resolve |
-| `InAppBrowser`（export） | 78-753 | 无 props；未打开时返回 `null` |
+| `WEBVIEW_LABEL_PREFIX` | 41 | 子 Webview label 前缀，后端 `on_page_load` 按此前缀过滤转发事件 |
+| `webviewSeq` | 44 | label 递增序列，避免新旧实例撞 label |
+| `TOOLBAR_MIN_HEIGHT` | 52 | `h-11` 逻辑像素兜底下限 |
+| `WEBVIEW_BACKGROUND` | 62 | 创建参数里的原生层底色（RGBA 元组，白色不透明）：未绘制区须与站点色调一致，否则深色底配深色字不可读 |
+| `originOf` | 71-77 | 取 URL 的 origin（非法 URL 返回 `null`），注入脚本的目标源比对 |
+| `WebviewHandle`（接口） | 65-69 | `{ webview, settled }`；`settled` 在 `tauri://created` / `tauri://error` 任一落定后 resolve |
+| `InAppBrowser`（export） | 79-765 | 无 props；未打开时返回 `null` |
 
 **内部结构**：
-- 85-98 行：`containerRef`（占位容器）、`toolbarRef`（玻璃工具栏，用于量出原生层不得越过的下沿）、`handleRef`（Webview 句柄）、`pendingInjectRef`（`{ script, origin } | null` 待注入脚本）、`iframeRef`（降级分支）。
-- 105-132 行：窗口控制状态 `isMaximized`，`checkMaximizedState` 读 `getCurrentWindow().isMaximized()`，并监听 `tauri://resize` / `tauri://move` 同步图标。
-- 134-140 行：读配置键 `close_action`（`ask`/`minimize_to_tray`/`close`），并查询 `isTrayAvailable()` 决定是否允许「最小化到托盘」。
-- 142-196 行：`handleWindowMinimize` → `invoke("minimize_window")`；`handleWindowMaximize` → `invoke("toggle_maximize_window")` + 100ms 后 `checkMaximizedState`；`handleWindowClose` 在托盘不可用（`isTrayAvailable()` 为 false）时直接 `invoke("app_quit")`，否则按 `closeAction` 分支（`ask` → 弹 `CloseConfirmDialog`，否则 `minimize_to_tray` / `app_quit`）。
-- 214-262 行：store 订阅。关闭分支先清 `pendingInjectRef` 再 hide；打开/跳转时按 `getInAppBrowserInject()` + `originOf(url)` 刷新 `pendingInjectRef`；已打开且换 URL 走 `navigateHandle`（就地导航，保留实例与浏览历史）；已打开且**同 URL 重开**（不再触发 page-load）则直接 `browserEval` 注入兜底（脚本幂等，成功即清 ref）。
-- 283-301 行：`measureBounds`——**创建与同步共用的唯一测量入口**，用 `getBoundingClientRect()` 换算逻辑坐标，并把 y 钳制在工具栏下沿之上（`Math.max(rect.top, toolbarBottom)`）。原生子 Webview 永远画在 DOM 之上、z-index 无效，一旦它的 y 落进工具栏区域，工具栏就直接看不见，所以宁可底部少画几像素也不越线；量不到工具栏时退回 `TOOLBAR_MIN_HEIGHT` 硬下限而非不裁剪。
-- 303-321 行：`syncBounds`——把 `measureBounds` 的结果写回 `setPosition`/`setSize`，并 debug 记录实际矩形（工具栏遮挡类问题的唯一线索）。
-- 330-372 行：`createWebview`——`new Webview(getCurrentWindow(), label, { url, ...measureBounds(), backgroundColor, focus: false })`，并把 `once("tauri://created"/"tauri://error")` 包成 `settled`。`focus: false` 避免原生层夺走主窗口焦点导致工具栏按钮点不动。
-- 384-406 行：`destroyWebview`——先等 `settled` 再 `close()`，防止创建未完成时关闭失败泄漏原生层；带实例身份校验，异步竞态下不误关新实例。
-- 415-436 行：生命周期 effect——`isOpen` 转 true 创建、转 false（关闭/挂起）销毁；`ResizeObserver` + `window resize` 双通道同步尺寸。
-- 441-444 行：`loading` 变化时再同步一次。loading 条是占位容器的**兄弟节点**，出现/收起会改变容器的 `top`；`ResizeObserver` 只在尺寸变化时触发，位置变化不触发，故显式补一次。
-- 447-486 行：`listen("browser://page-load")` 驱动 loading 与地址栏回填，并在 `started`/`finished` 两个时机各 `syncBounds()` 一次（加载完成时布局可能已变化：loading 条收起、页面撑出滚动条）；`finished` 时若 `pendingInjectRef` 的 origin 与事件 URL 匹配，则清空 ref 并 `browserEval` 执行一次性注入脚本（如云端网页登录态）。
-- 494-504 行：`syncUrlFromWebview` 在地址栏点击时回读真实地址（补 SPA `pushState` 不触发 on_page_load 的盲区）。
-- 506-568 行：`handleBack`/`handleForward`/`handleRefresh`/`handleOpenExternal`（非 Tauri 回落到 `iframe.contentWindow`）。
-- 570 行：`!isOpen` 时返回 `null`。
-- 572-591 行：根节点 `fixed inset-0 z-[400] flex flex-col`（**不是 portal**，直接铺满视口；`fixed` 而非 `absolute` 见下方挂载约束）。
-- 596-720 行：玻璃工具栏（`ref={toolbarRef}`）。**布局保持在 Webview 区域之外**（原生层会覆盖 DOM），空白区即窗口拖拽区（`data-tauri-drag-region="deep"`，按钮由 Tauri `drag.js` 自动排除，地址栏等容器显式 `data-tauri-drag-region="false"`）；不用 `-webkit-app-region`，它在 WebKitGTK（Linux 发行版）上不生效。窗口控制组在 `isTauri()` 时渲染。
-- 722-726 行：`loading` 时的顶部脉冲进度条。
-- 732-743 行：占位容器 `div ref={containerRef}`；`!isTauri()` 时在容器内渲染降级 `iframe`（`sandbox="allow-same-origin allow-scripts allow-popups allow-forms allow-modals allow-downloads"`，`onLoad` 关闭 loading）。
-- 745-750 行：`CloseConfirmDialog`（浏览器自带的关闭确认，backdrop 提到 `z-[410]`）。
+- 86-99 行：`containerRef`（占位容器）、`toolbarRef`（玻璃工具栏，用于量出原生层不得越过的下沿）、`handleRef`（Webview 句柄）、`pendingInjectRef`（`{ script, origin } | null` 待注入脚本）、`iframeRef`（降级分支）。
+- 106-133 行：窗口控制状态 `isMaximized`，`checkMaximizedState` 读 `getCurrentWindow().isMaximized()`，并监听 `tauri://resize` / `tauri://move` 同步图标。
+- 135-141 行：读配置键 `close_action`（`ask`/`minimize_to_tray`/`close`），并查询 `isTrayAvailable()` 决定是否允许「最小化到托盘」。
+- 143-194 行：`handleWindowMinimize` → `invoke("minimize_window")`；`handleWindowMaximize` → `invoke("toggle_maximize_window")` + 100ms 后 `checkMaximizedState`；`handleWindowClose` 在托盘不可用（`isTrayAvailable()` 为 false）时直接 `invoke("app_quit")`，否则按 `closeAction` 分支（`ask` → 弹 `CloseConfirmDialog`，否则 `minimize_to_tray` / `app_quit`）。
+- 215-263 行：store 订阅。关闭分支先清 `pendingInjectRef` 再 hide；打开/跳转时按 `getInAppBrowserInject()` + `originOf(url)` 刷新 `pendingInjectRef`；已打开且换 URL 走 `navigateHandle`（就地导航，保留实例与浏览历史）；已打开且**同 URL 重开**（不再触发 page-load）则直接 `browserEval` 注入兜底（脚本幂等，成功即清 ref）。
+- 284-302 行：`measureBounds`——**创建与同步共用的唯一测量入口**，用 `getBoundingClientRect()` 换算逻辑坐标，并把 y 钳制在工具栏下沿之上（`Math.max(rect.top, toolbarBottom)`）。原生子 Webview 永远画在 DOM 之上、z-index 无效，一旦它的 y 落进工具栏区域，工具栏就直接看不见，所以宁可底部少画几像素也不越线；量不到工具栏时退回 `TOOLBAR_MIN_HEIGHT` 硬下限而非不裁剪。
+- 304-322 行：`syncBounds`——把 `measureBounds` 的结果写回 `setPosition`/`setSize`，并 debug 记录实际矩形（工具栏遮挡类问题的唯一线索）。
+- 331-374 行：`createWebview`——`new Webview(getCurrentWindow(), label, { url, ...measureBounds(), backgroundColor, focus: false })`，并把 `once("tauri://created"/"tauri://error")` 包成 `settled`。`focus: false` 避免原生层夺走主窗口焦点导致工具栏按钮点不动。
+- 385-407 行：`destroyWebview`——先等 `settled` 再 `close()`，防止创建未完成时关闭失败泄漏原生层；带实例身份校验，异步竞态下不误关新实例。
+- 415-448 行：生命周期 effect——`isOpen` 转 true 时**先** `await ensureSklandWebSession(urlRef.current)`（森空岛地址要在创建前把凭证写成 cookie，否则首屏以未登录渲染、还得刷新一次），再 `createWebview`；转 false（关闭/挂起）销毁；`ResizeObserver` + `window resize` 双通道同步尺寸。effect 体是异步闭包，用 `disposed` 标记拦下「await 期间已卸载」（快速开关、StrictMode 双挂载），不留野生原生实例。
+- 453-456 行：`loading` 变化时再同步一次。loading 条是占位容器的**兄弟节点**，出现/收起会改变容器的 `top`；`ResizeObserver` 只在尺寸变化时触发，位置变化不触发，故显式补一次。
+- 459-498 行：`listen("browser://page-load")` 驱动 loading 与地址栏回填，并在 `started`/`finished` 两个时机各 `syncBounds()` 一次（加载完成时布局可能已变化：loading 条收起、页面撑出滚动条）；`finished` 时若 `pendingInjectRef` 的 origin 与事件 URL 匹配，则清空 ref 并 `browserEval` 执行一次性注入脚本（如云端网页登录态）。
+- 506-514 行：`syncUrlFromWebview` 在地址栏点击时回读真实地址（补 SPA `pushState` 不触发 on_page_load 的盲区）。
+- 518-580 行：`handleBack`/`handleForward`/`handleRefresh`/`handleOpenExternal`（非 Tauri 回落到 `iframe.contentWindow`）。
+- 582 行：`!isOpen` 时返回 `null`。
+- 584-603 行：根节点 `fixed inset-0 z-[400] flex flex-col`（**不是 portal**，直接铺满视口；`fixed` 而非 `absolute` 见下方挂载约束）。
+- 605-732 行：玻璃工具栏（`ref={toolbarRef}`）。**布局保持在 Webview 区域之外**（原生层会覆盖 DOM），空白区即窗口拖拽区（`data-tauri-drag-region="deep"`，按钮由 Tauri `drag.js` 自动排除，地址栏等容器显式 `data-tauri-drag-region="false"`）；不用 `-webkit-app-region`，它在 WebKitGTK（Linux 发行版）上不生效。窗口控制组在 `isTauri()` 时渲染。
+- 733-738 行：`loading` 时的顶部脉冲进度条。
+- 740-755 行：占位容器 `div ref={containerRef}`；`!isTauri()` 时在容器内渲染降级 `iframe`（`sandbox="allow-same-origin allow-scripts allow-popups allow-forms allow-modals allow-downloads"`，`onLoad` 关闭 loading）。
+- 757-762 行：`CloseConfirmDialog`（浏览器自带的关闭确认，backdrop 提到 `z-[410]`）。
 
-**备注**：`invoke` 命令（见 [../backend/commands.md](../backend/commands.md)）：`browser_go_back`、`browser_go_forward`、`browser_reload`、`browser_navigate`、`browser_current_url`、`browser_eval`（经 `@/utils/browserViewService` 包装）；窗口控制走 `minimize_window`、`toggle_maximize_window`、`minimize_to_tray`、`app_quit`；`listen` 事件：`browser://page-load`（后端 `lib.rs` 的 `on_page_load` 桥接）；配置键：`close_action`；无 `postMessage` 依赖。开合状态与待注入脚本来自 `@/stores/inAppBrowser` 的订阅；注入仅在目标源首次 `finished` 时执行一次（或同 URL 重开时直接 eval 兜底），脚本须自身幂等（先比对再写）。地址栏导航不改写浏览器 history（仅 store + Webview）。**层级取舍**：浏览器自身是 `z-[400]`，高于普通弹窗（`z-[100]`）/ 抽屉（`z-[200]`）/ 启动设置（`z-[320]`），低于 tooltip（`z-[9000]`）、消息浮窗（`z-[10005]`）、更新弹窗（`z-[10010]`）、图片查看器（`z-[10020]`）；但原生子 Webview **永远画在 DOM 之上**，`z-index` 对它无效，所以浏览器打开期间这些浮层即使 z 更高，只要落在 Webview 矩形内仍会被原生层盖住，属已知取舍（工具栏这一类 DOM 部件则靠 `measureBounds` 把 Webview 的 y 钳在工具栏下沿之下，不会互相遮挡）。
+**备注**：`invoke` 命令（见 [../backend/commands.md](../backend/commands.md)）：`browser_go_back`、`browser_go_forward`、`browser_reload`、`browser_navigate`、`browser_current_url`、`browser_eval`（经 `@/utils/browserViewService` 包装）、`browser_set_skland_session`（经 `@/utils/sklandWebAuthService`，在创建子 Webview **之前**写入森空岛凭证 cookie）；窗口控制走 `minimize_window`、`toggle_maximize_window`、`minimize_to_tray`、`app_quit`；`listen` 事件：`browser://page-load`（后端 `lib.rs` 的 `on_page_load` 桥接）；配置键：`close_action`；无 `postMessage` 依赖。开合状态与待注入脚本来自 `@/stores/inAppBrowser` 的订阅；注入仅在目标源首次 `finished` 时执行一次（或同 URL 重开时直接 eval 兜底），脚本须自身幂等（先比对再写）。森空岛地址（`*.skland.com`）**不走脚本注入**，改用 cookie（见上），因此无需刷新、且不把凭据拼进 eval 字符串。地址栏导航不改写浏览器 history（仅 store + Webview）。**层级取舍**：浏览器自身是 `z-[400]`，高于普通弹窗（`z-[100]`）/ 抽屉（`z-[200]`）/ 启动设置（`z-[320]`），低于 tooltip（`z-[9000]`）、消息浮窗（`z-[10005]`）、更新弹窗（`z-[10010]`）、图片查看器（`z-[10020]`）；但原生子 Webview **永远画在 DOM 之上**，`z-index` 对它无效，所以浏览器打开期间这些浮层即使 z 更高，只要落在 Webview 矩形内仍会被原生层盖住，属已知取舍（工具栏这一类 DOM 部件则靠 `measureBounds` 把 Webview 的 y 钳在工具栏下沿之下，不会互相遮挡）。
 
 > ⚠️ **本组件必须挂在三个前台分支之外**（`layouts/dashboard.tsx` 里 `<DashboardShell>` 的**外面**，即 `DashboardLayout` 的 fragment 中）。它不是 portal，而是 `fixed inset-0 z-[400]` 的普通覆盖层。两条独立的要求：
 >
