@@ -1,6 +1,6 @@
 # 外部 JS 插件 iframe 沙箱（前端）
 
-外部插件与内置插件走不同执行路径：内置插件（`src/plugins/builtin/*`）是打包进应用的可信代码，直接复用宿主 `hostApi`；**所有外部插件都在不透明 origin 的 `iframe` 沙箱中运行**，与宿主 DOM、React 实例、`localStorage` 隔离。Tauri 初始化脚本会注入所有 frame（包括沙箱 iframe），因此 `window.__TAURI_INTERNALS__` / `window.ipc` 在 guest realm 中可见且不可删除，但**无法借此调用后端命令** —— 见 §1「Tauri IPC」行。
+外部插件与内置插件走不同执行路径：内置插件（`plugins/<id>/` 子模块，构建到 `dist/__builtin/` 随包分发）是打包进应用的可信代码，经 `src/plugins/builtinHost.ts` 注入的宿主模块直接复用宿主 React / 组件 / `hostApi`；**所有外部插件都在不透明 origin 的 `iframe` 沙箱中运行**，与宿主 DOM、React 实例、`localStorage` 隔离。Tauri 初始化脚本会注入所有 frame（包括沙箱 iframe），因此 `window.__TAURI_INTERNALS__` / `window.ipc` 在 guest realm 中可见且不可删除，但**无法借此调用后端命令** —— 见 §1「Tauri IPC」行。
 
 ## 1. 隔离边界
 
@@ -66,7 +66,8 @@
 
 - `src/plugins/sandbox/entry.tsx`：IIFE 打包入口，导入 `globals.css` 并调用 `startSandbox()`。
 - `scripts/build-plugin-sandbox.mjs`：Vite lib 模式（IIFE）把 guest 打成 `public/__sandbox/guest.js` + `guest.css`；`npm run dev` / `npm run build` 前置执行；产物已在 `.gitignore` 中忽略。
-- `scripts/verify-package-content.mjs`：`npm run build` 末尾执行，断言 `dist/` 与 `tauri.conf.json` 的 `build.frontendDist` / `bundle.resources` 不含示例插件路径（`examples` / `sample-game` / `native-hello`）或 `plugin.json`，防止示例插件随安装包分发。
+- `scripts/verify-package-content.mjs`：`npm run build` 末尾执行，断言 `dist/` 与 `tauri.conf.json` 的 `build.frontendDist` / `bundle.resources` 不含示例插件路径（`examples` / `sample-game` / `native-hello`）或 `plugin.json`（仅 `dist/__builtin/` 下内置插件清单例外），防止示例插件随安装包分发。
+- `src/components/plugin-slot.tsx`：通用插件槽位组件 `<PluginSlot name props className />`，渲染 `registry` 中该槽位的贡献并合并传入 props；无贡献返回 null。`app.global` / `attendance.page.actions` / `gacha.page.actions` 已接入。
 - `src/plugins/runtime.ts`：`sandboxHostServices` 实现、`createScopedConfigApi`（补齐 `config` 权限判定）、外部插件改走 `PluginSandbox`。
 - `src/App.tsx`：`SandboxHostSync` 同步路由、主题、语言并监听 `ep-sandbox-navigate`。
 
@@ -75,3 +76,27 @@
 - `ctx.api.React` / `api.ui` / `api.icons` / `api.router` / `api.i18n` 在沙箱内是独立实例（同款 React 19 与玻璃组件，同一份全局样式），因此 `examples/plugins/sample-game/main.js` 等既有插件无需改动即可运行。
 - 函数与 React 组件无法跨 postMessage 传递：页面 `icon` 仅支持字符串图标名，游戏 `icon` 仅支持字符串或 `{ asset }`；`registerPage` / `registerSlot` 的 `component` 由宿主替换为 `SandboxView` 代理。
 - `api.listen`、`ctx.on` 与 `config.onChange` 通过宿主事件转发；`emit` 仅允许 `plugin:<id>:*` 与公共事件白名单。
+
+
+## 4. 内置插件宿主桥（builtin）
+
+### `src/plugins/builtinHost.ts`
+
+**职责**：安装 `globalThis.__EP_PLUGIN_HOST__`，按模块名向内置插件 IIFE 暴露宿主模块；`runtime.ts` 在加载内置插件前调用 `installBuiltinPluginHost()`，插件源码中的 `src/host/*.ts` shim 只从该全局对象取模块，不直接打包宿主依赖。
+
+| 导出 / 模块 | 说明 |
+| --- | --- |
+| `installBuiltinPluginHost()` | 幂等安装全局宿主模块表（react、react/jsx-runtime、react-i18next、react-router-dom、@tauri-apps/api/core、echarts、@/components/ui/glass、app-icon、icons、global-alert、page-header、logger、messageStore、configService、stores/inAppBrowser、hooks/useMediaQuery 等） |
+| `invoke` | 暴露给内置插件的 Tauri invoke 封装 |
+
+### `scripts/build-builtin-plugins.mjs`
+
+**职责**：扫描 `plugins/*/plugin.json`，校验插件 id，执行各插件仓库的 `scripts/build.mjs`，检查 `dist/<entry>` 产物，复制到 `public/__builtin/<id>/`，读取 `dist/README.md` 并写出 `public/__builtin/index.json`（`{ plugins: [{ id, entry, manifest, readme? }] }`）。产物目录 gitignore，由 Vite 构建原样复制进 `dist/__builtin/`。
+
+### `src/plugins/runtime.ts`（builtin 部分）
+
+- `loadShippedBuiltins()`：从 `window.location.origin/__builtin/index.json` 读取随包内置清单；
+- `loadBuiltinModule(record)`：优先使用用户目录覆盖包（`<app_data_dir>/plugins/<id>/`，清单必须 `builtin: true` 且 id 在随包索引中），否则 fetch 随包入口；通过 `new Function` 求值 IIFE 取 `EndProtocolBuiltinPlugin`；
+- 内置记录始终视为 `source: "builtin"`，用户目录存在覆盖包时携带 `dir`（插件管理页据此提供「移除更新覆盖」）；移除覆盖后恢复随包版本与清单；
+- 内置更新同样支持 `checkPluginUpdate` / `updatePlugin` / `maybeCheckDueUpdates`，检查 URL 可回退随包清单的 `update.url`；
+- 槽位注入（`app.global` / `attendance.page.actions` / `gacha.page.actions` / `settings.sections`）随插件事务注册，停用 / 重载 / 卸载时自动 dispose。

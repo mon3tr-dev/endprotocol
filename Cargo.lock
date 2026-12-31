@@ -1133,6 +1133,7 @@ dependencies = [
  "digest",
  "dirs",
  "ecb",
+ "endprotocol-cloud-plugin",
  "flate2",
  "futures-util",
  "hex",
@@ -1177,6 +1178,20 @@ dependencies = [
  "windows-native-keyring-store",
  "windows-sys 0.101.0",
  "zip",
+]
+
+[[package]]
+name = "endprotocol-cloud-plugin"
+version = "1.2.0"
+dependencies = [
+ "base64 0.23.1",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "tracing",
+ "url",
+ "urlencoding",
 ]
 
 [[package]]

@@ -11,7 +11,7 @@ EndProtocol 是一个基于 Tauri 2.x 和 React 19 构建的桌面应用程序�
 - **前端**: React 19, TypeScript, Vite, Tailwind CSS, HeroUI/Glass 组件, i18next, @dnd-kit/core, echarts, react-router-dom
 - **后端**: Tauri 2.x, Rust, reqwest, tokio, serde, tracing（加密：aes / rsa / hmac、数美相关 hg_crypto）
 - **通信**: Tauri Invoke (IPC) + `emit`/`listen` 事件；卡片间用 `window` CustomEvent
-- **云端签到**: 独立公开仓库 [endprotocol-cloud](https://github.com/mon3tr-dev/endprotocol-cloud)（本机 `F:/endprotocol-cloud`）：Cloudflare Workers + D1（索引/元数据/状态）+ R2（凭据/详情）+ Cloudflare Turnstile + MUI 7 Dashboard；应用内 `/cloud` 为内置插件页面，负责登录、客户端上传与首次上传后的自动同步，并允许配置自托管服务地址
+- **云端签到与插件**：服务端位于独立公开仓库 [endprotocol-cloud](https://github.com/mon3tr-dev/endprotocol-cloud)（本机 `F:/endprotocol-cloud`）：Cloudflare Workers + D1（索引/元数据/状态）+ R2（凭据/详情）+ Cloudflare Turnstile + MUI 7 Dashboard；客户端内置云插件独立存放在仓库 [endprotocol-plugin-cloud](https://github.com/mon3tr-dev/endprotocol-plugin-cloud)，在主仓库以 git submodule `plugins/cloud/` 引入，构建时打包进 `dist/__builtin/cloud/` 并由运行时从 `/__builtin/index.json` 加载；插件 Rust 后端 crate 经路径依赖编译并由 `plugin_backend_call` 分发，内置插件默认关闭
 
 ## 3. 目录结构
 
@@ -25,10 +25,10 @@ EndProtocol/
 │   ├── api_communication.md       # IPC 契约与数据流
 │   ├── card_development.md        # 卡片开发指南
 │   ├── card_configuration.md      # 卡片配置系统
-│   └── reference/                 # ★ 逐文件功能参考（27 篇）
-│       ├── ipc_index.md           # 118 个命令 ↔ 定义 ↔ 调用方
-│       ├── frontend/  (18 篇)
-│       └── backend/   (9 篇)
+│   └── reference/                 # ★ 逐文件功能参考（30 篇）
+│       ├── ipc_index.md           # 235 个命令 ↔ 定义 ↔ 调用方
+│       ├── frontend/  (19 篇)
+│       └── backend/   (10 篇)
 ├── Cargo.toml / Cargo.lock        # ★ cargo workspace 根（members = ["src-tauri"]），根锁文件唯一有效
 ├── index.html                     # 主窗口入口
 ├── tray-panel.html                # 托盘面板入口
@@ -70,13 +70,13 @@ EndProtocol/
 │   ├── src/main.rs                # 进程入口
 │   ├── src/lib.rs                 # 启动模式分流、helper/会话驻守截获、完整模式单实例、驻守实例、插件/状态/托盘/命令注册
 │   ├── src/tray.rs                # 完整模式托盘与悬浮面板（驻守实例无托盘）
-│   ├── src/commands/              # 20 个文件（19 命令 + mod.rs）：IPC 命令入口
-│   ├── src/services/              # 14 个服务：account、arknights、《明日方舟》数据、
+│   ├── src/commands/              # 24 个文件（23 命令 + mod.rs）：IPC 命令入口
+│   ├── src/services/              # 23 个服务：account、arknights、《明日方舟》数据、
 │   │                              #   skland、game_launcher、
 │   │                              #   gacha、char_detail、char_wiki、config、
 │   │                              #   avatar_cache、data_query、network、
-│   │                              #   secret_registry、secret_store、
-│   │                              #   system_resource
+│   │                              #   secret_registry、secret_store、plugin_service、plugin_backend、
+│   │                              #   plugin_permissions、native_plugin、feed、system_resource
 │   ├── src/models/                # 8 个文件：序列化数据结构
 │   │                              #   （account、arknights、char_detail、gacha、game、login、role、mod）
 │   ├── tests/                     # 集成测试：arknights_live（真实联网，需环境变量）、
@@ -96,9 +96,11 @@ EndProtocol/
 │   │                              #   `tauri android init` 生成的是 CLI 模板占位图，
 │   │                              #   打包前须用本目录覆盖 gen/android/.../res/（见 development.md §2.1）
 │   └── gen/                       # Tauri 自动生成（勿手改）
+├── plugins/cloud/                 # 内置插件子模块（独立仓库 mon3tr-dev/endprotocol-plugin-cloud）
 ├── scripts/                       # 维护脚本（regen-android-launcher-foreground.mjs：
 │                                  #   从 icons/icon.png 重做 Adaptive Icon 前景层；
 │                                  #   build-plugin-sandbox.mjs：构建插件 iframe guest 运行时；
+│                                  #   build-builtin-plugins.mjs：构建 plugins/* 内置插件到 public/__builtin；
 │                                  #   verify-package-content.mjs：打包前确认不含示例插件；
 │                                  #   tauri-before-dev.mjs：tauri dev 前清理残留 debug 实例）
 ├── dist/  target/  node_modules/  # 构建产物与依赖（勿读）
@@ -132,7 +134,7 @@ EndProtocol/
 - **To-Do**：`todoStore.ts` 是全应用唯一数据源（持久化 `todo_lists`），卡片内联、`pages/todo.tsx` 页面与 `todo-modal.tsx` 弹窗三处共用 `TodoDetail`，经订阅 + `todoChanged` 事件实时同步。
 - **启动器**：`game-action-panel.tsx` → `launcherService.ts` → `commands/launcher.rs` → `GameLauncherService`（下载/校验/切服/进程），进度经事件推送。
 - **静默游戏启动**：`--silent --launch-game` 通过 `ConfigService` 中的 `launcher_install_path` / `launcher_channel` 调用既有 `launcher_start_game`，并驻留到游戏退出后结束；仅 `--launch-game` 以完整模式启动并一并启动游戏。
-- **云端签到（客户端 + 独立 Worker）**：服务端位于独立公开仓库 [mon3tr-dev/endprotocol-cloud](https://github.com/mon3tr-dev/endprotocol-cloud)（本机 `F:/endprotocol-cloud`，不随本仓库分发），托管实例 `https://cloud.msk-network.cn`；用户注册/登录需通过 Turnstile 人机验证，明确同意（`CONSENT_VERSION`）后由 EndProtocol **客户端**上传数据（`PUT /api/v1/data` 强制 `X-EndProtocol-Client: endprotocol`，网页不提供上传），凭据写入 R2 `users/{userId}/profile.json`，D1 只存索引、会话、任务与状态；UTC+8 08:00（UTC Cron `0 0 * * *`）签到开启云端签到的角色，16:00（UTC Cron `0 8 * * *`）重试当天失败角色。客户端页面以内置插件 `src/plugins/builtin/cloud/` 提供（`/cloud` 概览仪表盘：环形图/趋势图聚合 + 点击下钻 modal；`/cloud/settings` 独立设置页：服务地址、上传授权、抽卡同步策略等复杂配置，`kind: "settings"` 统一登记在「设置 → 插件设置」；并向抽卡分析页与签到页注入 `GachaSyncBadge` / `CloudCheckinBadge` 状态徽标；动态注册路由与导航），经 `src/utils/cloudService.ts` → `src-tauri/src/commands/cloud.rs` → `src-tauri/src/services/cloud_service.rs` 访问，服务地址存 `cloud_config.baseUrl`，会话 `cloud_session.token` 登记为机密，抽卡同步开关存 `cloud_gacha_auto_sync`（`off | on`；开启后实时同步：本地新增记录或账号变化即时触发、每 10 分钟后台兜底，一侧明显更新时新覆盖旧，双方分歧时 `gacha_sync` 返回 `mode: "conflict"` 不写入、由全局 `GachaConflictHost` 弹窗裁决）、档案自动上传开关存 `cloud_auto_upload`（默认开；完成首次上传后本地与云端不一致即自动 `PUT /api/v1/data`，`auto` 模式下动态凭据 cred/token/hytoken 回填云端已刷新的值、无结构差异直接跳过）；数据处理协议一次同意不再重复询问（全文 `agreement.ts`，超链接弹窗 `AgreementModal.tsx`，版本 `CLOUD_AGREEMENT_VERSION` 与服务端 `DEFAULT_CONSENT_VERSION` 对齐），差异 modal 仅手动入口触发；手动签到已禁用，支持在设置页内切换到自托管 URL。部署与 API 文档见该仓库 `README.md` / `API.md` / `openapi.yaml`。
+- **云端签到（客户端插件 + 独立 Worker）**：服务端位于独立公开仓库 [mon3tr-dev/endprotocol-cloud](https://github.com/mon3tr-dev/endprotocol-cloud)（本机 `F:/endprotocol-cloud`，不随本仓库分发），托管实例 `https://cloud.msk-network.cn`；用户注册/登录需通过 Turnstile 人机验证，明确同意（`CONSENT_VERSION`）后由 EndProtocol **客户端**上传数据（`PUT /api/v1/data` 强制 `X-EndProtocol-Client: endprotocol`，网页不提供上传），凭据写入 R2 `users/{userId}/profile.json`，D1 只存索引、会话、任务与状态；UTC+8 08:00（UTC Cron `0 0 * * *`）签到开启云端签到的角色，16:00（UTC Cron `0 8 * * *`）重试当天失败角色。客户端页面由独立内置插件仓库 [mon3tr-dev/endprotocol-plugin-cloud](https://github.com/mon3tr-dev/endprotocol-plugin-cloud) 提供（主仓库子模块 `plugins/cloud/`，前端源码 / `src/host/*` 宿主 shim / Rust crate `backend/` / 发布工作流均在该仓库）：`/cloud` 概览仪表盘与 `/cloud/settings` 独立设置页通过 `ctx.registerPage` 动态注册，抽卡页与签到页对宿主仅以槽位 `gacha.page.actions` / `attendance.page.actions` 注入徽标、`app.global` 注入全局冲突弹窗，插件停用即回收注入；后端经 `plugin_backend_call` → `src-tauri/src/services/plugin_backend.rs` → `endprotocol-cloud-plugin` crate 访问，服务地址存 `cloud_config.baseUrl`，会话 `cloud_session.token` 登记为机密，抽卡同步开关存 `cloud_gacha_auto_sync`（`off | on`；开启后实时同步：本地新增记录或账号变化即时触发、每 10 分钟后台兜底，一侧明显更新时新覆盖旧，双方分歧时 `gacha_sync` 返回 `mode: "conflict"` 不写入、由全局 `GachaConflictHost` 弹窗裁决）、档案自动上传开关存 `cloud_auto_upload`（默认开；完成首次上传后本地与云端不一致即自动 `PUT /api/v1/data`，`auto` 模式下动态凭据 cred/token/hytoken 回填云端已刷新的值、无结构差异直接跳过）；数据处理协议一次同意不再重复询问，版本 `CLOUD_AGREEMENT_VERSION` 与服务端 `DEFAULT_CONSENT_VERSION` 对齐；手动签到已禁用，支持在设置页内切换到自托管 URL。部署与 API 文档见 endprotocol-cloud 仓库 `README.md` / `API.md` / `openapi.yaml`，插件格式与发布见插件仓库 `README.md` 与 [plugin_development.md](plugin_development.md)。
 
 ## 6. 本文件与其他文档的关系
 

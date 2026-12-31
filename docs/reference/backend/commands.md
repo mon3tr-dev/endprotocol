@@ -183,31 +183,6 @@
 | `save_tab_snapshot` | commands/window.rs:80/102 | `app: AppHandle<R>`、`tab_id: String`、`x/y/width/height: u32` | `Result<String, String>` | Windows：PrintWindow 截主窗口客户区 → 裁切 → PNG 存 `snapshots/<tab_id>-<ts>.png`（同 tab 旧文件清理），返回路径；非 Windows 返回不支持 |
 | `delete_tab_snapshot` | commands/window.rs:115 | `tab_id: String` | `Result<(), String>` | 删除该标签页的全部快照文件 |
 | `get_system_snapshot` | commands/system_resource.rs:9 | `state: State<Arc<Mutex<SystemResourceService>>>` | `Result<SystemSnapshot, String>` | `SystemResourceService::snapshot`（`spawn_blocking`；sysinfo + nvidia-smi） |
-| `cloud_get_config` | commands/cloud.rs:15 | `state` | `serde_json::Value` | `CloudService::get_config_payload`（服务地址、默认地址、本地会话状态） |
-| `cloud_set_base_url` | commands/cloud.rs:21 | `state`、`base_url: String` | `Result<serde_json::Value, String>` | `CloudService::set_base_url`（地址变化时清除旧会话） |
-| `cloud_health` | commands/cloud.rs:30 | `state`、`base_url: Option<String>` | `Result<serde_json::Value, String>` | `CloudService::health`（可先测临时地址） |
-| `cloud_register` | commands/cloud.rs:39 | `state`、`email`、`password`、`display_name?`、`turnstile_token?` | `Result<serde_json::Value, String>` | `CloudService::register` |
-| `cloud_login` | commands/cloud.rs:59 | `state`、`email`、`password`、`turnstile_token?` | `Result<serde_json::Value, String>` | `CloudService::login` |
-| `cloud_logout` | commands/cloud.rs:73 | `state` | `Result<serde_json::Value, String>` | `CloudService::logout`（忽略服务端失败并清本地会话） |
-| `cloud_me` | commands/cloud.rs:79 | `state` | `Result<serde_json::Value, String>` | `CloudService::me` |
-| `cloud_get_session_token` | commands/cloud.rs:85 | `state` | `Option<String>` | `CloudService::session_token`（同步返回当前会话令牌，未登录为 null；供内置浏览器注入云端网页登录态） |
-| `cloud_update_me` | commands/cloud.rs:91 | `state`、`display_name?`、`cloud_enabled?` | `Result<serde_json::Value, String>` | `CloudService::update_me` |
-| `cloud_upload_avatar` | commands/cloud.rs:105 | `state`、`data_base64: String`、`turnstile_token?` | `Result<serde_json::Value, String>` | `CloudService::upload_avatar`（`PUT /api/v1/me/avatar` multipart，Turnstile `avatar` action） |
-| `cloud_remove_avatar` | commands/cloud.rs:122 | `state` | `Result<serde_json::Value, String>` | `CloudService::delete_avatar` |
-| `cloud_get_data` | commands/cloud.rs:98 | `state` | `Result<serde_json::Value, String>` | `CloudService::get_data` |
-| `cloud_upload_data` | commands/cloud.rs:106 | `state`、`consent: bool`、`consent_version: String`、`auto_sign_role_ids?`、`auto: Option<bool>`（自动上传：回填云端动态凭据、无差异跳过） | `Result<serde_json::Value, String>` | `CloudService::upload_data`（收集本地账户并附带 `X-EndProtocol-Client: endprotocol` 上传） |
-| `cloud_delete_data` | commands/cloud.rs:121 | `state` | `Result<serde_json::Value, String>` | `CloudService::delete_data` |
-| `cloud_get_overview` | commands/cloud.rs:127 | `state` | `Result<serde_json::Value, String>` | `CloudService::overview` |
-| `cloud_list_roles` | commands/cloud.rs:133 | `state`、`limit?`、`offset?`、`game?`、`status?`、`cloud_sign?`、`search?` | `Result<serde_json::Value, String>` | `CloudService::list_roles` |
-| `cloud_update_role` | commands/cloud.rs:157 | `state`、`role_key: String`、`cloud_sign: bool` | `Result<serde_json::Value, String>` | `CloudService::update_role` |
-| `cloud_sync_status` | commands/cloud.rs:170 | `state` | `Result<serde_json::Value, String>` | `CloudService::sync_status`（比较本地与云端差异，仅供手动检查） |
-| `cloud_sync_overwrite_local` | commands/cloud.rs:173 | `state`、`account_service` | `Result<serde_json::Value, String>` | `CloudService::sync_overwrite_local`，随后清空账号缓存 |
-| `cloud_list_checkins` | commands/cloud.rs:184 | `state`、`limit?`、`offset?`、`kind?`、`status?` | `Result<serde_json::Value, String>` | `CloudService::list_checkins` |
-| `cloud_get_checkin` | commands/cloud.rs:199 | `state`、`run_id: String` | `Result<serde_json::Value, String>` | `CloudService::get_checkin` |
-| `cloud_gacha_roles` | commands/cloud.rs:211 | `state` | `Result<serde_json::Value, String>` | `CloudService::gacha_roles`（本地角色 + 云端抽卡摘要） |
-| `cloud_gacha_upload` | commands/cloud.rs:217 | `state`、`role_key: String` | `Result<serde_json::Value, String>` | `CloudService::gacha_upload` |
-| `cloud_gacha_download` | commands/cloud.rs:226 | `state`、`role_key: String` | `Result<serde_json::Value, String>` | `CloudService::gacha_download` |
-| `cloud_gacha_sync` | commands/cloud.rs:238 | `state`、`role_key: String`、`preference: Option<String>`（`"cloud"`/`"local"` 冲突裁决方向） | `Result<serde_json::Value, String>` | `CloudService::gacha_sync`（对比本地与远端并覆盖较旧一方；一侧明显更新时偏好不生效；歧义且无偏好返回 `mode: "conflict"` 且不写入） |
 | `browser_go_back` | commands/browser.rs:69 | `app: AppHandle<R>`、`webview_label: String` | `Result<(), String>` | `app.get_webview(label)` → `webview.eval("window.history.back();")` |
 | `browser_go_forward` | commands/browser.rs:81 | `app`、`webview_label: String` | `Result<(), String>` | `webview.eval("window.history.forward();")` |
 | `browser_reload` | commands/browser.rs:96 | `app`、`webview_label: String` | `Result<(), String>` | `webview.reload()`（重跑初始化脚本并触发 on_page_load） |
@@ -1458,45 +1433,38 @@ Tauri 的 `emit` 每次调用就是一次 webview 的 `evaluate_script`：序列
 评论正文与帖子编辑器使用不同序列化格式：评论是旧版 `format` + slices；作品正文
 是 Redocx block-map document。序列化与校验测试位于 `feed_web_service.rs` 的 tests。
 
-## `src-tauri/src/commands/cloud.rs`
+---
 
-**职责**：EndProtocol Cloud 的 IPC 门面（237 行 / 22 个命令）。除 `cloud_get_config` 为同步读取配置外，其余均为 async，统一把 `AppError` 经 `map_error` → `error_message` 转为单行 `String` 错误；服务本体见 [`services_cloud.md`](services_cloud.md)。`CloudState<'a> = State<'a, Arc<CloudService>>`。
+## `src-tauri/src/commands/plugin.rs`
 
-| 命令 | 位置 | 参数（除 `state`） | 底层调用 | 返回 |
+**职责**：插件系统 IPC 门面（22 个唯一命令，含平台 cfg 重复的 native 命令），涵盖目录扫描 / 源码与资源读取 / 安装卸载、权限审批、HTTP 代理、更新元信息抓取、内置插件后端分发与原生插件子进程控制。服务实现见 [plugin_sandbox.md](plugin_sandbox.md) 与 [plugin_backend.md](plugin_backend.md)。
+
+| 命令 | 位置 | 参数 | 底层调用 | 返回 |
 |---|---|---|---|---|
-| `cloud_get_config` | :15 | — | `CloudService::get_config_payload` | `serde_json::Value`（同步，不失败） |
-| `cloud_set_base_url` | :21 | `base_url` | `set_base_url` | `Result<Value, String>`（地址变化清除旧会话） |
-| `cloud_health` | :30 | `base_url?` | `health`（可测临时地址，不要求登录） | `Result<Value, String>` |
-| `cloud_register` | :39 | `email, password, display_name?, turnstile_token?` | `register` | `Result<Value, String>`（Turnstile `register` action） |
-| `cloud_login` | :59 | `email, password, turnstile_token?` | `login` | `Result<Value, String>`（Turnstile `login` action） |
-| `cloud_logout` | :73 | — | `logout` | `Result<Value, String>` |
-| `cloud_me` | :79 | — | `me`（刷新缓存用户） | `Result<Value, String>` |
-| `cloud_get_session_token` | :85 | — | `session_token`（当前会话令牌，未登录 null） | `Option<String>` |
-| `cloud_update_me` | :91 | `display_name?, cloud_enabled?` | `update_me` | `Result<Value, String>` |
-| `cloud_upload_avatar` | :105 | `data_base64, turnstile_token?` | `upload_avatar`（base64 解码为前端裁剪好的 256×256 JPEG，multipart 上传；401 清除会话；成功后刷新缓存用户） | `Result<Value, String>` |
-| `cloud_remove_avatar` | :122 | — | `delete_avatar`（刷新缓存用户） | `Result<Value, String>` |
-| `cloud_get_data` | :98 | — | `get_data` | `Result<Value, String>` |
-| `cloud_upload_data` | :106 | `consent, consent_version, auto_sign_role_ids?, auto?` | `upload_data`（读取本地 `account_token_*` 后 `PUT /api/v1/data`；`auto = true` 时回填云端动态凭据并在无结构差异时返回 `{skipped:true}`） | `Result<Value, String>` |
-| `cloud_delete_data` | :121 | — | `delete_data` | `Result<Value, String>` |
-| `cloud_get_overview` | :127 | — | `overview` | `Result<Value, String>` |
-| `cloud_list_roles` | :133 | `limit?, offset?, game?, status?, cloud_sign?, search?` | `list_roles` | `Result<Value, String>` |
-| `cloud_update_role` | :157 | `role_key, cloud_sign` | `update_role` | `Result<Value, String>` |
-| `cloud_sync_status` | :170 | — | `sync_status`（比较本地与云端差异） | `Result<Value, String>` |
-| `cloud_sync_overwrite_local` | :176 | `account_service`（注入） | `sync_overwrite_local`，随后 `AccountService::clear_all_account_caches` | `Result<Value, String>` |
-| `cloud_list_checkins` | :187 | `limit?, offset?, kind?, status?` | `list_checkins` | `Result<Value, String>` |
-| `cloud_get_checkin` | :202 | `run_id` | `get_checkin` | `Result<Value, String>` |
-| `cloud_gacha_roles` | :211 | — | `gacha_roles` | `Result<Value, String>` |
-| `cloud_gacha_upload` | :217 | `role_key` | `gacha_upload` | `Result<Value, String>` |
-| `cloud_gacha_download` | :226 | `role_key` | `gacha_download` | `Result<Value, String>` |
-| `cloud_gacha_sync` | :238 | `role_key`、`preference` | `gacha_sync`（对比同步并覆盖较旧一方；`preference` 仅冲突/分歧时决定权威侧，歧义无偏好返回 `mode: "conflict"` 不写入） | `Result<Value, String>` |
+| `plugin_list` | :28 | — | `plugin_service::scan_plugins` | `PluginScanResult` |
+| `plugin_get_source` | :33 | `plugin_id` | 读取插件入口源码 | `String` |
+| `plugin_read_asset` | :38 | `plugin_id, asset_path` | 读取插件目录内资源（路径边界校验） | `String`（data URL） |
+| `plugin_read_readme` | :43 | `plugin_id` | 读取 README | `Option<String>` |
+| `plugin_install_folder` | :48 | `source_path` | 文件夹安装 | `PluginManifest` |
+| `plugin_install_zip` | :53 | `zip_path` | 压缩包安装 | `PluginManifest` |
+| `plugin_install_url` | :58 | `plugin_id, url, sha256?` | 下载 + SHA-256 校验 + 安装 | `PluginManifest` |
+| `plugin_uninstall` | :67 | `plugin_id` | 停止原生子进程、撤销授权并删除插件目录（内置插件为移除覆盖包） | `()` |
+| `plugin_dir` | :79 | — | 返回用户插件目录路径 | `String` |
+| `plugin_get_permissions` / `plugin_grant_permissions` / `plugin_revoke_permissions` | :92 / :102 / :113 | `plugin_id`（+ `granted`） | 权限审批与声明指纹 | `PluginPermissionStatus` / `()` |
+| `plugin_invoke` | :123 | `plugin_id, command, args` | 白名单命令分发 | `Value` |
+| `plugin_http_request` | :136 | `plugin_id, request` | 按 `effective.network` 校验后转发 HTTP | `PluginHttpResponse` |
+| `plugin_fetch_update_meta` | :195 | `plugin_id, update_url?` | 读取清单 `update.url` 或内置插件兜底 HTTPS 地址并抓取更新 meta | `String`（JSON） |
+| `plugin_backend_call` | :204 | `plugin_id, method, args?` | `PluginBackendRegistry::dispatch`；cloud `syncOverwriteLocal` 后清账户缓存 | `Value` |
+| `plugin_native_start/call/stop/status` | :233 / :243 / :254 / :260 | `plugin_id`（call 另有 `method, payload`） | 原生插件子进程管理 | `NativePluginStatus` / `Value` / `()` |
+| `plugin_pick_folder` / `plugin_pick_zip` | :297 / :312（桌面另有 mobile 分支） | — | 系统文件选择对话框 | `Option<String>` |
 
-**备注**：参数命名按 Tauri 约定使用 snake_case，前端 `cloudService.ts` 通过 `invoke(command, args)` 传入对应的 camelCase 键；22 个命令全部在 `lib.rs` 的 `generate_handler!` 中注册，`CloudService` 作为 `Arc<CloudService>` managed state 注入。管理员/浏览器控制台不提供上传入口，上传仅经 `cloud_upload_data`；覆盖本地的完整云端配置经 `cloud_sync_overwrite_local` 读取。
+**备注**：`plugin_backend_call` 是内置插件 Rust 后端的统一入口，具体插件 crate（如 `plugins/cloud/backend`）由 `PluginBackendRegistry` 映射；不再为云服务生成专属 `cloud_*` 命令。
 
 ---
 
 ## 汇总
 
-- 命令总数：**250 个唯一命令**（含 `cloud.rs` 18 个、`feed_web.rs` 26 个；271 处 `#[tauri::command]` 定义含平台 `cfg` 重复项，按名称去重）。IPC 对照见 [ipc_index.md](../ipc_index.md)。
+- 命令总数以 [ipc_index.md](../ipc_index.md) 为准（云服务已改为内置插件后端，经 `plugin_backend_call` 分发；`commands/cloud.rs` 已删除）。IPC 对照见 [ipc_index.md](../ipc_index.md)。
 - 事件 emit：`launcher-progress`（launcher.rs）、`download-progress`（updater.rs）。
-- 关键配置键：`account_token_*`（含 `cred`/`token`/`hytoken`/`device_token`/`roles[]`/`user_info`；`roles[]` 内含 `bindingUid` 与 `u8Authorized`）、`selected_account_id`、`card_settings.{card_id}`、`tray_user_info`、`proxy_config`（代理设置，写入后同步刷新全局代理缓存）、`cloud_config`（自托管地址）与 `cloud_session`（云端会话，`token` 为机密），以及前端侧的 `system_resource_defaults` / `todo_lists` / `todo_defaults`（经 config 命令读写）；相关本地文件：`gacha_avatar_map.json`、`total.json`、`backgrounds/bg.webp`。
-- 主要状态（managed state）：`Arc<std::sync::Mutex<ConfigService>>`（config/tray/proxy 直接用）、`Arc<tokio::sync::Mutex<AccountService>>`（account/attendance/card_config/gacha）、`Arc<CloudService>`（cloud）、`Arc<GachaService>`、`Arc<GameLauncherService>`（无外层锁，长任务由内部 `write_gate` 串行）、`Arc<std::sync::Mutex<SystemResourceService>>`（见 `lib.rs` 的 `setup`）。
+- 关键配置键：`account_token_*`（含 `cred`/`token`/`hytoken`/`device_token`/`roles[]`/`user_info`；`roles[]` 内含 `bindingUid` 与 `u8Authorized`）、`selected_account_id`、`card_settings.{card_id}`、`tray_user_info`、`proxy_config`（代理设置，写入后同步刷新全局代理缓存）、`cloud_config`（自托管地址）与 `cloud_session`（云端会话，`token` 为机密，均由 cloud 插件经 `plugin_backend_call` 读写），以及前端侧的 `system_resource_defaults` / `todo_lists` / `todo_defaults`（经 config 命令读写）；相关本地文件：`gacha_avatar_map.json`、`total.json`、`backgrounds/bg.webp`。
+- 主要状态（managed state）：`Arc<std::sync::Mutex<ConfigService>>`（config/tray/proxy 直接用）、`Arc<tokio::sync::Mutex<AccountService>>`（account/attendance/card_config/gacha）、`Arc<PluginBackendRegistry>`（内置插件 Rust 后端）、`Arc<GachaService>`、`Arc<GameLauncherService>`（无外层锁，长任务由内部 `write_gate` 串行）、`Arc<std::sync::Mutex<SystemResourceService>>`（见 `lib.rs` 的 `setup`）。

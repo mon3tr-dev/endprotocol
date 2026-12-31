@@ -16,7 +16,7 @@ import { resolveServerLabel } from "@/types";
 import { AccountNameLine } from "@/components/ui/game-badge";
 import { AttendanceRewards } from "@/components/cards/attendance/attendance-rewards";
 import { AttendanceBatchModal } from "@/components/cards/attendance/attendance-batch-modal";
-import { CloudCheckinBadge, useCloudCheckinSummary } from "@/plugins/builtin/cloud/badges";
+import { PluginSlot } from "@/components/plugin-slot";
 import {
   parseAttendanceData,
   rewardAt,
@@ -53,8 +53,6 @@ export default function AttendancePage() {
   const [error, setError] = useState<string | null>(null);
   const [signPhase, setSignPhase] = useState<SignPhase>("idle");
   const [showBatchModal, setShowBatchModal] = useState(false);
-  // 云端托管签到状态徽标（未登录时自动隐藏）
-  const cloudCheckin = useCloudCheckinSummary();
   /**
    * 当前账户的「启动时自动签到」开关。
    *
@@ -224,10 +222,7 @@ export default function AttendancePage() {
 
         {/* 右上角：云端签到徽标 + 批量签到 */}
         <div className="flex shrink-0 items-center gap-2">
-          <CloudCheckinBadge
-            overview={cloudCheckin.overview}
-            cloudEnabled={cloudCheckin.cloudEnabled}
-          />
+          <PluginSlot name="attendance.page.actions" className="contents" />
           <GlassButton
             variant="secondary"
             size="md"

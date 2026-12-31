@@ -1,0 +1,3 @@
+[submodule "plugins/cloud"]
+	path = plugins/cloud
+	url = https://github.com/mon3tr-dev/endprotocol-plugin-cloud.git

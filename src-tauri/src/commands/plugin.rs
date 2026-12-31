@@ -16,6 +16,7 @@ use crate::services::plugin_permissions::{
     self, command_allowed, scoped_config_key, PermissionStore, PluginPermissionStatus,
     PluginPermissions,
 };
+use crate::services::plugin_backend::PluginBackendRegistry;
 use crate::services::plugin_service::{
     self, PluginHttpRequest, PluginHttpResponse, PluginManifest, PluginScanResult,
 };
@@ -189,10 +190,33 @@ pub async fn dispatch_allowed_command(
     }
 }
 
-/// 读取插件更新 meta（URL 取自插件清单，避免外部插件借宿主通道访问任意地址）。
+/// 读取插件更新 meta（已安装插件使用清单 URL；内置插件可传入随包清单中的兜底 URL）。
 #[tauri::command]
-pub async fn plugin_fetch_update_meta(plugin_id: String) -> Result<String, String> {
-    plugin_service::fetch_update_meta(&plugin_id).await
+pub async fn plugin_fetch_update_meta(
+    plugin_id: String,
+    update_url: Option<String>,
+) -> Result<String, String> {
+    plugin_service::fetch_update_meta(&plugin_id, update_url.as_deref()).await
+}
+
+/// 内置插件后端统一入口：`pluginId + method + args`，由宿主注册表路由到对应插件 crate。
+#[tauri::command]
+pub async fn plugin_backend_call(
+    app: AppHandle,
+    plugin_id: String,
+    method: String,
+    args: Option<Value>,
+) -> Result<Value, String> {
+    let registry = app
+        .try_state::<Arc<PluginBackendRegistry>>()
+        .ok_or_else(|| "PluginBackendRegistry is not initialized".to_string())?;
+    let result = registry.dispatch(&plugin_id, &method, args).await?;
+    if plugin_id == "cloud" && method == "syncOverwriteLocal" {
+        if let Some(accounts) = app.try_state::<Arc<tokio::sync::Mutex<AccountService>>>() {
+            accounts.lock().await.clear_all_account_caches();
+        }
+    }
+    Ok(result)
 }
 
 // ========== 原生 Rust 插件（独立子进程沙箱） ==========

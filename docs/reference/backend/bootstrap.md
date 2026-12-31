@@ -113,15 +113,15 @@
 | `Arc<GameLauncherService>` | lib.rs:379 | 游戏启动器服务（仅完整模式）；内部 `active_operation` 自带 `Arc<Mutex<…>>`，无外层锁，写安装目录的长任务由内部 `write_gate`（容量 1 信号量）串行 |
 | `Arc<std::sync::Mutex<SystemResourceService>>` | lib.rs:293 | 系统资源采集服务（仅完整模式） |
 | `Arc<OcrService>` | lib.rs:400 | 桌面 OCR 服务（仅完整模式）；读取 `ocr_intra_op_threads` 配置，按需下载/验证模型，复用 ONNX Runtime Session |
-| `Arc<CloudService>` | lib.rs:506 | 云端签到客户端服务（完整模式）；封装 EndProtocol Cloud 的地址/会话/注册登录/上传/同步/签到 API，见 [services_cloud.md](services_cloud.md) |
+| `Arc<PluginBackendRegistry>` | lib.rs:491 | 内置插件 Rust 后端注册表（完整模式）；将 `plugins/cloud/backend` crate 的 `CloudBackend` 接入 `plugin_backend_call`，并以 `CloudHost` trait 提供配置 / HTTP / 路径能力，见 [plugin_backend.md](plugin_backend.md) |
 
 > 未 manage 的依赖服务：`SklandService`、`AvatarCacheService`、`NetworkService`，仅在 setup 内部传递。
 
 **备注**：`lib.rs` 本身**没有任何 `emit`/`listen`**，也**没有全局应用菜单**；完整模式右键托盘仍打开原有托盘面板。
 
-### 命令总表（完整模式 `.invoke_handler` 注册 246 个命令；驻守模式不注册 IPC 命令）
+### 命令总表（完整模式 `.invoke_handler` 注册命令；驻守模式不注册 IPC 命令）
 
-> 全仓共 271 处 `#[tauri::command]` 注解、250 个唯一命令名（含平台 `cfg` 重复定义与插件命令），逐命令对照见 [ipc_index.md](../ipc_index.md)。云端 18 个 `cloud_*` 命令注册在 `generate_handler!` 最前部（lib.rs:188-205）。
+> 云插件命令已迁出为内置插件的 Rust 后端，经通用 `plugin_backend_call(pluginId, method, args)` 调用，不再有 `cloud_*` 专属 Tauri 命令；命令名与定义/调用关系以 [ipc_index.md](../ipc_index.md) 与 [commands.md](commands.md) 为准。
 > 《明日方舟》数据命令（`get_arknights_player_info` / `get_arknights_cultivate` / `get_arknights_attendance` / `do_arknights_attendance`）注册在 attendance 命令组之后。
 > 抽卡命令中，`get_arknights_gacha_categories` 注册在武器寻访命令组之后；其余 7 个抽卡命令**按角色所属游戏在运行时自动分流**（终末地 `GachaService` / 明日方舟 `ArknightsGachaService`），注册表本身不区分游戏。
 > 截图 OCR 命令（`initialize_ocr` / `get_ocr_status` / `get_ocr_model_info` / `recognize_endfield_screenshot`）注册在截图枚举/删除命令之后；只有被调用时才下载模型。

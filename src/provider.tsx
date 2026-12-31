@@ -4,7 +4,7 @@ import { ConfirmDialogHost } from "@/components/ui/confirm-dialog";
 import { CrashReportHost } from "@/components/crash-report-host";
 import { UpdateDialogHost } from "@/components/update-dialog-host";
 import { AnnouncementHost } from "@/components/announcement-host";
-import { GachaConflictHost } from "@/plugins/builtin/cloud/GachaConflictHost";
+import { PluginSlot } from "@/components/plugin-slot";
 
 interface ProviderProps {
   children: React.ReactNode;
@@ -22,7 +22,7 @@ export function Provider({ children }: ProviderProps) {
       {/* 全局 urgent 公告弹窗：与更新弹窗同理，独立于路由存活 */}
       <AnnouncementHost />
       {/* 抽卡自动同步冲突裁决：后台循环在任何页面发现分歧都要弹窗，不依赖云端页挂载 */}
-      <GachaConflictHost />
+      <PluginSlot name="app.global" className="contents" />
       {children}
     </ErrorBoundary>
   );

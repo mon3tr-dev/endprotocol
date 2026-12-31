@@ -35,6 +35,7 @@ import {
 } from "./registry";
 import { registerGame, updateGameIcon } from "./gameRegistry";
 import { hostApi } from "./hostApi";
+import { installBuiltinPluginHost } from "./builtinHost";
 import {
   resolveLocalized,
   type HostApi,
@@ -87,8 +88,10 @@ interface RuntimeRecord {
   enabled: boolean;
   status: PluginInfo["status"];
   error?: string | null;
-  /** 内置插件模块（由 Vite 预加载） */
-  builtinModule?: Record<string, any>;
+  /** 随安装包分发的内置插件包元信息（即使已被用户目录的更新覆盖也会保留，用于回退）。 */
+  shipped?: ShippedBuiltinPackage;
+  /** 已求值的内置插件模块缓存（随版本 / 覆盖目录指纹失效）。 */
+  moduleCache?: { key: string; module: Record<string, any> };
   /** 是否是可操作的插件（清单损坏的目录条目为 false） */
   actionable: boolean;
   disposers: Array<() => void>;
@@ -116,10 +119,14 @@ interface RuntimeRecord {
   sandbox?: PluginSandbox;
 }
 
-// Vite 自动发现内置插件（src/plugins/builtin/<id>/index.tsx）
-const builtinModules = import.meta.glob("./builtin/*/index.tsx", {
-  eager: true,
-}) as Record<string, Record<string, any>>;
+interface ShippedBuiltinPackage {
+  id: string;
+  entry: string;
+  manifest: Record<string, any>;
+  readme?: string;
+  /** 如 `http://tauri.localhost/__builtin/cloud/` */
+  baseUrl: string;
+}
 
 const records = new Map<string, RuntimeRecord>();
 const listeners = new Set<() => void>();
@@ -129,6 +136,107 @@ let initialized = false;
 let initPromise: Promise<void> | null = null;
 let refreshPromise: Promise<void> | null = null;
 let watcherTimer: number | null = null;
+let shippedBuiltins = new Map<string, ShippedBuiltinPackage>();
+let shippedLoaded = false;
+let shippedLoadPromise: Promise<void> | null = null;
+
+async function loadShippedBuiltins(): Promise<void> {
+  if (shippedLoadPromise) return shippedLoadPromise;
+  shippedLoadPromise = (async () => {
+    if (typeof window === "undefined") return;
+    const baseUrl = new URL("/__builtin/", window.location.origin);
+    const indexUrl = new URL("index.json", baseUrl).toString();
+    try {
+      const response = await fetch(indexUrl, { cache: "no-store" });
+      if (!response.ok) {
+        logger.warn(`Builtin plugin index unavailable (HTTP ${response.status}): ${indexUrl}`, "Plugins");
+        return;
+      }
+      const data = await response.json();
+      const entries = Array.isArray(data?.plugins) ? data.plugins : [];
+      const next = new Map<string, ShippedBuiltinPackage>();
+      for (const item of entries) {
+        if (!item || typeof item !== "object") continue;
+        const id = typeof item.id === "string" ? item.id : "";
+        const manifest = item.manifest;
+        if (!MODULE_ID_PATTERN.test(id) || !manifest || typeof manifest !== "object") continue;
+        if (manifest.builtin !== true) continue;
+        const entry = typeof item.entry === "string" && item.entry ? item.entry : "main.js";
+        next.set(id, {
+          id,
+          entry,
+          manifest,
+          readme: typeof item.readme === "string" ? item.readme : undefined,
+          baseUrl: new URL(`${encodeURIComponent(id)}/`, baseUrl).toString(),
+        });
+      }
+      shippedBuiltins = next;
+      shippedLoaded = true;
+    } catch (error) {
+      logger.warn(`Failed to load builtin plugin index: ${errorMessage(error)}`, "Plugins");
+    }
+  })().finally(() => {
+    shippedLoadPromise = null;
+  });
+  return shippedLoadPromise;
+}
+
+function evaluateBuiltinModule(source: string): Record<string, any> {
+  const factory = new Function(
+    `${source}\n;return typeof EndProtocolBuiltinPlugin !== "undefined" ? EndProtocolBuiltinPlugin : undefined;`,
+  );
+  const module = factory();
+  if (!module || typeof module !== "object") {
+    throw new Error("Builtin plugin bundle did not define EndProtocolBuiltinPlugin");
+  }
+  return module as Record<string, any>;
+}
+
+async function fetchShippedAssetText(record: RuntimeRecord, assetPath: string): Promise<string> {
+  if (!record.shipped) throw new Error(`Builtin plugin '${record.id}' has no shipped package`);
+  const url = new URL(assetPath, record.shipped.baseUrl).toString();
+  const response = await fetch(url, { cache: "no-store" });
+  if (!response.ok) {
+    throw new Error(`Failed to load builtin asset '${assetPath}': HTTP ${response.status}`);
+  }
+  return response.text();
+}
+
+async function readRecordAssetDataUrl(record: RuntimeRecord, assetPath: string): Promise<string> {
+  if (record.source === "builtin" && !record.dir && record.shipped) {
+    const url = new URL(assetPath, record.shipped.baseUrl).toString();
+    const response = await fetch(url, { cache: "no-store" });
+    if (!response.ok) {
+      throw new Error(`Failed to load builtin asset '${assetPath}': HTTP ${response.status}`);
+    }
+    const blob = await response.blob();
+    return new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result ?? ""));
+      reader.onerror = () => reject(reader.error ?? new Error("Failed to read asset"));
+      reader.readAsDataURL(blob);
+    });
+  }
+  return readPluginAsset(record.id, assetPath);
+}
+
+async function loadBuiltinModule(record: RuntimeRecord): Promise<Record<string, any>> {
+  installBuiltinPluginHost();
+  const cacheKey = record.dir
+    ? `dir:${record.dir}:${record.fingerprint ?? ""}`
+    : `shipped:${record.id}:${record.manifest.version ?? ""}`;
+  if (record.moduleCache?.key === cacheKey) return record.moduleCache.module;
+  const source = record.dir
+    ? await getPluginSource(record.id)
+    : await fetchShippedAssetText(record, record.manifest.entry || "main.js");
+  const module = evaluateBuiltinModule(source);
+  record.moduleCache = { key: cacheKey, module };
+  return module;
+}
+
+function isAbsoluteAssetRef(ref: string): boolean {
+  return /^(https?:|data:|blob:|asset:|tauri:|file:)/i.test(ref);
+}
 
 function manifestDisplayName(manifest: PluginManifest): string {
   return resolveLocalized(manifest.name, "zh") || resolveLocalized(manifest.name, "en") || manifest.id;
@@ -153,6 +261,15 @@ function normalizeUpdateSettings(raw: any): PluginUpdateSettings | undefined {
 
 export function getUpdateSettings(manifest: PluginManifest): PluginUpdateSettings | null {
   return normalizeUpdateSettings(manifest.update) ?? null;
+}
+
+function getRecordUpdateSettings(record: RuntimeRecord): PluginUpdateSettings | null {
+  const fromManifest = getUpdateSettings(record.manifest);
+  if (fromManifest) return fromManifest;
+  if (record.source === "builtin" && record.shipped) {
+    return getUpdateSettings(normalizeManifest(record.shipped.manifest, record.id));
+  }
+  return null;
 }
 
 // 简易 semver 比较（支持前缀 v / 预发布标签）；a > b 返回 1，a < b 返回 -1。
@@ -190,6 +307,7 @@ function normalizeManifest(raw: any, fallbackId: string): PluginManifest {
     name,
     description: raw?.description ?? undefined,
     version: typeof raw?.version === "string" ? raw.version : undefined,
+    builtin: raw?.builtin === true,
     author: typeof raw?.author === "string" ? raw.author : undefined,
     entry: typeof raw?.entry === "string" ? raw.entry : "main.js",
     icon: raw?.icon ?? undefined,
@@ -197,6 +315,7 @@ function normalizeManifest(raw: any, fallbackId: string): PluginManifest {
       ? raw.dependencies.filter((d: unknown): d is string => typeof d === "string")
       : [],
     homepage: typeof raw?.homepage === "string" ? raw.homepage : undefined,
+    settingsPageId: typeof raw?.settingsPageId === "string" ? raw.settingsPageId : undefined,
     update: normalizeUpdateSettings(raw?.update),
     native:
       typeof raw?.native === "string"
@@ -226,26 +345,59 @@ function normalizePermissions(raw: any): PluginPermissions {
 }
 
 function hasAvailableUpdate(record: RuntimeRecord): boolean {
-  if (record.source !== "external" || !record.actionable || !record.updateMeta) return false;
+  if (!record.actionable || !record.updateMeta) return false;
   return compareVersions(record.updateMeta.version, record.manifest.version ?? "0.0.0") > 0;
+}
+
+function resolveShippedUrl(record: RuntimeRecord, ref: string): string {
+  if (!record.shipped) return ref;
+  return new URL(ref, record.shipped.baseUrl).toString();
 }
 
 function syncRecordIcon(record: RuntimeRecord) {
   const raw = record.manifest.icon;
+  const shipped = record.source === "builtin" && !record.dir ? record.shipped : undefined;
   if (typeof raw === "string" && raw.trim()) {
-    record.iconUrl = raw.trim();
-    record.iconAssetPath = null;
+    const ref = raw.trim();
+    if (shipped) {
+      record.iconUrl = isAbsoluteAssetRef(ref) ? ref : resolveShippedUrl(record, ref);
+      record.iconAssetPath = null;
+      return;
+    }
+    if (record.source === "external" || isAbsoluteAssetRef(ref)) {
+      record.iconUrl = ref;
+      record.iconAssetPath = null;
+      return;
+    }
+    // 已安装内置插件覆盖包：相对路径通过后端读取为 data URL。
+    const asset = ref;
+    if (record.iconAssetPath === asset && record.iconUrl) return;
+    record.iconAssetPath = asset;
+    void readRecordAssetDataUrl(record, asset)
+      .then((dataUrl) => {
+        if (records.get(record.id) === record && record.iconAssetPath === asset) {
+          record.iconUrl = dataUrl;
+          notify();
+        }
+      })
+      .catch((error) => {
+        logger.warn(
+          `Failed to load plugin icon '${asset}': ${errorMessage(error)}`,
+          "Plugins",
+        );
+      });
     return;
   }
   if (raw && typeof raw === "object" && "asset" in raw && typeof raw.asset === "string") {
     const asset = raw.asset;
-    if (record.iconAssetPath === asset && record.iconUrl) return;
-    record.iconAssetPath = asset;
-    if (record.source === "builtin") {
-      record.iconUrl = null;
+    if (shipped) {
+      record.iconAssetPath = asset;
+      record.iconUrl = resolveShippedUrl(record, asset);
       return;
     }
-    void readPluginAsset(record.id, asset)
+    if (record.iconAssetPath === asset && record.iconUrl) return;
+    record.iconAssetPath = asset;
+    void readRecordAssetDataUrl(record, asset)
       .then((dataUrl) => {
         if (records.get(record.id) === record && record.iconAssetPath === asset) {
           record.iconUrl = dataUrl;
@@ -294,7 +446,7 @@ function rebuildSnapshot() {
       version: record.manifest.version,
       iconUrl: record.iconUrl ?? null,
       hasReadme: Boolean(record.hasReadme || record.readmeText),
-      update: getUpdateSettings(record.manifest),
+      update: getRecordUpdateSettings(record),
       updateStatus: record.updateStatus ?? "idle",
       updateMeta: record.updateMeta ?? null,
       updateAvailable: hasAvailableUpdate(record),
@@ -534,13 +686,21 @@ function createPluginContext(
     record.source === "builtin" || Boolean(record.permissions?.effective.config),
   );
 
+  const api: HostApi =
+    record.source === "builtin"
+      ? {
+          ...hostApi,
+          readAsset: (targetPluginId: string, assetPath: string) =>
+            targetPluginId === id
+              ? readRecordAssetDataUrl(record, assetPath)
+              : readPluginAsset(targetPluginId, assetPath),
+        }
+      : createScopedApi(id, record.permissions?.effective ?? EMPTY_PERMISSIONS);
+
   const ctx: PluginContext = {
     id,
     manifest: record.manifest,
-    api:
-      record.source === "builtin"
-        ? hostApi
-        : createScopedApi(id, record.permissions?.effective ?? EMPTY_PERMISSIONS),
+    api,
     config: configApi,
     logger: pluginLogger,
     configKey: configBase,
@@ -559,7 +719,11 @@ function createPluginContext(
       const dispose = registerGame(iconless, id);
       const untrackDispose = track(dispose);
       if (rawIcon && typeof rawIcon === "object" && "asset" in rawIcon) {
-        void readPluginAsset(id, rawIcon.asset)
+        const readIcon =
+          record.source === "builtin"
+            ? (assetPath: string) => readRecordAssetDataUrl(record, assetPath)
+            : (assetPath: string) => readPluginAsset(id, assetPath);
+        void readIcon(rawIcon.asset)
           .then((dataUrl) => {
             // 插件已被卸载时不再更新
             if (records.get(id)?.ctx === ctx) {
@@ -604,7 +768,9 @@ function createPluginContext(
       emitPluginEvent(event, payload);
     },
     readAsset(path: string) {
-      return readPluginAsset(id, path);
+      return record.source === "builtin"
+        ? readRecordAssetDataUrl(record, path)
+        : readPluginAsset(id, path);
     },
   };
   return ctx;
@@ -675,8 +841,10 @@ async function activateRecord(record: RuntimeRecord): Promise<void> {
     record.disposers.push(disposeAll);
 
     if (record.source === "builtin") {
-      // 内置插件是随应用打包的可信代码，直接在主 WebView 中运行。
-      const apply = resolveApplyFunction(record.builtinModule ?? {});
+      // 内置插件是随应用打包的可信代码，直接在主 WebView 中运行；
+      // 若用户目录存在更新覆盖包，则优先加载覆盖包源码。
+      const module = await loadBuiltinModule(record);
+      const apply = resolveApplyFunction(module);
       if (!apply) {
         throw new Error(
           "Plugin entry must export an apply(ctx) function or default object with apply(ctx)",
@@ -799,9 +967,15 @@ export async function readPluginReadme(pluginId: string): Promise<string | null>
   const record = records.get(pluginId);
   if (record?.readmeText) return record.readmeText;
   if (record?.source === "builtin") {
-    return typeof record.builtinModule?.readme === "string"
-      ? (record.builtinModule.readme as string)
-      : null;
+    if (record.dir) {
+      try {
+        return await getPluginReadme(pluginId);
+      } catch (error) {
+        logger.warn(`Failed to read README for '${pluginId}': ${errorMessage(error)}`, "Plugins");
+        return null;
+      }
+    }
+    return record.shipped?.readme ?? null;
   }
   try {
     return await getPluginReadme(pluginId);
@@ -817,7 +991,7 @@ async function fetchUpdateMeta(
   pluginId: string,
   settings: PluginUpdateSettings,
 ): Promise<PluginUpdateMeta> {
-  const body = await fetchPluginUpdateMeta(pluginId);
+  const body = await fetchPluginUpdateMeta(pluginId, settings.url);
   let data: any;
   try {
     data = JSON.parse(body);
@@ -862,8 +1036,8 @@ export async function checkPluginUpdate(
   options: { auto?: boolean } = {},
 ): Promise<boolean> {
   const record = records.get(pluginId);
-  if (!record || record.source !== "external" || !record.actionable) return false;
-  const settings = getUpdateSettings(record.manifest);
+  if (!record || !record.actionable) return false;
+  const settings = getRecordUpdateSettings(record);
   if (!settings) return false;
   if (record.updateStatus === "checking" || record.updateStatus === "updating") return false;
 
@@ -900,7 +1074,7 @@ export async function checkPluginUpdate(
 /** 下载并安装插件更新（没有可用更新时会先检查一次）。 */
 export async function updatePlugin(pluginId: string): Promise<boolean> {
   const record = records.get(pluginId);
-  if (!record || record.source !== "external" || !record.actionable) return false;
+  if (!record || !record.actionable) return false;
   if (record.updateStatus === "updating") return false;
 
   if (!record.updateMeta) {
@@ -958,13 +1132,13 @@ export async function updatePlugin(pluginId: string): Promise<boolean> {
   }
 }
 
-/** 检查所有已到检查周期的外部插件（启动后自动调用 + 后台定时调用）。 */
+/** 检查所有已到检查周期的插件（启动后自动调用 + 后台定时调用）。 */
 function maybeCheckDueUpdates() {
   const now = Date.now();
   for (const record of records.values()) {
-    if (record.source !== "external" || !record.actionable) continue;
+    if (!record.actionable) continue;
     if (!record.enabled || record.status !== "active") continue;
-    const settings = getUpdateSettings(record.manifest);
+    const settings = getRecordUpdateSettings(record);
     if (!settings) continue;
     if (record.updateStatus === "checking" || record.updateStatus === "updating") continue;
     const intervalMs = Math.max(0.001, settings.intervalHours) * 3600_000;
@@ -1064,10 +1238,12 @@ export async function reloadPlugin(pluginId: string): Promise<void> {
   if (!record || !record.actionable) return;
   const wasEnabled = record.enabled;
   deactivateRecord(record);
+  record.moduleCache = undefined;
   // 重新解析图标资源（作者可能更新了 icon 文件）
-  if (record.source === "external") {
+  if (record.source === "external" || record.dir) {
     record.iconAssetPath = null;
     record.iconUrl = undefined;
+    if (record.source === "builtin") record.readmeText = undefined;
     syncRecordIcon(record);
   }
   notify();
@@ -1076,7 +1252,7 @@ export async function reloadPlugin(pluginId: string): Promise<void> {
     notify();
     return;
   }
-  // 外部插件重新读磁盘源码并注册；内置插件复用模块对象
+  // 外部插件 / 内置覆盖包重新读磁盘源码；随包分发的内置插件重新拉取打包文件
   await activateRecord(record);
 }
 
@@ -1098,6 +1274,16 @@ export async function installPluginFromZipPath(zipPath: string): Promise<PluginM
 
 export async function uninstallPluginById(pluginId: string): Promise<void> {
   const record = records.get(pluginId);
+  if (record?.source === "builtin") {
+    // 随安装包分发的内置插件本体不可卸载；只移除用户目录里的更新覆盖包，
+    // 随后回退到随包分发的版本。
+    if (!record.dir) return;
+    deactivateRecord(record);
+    await invokeUninstallPlugin(pluginId);
+    await refreshExternalPlugins();
+    reloadDependentsOf(pluginId);
+    return;
+  }
   if (record) {
     deactivateRecord(record);
     record.enabled = false;
@@ -1112,10 +1298,175 @@ export async function uninstallPluginById(pluginId: string): Promise<void> {
   await refreshExternalPlugins();
 }
 
+async function syncOverrideReadme(record: RuntimeRecord) {
+  try {
+    const text = await getPluginReadme(record.id);
+    if (records.get(record.id) === record && record.dir) {
+      record.readmeText = text ?? undefined;
+      record.hasReadme = Boolean(text);
+      notify();
+    }
+  } catch (error) {
+    logger.warn(`Failed to read README for '${record.id}': ${errorMessage(error)}`, "Plugins");
+  }
+}
+
+function builtinRecordIdentity(record: RuntimeRecord): string {
+  return record.dir
+    ? `dir:${record.dir}:${record.fingerprint ?? ""}:${record.manifest.version ?? ""}`
+    : `shipped:${record.id}:${record.manifest.version ?? ""}`;
+}
+
+/** 同步随安装包分发的内置插件；用户目录中的同 id 覆盖包优先。 */
+function syncShippedBuiltins(
+  overrideEntries: Map<string, any>,
+): void {
+  if (!shippedLoaded) return;
+  const seen = new Set<string>();
+
+  for (const shipped of shippedBuiltins.values()) {
+    const id = shipped.id;
+    seen.add(id);
+    const override = overrideEntries.get(id);
+    const shippedManifest = normalizeManifest(shipped.manifest, id);
+    shippedManifest.builtin = true;
+    const manifest = override ? normalizeManifest(override.manifest, id) : { ...shippedManifest };
+    manifest.builtin = true;
+
+    const dir = override ? (override.dir as string) : undefined;
+    const dirName = override ? (override.dirName as string) : undefined;
+    const fingerprint = override ? (override.fingerprint as string) : undefined;
+    const entryError = override
+      ? (override.error as string | null | undefined) ??
+        (override.entryExists ? null : "Entry file not found")
+      : null;
+    const enabled = enabledState[id] === true;
+    const targetKey = dir
+      ? `dir:${dir}:${fingerprint ?? ""}:${manifest.version ?? ""}`
+      : `shipped:${id}:${shippedManifest.version ?? ""}`;
+
+    let record = records.get(id);
+    if (!record) {
+      record = {
+        id,
+        manifest,
+        source: "builtin",
+        dir,
+        dirName,
+        fingerprint,
+        enabled,
+        status: entryError ? "error" : enabled ? "discovered" : "disabled",
+        error: entryError,
+        shipped,
+        actionable: true,
+        disposers: [],
+        permissions: null,
+        readmeText: override ? undefined : shipped.readme,
+        hasReadme: override ? Boolean(override.hasReadme) : typeof shipped.readme === "string",
+      };
+      syncRecordIcon(record);
+      records.set(id, record);
+      if (override) void syncOverrideReadme(record);
+      if (!entryError && enabled) void activateRecord(record);
+      continue;
+    }
+
+    const existingRecord = record;
+    if (existingRecord.source === "builtin") {
+      const oldKey = builtinRecordIdentity(existingRecord);
+      const changed =
+        oldKey !== targetKey ||
+        existingRecord.dir !== dir ||
+        existingRecord.dirName !== dirName ||
+        existingRecord.fingerprint !== fingerprint ||
+        existingRecord.error !== entryError;
+      if (!changed) {
+        existingRecord.manifest = manifest;
+        existingRecord.shipped = shipped;
+        existingRecord.actionable = true;
+        existingRecord.permissions = null;
+        if (existingRecord.readmeText === undefined && !dir && typeof shipped.readme === "string") {
+          existingRecord.readmeText = shipped.readme;
+          existingRecord.hasReadme = true;
+        }
+        if (enabled !== existingRecord.enabled) {
+          existingRecord.enabled = enabled;
+          if (enabled) {
+            if (!entryError && existingRecord.status !== "active" && existingRecord.status !== "loading") {
+              existingRecord.status = "discovered";
+              void activateRecord(existingRecord);
+            }
+          } else if (existingRecord.status === "active") {
+            deactivateRecord(existingRecord);
+            existingRecord.status = "disabled";
+          } else {
+            existingRecord.status = "disabled";
+          }
+        } else if (
+          enabled &&
+          !entryError &&
+          existingRecord.status !== "active" &&
+          existingRecord.status !== "loading"
+        ) {
+          existingRecord.status = "discovered";
+          void activateRecord(existingRecord);
+        }
+        continue;
+      }
+    }
+
+    // 生效版本发生变化（首次覆盖安装 / 更新 / 移除覆盖回退 / 随包版本升级）
+    if (existingRecord.status === "active" || existingRecord.loading) {
+      deactivateRecord(existingRecord);
+    }
+    existingRecord.source = "builtin";
+    existingRecord.manifest = manifest;
+    existingRecord.dir = dir;
+    existingRecord.dirName = dirName;
+    existingRecord.fingerprint = fingerprint;
+    existingRecord.shipped = shipped;
+    existingRecord.permissions = null;
+    existingRecord.actionable = true;
+    existingRecord.enabled = enabled;
+    existingRecord.error = entryError;
+    existingRecord.moduleCache = undefined;
+    existingRecord.updateMeta = null;
+    existingRecord.updateStatus = "idle";
+    existingRecord.updateError = null;
+    existingRecord.iconUrl = undefined;
+    existingRecord.iconAssetPath = null;
+    existingRecord.readmeText = override ? undefined : shipped.readme;
+    existingRecord.hasReadme = override ? Boolean(override.hasReadme) : typeof shipped.readme === "string";
+    syncRecordIcon(existingRecord);
+    if (override) void syncOverrideReadme(existingRecord);
+    if (entryError) {
+      existingRecord.status = "error";
+    } else if (!enabled) {
+      existingRecord.status = "disabled";
+    } else {
+      existingRecord.status = "discovered";
+      void activateRecord(existingRecord);
+    }
+  }
+
+  // 随包分发列表里已不存在的内置插件（例如应用升级后移除）：卸载运行时记录
+  for (const [id, record] of Array.from(records.entries())) {
+    if (record.source !== "builtin") continue;
+    if (!seen.has(id)) {
+      deactivateRecord(record);
+      records.delete(id);
+      emitPluginEvent("plugin:unloaded", { id });
+    }
+  }
+}
+
 /** 扫描插件目录并同步运行时（新增 / 修改自动加载，移除自动卸载）。 */
 export function refreshExternalPlugins(): Promise<void> {
   if (refreshPromise) return refreshPromise;
   refreshPromise = (async () => {
+    if (!shippedLoaded) {
+      await loadShippedBuiltins();
+    }
     let scan;
     try {
       scan = await listPlugins();
@@ -1125,6 +1476,7 @@ export function refreshExternalPlugins(): Promise<void> {
     }
     const seenIds = new Set<string>();
     const invalidKeys = new Set<string>();
+    const overrideEntries = new Map<string, any>();
 
     for (const entry of scan.plugins) {
       const manifest = entry.manifest;
@@ -1156,6 +1508,12 @@ export function refreshExternalPlugins(): Promise<void> {
 
       const id = manifest.id;
       if (!MODULE_ID_PATTERN.test(id)) continue;
+      // 仅当 id 属于随包分发的内置插件时，才把用户目录里的 `builtin: true`
+      // 清单视为内置插件的更新覆盖；否则按普通外部插件处理。
+      if ((manifest as any).builtin === true && shippedBuiltins.has(id)) {
+        if (!overrideEntries.has(id)) overrideEntries.set(id, entry);
+        continue;
+      }
       seenIds.add(id);
       const existing = records.get(id);
       const entryError = entry.error ?? (entry.entryExists ? null : "Entry file not found");
@@ -1196,6 +1554,7 @@ export function refreshExternalPlugins(): Promise<void> {
         const permissionChanged =
           !!permStatus &&
           permStatus.declaredFingerprint !== existing.permissions?.declaredFingerprint;
+        existing.source = "external";
         existing.manifest = normalized;
         existing.dir = entry.dir;
         existing.dirName = entry.dirName;
@@ -1235,7 +1594,7 @@ export function refreshExternalPlugins(): Promise<void> {
       }
     }
 
-    // 移除磁盘上已不存在的插件记录
+    // 移除磁盘上已不存在的普通外部插件记录
     for (const [key, record] of Array.from(records.entries())) {
       if (record.source !== "external") continue;
       if (key.startsWith("__invalid__:")) {
@@ -1250,58 +1609,13 @@ export function refreshExternalPlugins(): Promise<void> {
         emitPluginEvent("plugin:unloaded", { id: key });
       }
     }
+
+    syncShippedBuiltins(overrideEntries);
     notify();
   })().finally(() => {
     refreshPromise = null;
   });
   return refreshPromise;
-}
-
-/** 同步内置插件记录（src/plugins/builtin/*）。 */
-function syncBuiltinPlugins() {
-  const seen = new Set<string>();
-  for (const module of Object.values(builtinModules)) {
-    if (!module) continue;
-    const rawManifest = module?.manifest;
-    if (!rawManifest || typeof rawManifest.id !== "string") continue;
-    const id = rawManifest.id;
-    if (!MODULE_ID_PATTERN.test(id)) continue;
-    seen.add(id);
-    const manifest = normalizeManifest(rawManifest, id);
-    let record = records.get(id);
-    // 内置插件随应用分发但默认不启用，须由用户在插件页显式开启。
-    const enabled = enabledState[id] === true;
-    if (!record) {
-      record = {
-        id,
-        manifest,
-        source: "builtin",
-        enabled,
-        status: enabled ? "discovered" : "disabled",
-        error: null,
-        builtinModule: module,
-        actionable: true,
-        disposers: [],
-      };
-      records.set(id, record);
-    } else {
-      record.manifest = manifest;
-      record.builtinModule = module;
-      record.enabled = enabled;
-    }
-    record.hasReadme = typeof module?.readme === "string";
-    record.readmeText = typeof module?.readme === "string" ? module.readme : undefined;
-    record.iconUrl = typeof manifest.icon === "string" ? manifest.icon : null;
-    if (enabled && record.status !== "active" && record.status !== "loading") {
-      void activateRecord(record);
-    }
-  }
-  for (const [id, record] of Array.from(records.entries())) {
-    if (record.source === "builtin" && !seen.has(id)) {
-      deactivateRecord(record);
-      records.delete(id);
-    }
-  }
 }
 
 /** 初始化插件运行时（应用启动、首屏渲染前调用）。 */
@@ -1318,7 +1632,8 @@ export function initPluginSystem(): Promise<void> {
     } catch (error) {
       logger.warn(`Failed to read plugin enabled state: ${errorMessage(error)}`, "Plugins");
     }
-    syncBuiltinPlugins();
+    installBuiltinPluginHost();
+    await loadShippedBuiltins();
     await refreshExternalPlugins();
     // 等所有正在激活的插件完成（带超时，避免坏插件阻塞启动）
     const pending = Array.from(records.values())

@@ -1078,56 +1078,6 @@ Feed 图片下载（原图保存到指定文件夹）的前端服务。
 | `downloadImageToFolder(url)` | `invoke("download_feed_image", { url })`，成功返回 `{ ok: true, path, fileName, directory }`，失败返回 `{ ok: false, message }` |
 
 
-## `src/utils/cloudService.ts`
-
-**职责**：EndProtocol Cloud 的前端服务封装（528 行）。全部通过 Tauri `invoke` 调用后端 22 个 `cloud_*` 命令，统一返回显式失败结果 `CloudResult<T>`；不在前端持久化 token，也不直接发 HTTP 请求。包含登录后同步差异查询与覆盖本地封装，以及抽卡记录列表/上传/下载/对比同步封装。
-
-**导出**：类型 `CloudGame`、`CloudCheckinStatus`、`CloudRunKind`、`CloudRunStatus`、`CloudUser`（含可选 `avatarUrl`，云服务自定义头像相对路径）、`CloudConfig`、`CloudTurnstileConfig`、`CloudUploadConfig`、`CloudHealth`、`CloudAuthResponse`、`CloudMeResponse`、`CloudConsent`、`CloudDataAccount`、`CloudDataSummary`、`CloudUploadResponse`、`CloudRevokeResponse`、`CloudScheduleInfo`、`CloudRoleStats`、`CloudRunSummary`、`CloudOverview`、`CloudRole`、`CloudRoleListResponse`、`CloudRunItem`、`CloudRunDetailResponse`、`CloudCheckinListResponse`、`CloudSyncAccountDiff`、`CloudSyncStatus`、`CloudOverwriteLocalResponse`、`CloudGachaRoleSummary`、`CloudGachaRolesResponse`、`CloudGachaMergeConflict`、`CloudGachaMergeResult`、`CloudGachaSummary`、`CloudGachaUploadResponse`、`CloudGachaDownloadResponse`、`CloudGachaSyncResponse`、`CloudResult<T>`；函数 `cloudGachaRoles`、`cloudGachaUpload`、`cloudGachaDownload`、`cloudGachaSync`、`cloudGetConfig`、`cloudSetBaseUrl`、`cloudHealth`、`cloudRegister`、`cloudLogin`、`cloudLogout`、`cloudMe`、`cloudGetSessionToken`、`cloudUpdateMe`、`cloudUploadAvatar`、`cloudRemoveAvatar`、`cloudGetData`、`cloudUploadData`、`cloudDeleteData`、`cloudGetOverview`、`cloudListRoles`、`cloudUpdateRole`、`cloudSyncStatus`、`cloudSyncOverwriteLocal`、`cloudListCheckins`、`cloudGetCheckin`。
-
-**主要依赖**：`@tauri-apps/api/core`（`invoke`）、`@/utils/logger`（失败时 `logger.warn`）。
-
-### 导出符号表
-
-| 符号 | 位置 | 说明 |
-| --- | --- | --- |
-| `CloudSyncAccountDiff` / `CloudSyncStatus` / `CloudOverwriteLocalResponse` | cloudService.ts:348 / 361 / 378 | 同步差异与覆盖本地响应类型 |
-| `CloudResult<T>` | :216 | 显式结果联合：`{ ok: true; value: T } \| { ok: false; error: string }` |
-| `call` / `fail`（私有） | :226 / :220 | `call(action, command, args)` 统一 `invoke<T>(command, args)`，异常交给 `fail` 记录 `logger.warn` 并返回错误文案 |
-| `cloudGetConfig` | :239 | `cloud_get_config` → 当前/默认服务地址与本地会话状态 |
-| `cloudSetBaseUrl` | :243 | `cloud_set_base_url`，参数 `baseUrl` |
-| `cloudHealth` | :249 | `cloud_health`，可选临时 `baseUrl` |
-| `cloudRegister` | :255 | `cloud_register`，`email` / `password` / 可选 `displayName`、`turnstileToken` |
-| `cloudLogin` | :269 | `cloud_login`，`email` / `password` / 可选 `turnstileToken` |
-| `cloudLogout` | :281 | `cloud_logout` |
-| `cloudMe` | :285 | `cloud_me` |
-| `cloudGetSessionToken` | :294 | `cloud_get_session_token`，返回当前会话令牌（未登录 `null`），供内置浏览器注入云端网页登录态 |
-| `cloudUpdateMe` | :289 | `cloud_update_me`，可选 `displayName` / `cloudEnabled` |
-| `cloudUploadAvatar` | :309 | `cloud_upload_avatar`，入参 `dataBase64`（256×256 JPEG base64）与可选 `turnstileToken`（动作 `avatar`） |
-| `cloudRemoveAvatar` | :320 | `cloud_remove_avatar`，删除云端自定义头像 |
-| `cloudGetData` | :299 | `cloud_get_data`（云端数据摘要，不含凭据） |
-| `cloudUploadData` | :307 | `cloud_upload_data`，`consent` / `consentVersion` / 可选 `autoSignRoleIds`、`auto`（自动上传：后端回填云端动态凭据并在无结构差异时返回 `skipped`；`CloudUploadResponse.skipped` 见 :112） |
-| `cloudDeleteData` | :315 | `cloud_delete_data`（撤回同意并清云端数据） |
-| `cloudGetOverview` | :319 | `cloud_get_overview` |
-| `cloudListRoles` | :323 | `cloud_list_roles`，可选 `limit` / `offset` / `game` / `status` / `cloudSign` / `search` |
-| `cloudUpdateRole` | :341 | `cloud_update_role`，`roleKey` / `cloudSign` |
-| `cloudSyncStatus` | :385 | `cloud_sync_status`（本地与云端差异摘要） |
-| `cloudSyncOverwriteLocal` | :389 | `cloud_sync_overwrite_local`（用云端配置覆盖本地凭据） |
-| `cloudListCheckins` | :395 | `cloud_list_checkins`，可选 `limit` / `offset` / `kind` / `status` |
-| `cloudGetCheckin` | :409 | `cloud_get_checkin`，参数 `runId` |
-| `CloudGachaRoleSummary` / `CloudGachaRolesResponse` | :424 / :442 | 抽卡列表项（本地/云端记录数、最近同步、`cloudUpdatedBy` 等）与响应 |
-| `CloudGachaMergeConflict` / `CloudGachaMergeResult` | :446 / :454 | 合并冲突项（`kind`/`seqId`/`resolution`（含 `pending` = 分歧未裁决）/`fields`/`overwritten`）与合并统计 |
-| `CloudGachaSummary` / `CloudGachaUploadResponse` / `CloudGachaDownloadResponse` | :472 / :485 / :492 | 云端抽卡摘要、上传响应、下载响应 |
-| `CloudGachaSyncResponse` | :501 | 对比同步响应：`mode`（`upload`/`download`/`merged`/`upToDate`/`conflict`）、`newer`、`authority`、`summary`、`merge`、`conflicts`；`mode: "conflict"`（歧义且无偏好，未写入）时附 `localOnlyRecords` / `remoteOnlyRecords` |
-| `cloudGachaRoles` | :518 | `cloud_gacha_roles` |
-| `cloudGachaUpload` | :524 | `cloud_gacha_upload`，参数 `roleKey` |
-| `cloudGachaDownload` | :530 | `cloud_gacha_download`，参数 `roleKey` |
-| `cloudGachaSync` | :536 | `cloud_gacha_sync`，参数 `roleKey`、`preference`（可选 `"cloud"`/`"local"`，仅在冲突/分歧时决定权威侧；不传且分歧时返回 `mode: "conflict"` 不写入） |
-
-**备注**：
-- 全部命令经私有 `call(action, command, args)` 以第二参数动态传入命令名，`ipc_index.md` 的字面量扫描无法捕获，已人工补录 22 行（调用方均指向本文件）。
-- 页面侧内置插件 `src/plugins/builtin/cloud/` 使用本服务：概览 `CloudPage.tsx`、设置页 `CloudSettingsPage.tsx`、下钻 `GachaSyncModal.tsx` / `CheckinRolesModal.tsx` 与徽标 `badges.tsx` 共用模块级 store `syncStore.ts`（`cloudGachaRoles` / `cloudGachaSync` 等在 store 的 `runAction` / `refreshGachaRoles` 中调用；store 用 `useSyncExternalStore` 去重并发请求）；Turnstile 公开配置来自 `cloudHealth` 返回的 `turnstile.siteKey`。
-- 无手动签到封装（已移除 `cloudCreateCheckin`）；仅客户端上传与同步读取，`cloudUploadData` / `cloudSyncOverwriteLocal` 对应的后端请求均附带 `X-EndProtocol-Client: endprotocol`。
-
 
 ## `src/utils/announcementService.ts`
 **职责**：运营公告服务。启动时匿名拉取 manage 控制台（`https://admin.msk-network.cn/api/announcements`）发布的公告，只显示未读：`urgent` 级进入内存队列由 `AnnouncementHost` 直接弹窗、确认后计已读；`info` 级投递消息中心（`messageStore`），在消息里点击查看，消息被标记已读/移除时同步持久化已读。

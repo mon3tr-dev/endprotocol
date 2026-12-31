@@ -23,6 +23,8 @@ export interface PluginManifest {
   name: LocalizedText;
   description?: LocalizedText;
   version?: string;
+  /** 内置插件标记（由宿主随安装包分发，可接受安装覆盖更新）。 */
+  builtin?: boolean;
   author?: string;
   entry?: string;
   /** 外部 URL / data URL，或 `{ asset: "icon.png" }`（相对插件目录）。 */

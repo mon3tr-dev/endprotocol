@@ -75,7 +75,7 @@
 
 ## `src/pages/gacha-records.tsx`
 
-**文件职责**：抽卡（寻访）记录页。支持**终末地与《明日方舟》两种角色**的记录读取、联网同步、分类/卡池/稀有度/关键字筛选、赠送十连分组与分页表格展示，并渲染统计卡片、星级分布图表与保底柱状图。头部操作区注入云端插件的 **`GachaSyncBadge`**（同步开关状态 / 本地与远端谁更新，hover flyout 可直接同步，详见 [pages_cloud.md](pages_cloud.md)）。
+**文件职责**：抽卡（寻访）记录页。支持**终末地与《明日方舟》两种角色**的记录读取、联网同步、分类/卡池/稀有度/关键字筛选、赠送十连分组与分页表格展示，并渲染统计卡片、星级分布图表与保底柱状图。头部操作区渲染通用槽位 `<PluginSlot name="gacha.page.actions" props={{ game, roleId }} className="contents" />`，由已启用的插件（如 cloud）注入同步状态徽标；插件停用时注入自动消失。
 
 > ⚠️ **两个游戏的抽卡 API 完全不同**（端点、token 参数名、卡池枚举、翻页游标、稀有度基准、失败语义），
 > 但**后端在入库时已把明日方舟的记录归一化成与终末地相同的 `GachaRecord`**（`rarity` 统一为星数、
@@ -96,7 +96,7 @@
 - UI：`GlassButton` / `GlassCard` / `GlassProgressCircle` / `GlassSelect`（`@/components/ui/glass`）、`SimplePagination`（`@/components/simple-pagination`）、`CustomModal` 系列（`@/components/custom-modal`）、`RefreshIcon` / `ChevronDownIcon` / `CheckIcon`（`@/components/ui/app-icon`）、`SearchIcon`（`@/components/icons`）、`clsx`
 - 图表组件：`GachaPityChart`（`@/components/gacha-pity-chart`）、`GachaStatCharts`（`@/components/gacha-stat-charts`）、**`GachaFunStats`（`@/components/gacha-fun-stats`）**
 - 数据：`getSelectedAccount` / `getAccounts` / `Account` / **`GameId`**（`@/utils/accountService`）、`resolveServerLabel`（`@/types`）、`logError`（`@/utils/logger`）、`addMessage`（`@/utils/messageStore`）、`Img`（`@/utils/imageLoader`）
-- 云端注入：**`GachaSyncBadge`（`@/plugins/builtin/cloud/badges`）** —— 头部操作区第一个元素，展示当前角色的抽卡云同步状态，hover flyout 提供同步/上传/下载与自动同步方向（见 [pages_cloud.md](pages_cloud.md)）；同步完成后页面经 `gachaCloudSynced` 事件重载记录
+- 插件注入：**`<PluginSlot name="gacha.page.actions" props={{ game: game ?? "endfield", roleId }} className="contents" />`** —— 头部操作区插件槽位，cloud 插件启用时贡献 `GachaSyncBadge`（同步状态 / hover flyout 同步操作，见插件仓库 `badges.tsx`），停用插件即回收；同步完成后页面经 `gachaCloudSynced` 事件重载记录
 - 类型：**`ArknightsGachaCategory`** / `GachaCategory` / `GachaPoolKind` / `GachaRecord` / `GachaSyncProgress` / `GachaSyncResult` / `SavedGachaData` / `SavedWeaponGachaData`（`@/types/gacha`）
 
 ### 内部结构总览

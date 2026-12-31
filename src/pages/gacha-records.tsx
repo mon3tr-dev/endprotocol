@@ -32,7 +32,7 @@ import {
 import { resolveServerLabel } from "@/types";
 import { logError } from "@/utils/logger";
 import { addMessage } from "@/utils/messageStore";
-import { GachaSyncBadge } from "@/plugins/builtin/cloud/badges";
+import { PluginSlot } from "@/components/plugin-slot";
 import {
   beginTask,
   findRunningTask,
@@ -1121,7 +1121,11 @@ export default function GachaRecordsPage() {
 
         <div className="flex items-center gap-2 shrink-0">
           {/* 云端抽卡同步徽标（悬停展开快捷操作） */}
-          <GachaSyncBadge game={game ?? "endfield"} roleId={roleId} />
+          <PluginSlot
+            name="gacha.page.actions"
+            props={{ game: game ?? "endfield", roleId }}
+            className="contents"
+          />
           {/* 角色选择（仅本页生效） */}
           <div className="relative" ref={roleMenuRef}>
             <GlassButton

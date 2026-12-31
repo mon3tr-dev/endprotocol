@@ -33,7 +33,7 @@ function checkRelativePath(relativePath, source) {
     return;
   }
   const baseName = segments[segments.length - 1] ?? "";
-  if (FORBIDDEN_FILE_NAMES.has(baseName)) {
+  if (FORBIDDEN_FILE_NAMES.has(baseName) && !normalized.startsWith("dist/__builtin/")) {
     report(`${source}: '${normalized}' 是插件清单文件，不应随安装包分发`);
   }
 }

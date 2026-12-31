@@ -21,7 +21,10 @@ EndProtocol 的插件系统参考 Cordis / DeepSeek Harness 的「一切皆插�
 | JS iframe 沙箱 | `src/plugins/sandbox/{protocol.ts,guest.tsx,host.tsx,entry.tsx}`、`scripts/build-plugin-sandbox.mjs`、`public/__sandbox/`（构建产物） | 不透明 origin + CSP 的 iframe 运行时、token 鉴权 RPC、guest 能力代理、宿主贡献代理与代理视图组件 |
 | 前端 IPC | `src/utils/pluginService.ts` | 封装 `plugin_*` 命令 |
 | 类型 | `src/plugins/types.ts` | 清单、上下文、页面 / 游戏 / 槽位定义、HostApi |
-| 运行时 | `src/plugins/runtime.ts` | 生命周期、依赖解析、内置插件直连 / 外部插件 iframe 沙箱、enabled 状态持久化、目录轮询热重载 |
+| 运行时 | `src/plugins/runtime.ts` | 生命周期、依赖解析、内置插件（随包分发 + 用户目录覆盖）与外部插件 iframe 沙箱、enabled 状态持久化、目录轮询热重载 |
+| 内置插件宿主桥 | `src/plugins/builtinHost.ts` | 安装 `globalThis.__EP_PLUGIN_HOST__`，向内置插件暴露 React、路由、玻璃组件、图标、配置 / 消息 / 浏览器 store 等宿主模块 |
+| 内置插件构建 | `scripts/build-builtin-plugins.mjs`、`plugins/*`（git submodule） | 执行每个插件仓库的 `scripts/build.mjs`，汇总到 `public/__builtin/<id>/` 与 `index.json`，经 Vite 复制进 `dist/__builtin/` 随安装包分发 |
+| 内置插件后端桥 | `src-tauri/src/services/plugin_backend.rs`、`commands/plugin.rs`（`plugin_backend_call`） | 将独立插件 Rust crate（如 `plugins/cloud/backend` 的 `endprotocol-cloud-plugin`，路径依赖）注册进 `PluginBackendRegistry`，以 `pluginId + method + args` 统一分发，并通过 Host trait 提供配置 / HTTP / 路径能力 |
 | 注册表 | `src/plugins/registry.ts` | 页面 / 槽位 / 事件总线（React 订阅） |
 | 游戏注册表 | `src/plugins/gameRegistry.ts` | 内置 + 插件游戏的统一动态注册表 |
 | 宿主 API | `src/plugins/hostApi.ts` | `ctx.api` 暴露的原生能力集合 |
@@ -32,7 +35,7 @@ EndProtocol 的插件系统参考 Cordis / DeepSeek Harness 的「一切皆插�
 
 插件目录：`<app_data_dir>/plugins/<plugin-id>/`（应用内「插件」页可一键打开）。
 
-内置插件位于 `src/plugins/builtin/<id>/index.tsx`，与外部插件走同一套运行时与管理界面（Vite 自动发现，不存在时不加载）。内置插件随应用打包分发，但**默认不启用**：`plugin_enabled` 中没有显式 `true` 时保持关闭，需用户在「插件」页手动开启（外部安装插件仍默认启用）。
+内置插件（`builtin: true`）**不存放在主仓库源码中**：每个内置插件是一个独立仓库，在主仓库以 git submodule 挂载于 `plugins/<id>/`（当前为 `plugins/cloud/` → [mon3tr-dev/endprotocol-plugin-cloud](https://github.com/mon3tr-dev/endprotocol-plugin-cloud)）。构建时 `scripts/build-builtin-plugins.mjs` 逐个执行插件自己的 `scripts/build.mjs`，把产物汇总到 `public/__builtin/`（`index.json` + `<id>/`），再随 Vite 构建复制到 `dist/__builtin/` 打包分发；宿主运行时从 `/__builtin/index.json` 读取并加载，**不随主仓库源码编译**。内置插件在管理页以「内置」区分展示，且**默认不启用**：`plugin_enabled` 中没有显式 `true` 时保持关闭，需用户在「插件」页手动开启（外部安装插件仍默认启用）。内置插件的用户目录更新覆盖包位于 `<app_data_dir>/plugins/<id>/`，优先级高于随包版本；移除覆盖包即恢复内置版本。
 
 ---
 
@@ -97,12 +100,45 @@ export default {
 
 也支持 `export function apply(ctx) {}`、`export default function(ctx) {}`、`export async function apply(ctx) {}`。
 
-内置插件（TSX）导出：
+内置插件同样是独立仓库，`plugin.json` 额外声明 `"builtin": true`，并由 `package.json` + `scripts/build.mjs` 把 `src/index.tsx` 打成 IIFE `dist/main.js`（全局变量 `EndProtocolBuiltinPlugin`，导出 `apply(ctx)`）：
 
-```ts
-export const manifest = { id: "my-builtin", name: { zh: "内置示例" }, version: "1.0.0" };
-export function apply(ctx: PluginContext) { /* … */ }
+```json
+{
+  "id": "my-builtin",
+  "name": { "zh": "内置示例", "en": "Builtin Example" },
+  "description": { "zh": "…", "en": "…" },
+  "version": "1.0.0",
+  "author": "mon3tr-dev",
+  "builtin": true,
+  "entry": "main.js",
+  "icon": "icon.svg",
+  "update": {
+    "url": "https://github.com/mon3tr-dev/endprotocol-plugin-cloud/releases/latest/download/update.json",
+    "auto": true,
+    "intervalHours": 24
+  }
+}
 ```
+
+内置插件仓库标准结构（新插件可复制 cloud 仓库骨架，发布工作流模板见 `template/plugin-release.yml`）：
+
+```
+my-builtin/
+├─ plugin.json           # 清单（builtin: true）
+├─ icon.svg / README.md  # 图标与插件介绍
+├─ src/index.tsx         # 导出 apply(ctx)，使用 src/host/* shim 取宿主能力
+├─ src/host/*.ts         # 宿主模块 shim（读取 globalThis.__EP_PLUGIN_HOST__.modules）
+├─ backend/              # 可选 Rust crate（由主仓库 Cargo.toml 以路径依赖编译）
+├─ scripts/build.mjs     # Vite IIFE 构建到 dist/main.js，并复制清单 / 图标 / README
+├─ package.json          # 构建脚本与依赖（npm ci && npm run build）
+└─ .github/workflows/release.yml  # 打 v* tag 发布 zip + update.json（模板见 template/plugin-release.yml）
+```
+
+主仓库通过 `plugins/<id>/` 子模块引入：
+
+- 前端：`scripts/build-builtin-plugins.mjs` 扫描 `plugins/*/plugin.json`，执行插件构建并把 `dist` 复制到 `public/__builtin/<id>/`、生成 `public/__builtin/index.json`（`{ plugins: [{ id, entry, manifest, readme? }] }`）；Vite 会把 `public/__builtin/` 复制到 `dist/__builtin/` 随安装包分发。插件产物目录 `public/__builtin/` 已 gitignore。
+- 后端：插件若提供 Rust crate，主仓库 `src-tauri/Cargo.toml` 以路径依赖引用（如 `endprotocol-cloud-plugin = { path = "../plugins/cloud/backend" }`），在 `src-tauri/src/services/plugin_backend.rs` 的 `PluginBackendRegistry` 中注册并用 Host trait 注入宿主能力；前端经通用 Tauri 命令 `plugin_backend_call(pluginId, method, args)` 调用，不再为每个插件生成专属命令。
+- 前端代码通过 `ctx.registerPage` / `ctx.registerGame` / `ctx.registerSlot` 向宿主贡献页面与 UI 注入；宿主页面只渲染 `<PluginSlot name="..." />`，停用插件时槽位注册随插件事务回收，注入的徽标 / 弹窗自动消失。
 
 ---
 
@@ -191,7 +227,14 @@ ctx.registerGame({
 
 ### 3.3 槽位
 
-当前提供 `settings.sections`（设置页底部）。后续可扩展更多槽位名：
+宿主当前提供的槽位：
+
+| 槽位名 | 宿主渲染位置 | 用途示例 |
+| --- | --- | --- |
+| `app.global` | `src/provider.tsx`（全局最外层） | 全局弹窗宿主（如抽卡冲突裁决） |
+| `attendance.page.actions` | `src/pages/attendance.tsx` 头部操作区 | 云端托管签到状态徽标 |
+| `gacha.page.actions` | `src/pages/gacha-records.tsx` 头部操作区（传入 `{ game, roleId }`） | 抽卡同步状态徽标 |
+| `settings.sections` | 设置页底部 | 插件设置分区 |
 
 ```js
 ctx.registerSlot({
@@ -201,6 +244,8 @@ ctx.registerSlot({
   component: ({ pluginId, api, props }) => /* ReactElement */,
 });
 ```
+
+宿主以 `<PluginSlot name="..." props={...} className="contents" />` 渲染槽位：同一槽位多个贡献按 `order` 排序，组件同时收到槽位传入 props 与贡献自身 props；无贡献时返回 `null`；插件停用 / 重载 / 卸载时对应注册被回收，不再渲染。
 
 ### 3.4 插件介绍（README.md）与自定义图标
 
@@ -228,6 +273,8 @@ ctx.registerSlot({
 - 更新包 zip 的根目录直接是插件内容（或包一层顶级目录），内部 `plugin.json` 的 `id` 必须与正在更新的插件一致。
 - 下载与校验由 Rust 后端完成（`plugin_install_url`，复用全局代理），成功后自动热重载；失败会以消息中心警告提示，不会破坏当前已安装版本。
 - 若 `update.auto` 为 `false`，检查到新版本只展示「可更新」徽标和更新按钮，由用户手动确认。
+- **内置插件更新**：同样通过 `update.url` 检查与自动更新；更新包会安装到 `<app_data_dir>/plugins/<id>/` 作为**覆盖包**，其优先级高于随安装包分发的版本，但仅当 `id` 在随包内置索引中存在时才被识别为内置插件覆盖（不能伪造新内置 id）。在插件管理页点击「移除更新覆盖」会删除覆盖包并恢复随包版本，已启用的插件会自动重载为内置版本；未覆盖时 `uninstallPluginById` 对内建插件为空操作。
+- 内置插件发布侧可复制 `template/plugin-release.yml` 到插件仓库 `.github/workflows/release.yml`：推送与 `plugin.json` 版本一致的 `v*` tag（或手动触发）后自动构建、打包 `dist` 内容为 `<id>-<version>.zip`、计算 SHA-256，并发布含 `update.json` 的 GitHub Release；`update.url` 指向 `.../releases/latest/download/update.json` 即可被应用内更新器识别。当前 cloud 插件已按此部署 `.github/workflows/release.yml`。
 - 安全提示：**每次**通过「从文件夹安装」或「从压缩包安装」添加第三方插件前，应用都会弹出风险警告，说明第三方插件不受官方监管与审核、需自行承担可能的后果，用户确认后才会继续。
 
 ### 3.6 权限沙箱与逐项授权
@@ -308,23 +355,23 @@ void ep_plugin_shutdown(void *handle);
 
 ## 5. 热插拔机制
 
-1. **首屏加载**：`main.tsx` 在渲染前 `await initPluginSystem()`，读取 `plugin_enabled` 配置、加载内置插件、扫描本地插件目录并激活已启用插件。
+1. **首屏加载**：`main.tsx` 在渲染前 `await initPluginSystem()`，读取 `plugin_enabled` 配置；先安装内置插件宿主模块桥 `installBuiltinPluginHost()`，从 `/__builtin/index.json` 加载随包内置插件（再叠加用户目录覆盖包），随后扫描本地插件目录并激活已启用插件。内置插件入口由 `fetch` 读取后经 `new Function` 求值取 `EndProtocolBuiltinPlugin`，不依赖 Vite 源码编译。
 2. **运行时操作**（`/plugins` 页面或 `runtime.ts` API）：
-   - `enablePlugin(id)` / `disablePlugin(id)`：执行 / 回收插件全部注册，持久化到配置键 `plugin_enabled`；
-   - `reloadPlugin(id)`：回收后重新读取磁盘源码（新 Blob URL 动态 import）并激活；
-   - `installPluginFromFolderPath` / `installPluginFromZipPath` / `uninstallPluginById`；
-   - `refreshExternalPlugins()`：重新扫描目录。
+   - `enablePlugin(id)` / `disablePlugin(id)`：执行 / 回收插件全部注册（含槽位注入），持久化到配置键 `plugin_enabled`；
+   - `reloadPlugin(id)`：回收后重新读取入口源码（内置随包入口或覆盖包 / 外部插件 Blob URL）并激活；
+   - `installPluginFromFolderPath` / `installPluginFromZipPath` / `uninstallPluginById`（内置插件无覆盖包时不执行卸载，有覆盖包时移除覆盖并恢复随包版本）；
+   - `refreshExternalPlugins()`：重新加载随包内置索引、扫描用户插件目录，同步内置覆盖包与外部插件。
 3. **目录监听**：运行时每 2.5 秒（页面可见时）扫描插件目录指纹（清单 + 入口文件大小/修改时间），发现新增 / 修改 / 删除后自动加载、热重载或卸载。
 4. **错误隔离**：插件加载 / `apply` 失败只标记该插件为 `error` 并在管理页展示错误，不影响宿主与其他插件；页面 / 槽位组件由 `PluginErrorBoundary` 包裹。
 5. **依赖**：`manifest.dependencies` 按需先激活；依赖被停用 / 卸载时，依赖方会自动重载并报错提示。
 
-后端命令：`plugin_list`、`plugin_get_source`、`plugin_read_asset`、`plugin_read_readme`、`plugin_install_folder`、`plugin_install_zip`、`plugin_install_url`、`plugin_uninstall`、`plugin_dir`、`plugin_http_request`、`plugin_pick_folder`、`plugin_pick_zip`；权限与原生运行时：`plugin_get_permissions`、`plugin_grant_permissions`、`plugin_revoke_permissions`、`plugin_invoke`、`plugin_fetch_update_meta`、`plugin_native_start`、`plugin_native_call`、`plugin_native_stop`、`plugin_native_status`（详见 [plugin_sandbox.md](reference/backend/plugin_sandbox.md)）。
+后端命令：`plugin_list`、`plugin_get_source`、`plugin_read_asset`、`plugin_read_readme`、`plugin_install_folder`、`plugin_install_zip`、`plugin_install_url`、`plugin_uninstall`、`plugin_dir`、`plugin_http_request`、`plugin_pick_folder`、`plugin_pick_zip`；权限与原生运行时：`plugin_get_permissions`、`plugin_grant_permissions`、`plugin_revoke_permissions`、`plugin_invoke`、`plugin_fetch_update_meta`（支持兜底 `updateUrl`）、`plugin_backend_call`（内置插件 Rust 后端统一入口）、`plugin_native_start`、`plugin_native_call`、`plugin_native_stop`、`plugin_native_status`（详见 [plugin_sandbox.md](reference/backend/plugin_sandbox.md)、[plugin_backend.md](reference/backend/plugin_backend.md)）。
 
 ---
 
 ## 6. 快速体验示例插件
 
-> `examples/plugins/` 下的示例插件（`sample-game`、`native-hello`）仅保留在仓库中供开发演示，**不会随安装包分发**。`pnpm build`（也是 `tauri build` 的 `beforeBuildCommand`）末尾会执行 `scripts/verify-package-content.mjs`，若 `dist/` 或 `tauri.conf.json` 的 bundle 配置中出现 `examples` / `sample-game` / `native-hello` 或 `plugin.json` 会直接让构建失败。
+> `examples/plugins/` 下的示例插件（`sample-game`、`native-hello`）仅保留在仓库中供开发演示，**不会随安装包分发**。`pnpm build`（也是 `tauri build` 的 `beforeBuildCommand`）末尾会执行 `scripts/verify-package-content.mjs`，若 `dist/` 或 `tauri.conf.json` 的 bundle 配置中出现 `examples` / `sample-game` / `native-hello` 或 `plugin.json`（仅 `dist/__builtin/` 下的内置插件清单例外）会直接让构建失败。
 
 1. 启动应用，进入侧栏「插件」（`/plugins`）；
 2. 点击「从文件夹安装」，阅读并确认第三方插件风险警告后选择 `examples/plugins/sample-game`（或直接把它复制到插件目录后等待自动识别）；
@@ -340,7 +387,7 @@ void ep_plugin_shutdown(void *handle);
 ## 7. 注意事项
 
 - **权限边界**：外部 JS 插件在隔离 iframe 中运行（不透明 origin + CSP + 宿主权能代理 + Rust 后端校验）；原生 Rust 插件在独立子进程中运行，但仍可执行任意本地原生代码，务必只授权可信插件。
-- **iframe API 差异**：外部插件拿到的是沙箱内独立的 React / 玻璃组件实例（同一套组件与样式），`api.router` 的 `Link`/`useNavigate` 等经宿主路由同步代理；页面 `icon` 与游戏图标仅支持字符串名或 `{ asset }` 资源路径（不支持传入 React 组件作为图标）。内置插件（`src/plugins/builtin/`）仍直接使用宿主 `hostApi`，不受此限制。
+- **iframe API 差异**：外部插件拿到的是沙箱内独立的 React / 玻璃组件实例（同一套组件与样式），`api.router` 的 `Link`/`useNavigate` 等经宿主路由同步代理；页面 `icon` 与游戏图标仅支持字符串名或 `{ asset }` 资源路径（不支持传入 React 组件作为图标）。内置插件（`plugins/<id>/` 子模块，打包为 IIFE 后经 `src/plugins/builtinHost.ts` 注入宿主模块）直接使用宿主组件与 `hostApi`，不受此限制。
 - 所有权限默认关闭；插件更新后若 `permissions` 发生任何变化，旧的逐项授权立即失效，必须重新确认。
 - 页面 `path`、页面 `id`、游戏 `id`、渠道 `id` 均需全局唯一；`endfield` / `arknights` 为保留游戏 id。
 - 插件组件崩溃不会带崩宿主，但请在 `apply` 内自行处理异步错误；未捕获错误会标记插件为 `error`。

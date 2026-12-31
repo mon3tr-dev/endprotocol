@@ -99,7 +99,8 @@ DLL 导出符号：`ep_plugin_init`、`ep_plugin_call`、`ep_plugin_free_bytes`�
 | `plugin_revoke_permissions` | 112 | `plugin_id` | `()` | 撤销授权并停止原生子进程 |
 | `plugin_invoke` | 122 | `plugin_id`、`command`、`args` | `Value` | `effective.invoke` 白名单 + `dispatch_allowed_command` |
 | `plugin_http_request` | 135 | `plugin_id`、`request` | `PluginHttpResponse` | `effective.network` URL 白名单 |
-| `plugin_fetch_update_meta` | 194 | `plugin_id` | `String`（JSON） | URL 仅取自清单 `update.url` 且强制 HTTPS |
+| `plugin_fetch_update_meta` | 195 | `plugin_id`、`update_url?` | `String`（JSON） | 优先清单 `update.url`，内置插件覆盖/随包场景可传兜底地址；强制 HTTPS |
+| `plugin_backend_call` | 204 | `plugin_id`、`method`、`args?` | `Value` | 内置插件 Rust 后端统一入口（`PluginBackendRegistry::dispatch`），不透明沙箱外部插件不可用 |
 | `plugin_native_start` | 209 | `plugin_id` | `NativePluginStatus` | `effective.native` + 路径边界 |
 | `plugin_native_call` | 219 | `plugin_id`、`method`、`payload` | `Value` | 子进程必须处于授权后的运行状态 |
 | `plugin_native_stop` | 230 | `plugin_id` | `()` | 终止子进程 |

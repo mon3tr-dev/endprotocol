@@ -5,8 +5,8 @@
   "codename": "wafarin",
   "type": "module",
   "scripts": {
-    "dev": "node scripts/build-plugin-sandbox.mjs && vite",
-    "build": "node scripts/build-plugin-sandbox.mjs && vite build && node scripts/verify-package-content.mjs",
+    "dev": "node scripts/build-plugin-sandbox.mjs && node scripts/build-builtin-plugins.mjs && vite",
+    "build": "node scripts/build-plugin-sandbox.mjs && node scripts/build-builtin-plugins.mjs && vite build && node scripts/verify-package-content.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
     "android:install": "node scripts/android-build-install.mjs",

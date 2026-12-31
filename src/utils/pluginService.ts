@@ -237,10 +237,16 @@ export async function pluginInvoke<T = any>(
   }
 }
 
-/** 更新 meta 由后端按清单声明的 HTTPS 地址抓取。 */
-export async function fetchPluginUpdateMeta(pluginId: string): Promise<string> {
+/** 更新 meta 由后端按清单声明的 HTTPS 地址抓取；内置插件尚未覆盖安装时可用传入的兜底地址。 */
+export async function fetchPluginUpdateMeta(
+  pluginId: string,
+  updateUrl?: string,
+): Promise<string> {
   try {
-    return await invoke<string>("plugin_fetch_update_meta", { pluginId });
+    return await invoke<string>("plugin_fetch_update_meta", {
+      pluginId,
+      updateUrl: updateUrl ?? null,
+    });
   } catch (error) {
     throw new Error(errorText(error));
   }

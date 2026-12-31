@@ -4,7 +4,6 @@ pub mod attendance;
 pub mod browser;
 pub mod capture;
 pub mod card_config;
-pub mod cloud;
 pub mod color_picker;
 pub mod config;
 pub mod diagnostics;

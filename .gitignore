@@ -14,6 +14,8 @@ dist-ssr
 dist-linux/
 # 构建期生成的插件 iframe 沙箱单文件运行时
 public/__sandbox/
+# 构建期由 plugins/* 子模块生成的内置插件产物
+public/__builtin/
 *.local
 
 # Editor directories and files

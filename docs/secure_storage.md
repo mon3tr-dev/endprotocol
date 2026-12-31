@@ -76,7 +76,7 @@
 | `account_token_{userId}` | `device_token` | `set_device_token_for_user` | 设备绑定令牌 |
 | `account_token_{userId}` | `phone` | `set_phone_for_user` | 用户手机号，PII |
 | `role_u8token_{roleId}` | `token` | **已废弃**（仅保留登记以便清理） | 旧版按角色的抽卡令牌；启动时删除 |
-| `cloud_session` | `token` | `src-tauri/src/services/cloud_service.rs`（`store_auth_response` / `save_session`） | EndProtocol Cloud 的 Bearer 会话令牌，30 天有效 |
+| `cloud_session` | `token` | cloud 插件后端（`plugins/cloud/backend`，经 `plugin_backend_call` 读写配置） | EndProtocol Cloud 的 Bearer 会话令牌，30 天有效 |
 | `proxy_config` | `username` | `commands/config.rs` → `set_proxy_config` | 代理服务器账号 |
 | `proxy_config` | `password` | 同上 | 代理服务器口令 |
 | `proxy_config` | `host` | 同上 | 网络拓扑信息（弱机密） |
@@ -206,7 +206,7 @@ user    = {配置键}::{子字段}
 |---|---|
 | `src-tauri/src/services/secret_registry.rs` | 机密字段登记表（唯一判定来源）+ 单元测试 |
 | `src-tauri/src/services/secret_store.rs` | 凭据库封装 + 降级链（加密文件后端） |
-| `src-tauri/src/services/cloud_service.rs` | 云端会话读写（`cloud_session` / `cloud_config`）与 Cloud API 客户端 |
+| `plugins/cloud/backend`（独立插件仓库） | 云端会话读写（`cloud_session` / `cloud_config`）与 Cloud API 客户端（经 `plugin_backend_call` 调用） |
 | `src-tauri/src/services/config_service.rs` | 配置读写，机密字段分流，v1→v2 迁移 |
 | `src-tauri/src/commands/config.rs` | 配置命令；过滤对外视图、拒写机密键 |
 | `src-tauri/src/utils/redact.rs` | 日志脱敏（URL query、key=value 片段） |

@@ -28,6 +28,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
 
       - name: Dependency review
         uses: actions/dependency-review-action@v5.0.1

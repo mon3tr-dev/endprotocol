@@ -47,6 +47,9 @@ pub struct PluginManifest {
     pub description: Value,
     #[serde(default)]
     pub version: String,
+    /// 是否为内置插件（随应用打包；安装在用户插件目录时覆盖内置版本）。
+    #[serde(default)]
+    pub builtin: bool,
     #[serde(default)]
     pub author: String,
     /// 入口脚本相对路径（默认 `main.js`）。
@@ -296,18 +299,30 @@ pub fn find_plugin_dir(plugin_id: &str) -> Result<(PathBuf, PluginManifest), Str
     Err(format!("Plugin '{plugin_id}' is not installed"))
 }
 
-/// 读取插件更新 meta（URL 来自清单本身，不接受前端传入的任意地址）。
-pub async fn fetch_update_meta(plugin_id: &str) -> Result<String, String> {
-    let (_dir, manifest) = find_plugin_dir(plugin_id)?;
-    let url = manifest
-        .update
-        .as_ref()
-        .and_then(|v| {
-            v.get("url")
-                .and_then(Value::as_str)
-                .or_else(|| v.as_str())
-        })
-        .ok_or_else(|| format!("Plugin '{plugin_id}' has no update URL"))?;
+/// 读取插件更新 meta：已安装插件使用清单里的 update URL；
+/// 随应用分发且尚未被覆盖安装的内置插件使用前端传入的兜底 URL。
+pub async fn fetch_update_meta(
+    plugin_id: &str,
+    fallback_update_url: Option<&str>,
+) -> Result<String, String> {
+    let manifest_url = find_plugin_dir(plugin_id)
+        .ok()
+        .and_then(|(_dir, manifest)| {
+            manifest.update.as_ref().and_then(|v| {
+                v.get("url")
+                    .and_then(Value::as_str)
+                    .or_else(|| v.as_str())
+                    .map(str::to_string)
+            })
+        });
+    let url = match manifest_url {
+        Some(url) => url,
+        None => fallback_update_url
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| format!("Plugin '{plugin_id}' has no update URL"))?,
+    };
     if !url.starts_with("https://") {
         return Err("Plugin update URL must use HTTPS".to_string());
     }

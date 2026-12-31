@@ -294,10 +294,22 @@ export default function PluginsPage() {
   const handleUninstall = async (info: PluginInfo) => {
     if (busyId) return;
     const name = resolveLocalized(info.manifest.name, i18n.language) || info.id;
+    const isBuiltinOverride = info.source === "builtin" && Boolean(info.dir);
     const confirmed = await confirmDialog({
-      title: t("plugins.uninstall_confirm_title"),
-      body: t("plugins.uninstall_confirm_body", { name }),
-      confirmText: t("plugins.uninstall"),
+      title: t(
+        isBuiltinOverride
+          ? "plugins.remove_override_confirm_title"
+          : "plugins.uninstall_confirm_title",
+      ),
+      body: t(
+        isBuiltinOverride
+          ? "plugins.remove_override_confirm_body"
+          : "plugins.uninstall_confirm_body",
+        { name },
+      ),
+      confirmText: t(
+        isBuiltinOverride ? "plugins.remove_override" : "plugins.uninstall",
+      ),
       cancelText: t("plugins.cancel"),
       tone: "danger",
     });
@@ -307,7 +319,12 @@ export default function PluginsPage() {
       await uninstallPluginById(info.id);
       addMessage({
         type: "info",
-        title: t("plugins.uninstalled_message", { name }),
+        title: t(
+          isBuiltinOverride
+            ? "plugins.override_removed_message"
+            : "plugins.uninstalled_message",
+          { name },
+        ),
         tag: "plugins",
       });
     } catch (error) {
@@ -771,14 +788,17 @@ export default function PluginsPage() {
                             >
                               {t("plugins.reload")}
                             </GlassButton>
-                            {info.source === "external" && (
+                            {(info.source === "external" ||
+                              (info.source === "builtin" && Boolean(info.dir))) && (
                               <GlassButton
                                 size="sm"
                                 variant="tertiary"
                                 onPress={() => void handleUninstall(info)}
                                 startContent={<TrashIcon className="h-3.5 w-3.5" />}
                               >
-                                {t("plugins.uninstall")}
+                                {info.source === "builtin" && info.dir
+                                  ? t("plugins.remove_override")
+                                  : t("plugins.uninstall")}
                               </GlassButton>
                             )}
                           </div>
@@ -813,7 +833,7 @@ export default function PluginsPage() {
                     )}
 
                   {/* 更新操作 */}
-                  {!isInvalid && info.source === "external" && info.update && (
+                  {!isInvalid && info.update && (
                     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-separator/50 pt-3">
                       <span
                         className="max-w-[280px] truncate text-[11px] text-muted/80"

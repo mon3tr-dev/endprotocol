@@ -77,6 +77,8 @@ zip = { version = "9", default-features = false, features = ["aes-crypto", "defl
 png = "0.18"
 # 机密存储：OS 凭据库（Windows Credential Manager / macOS Keychain / Linux Secret Service）
 keyring = { version = "4.2", features = ["v1"] }
+# 内置插件后端（独立子模块仓库 plugins/cloud/backend）
+endprotocol-cloud-plugin = { path = "../plugins/cloud/backend" }
 # 机密存储降级后端：AES-256-GCM 加密文件
 aes-gcm = { version = "0.11", features = ["alloc", "getrandom"] }
 

@@ -217,7 +217,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 - 快照数据流：离开 tab 视图（切 Tab / 返回主界面 / 侧栏父节点 / 侧栏导航守卫）→ `tabSnapshotService.captureTabSnapshot` → invoke `save_tab_snapshot` → PNG 落盘 `snapshots/<tabId>-<ts>.png` + 映射写 config `dashboard_tab_snapshots` → selector 渲染时 `TabSnapshot` 经 `imageCacheManager.load(path)` 显示。
 
 ## `src/pages/attendance.tsx`
-**职责**：签到（考勤）页面。读取当前选中账户 → 按角色所属游戏分流拉取签到数据 → 展示今日/明日奖励 + **签到按钮** + 角色切换 + 完整月度奖励面板；**右上角「批量签到」**打开 `AttendanceBatchModal`（多选未签到账户一键签到 + 每账号自动签到开关）。批量签到按钮旁注入云端插件的 **`CloudCheckinBadge`**（托管签到状态胶囊 + hover flyout 明细，未登录自动隐藏）。
+**职责**：签到（考勤）页面。读取当前选中账户 → 按角色所属游戏分流拉取签到数据 → 展示今日/明日奖励 + **签到按钮** + 角色切换 + 完整月度奖励面板；**右上角「批量签到」**打开 `AttendanceBatchModal`（多选未签到账户一键签到 + 每账号自动签到开关）。批量签到按钮旁渲染通用槽位 `<PluginSlot name="attendance.page.actions" className="contents" />`，由已启用的插件（如 cloud）注入签到状态徽标；插件停用时槽位自动清空。
 
 > ⚠️ **历史 bug（已修）**：早先本页只渲染只读的 `AttendanceRewards`，**页面上根本没有任何签到按钮**，用户在签到页面点哪里都没反应（卡片里有 `handleSignIn`，页面却没有）。现在签到动作统一走 `@/utils/attendanceService`，卡片与页面共用同一套分流与幂等判定。
 
@@ -239,7 +239,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 | `handleSignIn` | — | `signInWithFeedback(accountId, game, t, () => loadData(accountId))`；已用 `hasToday` 短路，避免无谓重复请求 |
 | `handleSwitchRole` | — | `setSelectedAccount(roleId)` → `loadData(roleId)`，切角色后重新取数 |
 | `showBatchModal` | — | 控制批量签到弹窗；右上角 `GlassButton`（`BatchIcon`）打开 |
-| `cloudCheckin = useCloudCheckinSummary()` / `<CloudCheckinBadge>` | attendance.tsx:19/:57/:227 | 云端托管签到徽标（`@/plugins/builtin/cloud/badges`）：登录后懒加载 `cloudGetOverview`，胶囊显示 开/关/今日有失败，flyout 展示成功/已签/失败统计与下次任务倒计时；未登录不渲染（见 [pages_cloud.md](pages_cloud.md)） |
+| `<PluginSlot name="attendance.page.actions" />` | attendance.tsx:225 | 通用插件注入槽位；cloud 插件启用时贡献 `CloudCheckinBadge`，停用即卸载（见 [plugin_development.md](../plugin_development.md)） |
 | `autoSign` | — | 当前账户「启动时自动签到」开关。真值来自全局配置 `card_auto_sign_users`（**与卡片实例无关**），经 `CardStartupService.isAutoSignEnabled` 读取 |
 | `onAutoSignChanged` 订阅 | — | 监听广播：任意入口改了某角色开关，本页同步刷新（`changedRoleId === accountId` 才更新） |
 | `handleToggleAutoSign(enabled)` | — | 乐观更新 → `CardStartupService.setAutoSign(accountId, enabled)` 落盘并广播；失败回滚 UI |
