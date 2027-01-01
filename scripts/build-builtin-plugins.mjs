@@ -16,7 +16,42 @@ const pluginsDir = path.join(root, "plugins");
 const outDir = path.join(root, "public", "__builtin");
 const MODULE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
-fs.rmSync(outDir, { recursive: true, force: true });
+/**
+ * 清空产物目录。整目录 rmSync 在部分环境（回收站策略拦截）下会失败，
+ * 依次回退：逐文件 unlink + 自底向上 rmdir → 把旧目录改名让位，保证构建可继续。
+ */
+function clearOutDir() {
+  if (!fs.existsSync(outDir)) return;
+  try {
+    fs.rmSync(outDir, { recursive: true, force: true });
+    return;
+  } catch {
+    // 继续尝试手动清理。
+  }
+  try {
+    for (const entry of fs.readdirSync(outDir, { withFileTypes: true })) {
+      const child = path.join(outDir, entry.name);
+      if (entry.isDirectory()) clearOutDirTree(child);
+      else fs.unlinkSync(child);
+    }
+    fs.rmdirSync(outDir);
+    return;
+  } catch {
+    // 最终回退：改名让位，产物目录重新创建。
+  }
+  fs.renameSync(outDir, `${outDir}.stale-${Date.now()}`);
+}
+
+function clearOutDirTree(dir) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const child = path.join(dir, entry.name);
+    if (entry.isDirectory()) clearOutDirTree(child);
+    else fs.unlinkSync(child);
+  }
+  fs.rmdirSync(dir);
+}
+
+clearOutDir();
 fs.mkdirSync(outDir, { recursive: true });
 
 const plugins = [];
