@@ -28,9 +28,14 @@ export const PILL_TEXT = "text-xs font-medium text-white/80";
 export const ICON_PILL_SM =
   "lg-media-chip inline-flex items-center justify-center h-8 w-8 rounded-full text-white/90 transition-all duration-200 shrink-0";
 
+/** 渠道 → 静态图标。终末地四渠道 + 明日方舟两渠道：
+ * 两游戏的官服都是鹰角（Hypergryph）发行，复用同一枚官网标志；
+ * B 服复用 bilibili 图标。未命中的渠道回退 CHANNEL_SHORT 字母圆标。 */
 export const CHANNEL_ICON_SRC: Record<string, string> = {
   official: "/channels/official.png",
   bilibili: "/channels/bilibili.svg",
   global: "/channels/global.png",
   google_play: "/channels/google_play.svg",
+  arknights: "/channels/official.png",
+  arknights_bilibili: "/channels/bilibili.svg",
 };

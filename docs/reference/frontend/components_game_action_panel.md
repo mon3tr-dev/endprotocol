@@ -29,7 +29,7 @@
 | 1008–1044 | 三个 `useLayoutEffect`（主按钮浮层 / 预下载浮层 / 菜单浮层定位） |
 | 1046–1254 | 主按钮文案 `getButtonLabel`、标签变更触发动效（`animate-fade-in`，现已纯位移、无淡入）、图标 `getButtonIcon` |
 | 1256–1373 | 主按钮点击分发 `handleButtonClick`、确认回调 `handleConfirmAction` |
-| 1376–1552 | JSX 操作行：累计时长徽章（操作行首个子元素，位于开始游戏按钮左侧）+ 主操作按钮 + 预下载按钮（预下载/预下载中/已预下载）+ 预下载进度浮层、汉堡菜单按钮；DX11 快捷勾选（`@/components/ui/checkbox` 的方形 `Checkbox`，`[&>span]:rounded-[4px]` 收小圆角，与设置页 `launcher_dx11` 同步）**绝对定位悬浮于主按钮下方**（`absolute left-[8px] top-full`，不参与操作行布局、不把按钮顶起）；渠道入口 + 截图图库纯图标按钮放在功能按钮行**正上方**（2425–2505：`mb-2 flex items-center justify-end gap-2` 右对齐横排；终末地渠道入口为 React 状态驱动的悬停展开胶囊（状态 `channelHover`，由容器 `onMouseEnter`/`onMouseLeave`（及 `onFocus`/`onBlur`）切换，内联 `style.width` 在 32 与 `4 + targets.length * 24 + targets.length * 6 + 32` px 间过渡，不依赖 Tailwind `group-hover`——后者编译进 `@media (hover:hover)` 在部分 WebView 环境不触发）：收起宽 32px 满圆显示当前渠道图标，展开时右端锚定不动、向左平滑展开为玻璃胶囊并淡入 `switchableChannels(detectedChannel)` 的目标渠道小圆标（候选图标为 24px（半径 12px）圆钮、当前渠道图标保持 32px 贴右端；行内 `gap: 6`、`paddingLeft: 4`，使最左 24px 圆标圆心位于 (16,16)，与 32px 高胶囊左半圆曲率圆圆心精确重合，右端当前 32px 图标圆心同样对齐右半圆圆心，未展开时 `pointerEvents: none` + `tabIndex={-1}`），点击任一目标图标直接调用 `handleSwitchChannel(ch)` 弹出切换确认对话框，不再显示切换渠道选择 Modal；截图按钮保持 `ICON_PILL_SM` 32px 圆形玻璃钮，`title`/`aria-label` 提供文字提示；明日方舟仅显示静态渠道图标指示，DX11 与 `game-page.tsx` 外边距保持原样，原右上角文字状态栏已移除） |
+| 1376–1552 | JSX 操作行：累计时长徽章（操作行首个子元素，位于开始游戏按钮左侧）+ 主操作按钮 + 预下载按钮（预下载/预下载中/已预下载）+ 预下载进度浮层、汉堡菜单按钮；DX11 快捷勾选（`@/components/ui/checkbox` 的方形 `Checkbox`，`[&>span]:rounded-[4px]` 收小圆角，与设置页 `launcher_dx11` 同步）**绝对定位悬浮于主按钮下方**（`absolute left-[8px] top-full`，不参与操作行布局、不把按钮顶起）；渠道入口 + 截图图库纯图标按钮放在功能按钮行**正上方**（2425–2505：`mb-2 flex items-center justify-end gap-2` 右对齐横排；终末地渠道入口为 React 状态驱动的悬停展开胶囊（状态 `channelHover`，由容器 `onMouseEnter`/`onMouseLeave`（及 `onFocus`/`onBlur`）切换，内联 `style.width` 在 32 与 `4 + targets.length * 24 + targets.length * 6 + 32` px 间过渡，不依赖 Tailwind `group-hover`——后者编译进 `@media (hover:hover)` 在部分 WebView 环境不触发）：收起宽 32px 满圆显示当前渠道图标，展开时右端锚定不动、向左平滑展开为玻璃胶囊并淡入 `switchableChannels(detectedChannel)` 的目标渠道小圆标（候选图标为 24px（半径 12px）圆钮、当前渠道图标保持 32px 贴右端；行内 `gap: 6`、`paddingLeft: 4`，使最左 24px 圆标圆心位于 (16,16)，与 32px 高胶囊左半圆曲率圆圆心精确重合，右端当前 32px 图标圆心同样对齐右半圆圆心，未展开时 `pointerEvents: none` + `tabIndex={-1}`），点击任一目标图标直接调用 `handleSwitchChannel(ch)` 弹出切换确认对话框，不再显示切换渠道选择 Modal；截图按钮保持 `ICON_PILL_SM` 32px 圆形玻璃钮，`title`/`aria-label` 提供文字提示；**终末地与明日方舟均使用同一套悬停展开胶囊**（条件为 `CHANNEL_GAME[detectedChannel]` 为 `endfield` 或 `arknights`；原明日方舟的静态渠道图标指示已移除——明日方舟同样支持换服，官服 ↔ B 服走同一条切换链路），DX11 与 `game-page.tsx` 外边距保持原样，原右上角文字状态栏已移除） |
 | 1554–1880 | 主按钮进度浮层（Portal）：准备/下载/校验/比较/修复/应用/切换 7 类进度展示 |
 | 1882–1884 | 汉堡菜单按钮（启动设置入口已并入菜单，不再单独占位） |
 | 1882–2060 | 汉堡菜单浮层（Portal）：游戏设置、启动设置、校验完整性、快速校验、清理临时文件、定位游戏 |
@@ -48,7 +48,7 @@
 | `STORAGE_BASE_CHANNEL` | 89 | `"launcher_channel"`（渠道的分区键；安装路径的分区键交给 `launcherService.persistInstallPath` / `persistDetectedInstall`） |
 | `STORAGE_KEY_SKIP_STOP_CONFIRM` | 90 | `"launcher_skip_stop_confirm"`，停止游戏不再确认 |
 | `ICON_PILL_SM` | 130–131 | 功能按钮上方渠道/截图小图标钮的圆形玻璃胶囊样式（`h-8 w-8` 32px，底色 `.lg-media-chip`） |
-| `CHANNEL_ICON_SRC` | 133–138 | 终末地四渠道（`official`/`bilibili`/`global`/`google_play`）→ `/channels/` 静态图标路径映射 |
+| `CHANNEL_ICON_SRC` | 133–143 | 渠道 → `/channels/` 静态图标路径映射：终末地四渠道（`official`/`bilibili`/`global`/`google_play`）+ 明日方舟两渠道（`arknights` 复用 `official.png` 鹰角官网标志、`arknights_bilibili` 复用 `bilibili.svg`；两游戏官服同为鹰角发行），其余渠道回退 `CHANNEL_SHORT` 字母圆标 |
 | `ChannelIconAvatar` | 140–152 | 渠道徽标内部组件：命中 `CHANNEL_ICON_SRC` 渲染圆角 `img`，否则回退 `CHANNEL_SHORT` 字母圆标；用于首次安装渠道选择对话框 |
 | `formatEta` | 93–100 | 内部工具：剩余秒数 → `m:ss` / `h:mm:ss` |
 | `ButtonProgressRing` | 110–181 | 内部组件：环绕主按钮/预下载按钮描边的百分比进度环，按按钮实测尺寸画胶囊路径（见「进度环形状」） |
@@ -117,7 +117,7 @@
 `handleLocate` 走 `browseFolder` + `detectChannel`；`handleInstall` 分三路：无路径 → 选目录后检测（有缓存弹 `resume-install`，检测失败弹渠道选择）、有路径但未检测到渠道 → 弹渠道选择、已检测 → 缓存续传或直接安装；`handleChannelSelected` 并行 `scanInstallDir` + `getDiskSpace`，失败则退回缓存判断流程。
 
 **渠道切换（719–774, 2781–2901）**
-上方悬停胶囊内目标图标点击 → `handleSwitchChannel` 记录目标 → 确认框（2861）→ `handleConfirmSwitch` 计算浮层位置、调用 `switchChannel`、成功后同步 `channel`/`detectedChannel`/localStorage 并 `checkStatus`，失败经 `addMessage` 发 `switch-error` 紧急消息。切换中主按钮点击触发 `cancelSwitch`。功能按钮上方的渠道图标按钮在终末地下可点击打开切服对话框（明日方舟无换服入口，仅作图标指示）。
+上方悬停胶囊内目标图标点击 → `handleSwitchChannel` 记录目标 → 确认框（2861）→ `handleConfirmSwitch` 计算浮层位置、调用 `switchChannel`、成功后同步 `channel`/`detectedChannel`/localStorage 并 `checkStatus`，失败经 `addMessage` 发 `switch-error` 紧急消息。切换中主按钮点击触发 `cancelSwitch`。功能按钮上方的渠道图标按钮（悬停展开胶囊）在终末地与明日方舟下均可点击候选渠道图标发起切服（明日方舟官服 ↔ B 服，diff 约 706 MB；原先「明日方舟仅静态图标指示」的限制已移除）。
 
 **启动 / 停止（776–804, 973–976, 1256–1299）**
 `handleStart` → `startGame`（附带 `readDx11()`；启用时后端给游戏进程追加 `-force-d3d11`）。成功且带 `warning` 时提示 `launcher.launch_fallback_body`；失败时按 token 映射 `launcher.launch_err_*`。运行中点击主按钮：`launcher_skip_stop_confirm === "1"` 直接 `handleKill`，否则弹 `stop-game` 确认框（可勾选不再提示）。

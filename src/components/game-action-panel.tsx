@@ -2099,7 +2099,8 @@ function GameActionPanelInner({ game: pinnedGame }: GameActionPanelProps = {}) {
         <div className="mb-2 flex items-center justify-end gap-2">
           {isInstalled &&
             detectedChannel &&
-            CHANNEL_GAME[detectedChannel] === "endfield" && (() => {
+            (CHANNEL_GAME[detectedChannel] === "endfield" ||
+              CHANNEL_GAME[detectedChannel] === "arknights") && (() => {
               const targets = switchableChannels(detectedChannel);
               // 胶囊高 32px（左半圆圆心 x=16）；候选图标直径 24px（r=12），左内边距 16-12=4px 使两者圆心重合
               const expandedWidth =
@@ -2179,18 +2180,6 @@ function GameActionPanelInner({ game: pinnedGame }: GameActionPanelProps = {}) {
                 </div>
               );
             })()}
-
-          {isInstalled &&
-            detectedChannel &&
-            CHANNEL_GAME[detectedChannel] === "arknights" && (
-              <div
-                title={CHANNEL_LABELS[detectedChannel]?.[lang] || detectedChannel}
-                aria-label={CHANNEL_LABELS[detectedChannel]?.[lang] || detectedChannel}
-                className={ICON_PILL_SM}
-              >
-                <MorphIcon icon={Server} size={14} aria-hidden />
-              </div>
-            )}
 
           {detecting && !detectedChannel && (
             <div
