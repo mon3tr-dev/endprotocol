@@ -1071,6 +1071,40 @@ jobs:
           fi
 
       # ==========================================================
+      # Keep only the latest stable Release; delete older ones automatically
+      # (tags stay for git history, preview releases are untouched)
+      # ==========================================================
+      - name: Prune older stable releases
+        if: steps.channel.outputs.channel == 'stable'
+        uses: actions/github-script@v9.0.0
+        env:
+          CURRENT_TAG: ${{ github.ref_name }}
+        with:
+          script: |
+            const stableTag = /^v\d+\.\d+\.\d+$/;
+            const currentTag = process.env.CURRENT_TAG;
+            const releases = await github.paginate(github.rest.repos.listReleases, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              per_page: 100,
+            });
+            const stable = releases
+              .filter((r) => !r.draft && !r.prerelease && stableTag.test(r.tag_name))
+              .sort((a, b) =>
+                new Date(b.published_at ?? b.created_at).getTime() -
+                new Date(a.published_at ?? a.created_at).getTime()
+              );
+            for (const release of stable.slice(1)) {
+              if (release.tag_name === currentTag) continue;
+              core.info(`Deleting obsolete stable release ${release.tag_name} (#${release.id})`);
+              await github.rest.repos.deleteRelease({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                release_id: release.id,
+              });
+            }
+
+      # ==========================================================
       # Show final release information
       # ==========================================================
       - name: Release summary
