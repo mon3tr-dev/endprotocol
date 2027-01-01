@@ -729,6 +729,39 @@ pub struct LauncherNoticeContent {
     pub sidebars: Vec<SidebarItem>,
 }
 
+/// 游戏内公告（`game-hub.hypergryph.com/bulletin`）列表项
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameBulletinItem {
+    /// 公告 ID（字符串，可能带前导零，如 `"0671"`）
+    pub cid: String,
+    /// 官方分类：`events` / `updates` / `news`
+    pub tab: String,
+    /// 0 = 普通列表公告，1 = 声明/指引类置顶公告
+    pub bulletin_type: i64,
+    /// `rich_text`（富文本）或 `picture`（单图）
+    pub display_type: String,
+    pub title: String,
+    pub start_at: i64,
+    pub focus: bool,
+}
+
+/// 游戏内公告详情（`html` 已由后端 ammonia 白名单清洗）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameBulletinDetail {
+    pub cid: String,
+    pub tab: String,
+    pub display_type: String,
+    pub title: String,
+    pub header: String,
+    pub start_at: i64,
+    /// 清洗后的正文 HTML（`display_type == "rich_text"`）
+    pub html: String,
+    /// 大图地址（`display_type == "picture"`）
+    pub image_url: String,
+    /// 大图或跳转按钮关联的落地链接（仅 http/https，可能为空）
+    pub jump_url: String,
+}
+
 /// 启动器侧边栏（官方社媒 / 工具）条目。
 ///
 /// 对应 `get_sidebar_rsp.sidebars[]`。原始数据里链接可能放在条目自身

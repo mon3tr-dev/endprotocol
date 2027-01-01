@@ -816,7 +816,7 @@ derive 均为 `Serialize, Deserialize, Clone, Debug` + 容器 `rename_all = "cam
 
 ## `src-tauri/src/models/game.rs`
 **职责**：游戏启动器侧模型——渠道枚举与各渠道 API/参数映射、安装/校验/修复/切服进度、启动器 API 响应结构、清单与下载相关结构、公告/Banner/背景图结构。是 models 中最大的文件（733 行），**注意此文件多数结构体没有 `rename_all = "camelCase"`**（字段本身即 snake_case，或用显式 rename/alias 处理）。
-**导出**：枚举 `GameChannel`、`ActiveOperation`、`InstallStage`；结构体 `OperationProgress`、`SwitchProgress`、`GameStatus`、`BatchProxyResponse`、`ProxyResponse`、`GetLatestGameRsp`、`PkgInfo`、`PatchInfo`、`PrePatch`、`PatchPart`、`ManifestFile`、`RemotePackage`、`DownloadProgress`、`FilePlan`、`PayloadState`、`LauncherResult`、`BannerItem`、`AnnouncementItem`、`LauncherNoticeContent`、`BannerRsp`、`BannerRspItem`、`AnnouncementRsp`、`AnnouncementTab`、`AnnouncementApiItem`、`MainBgImageRsp`、`MainBgImageData`、`BackgroundMedia`、`FileScanResult`。
+**导出**：枚举 `GameChannel`、`ActiveOperation`、`InstallStage`；结构体 `OperationProgress`、`SwitchProgress`、`GameStatus`、`BatchProxyResponse`、`ProxyResponse`、`GetLatestGameRsp`、`PkgInfo`、`PatchInfo`、`PrePatch`、`PatchPart`、`ManifestFile`、`RemotePackage`、`DownloadProgress`、`FilePlan`、`PayloadState`、`LauncherResult`、`BannerItem`、`AnnouncementItem`、`LauncherNoticeContent`、`GameBulletinItem`、`GameBulletinDetail`、`BannerRsp`、`BannerRspItem`、`AnnouncementRsp`、`AnnouncementTab`、`AnnouncementApiItem`、`MainBgImageRsp`、`MainBgImageData`、`BackgroundMedia`、`FileScanResult`。
 
 ### `enum GameChannel`
 - 位置：game.rs:13
@@ -1176,6 +1176,14 @@ derive 均为 `Serialize, Deserialize, Clone, Debug` + 容器 `rename_all = "cam
 | `banners` | `Vec<BannerItem>` | — | Banner 列表 |
 | `announcements` | `Vec<AnnouncementItem>` | — | 公告列表 |
 | `sidebars` | `Vec<SidebarItem>` | — | 启动器右侧栏条目（社媒二维码 + 工具入口），由 `get_sidebar` 合并而来 |
+
+### `struct GameBulletinItem`
+- 位置：game.rs:734；用途：终末地游戏内公告（`game-hub.hypergryph.com/bulletin`）列表项。
+- 字段：`cid`（String，可能带前导零）、`tab`（`events`/`updates`/`news`）、`bulletin_type`（i64，0 普通 / 1 声明类）、`display_type`（`rich_text`/`picture`）、`title`（已把字面量 `\n` 归一为空格）、`start_at`（i64 秒）、`focus`（bool）。
+
+### `struct GameBulletinDetail`
+- 位置：game.rs:750；用途：游戏内公告详情（HTML 已由后端清洗）。
+- 字段：`cid`、`tab`、`display_type`、`title`、`header`（空时回退 `title`）、`start_at`、`html`（ammonia 清洗后的正文）、`image_url`（`picture` 大图）、`jump_url`（仅 http/https，可空）。
 
 ### `struct SidebarItem`
 - 位置：game.rs:588

@@ -176,6 +176,7 @@
 | `async fn fetch_notice_parts`（私有） | L3767 | 按 `kinds`（`get_banner` / `get_announcement` / `get_sidebar`）发一次 `batch_proxy_web_raw` 请求 |
 | `fn parse_notice_parts`（私有关联 fn） | L3797 | 从原始响应解析出 `NoticeParts`（banner / announcements / sidebars 三项） |
 | `fn parse_sidebars`（私有关联 fn） | L3917 | 把 `get_sidebar_rsp` 的分组结构合并成扁平 `Vec<SidebarItem>`；解析失败只记日志并返回空表 |
+| `pub async fn get_game_bulletins` / `get_game_bulletin_detail` | L7564 / L7681 | 终末地游戏内公告列表（聚合 `type=0`+`type=1` 合并去重）与详情（ammonia 清洗 HTML）；单元测试 `game_bulletin_tests` |
 | `pub async fn switch_channel` | L4124 | 输入 `from_channel`、`to_channel`、`install_path`、`app` → 计算清单差异、下载差异文件、写盘前占用复检（Phase 2.5）、备份并应用（备份含将被覆盖的 MD5 差异文件；Phase 4 先写 `<目标>.hgtmp` 再 `rename`），支持取消/失败回滚 → `Ok(to_remote.version)` / `Err` |
 
 > 模块级另有私有结构体 `NoticeParts`（L66）：`banners` / `announcements` / `sidebars` 三项的解析容器，让三个取数入口共用同一套解析与回落逻辑。
@@ -449,6 +450,12 @@ B 服三项全空（官服参数与 B 服参数都查过），因此**取到空�
 - 背景图（`get_main_bg_image`）**不走回落**：实测 B 服背景图是有的（与官服不同的图），Global 与 GooglePlay 的背景图也不同，保持本渠道的。
 - 回落请求失败只记日志（`safe_eprintln!`），不覆盖已取到的内容、不让整个请求失败。
 
+#### 游戏内公告（game-hub bulletin，与上面的启动器公告不同源）
+- 接口：`GET https://game-hub.hypergryph.com/bulletin/v2/aggregate`（列表，`hideDetail=1`）与 `GET /bulletin/detail/{cid}`（详情），参数带 `code=endfield_5SD9TN`、`platform=Windows`、`lang`；请求带 `Origin/Referer: https://ef-webview.hypergryph.com` 头，**不需要 `u8_token`**。
+- 参数映射 `game_bulletin_params`：官服 `channel=1&subChannel=1&lang=zh-cn`、B 服 `2/2/zh-cn`；国际服 / GooglePlay 因 `channel=6` 与该 CN `code` 不匹配（接口返回 1500），改取 `channel=1&subChannel=1&lang=en-us` 英文公告；明日方舟渠道直接返回空列表。
+- 聚合分 `type=0`（活动/新闻/更新列表）与 `type=1`（版本说明/声明/指引等），两个请求并发执行，单边失败时保留另一边结果并记日志，双边都失败才报错；按 `cid` 去重后稳定排序（`focus=true` 在前）。
+- 详情 `displayType` 为 `rich_text`（`data.html` 富文本）或 `picture`（`data.url` 大图 + `data.link` 落地链接）。`sanitize_game_bulletin_html` 用 `ammonia::Builder` 白名单清洗（仅放行 `http`/`https` scheme，`link_rel=noopener noreferrer nofollow`），前端点击 `<a>` 拦截后统一走 `openInAppBrowser`。
+
 ### 渠道检测与切换
 `switch_channel` 依次做**游戏进程预检（Phase 0）**、比较两渠道清单、下载差异文件、**写盘前占用复检（Phase 2.5）**、备份并移除旧渠道文件、应用新渠道文件、清理暂存；切换期间检查取消标志并尝试回滚。
 
@@ -496,5 +503,5 @@ B 服三项全空（官服参数与 B 服参数都查过），因此**取到空�
 - 安装、校验、预下载通过回调由 command 发出 `launcher-progress`（`DownloadProgress`）；前端监听封装在 `src/utils/launcherService.ts`。
 
 ### 关联 launcher commands
-- 调用本服务：`launcher_check_status`、`launcher_install_or_update`、`launcher_verify_and_repair`、`launcher_get_remote_version`、`launcher_preload_download`、`launcher_install_preload`、`launcher_get_payload_state`、`launcher_get_banners`、`launcher_get_announcements`、`launcher_get_notice_content`、`launcher_get_background_image`、`launcher_scan_install_dir`、`launcher_switch_channel`。
+- 调用本服务：`launcher_check_status`、`launcher_install_or_update`、`launcher_verify_and_repair`、`launcher_get_remote_version`、`launcher_preload_download`、`launcher_install_preload`、`launcher_get_payload_state`、`launcher_get_banners`、`launcher_get_announcements`、`launcher_get_notice_content`、`launcher_get_game_bulletins`、`launcher_get_game_bulletin_detail`、`launcher_get_background_image`、`launcher_scan_install_dir`、`launcher_switch_channel`。
 - 直接使用模块级下载/切换控制函数：`launcher_cancel_download`、`launcher_has_download_cache`、`launcher_reset_download_cancel`、`launcher_cancel_switch`、`launcher_cancel_all`。

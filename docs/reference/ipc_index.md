@@ -1,6 +1,6 @@
 # IPC 命令索引（前端 invoke ↔ 后端定义）
 
-> 由脚本扫描 `#[tauri::command]` 与前端 `invoke('...')` 自动生成。共 235 个后端命令，其中 193 个在前端有调用；42 个未见前端调用。行号基于当前工作区版本。
+> 由脚本扫描 `#[tauri::command]` 与前端 `invoke('...')` 自动生成。共 237 个后端命令，其中 195 个在前端有调用；42 个未见前端调用。行号基于当前工作区版本。
 
 > 注：`browser_go_back` / `browser_go_forward` / `browser_reload` / `browser_navigate` / `browser_eval` / `browser_current_url` 经 `src/utils/browserViewService.ts` 的私有 `run(command, args)` 动态调用（`invoke(command, …)`，命令名不是字面量），脚本的字面量正则扫不到，已人工补录；`browser_set_skland_session` 的调用方是 `src/utils/sklandWebAuthService.ts`。
 
@@ -153,6 +153,8 @@
 | `launcher_get_announcements` | [src-tauri/src/commands/launcher.rs:519](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `launcher_get_background_image` | [src-tauri/src/commands/launcher.rs:541](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `launcher_get_banners` | [src-tauri/src/commands/launcher.rs:508](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
+| `launcher_get_game_bulletin_detail` | [src-tauri/src/commands/launcher.rs:551](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
+| `launcher_get_game_bulletins` | [src-tauri/src/commands/launcher.rs:541](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `launcher_get_disk_space` | [src-tauri/src/commands/launcher.rs:836](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `launcher_get_game_playtime` | [src-tauri/src/commands/launcher.rs:1082](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `launcher_get_notice_content` | [src-tauri/src/commands/launcher.rs:530](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |

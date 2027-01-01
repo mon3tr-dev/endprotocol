@@ -536,6 +536,27 @@ pub async fn launcher_get_notice_content(
     svc.get_notice_content(&ch).await
 }
 
+/// 获取终末地游戏内公告列表（game-hub bulletin，聚合 type=0 与 type=1）
+#[tauri::command]
+pub async fn launcher_get_game_bulletins(
+    service: tauri::State<'_, Arc<GameLauncherService>>,
+    channel: String,
+) -> Result<Vec<GameBulletinItem>, String> {
+    let ch = parse_channel(&channel)?;
+    service.get_game_bulletins(&ch).await
+}
+
+/// 获取终末地游戏内公告详情（正文 HTML 已由后端清洗）
+#[tauri::command]
+pub async fn launcher_get_game_bulletin_detail(
+    service: tauri::State<'_, Arc<GameLauncherService>>,
+    cid: String,
+    channel: String,
+) -> Result<GameBulletinDetail, String> {
+    let ch = parse_channel(&channel)?;
+    service.get_game_bulletin_detail(&cid, &ch).await
+}
+
 /// 获取启动器背景媒体 URL
 #[tauri::command]
 pub async fn launcher_get_background_image(

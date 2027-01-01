@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { createMorphIcon } from "@/components/morph-icon";
 import { ChevronLeft, ChevronRight } from "lucide";
@@ -20,6 +20,7 @@ import { openInAppBrowser } from "@/stores/inAppBrowser";
 import { GameActionPanel } from "@/components/game-action-panel";
 import { GameSidebarRail } from "@/components/game-sidebar-rail";
 import { EndfieldScreenshotGallery } from "@/components/endfield-screenshot-gallery";
+import { GameBulletinPanel } from "@/components/game-bulletin-panel";
 import { getGame, getGameIds, subscribeGames } from "@/plugins/gameRegistry";
 import { hostApi } from "@/plugins/hostApi";
 import logger from "@/utils/logger";
@@ -168,7 +169,6 @@ export function GamePageContent({ game, data }: GamePageProps) {
   const { t } = useTranslation();
   const [bannerIndex, setBannerIndex] = useState(0);
   const [bannerHovered, setBannerHovered] = useState(false);
-  const [announcementTab, setAnnouncementTab] = useState(0);
   const bannerPrevRef = useRef<{ url: string; index: number } | null>(null);
   const [bannerDir, setBannerDir] = useState<1 | -1>(1);
   const [outgoingBanner, setOutgoingBanner] = useState<{
@@ -177,33 +177,11 @@ export function GamePageContent({ game, data }: GamePageProps) {
   } | null>(null);
 
   const banners = data.banners;
-  const announcements = data.announcements;
 
   // 列表换了游戏后，轮播下标可能越界，夹回合法范围
   useEffect(() => {
     setBannerIndex((i) => (banners.length === 0 ? 0 : i >= banners.length ? 0 : i));
   }, [banners.length]);
-
-  // 公告分类数也会变，选中的分类下标越界时夹回第一个
-  const announcementCategories = useMemo(
-    () => [...new Set(announcements.map((a) => a.category))],
-    [announcements],
-  );
-  useEffect(() => {
-    setAnnouncementTab((i) =>
-      announcementCategories.length === 0
-        ? 0
-        : i >= announcementCategories.length
-          ? 0
-          : i,
-    );
-  }, [announcementCategories.length]);
-
-  const activeAnnouncementCategory =
-    announcementCategories[announcementTab] || announcementCategories[0];
-  const filteredAnnouncements = announcements.filter(
-    (a) => a.category === activeAnnouncementCategory,
-  );
 
   // Banner 自动轮播（悬停时暂停）
   useEffect(() => {
@@ -373,52 +351,11 @@ export function GamePageContent({ game, data }: GamePageProps) {
               </div>
             )}
 
-            {/* Announcements — right side */}
-            {announcementCategories.length > 0 ? (
-              <div className="flex-1 flex flex-col min-w-0 overflow-hidden max-h-32 lg:max-h-none">
-                {/* Tabs */}
-                <div className="flex items-center gap-0 px-3 pt-2 shrink-0 overflow-x-auto scroll-touch [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                  {announcementCategories.map((cat, i) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => setAnnouncementTab(i)}
-                      className={`px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                        i === announcementTab
-                          ? "text-white border-b-2 border-white"
-                          : "text-white/50 hover:text-white/80"
-                      }`}
-                    >
-                      {cat}
-                    </button>
-                  ))}
-                </div>
-
-                {/* List */}
-                <div className="flex-1 px-3 pb-2 pt-1 space-y-0.5 overflow-y-auto scroll-touch">
-                  {filteredAnnouncements.slice(0, 6).map((item, i) => (
-                    <div
-                      key={i}
-                      onClick={() => {
-                        if (item.jump_url) openInAppBrowser(item.jump_url);
-                      }}
-                      className="flex items-center justify-between py-1.5 px-1 rounded-lg lg-hoverable-soft transition-colors cursor-pointer"
-                    >
-                      <span className="text-xs text-white/80 truncate mr-2">
-                        {item.title}
-                      </span>
-                      <span className="text-[10px] text-white/40 shrink-0">
-                        {item.date}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <div className="flex-1 flex items-center justify-center text-xs text-white/30">
-                {""}
-              </div>
-            )}
+            {/* Announcements — right side: in-game bulletins (default) or launcher announcements */}
+            <GameBulletinPanel
+              game={game}
+              launcherAnnouncements={data.announcements}
+            />
           </div>
 
           {/* Game action panel — right side (desktop) / below (mobile) */}

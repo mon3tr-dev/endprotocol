@@ -81,6 +81,7 @@ keyring = { version = "4.2", features = ["v1"] }
 endprotocol-cloud-plugin = { path = "../plugins/cloud/backend" }
 # 机密存储降级后端：AES-256-GCM 加密文件
 aes-gcm = { version = "0.11", features = ["alloc", "getrandom"] }
+ammonia = "4.2.9"
 
 [dev-dependencies]
 # 凭据库条目枚举（仅测试与运维工具使用）

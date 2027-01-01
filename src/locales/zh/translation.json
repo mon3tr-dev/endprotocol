@@ -1186,7 +1186,25 @@
     "verifying_patch": "正在校验补丁...",
     "cancelling": "正在取消...",
     "mode_skland": "森空岛",
-    "view_mode_aria": "视图切换：数据 / 游戏 / 森空岛"
+    "view_mode_aria": "视图切换：数据 / 游戏 / 森空岛",
+    "bulletin": {
+      "source_ingame": "游戏内",
+      "source_launcher": "启动器",
+      "tab_events": "活动",
+      "tab_news": "新闻",
+      "tab_updates": "公告",
+      "loading": "加载中…",
+      "load_failed": "游戏内公告加载失败",
+      "retry": "重试",
+      "empty": "暂无游戏内公告",
+      "open_web": "打开官方公告页",
+      "open_link": "前往相关网页",
+      "prev": "上一条",
+      "next": "下一条",
+      "pin_badge": "焦点",
+      "position": "{{current}} / {{total}}",
+      "image_link_hint": "点击图片前往活动页面"
+    }
   },
   "todo_page": {
     "title": "待办事项",
