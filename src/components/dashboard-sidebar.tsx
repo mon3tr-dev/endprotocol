@@ -36,6 +36,7 @@ import {
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  StoreIcon,
   SwitchIcon,
 } from "@/components/ui/app-icon";
 import AccountSwitchModal from "./account-switch-modal";
@@ -615,7 +616,22 @@ export const Sidebar = ({
           categoryEn: "Navigation",
           categoryZh: "导航",
         },
-
+        {
+          id: "nav-marketplace",
+          title: t("sidebar.marketplace"),
+          titleEn: "Plugin Marketplace",
+          titleZh: "插件市场",
+          description:
+            i18n.language === "zh"
+              ? "浏览并安装社区插件"
+              : "Browse and install community plugins",
+          descriptionEn: "Browse and install community plugins",
+          descriptionZh: "浏览并安装社区插件",
+          path: "/marketplace",
+          category: i18n.language === "zh" ? "导航" : "Navigation",
+          categoryEn: "Navigation",
+          categoryZh: "导航",
+        },
 
         // Dashboard page content
         {
@@ -1135,6 +1151,12 @@ export const Sidebar = ({
         icon: DeveloperIcon,
       });
     }
+
+    items.push({
+      label: t("sidebar.marketplace"),
+      href: "/marketplace",
+      icon: StoreIcon,
+    });
 
     items.push({
       label: t("sidebar.plugins"),

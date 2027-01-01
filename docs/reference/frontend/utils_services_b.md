@@ -1134,3 +1134,17 @@ Feed 图片下载（原图保存到指定文件夹）的前端服务。
 - 调用方仅 `src/components/in-app-browser.tsx`：在 `browser://page-load` 的 `finished` 分支里按 `payload.url` 判定森空岛地址后调用，并用 `sklandInjectedRef` 记住已处理的 label，**每个原生实例只试一次**（后端的值比对再兜一层）。地址判定与注入是两件事：`isSklandWebUrl` 给组件用作触发条件，不注入非森空岛地址。
 - 引导预览（离线快照，`isGuidePreviewActive()`）期间不注入：没有真实账户，也不该为此联网。
 - 非 Windows 平台若 wry 不支持 cookie 回读则整条链路按失败降级为未登录打开；注入是便利特性，不能变成打不开网页的理由。
+
+## `src/utils/marketplaceService.ts`
+**职责**：插件市场公开 API（`https://marketplace.msk-network.cn/api`）的客户端封装与类型定义；供 `src/pages/marketplace.tsx` 使用，页面不直接散写 `fetch`。失败不抛异常，统一返回 `{ ok: false, error }` 以便页面展示重试入口。
+**导出**：`MARKETPLACE_ORIGIN`、`LocalizedText`、`MarketplaceVersion`、`MarketplaceImage`、`MarketplacePackage`、`MarketplaceListResult`、`absoluteMarketplaceUrl`、`fetchMarketplacePackages`。
+**主要依赖**：`@/utils/logger`（`warn`）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `MARKETPLACE_ORIGIN` | :4 | 市场平台根地址 `https://marketplace.msk-network.cn`（公开只读 API） |
+| `MarketplacePackage`（interface） | :33 | 市场包条目：`id`、`name` / `description`（`LocalizedText`）、`iconUrl`、`coverUrl: string \| null`（必填封面，平台相对路径）、`images: MarketplaceImage[]`、`homepage`、`category`、`downloads`、`owner`、`latest`（version / size / sha256 / changelog / publishedAt / 相对 `downloadUrl`）、可选 `versions[]`、`readme?`、时间字段 |
+| `absoluteMarketplaceUrl(url)` | :64 | `null`/空返回 `null`；已是 `http(s)://` 原样返回；否则拼 `MARKETPLACE_ORIGIN` + 路径（用于封面 / 配图 / 下载 / 主页链接） |
+| `fetchMarketplacePackages({ query?, category?, sort? })` | :75 | `GET /api/packages`（默认 `sort=updated`）；成功返回 `{ ok: true, packages }`，非 2xx 返回 `{ ok: false, error: "HTTP <status>" }`，网络异常经 `logger.warn` 后返回 `{ ok: false, error }`。页面一次拉全量后在客户端做分类 / 搜索过滤 |
+
+**备注**：市场平台本体在独立仓库 `endprotocol-marketplace`；封面与配图由平台 `/api/packages/:id/cover`、`/api/packages/:id/images/:imageId` 提供（R2 直出、长缓存）；安装链路见 [plugin_sandbox.md](plugin_sandbox.md) §5。

@@ -43,7 +43,6 @@ import {
 } from "@/components/ui/app-icon";
 import { cn } from "@/lib/utils";
 import { PluginReadme } from "@/components/plugin-readme";
-import { PluginMarketplace } from "@/components/plugin-marketplace";
 import {
   checkPluginUpdate,
   disablePlugin,
@@ -576,17 +575,6 @@ export default function PluginsPage() {
             </code>
           </div>
         </GlassCard>
-
-        {/* 插件市场（在线平台） */}
-        <PluginMarketplace
-          installedIds={infos
-            .filter((info) => !info.id.startsWith("__invalid__:"))
-            .map((info) => info.id)}
-          onChanged={async () => {
-            await refreshExternalPlugins();
-            await loadDir();
-          }}
-        />
 
         {/* 插件列表 */}
         {infos.length === 0 ? (

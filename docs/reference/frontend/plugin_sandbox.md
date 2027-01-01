@@ -101,15 +101,20 @@
 - 内置更新同样支持 `checkPluginUpdate` / `updatePlugin` / `maybeCheckDueUpdates`，检查 URL 可回退随包清单的 `update.url`；
 - 槽位注入（`app.global` / `attendance.page.actions` / `gacha.page.actions` / `settings.sections`）随插件事务注册，停用 / 重载 / 卸载时自动 dispose。
 
-## 5. 插件市场区块（marketplace）
+## 5. 插件市场页（marketplace）
 
-### `src/components/plugin-marketplace.tsx`
+### `src/pages/marketplace.tsx`（路由 `/marketplace`）
 
-**职责**：`/plugins` 页内嵌的在线插件市场区块。从 `https://marketplace.msk-network.cn/api/packages`（公开只读 API，直接 `fetch`，Webview origin 在平台 `ALLOWED_ORIGINS` 白名单内）拉取插件列表，带 250ms 防抖搜索（客户端本地过滤）与手动刷新；每个条目展示图标 / 名称 / 简介 / 最新版本 / 作者 / 下载量，已安装插件显示「已安装」徽标。
+**职责**：独立插件市场页面（不再内嵌在 `/plugins` 页；侧边栏底部导航「插件市场」与侧边栏搜索目录 `nav-marketplace` 进入，`/marketplace` 已加入 `App.tsx` 的 `ROUTES` 恢复白名单）。页面形态参考 Qoder 插件市场：页头（标题、简介、搜索框、刷新、网页版）+ 左侧分类栏（全部插件 / 已安装 / 按分类聚合，带数量；窄屏为横向分类条）+ 主区 16:9 封面卡片网格（分类徽标、已安装徽标、图标、名称、作者、简介、下载量、安装按钮 / 已安装 Chip）+ 点击卡片进入详情视图（返回、封面与配图缩略图切换画廊、名称 / 标识 / 作者 / 描述、下载量 / 最新版本 / 更新时间统计、安装按钮、项目主页、README（`PluginReadme` 渲染）、版本历史、插件信息、安装说明、网页版链接）。数据经 `src/utils/marketplaceService.ts` 从 `https://marketplace.msk-network.cn/api/packages`（公开只读）拉取；列表响应已含 `readme` / `versions` / `coverUrl` / `images`，无需额外请求。
 
 | 导出 | 位置 | 说明 |
 | --- | --- | --- |
-| `PluginMarketplace` | 组件 | Props：`installedIds: string[]`（已安装插件 id，用于标记）、`onChanged: () => Promise<void>`（安装成功后由父组件刷新列表）；`src/pages/plugins.tsx` 传入并放在插件目录卡片之后 |
-| `MarketplacePackage` | 类型 | 市场条目（id / name / description / iconUrl / downloads / owner / latest，`latest.downloadUrl` 为平台相对路径，安装时拼接 `MARKETPLACE_ORIGIN` 成绝对 HTTPS URL） |
+| `default MarketplacePage` | 组件 | 状态：`items` / `loading` / `refreshing` / `error` / `query` / `collection`（`all` \| `installed` \| `category:<分类>`）/ `selectedId` / `activeMedia` / `installingId`；已安装列表来自 `usePluginInfos()`；分类与搜索均在客户端本地过滤（一次拉全量，按 `sort=updated`）；`selectedId` 命中包时渲染详情视图，否则列表视图 |
 
-**安装链路**：第三方风险确认弹窗（复用 `plugins.third_party_warning_*`）→ `installPluginFromUrl(pkg.id, zipUrl, pkg.latest.sha256)`（后端 `plugin_install_url`，SHA-256 校验）→ `refreshExternalPlugins()` + `onChanged()` → 成功 / 失败均经 `addMessage` 提示；请求带 `requestRef` 防竞态，fetch 失败经 `logger.warn` 记录并内联展示重试按钮。市场平台本体为独立仓库 `endprotocol-marketplace`（`F:/endprotocol-marketplace`，Cloudflare Workers + D1 + R2），其 `update.json` 端点与客户端更新器契约见 `src/plugins/types.ts` 的 `PluginUpdateMeta`。
+**安装链路**：第三方风险确认弹窗（复用 `plugins.third_party_warning_*` / `plugins.cancel`）→ `installPluginFromUrl(pkg.id, zipUrl, pkg.latest.sha256)`（后端 `plugin_install_url`，SHA-256 校验；`downloadUrl` 经 `absoluteMarketplaceUrl` 拼成绝对 HTTPS URL）→ `refreshExternalPlugins()` 刷新 `usePluginInfos()` 订阅 → 成功 / 失败均经 `addMessage` 提示，失败同时 `logger.warn` 记录。已知分类 `plugin/game/tool/theme/service` 用 `marketplace.categories.*` 文案，其余分类原样显示。
+
+### `src/utils/marketplaceService.ts`
+
+**职责**：市场公开 API 的客户端封装与类型定义（页面不直接散写 `fetch`）。**导出**：`MARKETPLACE_ORIGIN`（`https://marketplace.msk-network.cn`）、`LocalizedText`、`MarketplaceVersion`、`MarketplaceImage`、`MarketplacePackage`（含 `coverUrl: string | null`、`images[]`、`latest`、`versions?`、`readme?`）、`MarketplaceListResult`（`{ ok: true; packages }` \| `{ ok: false; error }`）、`absoluteMarketplaceUrl(url)`（相对路径拼平台域名，已是 http(s) 原样返回）、`fetchMarketplacePackages({ query?, category?, sort? })`（`GET /api/packages`；失败不抛异常，`logger.warn` 后返回 `{ ok: false, error }`）。
+
+**平台契约**：市场平台本体为独立仓库 `endprotocol-marketplace`（`F:/endprotocol-marketplace`，Cloudflare Workers + D1 + R2）；插件包**必须上传封面**（创建接口为 multipart 且 `cover` 必填），可选最多 6 张展示配图，封面 / 配图由平台 `/api/packages/:id/cover` 与 `/api/packages/:id/images/:imageId` 从 R2 直出；`update.json` 端点与客户端更新器契约见 `src/plugins/types.ts` 的 `PluginUpdateMeta`。

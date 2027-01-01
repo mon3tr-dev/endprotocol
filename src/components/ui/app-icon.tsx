@@ -44,6 +44,7 @@ import {
   LogIn,
   Server,
   CircleCheck,
+  Store,
 } from "lucide";
 import { createMorphIcon } from "@/components/morph-icon";
 import clsx from "clsx";
@@ -77,6 +78,7 @@ export const LogOutIcon = createMorphIcon(LogOut);
 export const LogInIcon = createMorphIcon(LogIn);
 export const ServerIcon = createMorphIcon(Server);
 export const CircleCheckIcon = createMorphIcon(CircleCheck);
+export const StoreIcon = createMorphIcon(Store);
 
 /* ---------- 媒体查看器用（图片放大 / 旋转 / 翻页） ----------
  *

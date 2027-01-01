@@ -40,7 +40,7 @@
 - **369-460 行**：选中账户加载与同步——`Promise.all([getSelectedAccount(), getAccounts()])` 并按 id 匹配；订阅 `accountAvailability` 状态并在账户数据不可用时置 `accountUnavailable`（侧边栏显示「账号不可用 / 重新登录」并跳转 `/account`）；监听 `accountChanged`（重读配置 `refresh_on_account_switch`）、`manualRefresh`（`detail.count` 上限 5，置骨架屏 300ms 后复位）。409-432 行的 effect 依赖 `guidePreviewActive`：预览开启时加载示例账户，关闭后重新加载真实账户。
 - **463-810 行**：`getAllSearchableContent`（`useMemo`，依赖 `t`/`i18n.language`）——硬编码的可检索条目表（导航项、仪表板块、设置块、开发者项），每条含中英双语 title/description/category 与可选 `elementId`。
 - **813-1017 行**：`searchResults` 匹配（当前语言 → 备选语言，标注 `matchedLang`/`matchedText`）、`Cmd/Ctrl+K` 聚焦、点击外部/滚动关闭、键盘导航、选中项 `scrollIntoView`、`handleSelectResult`、`highlightMatch`。
-- **1019-1043 行**：`bottomItems`（`useMemo`）——账户项固定；`developerMode` 为真时插入开发者项；最后追加设置项。
+- **1138-1175 行**：`bottomItems`（`useMemo`）——账户项固定；`developerMode` 为真时插入开发者项；随后是插件市场（`/marketplace`，`StoreIcon`）与插件（`/plugins`）入口；最后追加设置项。
 - **1045-1049 行**：派生 `tabsHidden = isDashboardCollapsed || collapsed`；渲染起点 `<aside key={themeChangeKey}>`。
 - **1052-1113 行**：账户卡片区三态：骨架屏 / 已选账户（头像、昵称、`Lv.`、`resolveServerLabel` 服务器、森空岛 userId、hover 切换按钮）/ 未选择占位。
 - **1115-1330 行**：搜索区，**被 `{false && ...}` 硬关闭**（输入框、清除按钮、⌘K 提示、`createPortal` 下拉、分组渲染、快捷键页脚）——死代码保留。
@@ -49,7 +49,7 @@
   - `characters`/`medals`/`attendance`/`gacha`/`todo`/`domain`/`spaceship`（1677-2085）：结构相同，`onClick={(e) => void handleNavClick(e, "/xxx")}`。
 - **2090-2135 行**：`CardContextMenu`（标签页右键）——`edit` 打开编辑器；`delete` 确认后 `removeTab` + `deleteTabSnapshotFile`（清理快照文件，2127）+ 派发 `tabsChanged`。
 - **2138-2158 行**：`TabEditorModal`——`onSave` 按是否在编辑调用 `updateTab` 或 `addTab(name, icon, tags, defaultRoleId)`，随后刷新并派发 `tabsChanged`。
-- **页脚**（约 2599-2800 行）：**展开态**两行——第一行 `bottomItems`（账户 / 开发者 / 插件 / 设置）收成与 GitHub 外链、`ThemeSwitch` 并列的小圆钮（`p-2 rounded-full`，16px 图标，`title`/`aria-label` 为条目名，激活项 `text-foreground`，设置项保留 `data-guide="settings-entry"`，`gap-0.5` + `flex-wrap` 兼容开发者模式多出的一项）；第二行 `KoFiButton`（Ko-fi 赞助徽标，链接 `https://ko-fi.com/mon3tr111`）+ 右侧折叠按钮。**折叠态**只留两个居中纵排按钮：`⋯`（`MorphIcon(Ellipsis)`，悬停/聚焦/点击打开右侧 flyout）与展开按钮；flyout 通过 `createPortal` 挂到 `body`（侧栏外层 `overflow-hidden` 会裁切），`fixed` 定位在折叠轨道右侧 8px、底边对齐 `⋯` 按钮，内容为完整底部导航列表（图标 + 文字）+ 分隔线 + GitHub / `ThemeSwitch` + `KoFiButton`；移出触发按钮/ flyout 有 160ms 延时关闭，`Esc` 或点击外部关闭，侧栏展开时自动关闭。原 `LanguageSwitch` 已从页脚移除（语言切换保留在设置页「通用」卡与首次启动 OOBE）。
+- **页脚**（约 2599-2800 行）：**展开态**两行——第一行 `bottomItems`（账户 / 开发者 / 插件市场 / 插件 / 设置）收成与 GitHub 外链、`ThemeSwitch` 并列的小圆钮（`p-2 rounded-full`，16px 图标，`title`/`aria-label` 为条目名，激活项 `text-foreground`，设置项保留 `data-guide="settings-entry"`，`gap-0.5` + `flex-wrap` 兼容开发者模式多出的一项）；第二行 `KoFiButton`（Ko-fi 赞助徽标，链接 `https://ko-fi.com/mon3tr111`）+ 右侧折叠按钮。**折叠态**只留两个居中纵排按钮：`⋯`（`MorphIcon(Ellipsis)`，悬停/聚焦/点击打开右侧 flyout）与展开按钮；flyout 通过 `createPortal` 挂到 `body`（侧栏外层 `overflow-hidden` 会裁切），`fixed` 定位在折叠轨道右侧 8px、底边对齐 `⋯` 按钮，内容为完整底部导航列表（图标 + 文字）+ 分隔线 + GitHub / `ThemeSwitch` + `KoFiButton`；移出触发按钮/ flyout 有 160ms 延时关闭，`Esc` 或点击外部关闭，侧栏展开时自动关闭。原 `LanguageSwitch` 已从页脚移除（语言切换保留在设置页「通用」卡与首次启动 OOBE）。
 - **2225 行附近**：`AccountSwitchModal`。
 - **折叠（`collapsed`）**：账户卡片收缩为居中小头像（`AccountAvatar size` `md`→`sm`、外层 `px-3`→`px-[7px]`、卡片 `p-2`→`p-[5px]`、始终 `w-full`，过渡连续不跳变），文字/切换按钮 `max-w-0 + opacity-0` 隐藏；主导航与页脚项 `justify-center` 仅图标；`GripHandle` 与仪表板标签列表隐藏；页脚折叠为「`⋯` + 展开」两个居中按钮（`⋯` 的 flyout 承载全部隐藏内容）。所有过渡统一 `duration-300 ease-out`。
 - **移动端适配**：

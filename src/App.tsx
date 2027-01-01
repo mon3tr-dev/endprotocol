@@ -33,6 +33,7 @@ const RecruitmentPage = lazy(() => import("@/pages/recruitment"));
 const BuildingPage = lazy(() => import("@/pages/building"));
 const GameDataPage = lazy(() => import("@/pages/game-data"));
 const PluginsPage = lazy(() => import("@/pages/plugins"));
+const MarketplacePage = lazy(() => import("@/pages/marketplace"));
 
 const ROUTES = [
   "/",
@@ -50,6 +51,7 @@ const ROUTES = [
   "/game-data",
   "/developer",
   "/plugins",
+  "/marketplace",
 ];
 
 function RouteRestore() {
@@ -297,6 +299,14 @@ function App({ needsOobe = false, needsGuide = false }: AppProps) {
             </DashboardLayout>
           }
           path="/plugins"
+        />
+        <Route
+          element={
+            <DashboardLayout>
+              <MarketplacePage />
+            </DashboardLayout>
+          }
+          path="/marketplace"
         />
         {/* 插件贡献的数据栏目页面（动态路由，热插拔即时生效） */}
         {pluginPages.map((page) => (

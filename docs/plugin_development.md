@@ -31,7 +31,7 @@ EndProtocol 的插件系统参考 Cordis / DeepSeek Harness 的「一切皆插�
 | 页面宿主 | `src/components/plugin-page-host.tsx`、`plugin-slot.tsx`、`plugin-error-boundary.tsx` | 渲染插件页面 / 槽位并隔离错误 |
 | 插件游戏面板 | `src/components/plugin-game-action-panel.tsx` | 插件游戏的 HUD 原生操作面板 |
 | 管理界面 | `src/pages/plugins.tsx`（路由 `/plugins`） | 安装、启停、重载、卸载、查看错误（内置 / 外部插件分栏展示），页内嵌在线插件市场区块 |
-| 插件市场区块 | `src/components/plugin-marketplace.tsx` | 从 marketplace.msk-network.cn 拉取公开插件列表，支持搜索与一键安装（zip 下载 → SHA-256 校验 → `plugin_install_url` 热安装）；安装前复用第三方风险确认弹窗 |
+| 插件市场页 | `src/pages/marketplace.tsx`（路由 `/marketplace`） | 独立页面（仿 Qoder 插件市场：左侧分类栏 / 搜索 / 16:9 封面卡片 / 详情与配图画廊 / 一键安装）；数据经 `src/utils/marketplaceService.ts` 拉取，安装走 zip 下载 → SHA-256 校验 → `plugin_install_url` 热安装，安装前复用第三方风险确认弹窗；`/plugins` 页不再内嵌市场 |
 | 示例插件 | `examples/plugins/sample-game/` | 页面 + 游戏 + 槽位完整示例 |
 
 插件目录：`<app_data_dir>/plugins/<plugin-id>/`（应用内「插件」页可一键打开）。

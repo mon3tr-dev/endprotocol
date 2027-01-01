@@ -49,12 +49,12 @@
 ## `src/App.tsx`
 **职责**：定义应用的路由表（全部包在 `DashboardLayout` 中），并初始化待办列表/每日重置调度；同时挂载路由恢复（记住/还原 `last_route`）与更新检查副作用。首次启动且未完成 OOBE 时（`needsOobe`）先单独渲染 `OobeFlow` 全窗口引导，完成后才挂载 `RouteRestore`/`UpdateChecker`/`AppGuide`/`Routes` 与待办初始化；引导未完成时（`needsGuide`）在 OOBE 完成切回主界面前先开启 `guidePreview` 示例预览；`AppGuide` 在主界面首次进入时播放一次蒙版高亮引导；`App` 同时监听 `OOBE_REPLAY_EVENT`（`replayOobe`），供开发者页重新进入 OOBE。各页面通过 `React.lazy` + 动态 `import()` 按路由分包加载（页面加载态由 `DashboardLayout` 内的 `Suspense` 承载）。
 **导出**：`AppProps`（App.tsx:80-85）、`export default App`（App.tsx:87-232）。
-**主要依赖**：`react`（lazy/useState/useEffect/useRef）、`react-router-dom`（Route/Routes/useLocation/useNavigate）、动态导入的页面组件 `@/pages/{dashboard,settings,developer,account,characters,medals,attendance,gacha-records,todo,domain,spaceship,recruitment,building,game-data,plugins}`（云端签到页由内置插件动态注册）、`@/layouts/dashboard`、`@/components/oobe-flow`（`OobeFlow`）、`@/components/app-guide`（`AppGuide`）、`@/utils/configService`（getConfig/setConfig）、`@/utils/oobe`（`OOBE_REPLAY_EVENT`）、`@/utils/updateService`（checkAndNotify）、`@/stores/todoStore`（ensureTodoLoaded）、`@/stores/guidePreview`（setGuidePreviewActive）。
+**主要依赖**：`react`（lazy/useState/useEffect/useRef）、`react-router-dom`（Route/Routes/useLocation/useNavigate）、动态导入的页面组件 `@/pages/{dashboard,settings,developer,account,characters,medals,attendance,gacha-records,todo,domain,spaceship,recruitment,building,game-data,plugins,marketplace}`（云端签到页由内置插件动态注册）、`@/layouts/dashboard`、`@/components/oobe-flow`（`OobeFlow`）、`@/components/app-guide`（`AppGuide`）、`@/utils/configService`（getConfig/setConfig）、`@/utils/oobe`（`OOBE_REPLAY_EVENT`）、`@/utils/updateService`（checkAndNotify）、`@/stores/todoStore`（ensureTodoLoaded）、`@/stores/guidePreview`（setGuidePreviewActive）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `ROUTES` | App.tsx:38-55 | 白名单路由数组 `["/", "/settings", "/account", "/characters", "/medals", "/attendance", "/gacha", "/todo", "/domain", "/spaceship", "/recruitment", "/building", "/game-data", "/developer", "/plugins"]`，用于校验可恢复路径（另允许插件页面路径 `getPluginPageByPath`） |
-| `DashboardPage`…`PluginsPage` | App.tsx:21-35 | 由 `React.lazy(() => import("@/pages/..."))` 创建的路由级懒加载组件（不含云端签到，后者由内置插件 `cloud` 动态注册），仅在访问对应路由时拉取分包 |
+| `ROUTES` | App.tsx:38-56 | 白名单路由数组 `["/", "/settings", "/account", "/characters", "/medals", "/attendance", "/gacha", "/todo", "/domain", "/spaceship", "/recruitment", "/building", "/game-data", "/developer", "/plugins", "/marketplace"]`，用于校验可恢复路径（另允许插件页面路径 `getPluginPageByPath`） |
+| `DashboardPage`…`MarketplacePage` | App.tsx:21-36 | 由 `React.lazy(() => import("@/pages/..."))` 创建的路由级懒加载组件（不含云端签到，后者由内置插件 `cloud` 动态注册），仅在访问对应路由时拉取分包 |
 | `RouteRestore` | App.tsx:44-65 | 无 UI 组件。首次 effect 读取 `last_route`，若在白名单内且与当前路径不同则 `navigate(savedPath, { replace: true })`；`restored` ref 防止恢复前就覆盖保存；路径变化后写回 `setConfig("last_route", pathname)` |
 | `UpdateChecker` | App.tsx:67-77 | 无 UI 组件。用 `notified` ref 保证 `checkAndNotify()` 仅执行一次 |
 | `AppProps`（export） | App.tsx:80-85 | `{ needsOobe?: boolean; needsGuide?: boolean }`——未完成 OOBE / 未完成蒙版引导标记，默认均为 `false` |
@@ -78,10 +78,11 @@
 | 路由 `/building` | App.tsx:195-202 | `DashboardLayout` 包 `BuildingPage`（`@/pages/building`，基地数据独立页面，仅明日方舟） |
 | 路由 `/game-data` | App.tsx:203-210 | `DashboardLayout` 包 `GameDataPage`（`@/pages/game-data`，游戏数据独立页面，仅明日方舟；页面专属、无卡片） |
 | 路由 `/developer` | App.tsx:294-301 | `DashboardLayout` 包 `DeveloperPage` |
-| 路由 `/plugins` | App.tsx:302-309 | `DashboardLayout` 包 `PluginsPage` |
+| 路由 `/plugins` | App.tsx:294-301 | `DashboardLayout` 包 `PluginsPage` |
+| 路由 `/marketplace` | App.tsx:302-309 | `DashboardLayout` 包 `MarketplacePage`（`@/pages/marketplace`，独立插件市场页） |
 
 **备注**：
-- 路由表（path → 页面）：`/`→dashboard、`/settings`→settings、`/account`→account、`/characters`→characters、`/medals`→medals、`/attendance`→attendance、`/gacha`→gacha-records、`/todo`→todo、`/domain`→domain、`/spaceship`→spaceship、`/recruitment`→recruitment、`/building`→building、`/game-data`→game-data、`/developer`→developer、`/plugins`→plugins；插件贡献的数据栏目页面（含内置插件 `cloud` 的 `/cloud`）动态注册，未知路径由 `UnknownRouteFallback` 处理。
+- 路由表（path → 页面）：`/`→dashboard、`/settings`→settings、`/account`→account、`/characters`→characters、`/medals`→medals、`/attendance`→attendance、`/gacha`→gacha-records、`/todo`→todo、`/domain`→domain、`/spaceship`→spaceship、`/recruitment`→recruitment、`/building`→building、`/game-data`→game-data、`/developer`→developer、`/plugins`→plugins、`/marketplace`→marketplace；插件贡献的数据栏目页面（含内置插件 `cloud` 的 `/cloud`）动态注册，未知路径由 `UnknownRouteFallback` 处理。
 - 配置键 `last_route` 由 `RouteRestore` 读写；`ROUTES` 与上述路径必须同步维护。
 - 分包策略：页面为路由级懒加载（`React.lazy`），页面 `Suspense` 边界位于 `layouts/dashboard.tsx` 的 `<main>` 内，因此切换页面时侧边栏/标题栏保持挂载；第三方库由 `vite.config.ts` 的 `rolldownOptions.output.codeSplitting.groups` 拆分为 `vendor-react`/`vendor-echarts`/`vendor-zrender`/`vendor-i18n`/`vendor-ui`/`vendor-dnd`/`vendor-tauri` 等 chunk。
 - 分包约束：这些 chunk 之间不得存在回边，包归属用「包根锚定」判定（不能用宽泛子串匹配，它会命中 `@radix-ui/react-dom`）。出现 `Circular chunk:` 时 Rolldown 会重排模块顶层声明，导致 React 工厂变量在其模块求值前被写入、前端在 `main.tsx` 之前抛错，Splash 永远停在「正在启动…」——该症状只在 Linux 发行版复现。
