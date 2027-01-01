@@ -120,8 +120,7 @@ impl GameLauncherService {
         Ok(parts.announcements)
     }
 
-    /// 获取启动器公告内容（Banner + 公告合并返回）
-
+    /// 通过渠道代理批量转发 Web 请求
     pub(super) async fn batch_proxy_web_raw(
         &self,
         channel: &GameChannel,
