@@ -20,14 +20,17 @@
 | `likeFeedback` / `collectFeedback` / `followFeedback` | 约 289 | 信息栏三个互动按钮的点击反馈（`useActionFeedback`，见 [entry_and_app.md](entry_and_app.md)）。光环只给视频浮层用，长条按钮上只有图标缩放 |
 | `overlayLikeFeedback` / `overlayCollectFeedback` | 约 783 | 视频浮层两个按钮的反馈，**与信息栏是两套独立状态**：位置互不相干，但 `FeedInfoPanel` 是本组件的子节点，共用一份 phase 会「点浮层、信息栏也跟着弹」 |
 | `FeedNextPreview` | 约 130 | 上滑联播的**下一条预览层**：封面 + 标题 + 作者/点赞/时间，**不挂播放器**（避免「划一下试试」也建一路 HLS）。只有当前是视频帖且有下一条时渲染 |
-| `FeedInfoPanel` | 约 220 | 作者 / 正文 / 互动合计 / 热评 / 评论区上方随内容滚动的评论输入框（`FeedCommentComposer`）+ 评论列表。**图文帖与视频帖共用一份实现**，只是摆放容器不同。2026-12 起作者行的按钮是**关注 / 已关注**（不再是「主页」），头像与昵称都可点进作者主页；帖子编辑/删除仅作者本人可用，其他作者的内容不渲染管理按钮。话题标签使用独立 `.lg-material` 玻璃胶囊；态度选择器整组使用单层玻璃面板，选项不再各自叠加模糊。正文卡里那行「态度」chip（点赞 / 爱你 / 加油…）已删。评论卡通过 `IntersectionObserver`（`COMMENT_VISIBILITY_MARGIN`）按视口内/外切换 `.lg-material` / `-flat` |
+| `FeedInfoPanel` | 约 220 | 作者 / 正文 / 互动合计 / 热评 / 评论区上方随内容滚动的评论输入框（`FeedCommentComposer`）+ 评论列表。**图文帖与视频帖共用一份实现**，只是摆放容器不同。2026-12 起作者行的按钮是**关注 / 已关注**（不再是「主页」），头像与昵称都可点进作者主页；帖子编辑/删除仅作者本人可用，其他作者的内容不渲染管理按钮。话题标签使用独立 `.lg-material` 玻璃胶囊；态度选择器整组使用单层玻璃面板，选项不再各自叠加模糊。正文卡里那行「态度」chip（点赞 / 爱你 / 加油…）已删。评论卡通过 `IntersectionObserver`（`COMMENT_VISIBILITY_MARGIN`）按视口内/外切换 `.lg-material` / `-flat`。**评论支持点赞与回复**（见下方 `toggleCommentLike` / `startReply`） |
+| `toggleCommentLike` / `commentLikeOverrides` | `FeedInfoPanel` 内 | 评论点赞：走 `set_skland_comment_like`（网页版 `web/v1/action/trigger|cancel`，action=11），**乐观更新 + 失败严格回滚**；本地覆盖表 `commentLikeOverrides`（`{liked, delta}`）不回写外层的列表快照，楼主评论与楼中楼子回复同一套按钮（实色/ghost 小按钮，不用 `.lg-control`，避免玻璃嵌套） |
+| `startReply` / `replyTarget` | `FeedInfoPanel` 内 | 评论回复：点「回复」进入回复模式并聚焦输入框。回复楼主 `parentId`=楼主评论、不带 @；回复楼中楼子回复 `parentId` 仍指楼主（网页版 level=2 一律挂楼主下），被回复人经 @ 提及表达。提交走 `FeedCommentComposer`（见下） |
 | `COMMENT_VISIBILITY_MARGIN` | 约 146 | `"20% 0px"`。评论卡按视口可见性分档的 `IntersectionObserver` 余量：视口内（含余量）给 `.lg-material`，视口外给 `-flat`；见下方档位表 |
 | `FeedDetailViewProps` | 约 703 | `entry`（已收窄为 `FeedEntry`，视图栈保证非空）等，见上 |
 | `FeedDetailView` | 约 757 | 取数（详情 + 第一页评论）、可写点赞/收藏/关注/评论状态、查看器与视频/图文形态切换、连播调度、上滑手势 |
 | `nextEntry` | 约 943 | `videoQueue[queueIndex + 1]`：上滑手势的目标。没有它时手势**不启用**（滑到一半去等接口只能弹回来） |
 | `postIndex` / `prevPost` / `nextPost` / `renderPostNavActions` | `postIndex` 在 `nextEntry` 之后 | 详情页内手动切上/下一条：队列取外层传入的 `postQueue`（首页推荐流 `entries`，不限视频帖），顶栏 `FeedViewHeader.actions` 渲染「上一篇 / 下一篇」两个按钮（不显示 `xx/xx` 计数，普通顶栏与视频悬浮顶栏各一份）；当前帖在 `postQueue` 中时显示，切换走 `onPostNavigate(entry, dir)`（外层写 `FeedView.switchDir` 并 `replaceTopEntry` 替换栈顶，`switchDir` 透传为 `switchDirection`）。已加载到底且 `postHasMore` 时「下一篇」仍可点，转调 `onPostLoadNext`（拉下一页 **10** 条后切到第一条新内容），期间 `postNextLoading` 显示转圈并禁用。与视频自动连播 `videoQueue` 相互独立 |
 | `swipe` | 约 956 | `useFeedSwipeAdvance({enabled, onAdvance})`。`enabled = canAutoAdvance && nextEntry && !commentsOpen`；`onAdvance` 复用 `advanceRef`，与「播完自动切」走同一条路径 |
-| `EntryPatch` | 约 42 | `{like?, collect?, commentDelta?}`：详情视图 → 列表的回写通道 |
+| `EntryPatch` | 约 42 | `{like?, collect?, commentDelta?, attitudeId?, oldAttitudeId?, unlike?}`：详情视图 → 列表的回写通道 |
+| `handleReplyPosted` | `FeedDetailView` 内（`handleCommentPosted` 之后） | 楼中楼回复提交成功后的刷新：总数与楼主评论的 `commentRts.commented` +1、展开该楼中楼并**强刷**（`get_skland_feed_comment_replies`，网页版 `comment/list-by-topic` `parentKind=comment`）；不重拉整个评论列表。经 `FeedInfoPanel.onReplyPosted` 接线 |
 | `postImageUrls` / `handleDownloadAllImages` | `FeedDetailView` 内 `galleryImages` 之后 | 汇总图集 `imageList` 与正文 `paragraphs` 内嵌图片块的 `image.url` 并按 URL 去重；按钮在舞台右下角单图下载钮左侧（仅非视频帖且 `postImageUrls.length > 1` 时渲染），调 `downloadImagesBatchToFolder`（后端再按文件名去重并跳过磁盘同名文件），结果经 `addMessage` 汇总（含「打开所在文件夹」动作），全失败走 `pushGlobalAlert` |
 | 手动切条过渡与顶部加载条 | `switchDirection` / `.feed-post-switch-next` / `.feed-post-switch-prev` / `.feed-post-progress-bar` | `switchDirection` 存在时，顶栏保持锚定，主体行（媒体+信息栏）按方向做 `28px` 横向滑移 + 微缩放 + 淡入（`--lg-dur-base` / `--lg-ease-emphasized`，终态 `opacity:1` 不影响玻璃稳态）；`loading || postNextLoading` 期间在根容器 `top-0` 铺 `z-20` 的 `h-0.5` 不定态主色进度条，覆盖「拉下一页等待 + 详情/评论请求」两段空窗。自动连播/上滑切条不传 `switchDirection`，不播这套动画 |
 | `stageBackdrop` | 约 1174 | 舞台 mica 底色的 `--stage-*` 变量，由 `useStageBackdrop` 按**第一项媒体**（图或视频封面）算出。铺在**包住顶栏与舞台的那层 div**（约 1329）上，而不是只铺舞台 —— 视频帖的悬浮顶栏与浮层互动数字是舞台的**兄弟节点**，变量铺在舞台上它们读不到，会回落到 `:root` 的浅色兜底，表现就是「视频播放时顶部一条白色渐变条」。舞台那一层（约 1449）仍写一份，值相同。视频帖传 `forceDark` |
@@ -167,15 +170,15 @@
   - `prefers-reduced-motion` 下**直接出栈**，不留 260ms 的全透明死等；`closingRef` 挡同帧连点。
 
 ## `src/components/feed/feed-comment-composer.tsx`
-**职责**：详情页评论输入框（位于评论区上方、随内容滚动），支持小表情 / 大贴纸、图片上传与 @ 提及；提交走网页版 `submit_skland_web_comment`，按 v1 `format` + slices 序列化。
-**导出**：`FeedCommentComposer`（props: `userId` / `itemId` / `onPosted`）。
+**职责**：详情页评论输入框（位于评论区上方、随内容滚动），支持小表情 / 大贴纸、图片上传与 @ 提及；提交走网页版 `submit_skland_web_comment`，按 v1 `format` + slices 序列化。支持**楼中楼回复模式**：外层传入 `replyTarget` 时以 `level=2`、`parentId=楼主评论 id` 提交，被回复人经 @ 提及写进 `atSlice`（与独立评论页 `feed-web-comments` 同一套约定）；指示条可取消，提交成功后回调 `onPosted(replyParentId?)` 并触发 `onCancelReply`。
+**导出**：`FeedCommentComposer`（props: `userId` / `itemId` / `onPosted(replyParentId?)` / `replyTarget?` / `onCancelReply?`）。
 
 | 符号 | 说明 |
 |---|---|
 | `detectMentionQuery` | 从光标前文本识别 `@关键词`（关键词最多 15 字），驱动提及候选面板 |
 | `syncMention` / `insertMentionTrigger` / `pickMention` | 输入 `@` 或其按钮唤出候选；选中后写入 `@昵称 ` 并记录 `{uid, nickname}`，提交时由 `buildWebCommentDraft` 转 `atSlice` |
 | `upload` | `readLocalImageFile` + `uploadSklandImage`；仅 png/jpeg/webp/gif、单张 ≤15MB、最多 9 张，结果以缩略图 chip 展示可移除 |
-| `submit` | `buildWebCommentDraft`（文本 / 提及 / 小表情 `[​文案​]` / 大贴纸 `emoji` id / `imageListSlice`）→ `submitSklandWebComment`；成功后清空状态并 `onPosted()` 触发外层刷新 |
+| `submit` | `buildWebCommentDraft`（文本 / 提及 / 小表情 `[​文案​]` / 大贴纸 `emoji` id / `imageListSlice`；回复模式 `level=2` + 目标 @ 提及）→ `submitSklandWebComment`；成功后清空状态并 `onPosted(replyParentId?)` 触发外层刷新 |
 | 表情选择器 | 首次打开 `loadStickerEntries()` 拉清单；页签区分小表情（`data.emoji`）与贴纸（`data.list`），选中的资源以 chip 列在输入框上方 |
 
 ## `src/components/feed/feed-web-comments.tsx`

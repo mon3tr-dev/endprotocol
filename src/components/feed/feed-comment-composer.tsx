@@ -28,8 +28,16 @@ import {
 interface Props {
   userId: string;
   itemId: string;
-  /** 评论提交成功后通知外层刷新列表 / 计数 */
-  onPosted: () => void | Promise<void>;
+  /** 评论提交成功后通知外层刷新列表 / 计数；回复时带回楼主评论 id */
+  onPosted: (replyParentId?: string) => void | Promise<void>;
+  /**
+   * 回复目标（楼中楼）。给出时：
+   * - `parentId` 指向**楼主评论**（网页版 level=2 一律挂在楼主下，子回复归属靠 @ 提及表达）；
+   * - `mention` 是被回复人（回复楼中楼里的子回复时给，回复楼主本身不填）。
+   */
+  replyTarget?: { parentId: string; nickname: string; mention?: FeedCommentMention | null } | null;
+  /** 取消回复模式（指示条上的 × 与提交成功后都会触发） */
+  onCancelReply?: () => void;
 }
 
 const MENTION_RETRY_DEBOUNCE_MS = 180;
@@ -50,7 +58,7 @@ function detectMentionQuery(value: string, caret: number): { start: number; keyw
  * 小表情是 `textSlice` 的 `[​文案​]`，大贴纸是段落内的 `{type:"emoji", id}`，
  * `@` 是 `{type:"at", contentId}` + `atSlice`，图片是上传结果组成的 `imageListSlice`。
  */
-export function FeedCommentComposer({ userId, itemId, onPosted }: Props) {
+export function FeedCommentComposer({ userId, itemId, onPosted, replyTarget, onCancelReply }: Props) {
   const { t } = useTranslation();
   const [text, setText] = useState("");
   const [extras, setExtras] = useState<FeedCommentExtra[]>([]);
@@ -100,6 +108,11 @@ export function FeedCommentComposer({ userId, itemId, onPosted }: Props) {
     document.addEventListener("pointerdown", onPointerDown, true);
     return () => document.removeEventListener("pointerdown", onPointerDown, true);
   }, [picker]);
+
+  // 进入回复模式时把焦点带回输入框：点「回复」后直接可打字
+  useEffect(() => {
+    if (replyTarget) textRef.current?.focus();
+  }, [replyTarget]);
 
   useEffect(() => {
     if (!picker || catalog.length > 0 || catalogRequestedRef.current) return;
@@ -222,10 +235,16 @@ export function FeedCommentComposer({ userId, itemId, onPosted }: Props) {
     if (!trimmed && extras.length === 0 && images.length === 0) return;
     setBusy(true);
     setError("");
+    /*
+     * 回复模式：`level=2`、`parentId` 指向楼主评论；被回复人经 @ 提及写进
+     * `atSlice`（官方网页版同款，见 docs/feed_api.md §15.2）。
+     */
+    const target = replyTarget ?? null;
     const draft = buildWebCommentDraft({
-      parentId: itemId,
+      parentId: target?.parentId ?? itemId,
+      level: target ? 2 : 1,
       text: trimmed,
-      mentions,
+      mentions: target?.mention ? [target.mention, ...mentions] : mentions,
       extras,
       images,
     });
@@ -243,8 +262,9 @@ export function FeedCommentComposer({ userId, itemId, onPosted }: Props) {
     setMentionStart(null);
     setPicker(null);
     setBusy(false);
-    await onPosted();
-  }, [busy, extras, images, itemId, mentions, onPosted, t, text, uploading, userId]);
+    if (target) onCancelReply?.();
+    await onPosted(target?.parentId);
+  }, [busy, extras, images, itemId, mentions, onCancelReply, onPosted, replyTarget, t, text, uploading, userId]);
 
   const activePicker = picker ?? lastPickerRef.current;
   const visibleCatalog = useMemo(
@@ -302,6 +322,24 @@ export function FeedCommentComposer({ userId, itemId, onPosted }: Props) {
         </div>
       ) : null}
 
+      {/* 回复模式指示条：与独立评论页（feed-web-comments）同款交互 */}
+      {replyTarget ? (
+        <div className="flex items-center gap-1 rounded-lg bg-primary/[0.08] px-2 py-1 text-xs text-muted">
+          <span className="min-w-0 truncate">
+            {t("media_feed_page.web_replying_to", { name: replyTarget.nickname })}
+          </span>
+          <button
+            type="button"
+            onClick={onCancelReply}
+            aria-label={t("media_feed_page.web_cancel_reply")}
+            title={t("media_feed_page.web_cancel_reply")}
+            className="ml-auto inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-muted hover:bg-foreground/[0.06] hover:text-foreground"
+          >
+            <MorphIcon icon={X} size={12} />
+          </button>
+        </div>
+      ) : null}
+
       <div className="relative">
         <textarea
           ref={textRef}
@@ -323,7 +361,11 @@ export function FeedCommentComposer({ userId, itemId, onPosted }: Props) {
           onBlur={() => {
             window.setTimeout(() => setMentionOpen(false), 120);
           }}
-          placeholder={t("media_feed_page.comment_placeholder")}
+          placeholder={
+            replyTarget
+              ? t("media_feed_page.web_reply_placeholder", { name: replyTarget.nickname })
+              : t("media_feed_page.comment_placeholder")
+          }
           rows={2}
           maxLength={500}
           disabled={busy}

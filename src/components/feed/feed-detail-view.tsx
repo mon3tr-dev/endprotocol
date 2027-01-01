@@ -43,8 +43,13 @@ import {
   setSklandFeedCollect,
   setSklandUserFollow,
 } from "@/utils/feedService";
-import { deleteSklandItem, fetchSklandAttitudeConfig, setSklandFeedAttitude } from "@/utils/feedWebService";
-import type { FeedAttitudeOption } from "@/types/feedWeb";
+import {
+  deleteSklandItem,
+  fetchSklandAttitudeConfig,
+  setSklandCommentLike,
+  setSklandFeedAttitude,
+} from "@/utils/feedWebService";
+import type { FeedAttitudeOption, FeedCommentMention } from "@/types/feedWeb";
 import {
   commentBodyRuns,
   commentEntries,
@@ -292,6 +297,7 @@ function FeedInfoPanel({
   userId,
   itemId,
   onCommentPosted,
+  onReplyPosted,
   onOpenLink,
   onOpenImage,
   commentSort,
@@ -349,6 +355,11 @@ function FeedInfoPanel({
   userId: string;
   itemId: string;
   onCommentPosted: () => void;
+  /**
+   * 楼中楼回复提交成功。`commentId` 是楼主评论 id —— 本组件只回总数 +
+   * 计数，楼中楼明细由外层强刷（只有它持有 `repliesByParent`）。
+   */
+  onReplyPosted: (commentId: string) => void | Promise<void>;
   onOpenImage?: (image: FeedImage, origin?: DOMRect) => void;
   commentSort: FeedCommentSort;
   onCommentSortChange: (sort: FeedCommentSort) => void;
@@ -385,6 +396,87 @@ function FeedInfoPanel({
   const relative = useRelativeTime();
   const compact = useCompactCount();
   const authorId = entry.user?.id ?? entry.item.userId;
+
+  /*
+   * ---------- 评论的点赞与回复 ----------
+   *
+   * 与官方网页版一致：点赞走 `web/v1/action/trigger|cancel`（action=11），
+   * 回复走 `web/v1/comment/post`（level=2，挂在楼主评论下）。
+   *
+   * `comments` / `repliesByParent` 都在外层持有，这里只维护一份**本地覆盖表**：
+   * 点赞乐观更新写覆盖表，失败回滚；不改外层的列表快照。
+   */
+  const [commentLikeBusy, setCommentLikeBusy] = useState("");
+  const [commentActionError, setCommentActionError] = useState("");
+  const [commentLikeOverrides, setCommentLikeOverrides] = useState<
+    Record<string, { liked: boolean; delta: number }>
+  >({});
+  /** 回复目标：null = 直接评论内容；给出时以 level=2 提交 */
+  const [replyTarget, setReplyTarget] = useState<{
+    parentId: string;
+    nickname: string;
+    mention?: FeedCommentMention | null;
+  } | null>(null);
+
+  // 换内容时清掉上一条帖子的覆盖表与回复模式（评论区本身由外层重置）
+  useEffect(() => {
+    setCommentLikeOverrides({});
+    setCommentActionError("");
+    setCommentLikeBusy("");
+    setReplyTarget(null);
+  }, [itemId]);
+
+  const commentLikeState = (row: FeedCommentEntry) => {
+    const override = commentLikeOverrides[row.comment.id];
+    if (override) return override;
+    return { liked: Boolean(row.commentRelation?.like), delta: 0 };
+  };
+  const commentLikeCount = (row: FeedCommentEntry) =>
+    Math.max(0, (Number(row.commentRts.liked) || 0) + commentLikeState(row).delta);
+
+  /** 评论点赞：乐观更新 + 失败严格回滚（`relation` 只在列表快照里，接口不回新状态）。 */
+  const toggleCommentLike = async (row: FeedCommentEntry) => {
+    const id = row.comment.id;
+    if (commentLikeBusy) return;
+    const current = commentLikeState(row);
+    const next = !current.liked;
+    setCommentLikeBusy(id);
+    setCommentActionError("");
+    setCommentLikeOverrides((prev) => ({
+      ...prev,
+      [id]: { liked: next, delta: current.delta + (next ? 1 : -1) },
+    }));
+    const result = await setSklandCommentLike(userId, id, next);
+    if (!result.ok) {
+      setCommentLikeOverrides((prev) => ({
+        ...prev,
+        [id]: { liked: !next, delta: current.delta },
+      }));
+      setCommentActionError(`${t("media_feed_page.web_action_failed")} ${result.message}`);
+    }
+    setCommentLikeBusy("");
+  };
+
+  /**
+   * 进入回复模式。
+   *
+   * `root` 是楼主评论：回复楼主本身时 `parentId` = 楼主、不需要 @ 提及；
+   * 回复楼中楼里的子回复时 `parentId` 仍指楼主（网页版 level=2 一律挂在
+   * 楼主下），被回复人经 @ 提及表达 —— 与独立评论页同一套约定。
+   */
+  const startReply = (row: FeedCommentEntry, root?: FeedCommentEntry) => {
+    const rootId = root?.comment.id;
+    const nested = Boolean(rootId) && rootId !== row.comment.id;
+    setReplyTarget({
+      parentId: rootId ?? row.comment.id,
+      nickname: row.user.nickname,
+      mention: nested
+        ? { uid: row.comment.userId || row.user.id, nickname: row.user.nickname }
+        : null,
+    });
+    setCommentActionError("");
+  };
+
 
   /**
    * 评论卡的视口可见性判定（见 `COMMENT_VISIBILITY_MARGIN` 的注释）。
@@ -852,12 +944,16 @@ function FeedInfoPanel({
           </div>
         ) : null}
 
-        {/* 评论输入：随内容滚动，位于评论区上方；支持表情、图片与 @ 提及 */}
+        {/* 评论输入：随内容滚动，位于评论区上方；支持表情、图片与 @ 提及；点评论的「回复」进入楼中楼回复模式 */}
         <FeedCommentComposer
           key={itemId}
           userId={userId}
           itemId={itemId}
-          onPosted={onCommentPosted}
+          replyTarget={replyTarget}
+          onCancelReply={() => setReplyTarget(null)}
+          onPosted={(replyParentId) =>
+            replyParentId ? onReplyPosted(replyParentId) : onCommentPosted()
+          }
         />
 
         {/* 评论列表 */}
@@ -887,6 +983,11 @@ function FeedInfoPanel({
               ))}
             </div>
           </div>
+          {commentActionError ? (
+            <p role="alert" className="rounded-lg bg-danger/10 px-2.5 py-1.5 text-xs text-danger">
+              {commentActionError}
+            </p>
+          ) : null}
           {commentPage?.hasMore ? (
             <div className="flex justify-center">
               <GlassButton
@@ -935,8 +1036,9 @@ function FeedInfoPanel({
                *
                * ⚠️ 这里只有纯色/模糊两档，卡内**不要**再放 `.lg-control` 按钮
                * 或 `GlassButton`（非 ghost）：视口内的卡片本身已是玻璃宿主，
-               * 卡内再挂 blur 就是嵌套。以后给评论加「点赞/回复」按钮时，用实色
-               * 或 ghost。
+               * 卡内再挂 blur 就是嵌套。评论的「点赞/回复」按钮用**实色/ghost
+               * 小按钮**（hover 才上底色），与独立评论页（`feed-web-comments`）
+               * 同一套观感。
                */
               <div
                 key={comment.comment.id}
@@ -1002,6 +1104,33 @@ function FeedInfoPanel({
                             paragraphClassName="text-sm text-foreground/90"
                           />
                           <FeedCommentImages comment={reply.comment} />
+                          <div className="mt-0.5 flex items-center gap-1 text-[11px] text-muted">
+                            <button
+                              type="button"
+                              aria-pressed={commentLikeState(reply).liked}
+                              aria-label={t("media_feed_page.comment_like_action")}
+                              disabled={commentLikeBusy === reply.comment.id}
+                              onClick={() => void toggleCommentLike(reply)}
+                              className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 transition-colors hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-50 ${
+                                commentLikeState(reply).liked ? "text-primary" : ""
+                              }`}
+                            >
+                              <HeartIcon
+                                className={`h-3 w-3 ${
+                                  commentLikeState(reply).liked ? "fill-current" : ""
+                                }`}
+                              />
+                              {compact(commentLikeCount(reply))}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={t("media_feed_page.reply_action")}
+                              onClick={() => startReply(reply, comment)}
+                              className="rounded-md px-1.5 py-0.5 transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                            >
+                              {t("media_feed_page.reply_action")}
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -1023,17 +1152,39 @@ function FeedInfoPanel({
                       {t("media_feed_page.loading_comments")}
                     </p>
                   ) : null}
-                  <div className="mt-1 flex items-center gap-3 text-[11px] text-muted">
-                    <span className="inline-flex items-center gap-1">
-                      <HeartIcon className="h-3 w-3" />
-                      {compact(comment.commentRts.liked)}
-                    </span>
+                  <div className="mt-1 flex items-center gap-1 text-[11px] text-muted">
+                    <button
+                      type="button"
+                      aria-pressed={commentLikeState(comment).liked}
+                      aria-label={t("media_feed_page.comment_like_action")}
+                      title={t("media_feed_page.comment_like_action")}
+                      disabled={commentLikeBusy === comment.comment.id}
+                      onClick={() => void toggleCommentLike(comment)}
+                      className={`inline-flex items-center gap-1 rounded-md px-1.5 py-1 transition-colors hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-50 ${
+                        commentLikeState(comment).liked ? "text-primary" : ""
+                      }`}
+                    >
+                      <HeartIcon
+                        className={`h-3.5 w-3.5 ${
+                          commentLikeState(comment).liked ? "fill-current" : ""
+                        }`}
+                      />
+                      {compact(commentLikeCount(comment))}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={t("media_feed_page.reply_action")}
+                      onClick={() => startReply(comment)}
+                      className="rounded-md px-1.5 py-1 transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                    >
+                      {t("media_feed_page.reply_action")}
+                    </button>
                     {/*
                      * 评论的 IP 属地。官方页面在时间后面显示（「广西」「中国」…），
                      * 数据是 `comment.firstIpLocation`。
                      */}
                     {comment.comment.firstIpLocation ? (
-                      <span className="truncate">{comment.comment.firstIpLocation}</span>
+                      <span className="ml-auto truncate">{comment.comment.firstIpLocation}</span>
                     ) : null}
                   </div>
                 </div>
@@ -1599,6 +1750,48 @@ export function FeedDetailView({
     onEntryChanged(itemId, { commentDelta: 1 });
   }, [commentSort, itemId, onEntryChanged, userId]);
 
+  /**
+   * 楼中楼回复提交成功后的刷新（与 [`handleCommentPosted`] 同源，但不重拉
+   * 整个评论列表 —— 网页写接口只回 `{code:0}`，这里只做三件本地可验证的事：
+   * 总数 +1、楼主评论的回复计数 +1，以及**强刷**那条楼中楼（网页版
+   * `comment/list-by-topic`，`parentKind=comment`）。
+   */
+  const handleReplyPosted = useCallback(
+    async (commentId: string) => {
+      if (!itemId) return;
+      onEntryChanged(itemId, { commentDelta: 1 });
+      setComments((prev) =>
+        prev.map((entry) =>
+          entry.comment.id === commentId
+            ? {
+                ...entry,
+                commentRts: {
+                  ...entry.commentRts,
+                  commented: String((Number(entry.commentRts.commented) || 0) + 1),
+                },
+              }
+            : entry,
+        ),
+      );
+      setCommentPage((prev) => (prev ? { ...prev, total: prev.total + 1 } : prev));
+      setExpandedThreads((current) => {
+        const next = new Set(current);
+        next.add(commentId);
+        return next;
+      });
+      setRepliesLoading((current) => new Set(current).add(commentId));
+      const page = await fetchSklandFeedCommentReplies({ userId, commentId });
+      const entries = page ? commentEntries(page.list) : [];
+      setRepliesByParent((current) => ({ ...current, [commentId]: entries }));
+      setRepliesLoading((current) => {
+        const next = new Set(current);
+        next.delete(commentId);
+        return next;
+      });
+    },
+    [itemId, onEntryChanged, userId],
+  );
+
   const rts = detail?.itemRts ?? entry?.itemRts;
   const paragraphs = useMemo(
     () => documentRuns(detail?.item.document, detail?.item.imageList),
@@ -1941,6 +2134,7 @@ export function FeedDetailView({
       userId={userId}
       itemId={itemId}
       onCommentPosted={() => void handleCommentPosted()}
+      onReplyPosted={(commentId) => void handleReplyPosted(commentId)}
       showActions={!isVideo}
       className="h-full"
     />
