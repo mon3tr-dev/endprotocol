@@ -6,7 +6,6 @@ import {
   useMemo,
   useCallback,
 } from "react";
-import { createPortal } from "react-dom";
 import {
   GlassButton,
   GlassProgressCircle,
@@ -16,378 +15,34 @@ import {
   CustomModalHeader,
   CustomModalBody,
 } from "@/components/custom-modal";
-import { CharDetailData, CharacterItem } from "@/types/charDetail";
+import { CharacterItem } from "@/types/charDetail";
 import {
   getWikiRenderedBlocks,
   renderWikiBlocksFromIds,
   getUpgradeMaterials,
-  findContentIds,
-  extractCell,
   WIKI_COLOR_MAP,
 } from "@/utils/wikiTableParser";
 import { useTranslation } from "react-i18next";
 import { Img } from "@/utils/imageLoader";
 import { useImageRequest } from "@/utils/imageCacheManager";
+import { fetchMaterialCovers } from "@/utils/materialCoverService";
 import { roleDataService } from "@/utils/roleDataService";
 import { getConfig } from "@/utils/configService";
-import { logError } from "@/utils/logger";
+import { logDebug, logError } from "@/utils/logger";
 import { addMessage } from "@/utils/messageStore";
 
-const SKILL_BG_COLORS: Record<string, string> = {
-  skill_property_pulse: "#ffc000",
-  skill_property_fire: "#fe623d",
-  skill_property_natural: "#abbf00",
-  skill_property_cryst: "#21c6d0",
-  skill_property_physical: "#5e5e5e",
-};
-const SKILL_BG_CIRCLE = "#6d6d6d";
-
-// ====== 图标资源路径（占位，等用户提供资源文件）======
-// 职业图标：/assets/icons/profession/<profession.key>.png
-//   已知 key 例子：profession_caster, profession_guard, profession_medic, profession_sniper, ...
-// 属性图标：/assets/icons/property/<property.key>.png
-//   已知 key 例子：char_property_cryst, char_property_phys, ...
-// 资源就位后，本组件无需改动，直接可用
-const ICON_BASE = "/assets/icons";
-const professionIconUrl = (key: string) => `${ICON_BASE}/profession/${key}.png`;
-const propertyIconUrl = (key: string) => `${ICON_BASE}/property/${key}.png`;
-const RARITY_ICON_URL = "/assets/rarity.svg";
-
-type FilterKey =
-  "profession" | "rarity" | "property" | "weapon" | "mainAttr" | "subAttr";
-
-interface CharSelectModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  charDetail: CharDetailData;
-  selectedCharIds: string[];
-  onSave: (selectedIds: string[]) => void;
-  roleId: string;
-  initialCharId?: string;
-  initialViewMode?: "list" | "detail";
-  maxSlots?: number;
-}
-
-// ====== 稀有度色阶（WIKI 风格的稀有度 tone）======
-function rarityTone(value: string): "orange" | "gold" | "purple" | "blue" {
-  if (value === "6") return "orange";
-  if (value === "5") return "gold";
-  if (value === "4") return "purple";
-  return "blue";
-}
-const rarityToneClass: Record<ReturnType<typeof rarityTone>, string> = {
-  orange: "text-orange-500",
-  gold: "text-yellow-500",
-  purple: "text-purple-500",
-  blue: "text-blue-500",
-};
-
-// ====== WIKI 风格 FloatSelect ======
-// 仿 WIKI 的 FloatSelect__SelectTrigger：标签 + 下拉箭头
-// 点开后是绝对定位的下拉面板；点击外部自动关闭
-interface FloatSelectOption {
-  value: string;
-  label: string;
-  tone?: ReturnType<typeof rarityTone>;
-}
-function FloatSelect({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  options: FloatSelectOption[];
-  onChange: (v: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const btnRef = useRef<HTMLButtonElement>(null);
-  const dropdownRef = useRef<HTMLDivElement>(null);
-  // Portal target — the nearest .glass-surface-strong ancestor.
-  // This keeps the dropdown inside the modal's overlay tree so React Aria
-  // doesn't treat clicks on it as "outside" interactions.
-  const portalTargetRef = useRef<HTMLElement | null>(null);
-  const [dropdownPos, setDropdownPos] = useState({ top: 0, left: 0, width: 0 });
-
-  useEffect(() => {
-    if (!open) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (dropdownRef.current?.contains(e.target as Node)) return;
-      if (wrapRef.current?.contains(e.target as Node)) return;
-      setOpen(false);
-    };
-    const onScroll = (e: Event) => {
-      // Don't close when scrolling inside the dropdown itself.
-      if (e.target instanceof Node && dropdownRef.current?.contains(e.target))
-        return;
-      setOpen(false);
-    };
-    document.addEventListener("mousedown", onDocClick);
-    window.addEventListener("scroll", onScroll, true);
-    return () => {
-      document.removeEventListener("mousedown", onDocClick);
-      window.removeEventListener("scroll", onScroll, true);
-    };
-  }, [open]);
-
-  const current = options.find((o) => o.value === value) ?? options[0];
-
-  const handleToggle = () => {
-    const next = !open;
-    if (next && btnRef.current) {
-      const btnRect = btnRef.current.getBoundingClientRect();
-      // Find the modal dialog (glass-surface-strong) to use as both the
-      // portal target and the positioning reference. When rendered inside a
-      // HeroUI Modal, the dialog's backdrop-filter creates a containing block,
-      // so we must position relative to the dialog, not the viewport.
-      const dialog = btnRef.current.closest(
-        ".glass-surface-strong",
-      ) as HTMLElement | null;
-      portalTargetRef.current = dialog;
-      if (dialog) {
-        const dialogRect = dialog.getBoundingClientRect();
-        setDropdownPos({
-          top: btnRect.bottom - dialogRect.top + 6,
-          left: btnRect.left - dialogRect.left,
-          width: Math.max(btnRect.width, 120),
-        });
-      } else {
-        // Fallback: no modal dialog found, use viewport coordinates.
-        setDropdownPos({
-          top: btnRect.bottom + 6,
-          left: btnRect.left,
-          width: Math.max(btnRect.width, 120),
-        });
-      }
-    }
-    setOpen(next);
-  };
-
-  return (
-    <div ref={wrapRef} className="relative shrink-0">
-      <button
-        ref={btnRef}
-        type="button"
-        onClick={handleToggle}
-        className={`flex items-center gap-1.5 h-8 pl-2.5 pr-2 rounded-md border text-xs transition-colors cursor-pointer
-          ${open ? "border-blue-500 bg-white dark:bg-neutral-800" : "border-separator bg-white dark:bg-neutral-800 hover:border-blue-400/60"}`}
-      >
-        <span className="text-muted">{label}</span>
-        <span
-          className={`font-semibold ${current?.tone ? rarityToneClass[current.tone] : "text-foreground"}`}
-        >
-          {current?.label ?? "—"}
-        </span>
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          fill="none"
-          viewBox="0 0 12 12"
-          className={`w-3 h-3 text-default-500 transition-transform ${open ? "rotate-180" : ""}`}
-        >
-          <path
-            fill="currentColor"
-            fillRule="evenodd"
-            d="M6 8.617 2.04 4.289h7.92z"
-            clipRule="evenodd"
-          />
-        </svg>
-      </button>
-      {open &&
-        createPortal(
-          <div
-            ref={dropdownRef}
-            className="fixed z-[999] min-w-[120px] rounded-xl border border-separator/60 glass-surface-strong animate-scale-in"
-            style={{
-              top: dropdownPos.top,
-              left: dropdownPos.left,
-              width: Math.max(120, dropdownPos.width || 0),
-            }}
-            onClick={(e) => e.stopPropagation()}
-            onWheel={(e) => {
-              // Block wheel events from propagating to the modal body behind.
-              e.stopPropagation();
-            }}
-          >
-            {/* 玻璃宿主与滚动容器分层：::before 材质层是 abspos 子元素，
-             * 宿主自己 overflow-y-auto 时会随内容滚走（毛玻璃消失）。 */}
-            <div className="max-h-64 overflow-y-auto rounded-xl">
-            {options.map((opt) => {
-              const active = opt.value === value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => {
-                    onChange(opt.value);
-                    setOpen(false);
-                  }}
-                  className={`w-full text-left px-3 py-1.5 text-xs whitespace-nowrap cursor-pointer
-                  ${active ? "bg-primary/10 text-primary-text font-semibold" : "text-foreground lg-hoverable"}`}
-                >
-                  {opt.tone ? (
-                    <span className={rarityToneClass[opt.tone]}>
-                      {opt.label}
-                    </span>
-                  ) : (
-                    opt.label
-                  )}
-                </button>
-              );
-            })}
-            </div>
-          </div>,
-          portalTargetRef.current || document.body,
-        )}
-    </div>
-  );
-}
-
-// ====== WIKI OperatorCard ======
-// 复刻 WIKI 列表卡：全幅立绘背景 + 渐变蒙版 + 顶角稀有度星 + 右上 pin/LED + 底栏图标+名称+稀有度色条
-function OperatorCard({
-  char,
-  isPinned,
-  onOpenDetail,
-  onDragMouseDown,
-}: {
-  char: CharacterItem;
-  isPinned: boolean;
-  onOpenDetail: () => void;
-  onDragMouseDown: (charId: string, e: React.MouseEvent) => void;
-}) {
-  const data = char.charData;
-  const coverUrl = data.illustrationUrl || data.avatarRtUrl || data.avatarSqUrl;
-  const rarityValue = data.rarity.value;
-  const lineColor = rarityLineColorLocal(rarityValue);
-  const isDraggingRef = useRef(false);
-
-  return (
-    <div
-      className={`group relative aspect-[3/4] rounded-lg overflow-hidden border glass-surface cursor-pointer transition-all duration-200
-        ${isPinned ? "border-blue-500 ring-1 ring-blue-500/40" : "border-separator hover:border-blue-400/60 hover:shadow-md"}`}
-      onPointerDown={(e) => e.stopPropagation()}
-      onMouseDown={(e) => {
-        isDraggingRef.current = false;
-        onDragMouseDown(char.charData.id, e);
-        const checkMove = () => {
-          isDraggingRef.current = true;
-          document.removeEventListener("mousemove", checkMove);
-        };
-        document.addEventListener("mousemove", checkMove);
-        document.addEventListener(
-          "mouseup",
-          () => document.removeEventListener("mousemove", checkMove),
-          { once: true },
-        );
-      }}
-      onDragStart={(e) => e.preventDefault()}
-      onClick={(e) => {
-        if (isDraggingRef.current) {
-          e.preventDefault();
-          e.stopPropagation();
-          return;
-        }
-        onOpenDetail();
-      }}
-    >
-      {/* 全幅立绘（走 imageCacheManager 转 blob URL，object-cover 铺满） */}
-      <Img
-        src={coverUrl}
-        alt={data.name}
-        className="absolute inset-0 w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-        loading="lazy"
-        draggable={false}
-      />
-      {/* 顶部轻微渐变（角标可读） */}
-      <div className="absolute inset-x-0 top-0 h-1/5 bg-gradient-to-b from-black/55 to-transparent pointer-events-none" />
-
-      {/* 左上：profession + property 图标，垂直堆叠，无底 */}
-      <div className="absolute top-1.5 left-1.5 z-10 flex flex-col gap-0.5">
-        <img
-          src={professionIconUrl(data.profession.key)}
-          alt={data.profession.value}
-          title={data.profession.value}
-          className="w-6 h-6 object-contain drop-shadow-[0_1px_1px_rgba(0,0,0,0.6)]"
-          onError={(e) => {
-            (e.currentTarget as HTMLImageElement).style.visibility = "hidden";
-          }}
-        />
-        <img
-          src={propertyIconUrl(data.property.key)}
-          alt={data.property.value}
-          title={data.property.value}
-          className="w-6 h-6 object-contain drop-shadow-[0_1px_1px_rgba(0,0,0,0.6)]"
-          onError={(e) => {
-            (e.currentTarget as HTMLImageElement).style.visibility = "hidden";
-          }}
-        />
-      </div>
-
-      {/* 右上：已选中状态指示 */}
-      <div className="absolute top-1.5 right-1.5 z-10">
-        {isPinned && (
-          <div
-            className="w-2.5 h-2.5 rounded-full bg-blue-500 shadow-[0_0_6px_rgba(59,130,246,0.85)]"
-            title="Pinned"
-          />
-        )}
-      </div>
-
-      {/* 右下：potential 图标（potential 为 0 时不显示） */}
-      {char.potentialLevel != null && char.potentialLevel > 0 && (
-        <div className="absolute bottom-[33px] right-1.5 z-10">
-          <img
-            src={`/assets/icons/potential/potential_${char.potentialLevel}.png`}
-            alt=""
-            className="w-7 h-7 object-contain drop-shadow-[0_1px_1px_rgba(0,0,0,0.6)]"
-          />
-        </div>
-      )}
-
-      {/* 底栏：透明 + 名字 + 稀有度色条 */}
-      <div className="absolute inset-x-0 bottom-0 z-10">
-        <div className="px-2 py-1 flex items-center gap-1.5">
-          <div className="flex items-center gap-1 shrink-0">
-            {char.evolvePhase != null && (
-              <img
-                src={`/assets/icons/evolve/phase-${char.evolvePhase}.png`}
-                alt=""
-                className="w-5 h-5 object-contain"
-              />
-            )}
-            {char.level != null && (
-              <span className="text-xs font-bold text-gray-800 drop-shadow-[0_1px_1px_rgba(255,255,255,0.5)]">
-                Lv.{char.level}
-              </span>
-            )}
-          </div>
-          <span className="flex-1 min-w-0 text-sm font-medium text-black dark:text-white truncate text-right">
-            {data.name}
-          </span>
-        </div>
-        <div
-          style={{ borderBottom: "3px solid " + lineColor, width: "100%" }}
-        />
-      </div>
-    </div>
-  );
-}
-
-// 模块级稀有度色条（与 OperatorCard 同源；后续可提取共享）
-function rarityLineColorLocal(value: string): string {
-  switch (value) {
-    case "6":
-      return "#ff7100";
-    case "5":
-      return "#ffcc00";
-    case "4":
-      return "#b380ff";
-    default:
-      return "transparent";
-  }
-}
+import { FloatSelect } from "./char-select/float-select";
+import { OperatorCard } from "./char-select/operator-card";
+import {
+  SKILL_BG_COLORS,
+  SKILL_BG_CIRCLE,
+  RARITY_ICON_URL,
+  professionIconUrl,
+  propertyIconUrl,
+  type FilterKey,
+  type CharSelectModalProps,
+  rarityTone,
+} from "./char-select/constants";
 
 export function CharSelectModal({
   isOpen,
@@ -677,21 +332,15 @@ export function CharSelectModal({
 
         // 加载物品目录（ID → 名称映射）
         if (!itemNameMap && roleId) {
-          console.log("[Wiki] Loading item catalog for roleId:", roleId);
+          logDebug("[Wiki] Loading item catalog", { roleId }, "CharSelectModal");
           roleDataService
             .getItemCatalog(roleId)
             .then((map) => {
-              console.log("[Wiki] Item catalog loaded, map size:", map?.size);
-              if (map) {
-                // 打印前5个条目检查cover字段
-                let count = 0;
-                for (const [id, info] of map) {
-                  console.log(
-                    `[Wiki] catalog item: ${id} -> name=${info.name}, cover=${info.cover || "(empty)"}`,
-                  );
-                  if (++count >= 5) break;
-                }
-              }
+              logDebug(
+                "[Wiki] Item catalog loaded",
+                { size: map?.size ?? 0 },
+                "CharSelectModal",
+              );
               if (!cancelled && map) setItemNameMap(map);
             })
             .catch((e) => {
@@ -783,185 +432,35 @@ export function CharSelectModal({
     }));
   }, [selectedDetailItem, wikiDetail, charDetail, detailCharId]);
 
-  // 加载升级材料的封面图
+  // 加载升级材料的封面图（解析/下载逻辑见 materialCoverService）
   const fetchedCoverIdsRef = useRef(new Set<string>());
   const [materialCoverMap, setMaterialCoverMap] = useState<
     Record<string, string>
   >({});
-  const cacheDirRef = useRef<string>("");
   useEffect(() => {
-    if (!selectedDetailItem || !wikiDetail || !roleId) {
-      console.log(
-        "[MaterialCover] Skipped: missing selectedDetailItem/wikiDetail/roleId",
-        {
-          selectedDetailItem: !!selectedDetailItem,
-          wikiDetail: !!wikiDetail,
-          roleId,
-        },
-      );
-      return;
-    }
-    if (selectedDetailItem.type === "potential") {
-      console.log("[MaterialCover] Skipped: potential type");
-      return;
-    }
-    if (!selectedItemName) {
-      console.log("[MaterialCover] Skipped: no selectedItemName");
-      return;
-    }
+    if (!selectedDetailItem || !wikiDetail || !roleId) return;
+    if (selectedDetailItem.type === "potential") return;
+    if (!selectedItemName) return;
 
     let cancelled = false;
-
     const fetchCovers = async () => {
-      console.log(
-        "[MaterialCover] Start fetching covers for:",
+      logDebug(
+        "[MaterialCover] Start fetching covers",
+        { selectedItemName },
+        "CharSelectModal",
+      );
+      const newCovers = await fetchMaterialCovers({
+        wikiDetail,
         selectedItemName,
-      );
-      const doc =
-        wikiDetail.document ||
-        wikiDetail.data?.item?.document ||
-        wikiDetail.item?.document;
-      if (!doc?.widgetCommonMap || !doc?.documentMap) {
-        console.log(
-          "[MaterialCover] No widgetCommonMap/documentMap in wikiDetail",
-        );
-        return;
-      }
-
-      // 使用 findContentIds 查找匹配的内容文档
-      const { contentIds } = findContentIds(
-        doc.widgetCommonMap,
-        doc.documentMap,
-        selectedItemName,
-      );
-      console.log("[MaterialCover] Found contentIds:", contentIds);
-      if (cancelled) return;
-
-      const itemIds = new Set<string>();
-      for (const contentId of contentIds) {
-        const contentDoc = doc.documentMap[contentId] as any;
-        if (!contentDoc?.blockIds || !contentDoc?.blockMap) continue;
-        let inMaterialSection = false;
-        for (const blockId of contentDoc.blockIds) {
-          const block = contentDoc.blockMap[blockId] as any;
-          // 检查 "升级材料" 文本标记
-          if (block?.kind === "text" || block?.kind === "heading3") {
-            const segments = block?.text?.inlineElements || block?.children;
-            if (segments) {
-              const plainText = (Array.isArray(segments) ? segments : [])
-                .map((s: any) => s?.text?.text || s?.text || "")
-                .join("");
-              if (plainText.includes("升级材料")) {
-                inMaterialSection = true;
-                continue;
-              }
-            }
-            inMaterialSection = false;
-          }
-          if (block?.kind === "table" && inMaterialSection) {
-            const table = block.table as any;
-            if (
-              !table?.rowIds?.length ||
-              !table?.columnIds?.length ||
-              !table?.cellMap
-            )
-              break;
-            // 遍历所有行和列，提取 entries
-            for (const rowId of table.rowIds) {
-              for (const colId of table.columnIds) {
-                const cellKey = `${rowId}_${colId}`;
-                const cell = table.cellMap[cellKey];
-                const extracted = extractCell(cell, contentDoc.blockMap);
-                if (extracted?.entries) {
-                  for (const e of extracted.entries) {
-                    itemIds.add(e.itemId);
-                  }
-                }
-              }
-            }
-            break;
-          }
-        }
-      }
-
-      console.log("[MaterialCover] Extracted itemIds from wiki:", [...itemIds]);
-      const needed = [...itemIds].filter(
-        (id) => !fetchedCoverIdsRef.current.has(id),
-      );
-      console.log("[MaterialCover] Needed (not yet fetched):", needed);
-      if (needed.length === 0) return;
-
-      // 从 catalog 获取物品的 cover URL
-      if (!itemNameMap) {
-        console.log("[MaterialCover] itemNameMap is null, cannot proceed");
-        return;
-      }
-      console.log("[MaterialCover] itemNameMap size:", itemNameMap.size);
-
-      // 检查每个 item 在 catalog 中的信息
-      for (const itemId of needed) {
-        const itemInfo = itemNameMap.get(itemId);
-        console.log(
-          `[MaterialCover] catalog lookup for ${itemId}:`,
-          itemInfo
-            ? { name: itemInfo.name, cover: itemInfo.cover }
-            : "NOT FOUND",
-        );
-      }
-
-      // 获取缓存目录
-      if (!cacheDirRef.current) {
-        try {
-          const { invoke } = await import("@tauri-apps/api/core");
-          cacheDirRef.current = await invoke<string>("get_image_cache_dir");
-          console.log("[MaterialCover] Got cache dir:", cacheDirRef.current);
-        } catch (e) {
-          console.error("[MaterialCover] Failed to get cache dir:", e);
-          return;
-        }
-      }
-
-      const { invoke } = await import("@tauri-apps/api/core");
-      const newCovers: Record<string, string> = {};
-
-      for (const itemId of needed) {
-        if (cancelled) return;
-        const itemInfo = itemNameMap.get(itemId);
-        if (!itemInfo?.cover) {
-          console.log(
-            `[MaterialCover] Skipping ${itemId}: no cover URL in catalog`,
-          );
-          continue;
-        }
-
-        console.log(
-          `[MaterialCover] Downloading cover for ${itemId} from: ${itemInfo.cover}`,
-        );
-        try {
-          // 下载图片到本地缓存
-          const localPath = await invoke<string>("download_image", {
-            url: itemInfo.cover,
-            cacheDir: cacheDirRef.current,
-            subDir: "item_icons",
-          });
-          console.log(`[MaterialCover] Downloaded ${itemId} -> ${localPath}`);
-          newCovers[itemId] = localPath;
-          fetchedCoverIdsRef.current.add(itemId);
-        } catch (e) {
-          console.error(
-            `[MaterialCover] Failed to download cover for ${itemId}:`,
-            e,
-          );
-        }
-      }
-
-      console.log("[MaterialCover] Final newCovers:", newCovers);
-      if (Object.keys(newCovers).length > 0) {
-        setMaterialCoverMap((prev) => ({ ...prev, ...newCovers }));
-      }
+        itemNameMap,
+        fetchedIds: fetchedCoverIdsRef.current,
+        isCancelled: () => cancelled,
+      });
+      if (cancelled || Object.keys(newCovers).length === 0) return;
+      setMaterialCoverMap((prev) => ({ ...prev, ...newCovers }));
     };
 
-    fetchCovers();
+    void fetchCovers();
     return () => {
       cancelled = true;
     };

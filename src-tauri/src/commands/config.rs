@@ -5,18 +5,19 @@ use tauri::State;
 
 use crate::services::config_service::ConfigService;
 use crate::services::secret_registry;
+use crate::utils::error::lock_recover;
 
 /// 获取配置值
 #[tauri::command]
 pub fn get_config(state: State<Arc<Mutex<ConfigService>>>, key: String) -> Option<Value> {
-    let service = state.lock().unwrap();
+    let service = lock_recover(&state);
     service.get(&key)
 }
 
 /// 获取代理配置
 #[tauri::command]
 pub fn get_proxy_config(state: State<Arc<Mutex<ConfigService>>>) -> Option<Value> {
-    let service = state.lock().unwrap();
+    let service = lock_recover(&state);
     service.get_proxy_config()
 }
 
@@ -73,7 +74,7 @@ pub fn set_config(
 /// 删除配置项
 #[tauri::command]
 pub fn remove_config(state: State<Arc<Mutex<ConfigService>>>, key: String) -> bool {
-    let mut service = state.lock().unwrap();
+    let mut service = lock_recover(&state);
     service.remove(&key)
 }
 
@@ -82,7 +83,7 @@ pub fn remove_config(state: State<Arc<Mutex<ConfigService>>>, key: String) -> bo
 /// 只返回**非机密**配置：机密字段被逐字段剔除。
 #[tauri::command]
 pub fn get_all_configs(state: State<Arc<Mutex<ConfigService>>>) -> HashMap<String, Value> {
-    let service = state.lock().unwrap();
+    let service = lock_recover(&state);
     service.get_all_public()
 }
 

@@ -1,4 +1,5 @@
 import { Component, Suspense, type ErrorInfo, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { GlassCard } from "@/components/ui/glass";
 import { LoadingBlock } from "@/components/ui/loading-block";
 
@@ -50,9 +51,10 @@ function LoadingSkeleton() {
 }
 
 function ErrorState() {
+  const { t } = useTranslation();
   return (
     <GlassCard className="p-4 sm:p-6  border border-separator/80">
-      <p className="text-danger-text text-center">加载失败</p>
+      <p className="text-danger-text text-center">{t("common.card_load_failed")}</p>
     </GlassCard>
   );
 }

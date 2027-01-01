@@ -34,11 +34,11 @@ impl NetworkService {
     }
 
     pub fn get_current_role_id(&self) -> Option<String> {
-        self.current_role_id.lock().unwrap().clone()
+        self.current_role_id.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub async fn set_current_role_id(&self, role_id: Option<String>, lazy_load_enabled: bool) {
-        let mut current = self.current_role_id.lock().unwrap();
+        let mut current = self.current_role_id.lock().unwrap_or_else(|e| e.into_inner());
         let old_role_id = current.clone();
         *current = role_id.clone();
 

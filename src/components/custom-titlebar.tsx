@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -23,6 +22,12 @@ import {
   takeNextMessagePopup,
   type AppMessage,
 } from "@/utils/messageStore";
+import {
+  minimizeWindow,
+  toggleMaximizeWindow,
+  minimizeToTray,
+  quitApp,
+} from "@/utils/windowService";
 import { MessageCard } from "@/components/message-card";
 import { getConfig } from "@/utils/configService";
 import { isTrayAvailable } from "@/utils/trayService";
@@ -384,20 +389,12 @@ export const TitlebarControls = ({ minimal = false }: TitlebarControlsProps = {}
   }, [checkMaximizedState]);
 
   const handleMinimize = useCallback(async () => {
-    try {
-      await invoke("minimize_window");
-    } catch (error) {
-      logger.error("Failed to execute minimize action: " + error, "Titlebar");
-    }
+    await minimizeWindow();
   }, []);
 
   const handleMaximize = useCallback(async () => {
-    try {
-      await invoke("toggle_maximize_window");
-      setTimeout(() => void checkMaximizedState(), 100);
-    } catch (error) {
-      logger.error("Failed to execute maximize action: " + error, "Titlebar");
-    }
+    await toggleMaximizeWindow();
+    setTimeout(() => void checkMaximizedState(), 100);
   }, [checkMaximizedState]);
 
   const handleClose = useCallback(async () => {
@@ -411,30 +408,18 @@ export const TitlebarControls = ({ minimal = false }: TitlebarControlsProps = {}
     if (closeAction === "ask") {
       setShowCloseConfirm(true);
     } else if (closeAction === "minimize_to_tray" && trayAvailable) {
-      try {
-        await invoke("minimize_to_tray");
-      } catch (error) {
-        logger.error("Failed to execute close action: " + error, "Titlebar");
-      }
+      await minimizeToTray();
     } else {
-      try {
-        await invoke("app_quit");
-      } catch (error) {
-        logger.error("Failed to execute close action: " + error, "Titlebar");
-      }
+      await quitApp();
     }
   }, [trayAvailable]);
 
   const handleConfirmClose = useCallback(
     async (action: "close" | "minimize_to_tray") => {
-      try {
-        if (action === "minimize_to_tray" && trayAvailable) {
-          await invoke("minimize_to_tray");
-        } else {
-          await invoke("app_quit");
-        }
-      } catch (error) {
-        logger.error("Failed to execute close action: " + error, "Titlebar");
+      if (action === "minimize_to_tray" && trayAvailable) {
+        await minimizeToTray();
+      } else {
+        await quitApp();
       }
     },
     [trayAvailable],

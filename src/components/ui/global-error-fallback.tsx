@@ -1,11 +1,11 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { invoke } from "@tauri-apps/api/core";
 import {
   CrashActionBar,
   CrashDetails,
 } from "@/components/crash-report-host";
 import type { CrashReport } from "@/utils/crashReporting";
+import { quitApp } from "@/utils/windowService";
 
 /** 应用根 ErrorBoundary 兜底 */
 export function GlobalErrorFallback({ error }: { error: Error }) {
@@ -34,7 +34,7 @@ export function GlobalErrorFallback({ error }: { error: Error }) {
             primaryLabel={t("crash.action_reload")}
             onPrimary={() => window.location.reload()}
             onQuit={() => {
-              void invoke("app_quit");
+              void quitApp();
             }}
           />
         </div>

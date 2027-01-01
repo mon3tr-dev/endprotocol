@@ -40,3 +40,22 @@ export async function loadBackgroundSettings(): Promise<BackgroundSettings> {
 
   return { imagePath: imagePath ?? null, imageUrl, imageOpacity, blur };
 }
+
+/** 读取本地图片文件字节（用于背景图预览）。 */
+export async function readImageFile(path: string): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>("read_image_file", { path });
+}
+
+/** 保存背景图（data URL 形式），返回落盘路径。 */
+export async function saveBackgroundImage(dataUrl: string): Promise<string> {
+  return invoke<string>("save_background_image", { data: dataUrl });
+}
+
+/** 删除已保存的背景图文件，失败静默忽略。 */
+export async function deleteBackgroundImage(): Promise<void> {
+  try {
+    await invoke("delete_background_image");
+  } catch {
+    // 文件可能本就不存在，忽略
+  }
+}

@@ -8,12 +8,17 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { isTauri, invoke } from "@tauri-apps/api/core";
+import { isTauri } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { SettingsDivider } from "@/components/ui/settings-row";
 import { Slider } from "@/components/ui/slider";
 import ScreenColorPicker from "@/components/screen-color-picker";
 import { getConfig, setConfig } from "@/utils/configService";
+import {
+  readImageFile,
+  saveBackgroundImage,
+  deleteBackgroundImage,
+} from "@/utils/backgroundSettings";
 import { isWindowsPlatform } from "@/utils/platform";
 import {
   DEFAULT_SPLASH_DURATION_MS,
@@ -374,9 +379,7 @@ export function AppearanceSettings() {
       setSplashDuration(await loadSplashDuration());
       if (bgPath) {
         try {
-          const bytes = await invoke<ArrayBuffer>("read_image_file", {
-            path: bgPath,
-          });
+          const bytes = await readImageFile(bgPath);
           const blob = new Blob([new Uint8Array(bytes)], {
             type: "image/webp",
           });
@@ -513,9 +516,7 @@ export function AppearanceSettings() {
       if (!file) return;
       try {
         const dataUrl = await convertToWebP(file);
-        const savedPath = await invoke<string>("save_background_image", {
-          data: dataUrl,
-        });
+        const savedPath = await saveBackgroundImage(dataUrl);
         setBgImagePath(savedPath);
         setBgImagePreview(dataUrl);
         document.documentElement.style.setProperty(
@@ -532,11 +533,7 @@ export function AppearanceSettings() {
   );
 
   const handleBgImageRemove = useCallback(async () => {
-    try {
-      await invoke("delete_background_image");
-    } catch {
-      // ignore
-    }
+    await deleteBackgroundImage();
     setBgImagePath(null);
     setBgImagePreview(null);
     document.documentElement.style.setProperty("--bg-image", "none");

@@ -294,6 +294,11 @@ class ImageCacheManager {
     return this.cacheDirPromise;
   }
 
+  /** 供需要直接调用 `download_image` 的模块复用同一份缓存目录解析结果。 */
+  getCacheDirPath(): Promise<string> {
+    return this.getCacheDir();
+  }
+
   configure(cfg: Partial<CacheConfig>) {
     if (cfg.mode !== undefined) this.config.mode = cfg.mode;
     if (cfg.maxEntries !== undefined) this.config.maxEntries = cfg.maxEntries;
@@ -776,4 +781,74 @@ export function usePinImages(paths: string[]) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paths.join(",")]);
+}
+
+/** 批量下载远程图片到本地缓存的默认并发上限。 */
+const DEFAULT_BATCH_DOWNLOAD_CONCURRENCY = 6;
+
+export interface BatchDownloadRequest {
+  id: string;
+  url: string;
+}
+
+export interface BatchDownloadOptions {
+  /** 缓存子目录（如 `item_icons`） */
+  subDir?: string;
+  /** 并发上限，默认 6 */
+  concurrency?: number;
+  /** 取消检查：返回 true 时不再启动新的下载 */
+  isCancelled?: () => boolean;
+}
+
+/**
+ * 以限流并发的方式把多张远程图片下载到本地缓存，返回 `id → 本地路径`。
+ *
+ * 单张失败不会中断整批（`Promise.allSettled` 语义），失败的条目直接不出现在结果里，
+ * 由调用方决定是否重试。
+ */
+export async function downloadImagesToCache(
+  requests: BatchDownloadRequest[],
+  options: BatchDownloadOptions = {},
+): Promise<Record<string, string>> {
+  const results: Record<string, string> = {};
+  if (requests.length === 0) return results;
+
+  const concurrency = Math.max(
+    1,
+    Math.min(options.concurrency ?? DEFAULT_BATCH_DOWNLOAD_CONCURRENCY, requests.length),
+  );
+  const subDir = options.subDir ?? "";
+  const isCancelled = options.isCancelled ?? (() => false);
+
+  let cacheDir: string;
+  try {
+    cacheDir = await cacheManager.getCacheDirPath();
+  } catch {
+    return results;
+  }
+
+  let cursor = 0;
+  const worker = async () => {
+    while (true) {
+      if (isCancelled()) return;
+      const index = cursor++;
+      if (index >= requests.length) return;
+      const { id, url } = requests[index];
+      try {
+        const localPath = await invoke<string>("download_image", {
+          url,
+          cacheDir,
+          subDir,
+        });
+        results[id] = localPath;
+      } catch {
+        // 单张失败：跳过，不影响其他条目
+      }
+    }
+  };
+
+  await Promise.allSettled(
+    Array.from({ length: concurrency }, () => worker()),
+  );
+  return results;
 }

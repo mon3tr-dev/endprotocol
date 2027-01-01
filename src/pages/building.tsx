@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useNow } from "@/hooks/useNow";
 import clsx from "clsx";
 import {
   GlassButton,
@@ -76,7 +77,7 @@ export default function BuildingPage() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [showRoleMenu, setShowRoleMenu] = useState(false);
   const roleMenuRef = useRef<HTMLDivElement>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const nowMs = useNow();
 
   const loadData = useCallback(async (targetRoleId?: string | null) => {
     try {
@@ -113,11 +114,7 @@ export default function BuildingPage() {
     })();
   }, [loadData]);
 
-  // 无人机/专精倒计时重算
-  useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
+  // 无人机/专精倒计时重算（useNow 内部统一每秒刷新）
 
   // 账户切换 / 全局手动刷新时重新加载
   useEffect(() => {

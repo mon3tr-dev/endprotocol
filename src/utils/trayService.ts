@@ -121,6 +121,16 @@ export async function setTrayUser(roleId: string): Promise<void> {
 
 let cachedTrayAvailable: boolean | null = null;
 
+/** 读取托盘当前展示的用户信息（后端配置键 `tray_user_info`）。 */
+export async function getTrayUserInfo(): Promise<TrayUserInfo | null> {
+  try {
+    return await invoke<TrayUserInfo | null>("get_tray_user_info");
+  } catch (error) {
+    logger.warn("Failed to get tray user info: " + error, null, "TrayService");
+    return null;
+  }
+}
+
 /**
  * 系统托盘是否可用（后端 `tray_available`）。
  *

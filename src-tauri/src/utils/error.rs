@@ -80,8 +80,33 @@ impl AppError {
     }
 }
 
-/// `call_skland_api` 在会话失效时写入错误文案的固定标记。
+/// 获取 `std::sync::Mutex` 锁，中毒（持锁线程 panic）时返回可恢复的 `AppError`。
 ///
+/// 命令层统一用它替代 `mutex.lock().unwrap()`：单个命令出错只会返回错误，
+/// 不会因为 Mutex 中毒导致后续所有命令连锁 panic。
+pub fn lock_or_err<T>(
+    mutex: &std::sync::Mutex<T>,
+) -> Result<std::sync::MutexGuard<'_, T>, AppError> {
+    mutex.lock().map_err(|_| AppError::ConfigError {
+        message: "Mutex lock poisoned (a previous holder panicked)".to_string(),
+    })
+}
+
+/// 获取 `std::sync::Mutex` 锁并**从中毒状态恢复**（取回内部数据）。
+///
+/// 适用于返回类型不是 `Result` 的简单读取命令：拿不到锁时宁可继续读
+/// 已写入的数据，也不要让整个应用 panic。
+pub fn lock_recover<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            crate::log_warn!("[lock_recover] Mutex was poisoned, recovering inner data");
+            poisoned.into_inner()
+        }
+    }
+}
+
+/// `call_skland_api` 在会话失效时写入错误文案的固定标记。///
 /// 用标记而不是解析整段文案：文案里带着服务端原文（中文/乱码/版本差异都可能），
 /// 而标记由我们自己拼接，最稳。
 pub const SESSION_INVALID_MARKER: &str = "SESSION_INVALID";

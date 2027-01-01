@@ -1,5 +1,8 @@
 # 游戏操作面板 game-action-panel.tsx — 功能参考
 
+> **子组件拆分（MON-11）**：面板内展示型子组件已抽到 `src/components/game-action/`：`constants.ts`（按钮样式令牌、渠道图标映射）、`channel-icon-avatar.tsx`（ChannelIconAvatar）、`format.ts`（formatDirLockError / formatEta）、`button-progress-ring.tsx`（ButtonProgressRing）、`progress-ui.tsx`（DownloadArrowIcon / ProgressFlyout / DownloadProgressBody）、`disk-space-bar.tsx`（DiskSpaceBar）。下文行号仅用于定位，请以符号名为准。
+
+
 > 逐行精读源码生成。行号仅用于快速定位，可能滞后于当前代码（本文件已在多处漂移，例如 `ButtonProgressRing` 实际在 110 行），定位符号时请以符号名为准。
 
 **文件职责**：Windows 游戏启动器主操作面板，聚合「定位游戏目录 → 检测渠道 → 安装/更新/校验/修复/预载 → 启动/停止游戏 → 切换渠道」全流程，并提供下载进度浮层、确认对话框、磁盘空间预检、**按游戏分别统计**的累计运行时长徽章与设置入口。仅 Windows 的 dashboard 游戏模式会挂载该组件；Linux/macOS 不显示游戏入口。渠道列表同时承载《明日方舟：终末地》与《明日方舟》，按 `GAME_ORDER` / `GAME_CHANNELS` 分组渲染。

@@ -3,6 +3,7 @@ use tauri::State;
 use tokio::sync::Mutex;
 
 use crate::services::account_service::AccountService;
+use crate::utils::error::lock_or_err;
 use serde_json::Value;
 
 /// 获取卡片配置
@@ -13,7 +14,7 @@ pub async fn get_card_settings(
 ) -> Result<Value, String> {
     let service = state.lock().await;
     let config = service.get_config_service();
-    let config_guard = config.lock().unwrap();
+    let config_guard = lock_or_err(&config).map_err(|e| e.to_string())?;
 
     // 从 card_settings.{card_id} 获取配置
     let config_key = format!("card_settings.{}", card_id);
@@ -31,7 +32,7 @@ pub async fn save_card_settings(
 ) -> Result<bool, String> {
     let service = state.lock().await;
     let config = service.get_config_service();
-    let mut config_guard = config.lock().unwrap();
+    let mut config_guard = lock_or_err(&config).map_err(|e| e.to_string())?;
 
     let config_key = format!("card_settings.{}", card_id);
 
@@ -70,7 +71,7 @@ pub async fn remove_card_settings(
 ) -> Result<bool, String> {
     let service = state.lock().await;
     let config = service.get_config_service();
-    let mut config_guard = config.lock().unwrap();
+    let mut config_guard = lock_or_err(&config).map_err(|e| e.to_string())?;
 
     let config_key = format!("card_settings.{}", card_id);
     let removed = config_guard.remove(&config_key);

@@ -8,6 +8,12 @@ import {
   subscribeGames,
 } from "@/plugins/gameRegistry";
 import { emitPluginEvent } from "@/plugins/registry";
+import {
+  hydratePref,
+  readPref,
+  writePref,
+  writePrefCache,
+} from "@/utils/preferenceStore";
 
 /**
  * 启动器里的「游戏」维度。
@@ -21,7 +27,7 @@ import { emitPluginEvent } from "@/plugins/registry";
  */
 export type LauncherGame = string;
 
-/** 游戏选择持久化在 localStorage 的键（记住上次看的是哪个游戏） */
+/** 游戏选择的持久化键（localStorage 同步缓存 + ConfigService 权威存储，记住上次看的是哪个游戏） */
 const STORAGE_KEY = "launcher_game";
 
 /** 每个游戏在没有任何记录时使用的默认渠道（实时取自动态注册表） */
@@ -53,17 +59,13 @@ function syncAllGames() {
 
 syncAllGames();
 
-function normalize(value: string | null): LauncherGame | null {
-  if (value && isKnownGame(value)) return value;
+function normalize(value: unknown): LauncherGame | null {
+  if (typeof value === "string" && isKnownGame(value)) return value;
   return null;
 }
 
 let currentGame: LauncherGame = (() => {
-  try {
-    return normalize(localStorage.getItem(STORAGE_KEY)) ?? getGameIds()[0] ?? "endfield";
-  } catch {
-    return getGameIds()[0] ?? "endfield";
-  }
+  return normalize(readPref<unknown>(STORAGE_KEY, null)) ?? getGameIds()[0] ?? "endfield";
 })();
 
 /** 若当前游戏未被注册（例如持久化的是已卸载的插件游戏），回退到第一个游戏。 */
@@ -71,9 +73,7 @@ function ensureValidCurrentGame(): boolean {
   if (isKnownGame(currentGame)) return false;
   const fallback = getGameIds()[0] ?? "endfield";
   currentGame = fallback;
-  try {
-    localStorage.setItem(STORAGE_KEY, fallback);
-  } catch {}
+  writePrefCache(STORAGE_KEY, fallback);
   return true;
 }
 
@@ -119,9 +119,7 @@ export function setActiveGame(game: LauncherGame) {
   switchDirection = toIndex >= 0 && fromIndex >= 0 && toIndex < fromIndex ? -1 : 1;
   switchSeq += 1;
   currentGame = game;
-  try {
-    localStorage.setItem(STORAGE_KEY, game);
-  } catch {}
+  writePref(STORAGE_KEY, game);
   emit();
   emitPluginEvent("game:changed", {
     game,
@@ -146,4 +144,21 @@ export function subscribeActiveGame(fn: () => void): () => void {
   return () => {
     listeners = listeners.filter((listener) => listener !== fn);
   };
+}
+
+let gameHydrated = false;
+
+/**
+ * 从 ConfigService 回灌上次选中的游戏（启动时调用一次）。
+ * 后端值合法且与当前不同时切换并广播，与 `hydrateLauncherMode` 同一套约定。
+ */
+export async function hydrateLauncherGame(): Promise<LauncherGame> {
+  if (gameHydrated) return currentGame;
+  gameHydrated = true;
+  const saved = await hydratePref(STORAGE_KEY, (v): v is string => typeof v === "string", currentGame);
+  const normalized = normalize(saved);
+  if (normalized && normalized !== currentGame) {
+    setActiveGame(normalized);
+  }
+  return currentGame;
 }

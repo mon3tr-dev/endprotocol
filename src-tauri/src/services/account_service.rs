@@ -155,7 +155,7 @@ impl AsyncAccountService {
         let token_key = format!("account_token_{}", user_id);
 
         let (token_data, cred, token, hytoken, device_token) = {
-            let config = self.config_service.lock().unwrap();
+            let config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
             let token_data: Option<serde_json::Value> = config.get(&token_key);
 
             let (cred, token, hytoken, device_token) = match &token_data {
@@ -240,7 +240,7 @@ impl AsyncAccountService {
                     Ok((new_cred, new_token, _)) => {
                         log_debug!("check_and_refresh_user_cred: refresh_cred_by_hytoken SUCCESS, new_cred_len={}, new_token_len={}", new_cred.len(), new_token.len());
                         // 更新配置中的 cred 和 token
-                        let mut config = self.config_service.lock().unwrap();
+                        let mut config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
                         let mut updated_data = token_data.unwrap();
                         if let Some(obj) = updated_data.as_object_mut() {
                             obj.insert("cred".to_string(), json!(new_cred));
@@ -312,7 +312,7 @@ impl AsyncAccountService {
                 {
                     Ok((new_cred, new_token, _)) => {
                         log_debug!("check_and_refresh_user_cred: Refresh succeeded despite check_cred failure");
-                        let mut config = self.config_service.lock().unwrap();
+                        let mut config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
                         let mut updated_data = token_data.unwrap();
                         if let Some(obj) = updated_data.as_object_mut() {
                             obj.insert("cred".to_string(), json!(new_cred));
@@ -486,7 +486,7 @@ impl AccountService {
     ) -> Self {
         // 从配置中读取懒加载设置，默认为true
         let lazy_load = {
-            let config = config_service.lock().unwrap();
+            let config = config_service.lock().unwrap_or_else(|e| e.into_inner());
             config.get("lazy_load_enabled").unwrap_or(true)
         };
 
@@ -541,13 +541,13 @@ impl AccountService {
     /// 设置懒加载开关
     pub async fn set_lazy_load_enabled(&self, enabled: bool) -> Result<(), AppError> {
         {
-            let mut lazy_load = self.lazy_load_enabled.lock().unwrap();
+            let mut lazy_load = self.lazy_load_enabled.lock().unwrap_or_else(|e| e.into_inner());
             *lazy_load = enabled;
         }
 
         // 保存到配置
         {
-            let mut config = self.config_service.lock().unwrap();
+            let mut config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
             config.set("lazy_load_enabled".to_string(), json!(enabled))?;
         }
 
@@ -557,10 +557,10 @@ impl AccountService {
         if enabled {
             // 先收集需要转换的数据
             let items_to_convert: Vec<(String, Vec<AccountInfo>)> = {
-                let full_cache = self.account_list_cache.lock().unwrap();
+                let full_cache = self.account_list_cache.lock().unwrap_or_else(|e| e.into_inner());
 
                 // 检查哪些用户还没有精简版缓存
-                let summary_cache = self.account_summary_cache.lock().unwrap();
+                let summary_cache = self.account_summary_cache.lock().unwrap_or_else(|e| e.into_inner());
                 let users_without_summary: Vec<String> = full_cache
                     .keys()
                     .filter(|user_id| !summary_cache.contains_key(*user_id))
@@ -588,7 +588,7 @@ impl AccountService {
 
             // 清除所有完整版缓存 (避免浪费内存)
             {
-                let mut full_cache = self.account_list_cache.lock().unwrap();
+                let mut full_cache = self.account_list_cache.lock().unwrap_or_else(|e| e.into_inner());
                 full_cache.clear();
             }
             log_info!("Cleared full account cache (lazy load enabled), using summary cache");
@@ -600,8 +600,8 @@ impl AccountService {
             // 如果关闭懒加载，需要合并缓存
             // 先收集需要合并的数据
             let items_to_merge: Vec<(String, Vec<AccountSummary>)> = {
-                let summary_cache = self.account_summary_cache.lock().unwrap();
-                let full_cache = self.account_list_cache.lock().unwrap();
+                let summary_cache = self.account_summary_cache.lock().unwrap_or_else(|e| e.into_inner());
+                let full_cache = self.account_list_cache.lock().unwrap_or_else(|e| e.into_inner());
 
                 summary_cache
                     .iter()
@@ -614,7 +614,7 @@ impl AccountService {
             for (user_id, summaries) in items_to_merge {
                 // 从配置文件获取完整信息
                 let token_key = format!("account_token_{}", user_id);
-                let config = self.config_service.lock().unwrap();
+                let config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(token_data) = config.get::<serde_json::Value>(&token_key) {
                     let cred = token_data
                         .get("cred")
@@ -645,7 +645,7 @@ impl AccountService {
 
                     drop(config); // 释放锁
                     {
-                        let mut full_cache = self.account_list_cache.lock().unwrap();
+                        let mut full_cache = self.account_list_cache.lock().unwrap_or_else(|e| e.into_inner());
                         full_cache.insert(user_id.clone(), full_accounts);
                     }
                     log_debug!("Merged summary to full cache for user: {}", user_id);
@@ -654,7 +654,7 @@ impl AccountService {
 
             // 清除精简版缓存 (避免重复存储浪费内存)
             {
-                let mut summary_cache = self.account_summary_cache.lock().unwrap();
+                let mut summary_cache = self.account_summary_cache.lock().unwrap_or_else(|e| e.into_inner());
                 summary_cache.clear();
             }
             log_info!("Cleared summary cache (lazy load disabled), using full cache");
@@ -671,7 +671,7 @@ impl AccountService {
 
     /// 获取懒加载状态
     pub fn is_lazy_load_enabled(&self) -> bool {
-        *self.lazy_load_enabled.lock().unwrap()
+        *self.lazy_load_enabled.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// 设置当前激活的角色ID
@@ -684,14 +684,14 @@ impl AccountService {
 
     /// 缓存账户列表
     pub fn cache_account_list(&self, user_id: &str, accounts: Vec<AccountInfo>) {
-        let mut cache = self.account_list_cache.lock().unwrap();
+        let mut cache = self.account_list_cache.lock().unwrap_or_else(|e| e.into_inner());
         cache.insert(user_id.to_string(), accounts);
         log_debug!("Cached full account list for user: {}", user_id);
     }
 
     /// 缓存精简版账户列表 (仅懒加载时使用)
     pub fn cache_account_summary(&self, user_id: &str, summaries: Vec<AccountSummary>) {
-        let mut cache = self.account_summary_cache.lock().unwrap();
+        let mut cache = self.account_summary_cache.lock().unwrap_or_else(|e| e.into_inner());
         cache.insert(user_id.to_string(), summaries);
         log_debug!("Cached account summary for user: {}", user_id);
     }
@@ -702,7 +702,7 @@ impl AccountService {
 
         if lazy_load {
             // 懒加载时：从精简版缓存读取，转换为完整版
-            let summary_cache = self.account_summary_cache.lock().unwrap();
+            let summary_cache = self.account_summary_cache.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(summaries) = summary_cache.get(user_id) {
                 log_debug!("Cache hit for account summary: {}", user_id);
                 // 将精简版转换为完整版 (敏感字段为None)
@@ -727,7 +727,7 @@ impl AccountService {
             }
         } else {
             // 非懒加载：从完整版缓存读取
-            let cache = self.account_list_cache.lock().unwrap();
+            let cache = self.account_list_cache.lock().unwrap_or_else(|e| e.into_inner());
             let accounts = cache.get(user_id).cloned();
             if accounts.is_some() {
                 log_debug!("Cache hit for full account list: {}", user_id);
@@ -750,8 +750,8 @@ impl AccountService {
 
     /// 清除指定用户的账户缓存 (包括完整版和精简版)
     pub fn clear_account_cache(&self, user_id: &str) {
-        let mut full_cache = self.account_list_cache.lock().unwrap();
-        let mut summary_cache = self.account_summary_cache.lock().unwrap();
+        let mut full_cache = self.account_list_cache.lock().unwrap_or_else(|e| e.into_inner());
+        let mut summary_cache = self.account_summary_cache.lock().unwrap_or_else(|e| e.into_inner());
         full_cache.remove(user_id);
         summary_cache.remove(user_id);
         log_debug!("Cleared all account cache for user: {}", user_id);
@@ -762,7 +762,7 @@ impl AccountService {
     /// 只收终末地角色：预加载走的是 `/api/v1/game/endfield/card/detail`，
     /// 明日方舟角色在这个接口上没有数据，预加载它们只会白跑一遍请求。
     async fn gather_preload_role_infos(&self) -> Vec<PreloadRoleInfo> {
-        let config = self.config_service.lock().unwrap();
+        let config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
         let all_config = config.get_all();
         let mut infos = Vec::new();
 
@@ -833,7 +833,7 @@ impl AccountService {
             user_id,
             hytoken.len()
         );
-        let mut config = self.config_service.lock().unwrap();
+        let mut config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
         let token_key = format!("account_token_{}", user_id);
 
         let mut token_data: serde_json::Value = config.get(&token_key).unwrap_or(json!({}));
@@ -863,7 +863,7 @@ impl AccountService {
     ///
     /// 仅用于「账户不可用」后重新登录时给短信/密码方式自动填充，不参与任何鉴权。
     pub async fn set_phone_for_user(&self, user_id: &str, phone: &str) -> Result<(), AppError> {
-        let mut config = self.config_service.lock().unwrap();
+        let mut config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
         let token_key = format!("account_token_{}", user_id);
 
         let mut token_data: serde_json::Value = config.get(&token_key).unwrap_or(json!({}));
@@ -927,7 +927,7 @@ impl AccountService {
     /// ⚠️ 全程只持有一把锁：`std::sync::Mutex` 不可重入，之前「先 lock 读、再 lock 写」
     /// 会让第二次 lock 永久阻塞（表现为点取消授权后整个后端卡死）。
     pub fn revoke_role_u8token(&self, role_id: &str) -> bool {
-        let mut config = self.config_service.lock().unwrap();
+        let mut config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
 
         let target = config.get_all().into_iter().find_map(|(key, value)| {
             let user_id = key.strip_prefix("account_token_")?.to_string();
@@ -974,7 +974,7 @@ impl AccountService {
 
     /// 该角色是否已授权抽卡数据访问（纯开关，不代表持有令牌）
     pub fn is_role_u8_authorized(&self, role_id: &str) -> bool {
-        let config = self.config_service.lock().unwrap();
+        let config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
         config
             .get_all()
             .into_iter()
@@ -1011,7 +1011,7 @@ impl AccountService {
         }
 
         let hytoken = {
-            let config = self.config_service.lock().unwrap();
+            let config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
             let value: Option<serde_json::Value> =
                 config.get(&format!("account_token_{}", user_id));
             value
@@ -1040,7 +1040,7 @@ impl AccountService {
         role_id: &str,
         authorized: bool,
     ) -> Result<(), AppError> {
-        let mut config = self.config_service.lock().unwrap();
+        let mut config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
         let key = format!("account_token_{}", user_id);
         let mut data: serde_json::Value = config.get(&key).unwrap_or_else(|| json!({}));
         let Some(roles) = data.get_mut("roles").and_then(|v| v.as_array_mut()) else {
@@ -1070,7 +1070,7 @@ impl AccountService {
     /// 明日方舟的所有数据接口都靠**渠道绑定 uid** 寻址（`roles[].bindingUid`），
     /// 而 cred/token 是按森空岛父账户（userId）存的，所以两者都要拿出来。
     fn resolve_arknights_target(&self, role_id: &str) -> Result<(String, String), AppError> {
-        let config = self.config_service.lock().unwrap();
+        let config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
         for (key, value) in config.get_all() {
             let Some(user_id) = key.strip_prefix("account_token_") else {
                 continue;
@@ -1236,7 +1236,7 @@ impl AccountService {
 
     /// 按 roleId 找到它所属的账号、渠道绑定 uid 与渠道信息
     fn find_role_owner(&self, role_id: &str) -> Result<RoleOwner, AppError> {
-        let config = self.config_service.lock().unwrap();
+        let config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
         for (key, value) in config.get_all() {
             if !key.starts_with("account_token_") {
                 continue;
@@ -1274,7 +1274,7 @@ impl AccountService {
     /// 现在两个都不再用：令牌不落盘，授权只是 `roles[].u8Authorized` 开关。
     /// 这里把遗留字段与凭据库条目一并删除，避免旧令牌继续躺在凭据库里。
     fn migrate_legacy_u8token(config_service: &Arc<Mutex<ConfigService>>) -> Result<(), AppError> {
-        let mut config = config_service.lock().unwrap();
+        let mut config = config_service.lock().unwrap_or_else(|e| e.into_inner());
 
         // 1) 按角色存放的旧令牌：直接删键（ConfigService::remove 会清理凭据库）
         let legacy_role_keys: Vec<String> = config
@@ -1324,7 +1324,7 @@ impl AccountService {
     /// 没有 `bindingUid` 就无法为角色换 u8token；没有 `app` 就无法区分游戏，
     /// 因此每次拿到 binding 列表时顺手补上。
     fn backfill_binding_uid(&self, user_id: &str, bindings: &[GameRoleBinding]) {
-        let mut config = self.config_service.lock().unwrap();
+        let mut config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
         let key = format!("account_token_{}", user_id);
         let Some(mut data) = config.get::<serde_json::Value>(&key) else {
             return;
@@ -1382,7 +1382,7 @@ impl AccountService {
 
     /// 在本地按用户 id 查找已保存的 device token（用于新设备登录时跳过验证）
     fn get_local_device_token(&self, user_id: &str) -> Option<String> {
-        let config = self.config_service.lock().unwrap();
+        let config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
         let value: Option<serde_json::Value> = config.get(&format!("account_token_{}", user_id));
         value
             .as_ref()
@@ -1403,7 +1403,7 @@ impl AccountService {
             user_id,
             device_token.len()
         );
-        let mut config = self.config_service.lock().unwrap();
+        let mut config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
         let token_key = format!("account_token_{}", user_id);
 
         let mut token_data: serde_json::Value = config.get(&token_key).unwrap_or(json!({}));
@@ -1454,7 +1454,7 @@ impl AccountService {
 
     /// 获取开启了自动签到的角色列表
     pub fn get_auto_sign_roles(&self) -> Vec<String> {
-        let config = self.config_service.lock().unwrap();
+        let config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
         config
             .get::<Vec<String>>("card_auto_sign_users")
             .unwrap_or_default()
@@ -1484,7 +1484,7 @@ impl AccountService {
         }
 
         let (server_id, cred, token) = {
-            let config_guard = self.config_service.lock().unwrap();
+            let config_guard = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
             let all_config = config_guard.get_all();
             let mut found = None;
             for (key, value) in &all_config {
@@ -1581,7 +1581,7 @@ impl AccountService {
         }
 
         let (user_id, server_id, cred, token) = {
-            let config_guard = self.config_service.lock().unwrap();
+            let config_guard = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
             let all_config = config_guard.get_all();
             let mut found = None;
             for (key, value) in &all_config {
@@ -1783,7 +1783,7 @@ impl AccountService {
 
         // 先收集所有需要获取详情的角色信息
         let role_infos = {
-            let config = self.config_service.lock().unwrap();
+            let config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
             let targets = collect_role_targets(&config);
             log_debug!("get_accounts: found {} roles to fetch", targets.len());
             targets
@@ -1982,7 +1982,7 @@ impl AccountService {
                             // 尝试使用 hytoken 重新获取 cred
                             let hytoken_key = format!("account_token_{}", user_id);
                             let (hytoken, device_token): (Option<String>, Option<String>) = {
-                                let config = self.config_service.lock().unwrap();
+                                let config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
                                 let value: Option<serde_json::Value> = config.get(&hytoken_key);
                                 let hytoken = value.as_ref().and_then(|v| {
                                     v.get("hytoken")
@@ -2009,7 +2009,7 @@ impl AccountService {
 
                                         // 更新配置中的 cred 和 token
                                         {
-                                            let mut config = self.config_service.lock().unwrap();
+                                            let mut config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
                                             let mut token_data: serde_json::Value =
                                                 config.get(&hytoken_key).unwrap_or(json!({}));
                                             if let Some(obj) = token_data.as_object_mut() {
@@ -2221,7 +2221,7 @@ impl AccountService {
     ///
     /// 解绑游戏角色，但保留父级森空岛账户和凭证。
     pub async fn logout_account(&self, account_id: String, keep_device_token: bool) -> bool {
-        let mut config = self.config_service.lock().unwrap();
+        let mut config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
 
         // account_id 实际上是 roleId，我们需要找到它对应的 userId
         // 遍历所有 account_token_* 配置项来找到匹配的 role
@@ -2326,7 +2326,7 @@ impl AccountService {
     ///
     /// **不联网**：删除是本机操作，不会去鹰角/森空岛注销任何东西。
     pub fn delete_skland_account(&self, user_id: &str) -> Result<bool, AppError> {
-        let mut config = self.config_service.lock().unwrap();
+        let mut config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
         let token_key = format!("account_token_{}", user_id);
 
         let Some(value) = config.get::<serde_json::Value>(&token_key) else {
@@ -2417,7 +2417,7 @@ impl AccountService {
 
     /// 批量登出账户
     pub async fn batch_logout(&self, account_ids: Vec<String>) -> bool {
-        let mut config = self.config_service.lock().unwrap();
+        let mut config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
 
         // 从账户列表中移除
         let mut account_list: Vec<String> = config.get("account_list").unwrap_or_default();
@@ -2438,7 +2438,7 @@ impl AccountService {
 
         // 先收集所有需要刷新的角色信息
         let role_infos = {
-            let config = self.config_service.lock().unwrap();
+            let config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
             let targets = collect_role_targets(&config);
             log_debug!("refresh_accounts: found {} roles to refresh", targets.len());
             targets
@@ -2623,7 +2623,7 @@ impl AccountService {
                             // 尝试使用 hytoken 重新获取 cred
                             let hytoken_key = format!("account_token_{}", user_id);
                             let (hytoken, device_token): (Option<String>, Option<String>) = {
-                                let config = self.config_service.lock().unwrap();
+                                let config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
                                 let value: Option<serde_json::Value> = config.get(&hytoken_key);
                                 let hytoken = value.as_ref().and_then(|v| {
                                     v.get("hytoken")
@@ -2652,7 +2652,7 @@ impl AccountService {
 
                                         // 更新配置中的 cred 和 token
                                         {
-                                            let mut config = self.config_service.lock().unwrap();
+                                            let mut config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
                                             let mut token_data: serde_json::Value =
                                                 config.get(&hytoken_key).unwrap_or(json!({}));
                                             if let Some(obj) = token_data.as_object_mut() {
@@ -3416,7 +3416,7 @@ impl AccountService {
 
     /// 读取指定森空岛账户已保存的 cred / token
     fn read_skland_credentials(&self, user_id: &str) -> Result<(String, String), AppError> {
-        let config = self.config_service.lock().unwrap();
+        let config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
         let token_key = format!("account_token_{}", user_id);
         let data: serde_json::Value =
             config.get(&token_key).ok_or_else(|| AppError::AuthError {
@@ -3441,7 +3441,7 @@ impl AccountService {
 
     /// 将森空岛用户资料写入 `account_token_{user_id}.user_info` 缓存
     fn cache_skland_user_info(&self, user_id: &str, info: &SklandUserInfo) -> Result<(), AppError> {
-        let mut config = self.config_service.lock().unwrap();
+        let mut config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
         let token_key = format!("account_token_{}", user_id);
         let mut data: serde_json::Value = config.get(&token_key).unwrap_or_else(|| json!({}));
         if !data.is_object() {
@@ -3559,7 +3559,7 @@ impl AccountService {
 
     /// 读取 `skland_games_cache`（返回 `(fetched_at, games)`）
     fn read_skland_games_cache(&self) -> Option<(i64, Vec<SklandGameInfo>)> {
-        let config = self.config_service.lock().unwrap();
+        let config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
         let value: serde_json::Value = config.get(SKLAND_GAMES_CACHE_KEY)?;
         let fetched_at = value
             .get("fetched_at")
@@ -3572,7 +3572,7 @@ impl AccountService {
 
     /// 写入 `skland_games_cache`
     fn cache_skland_games(&self, games: &[SklandGameInfo]) -> Result<(), AppError> {
-        let mut config = self.config_service.lock().unwrap();
+        let mut config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
         let value = json!({
             "fetched_at": now_unix_secs(),
             "games": serde_json::to_value(games).map_err(|error| AppError::ConfigError {
@@ -3604,7 +3604,7 @@ impl AccountService {
 
     /// 获取已确认绑定的森空岛账户
     pub fn get_skland_accounts(&self) -> Vec<SklandAccountInfo> {
-        let config = self.config_service.lock().unwrap();
+        let config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
         config
             .get_all()
             .iter()
@@ -3649,7 +3649,7 @@ impl AccountService {
         token: String,
         user_id: String,
     ) -> Result<(), AppError> {
-        let mut config = self.config_service.lock().unwrap();
+        let mut config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
         let token_key = format!("account_token_{}", user_id);
         let mut data = config
             .get::<serde_json::Value>(&token_key)
@@ -3680,7 +3680,7 @@ impl AccountService {
 
         // Step 1: 保存配置（在 MutexGuard 作用域内）
         {
-            let mut config = self.config_service.lock().unwrap();
+            let mut config = self.config_service.lock().unwrap_or_else(|e| e.into_inner());
 
             // 迁移旧配置：为缺少 app 标识的角色自动补上 endfield
             Self::migrate_roles_app_field(&mut config)?;

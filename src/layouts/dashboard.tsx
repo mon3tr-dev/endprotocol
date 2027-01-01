@@ -25,6 +25,7 @@ import { runDashboardLeaveHandler } from "@/utils/tabSnapshotService";
 import {
   getLauncherMode,
   hydrateLauncherMode,
+  hydrateGameBgMode,
   subscribeLauncherMode,
   setLauncherBgMedia,
   getGameBgMode,
@@ -33,6 +34,7 @@ import {
   type LauncherBgMedia,
   type GameBgMode,
 } from "@/stores/launcherMode";
+import { hydrateLauncherGame } from "@/stores/launcherGame";
 import {
   suspendInAppBrowser,
   resumeInAppBrowser,
@@ -231,6 +233,8 @@ function DashboardShell({ children }: DashboardLayoutProps) {
   // 后端配置才是权威）。恢复后 store 会 emit，上面的订阅把 state 同步过来。
   useEffect(() => {
     void hydrateLauncherMode();
+    void hydrateLauncherGame();
+    void hydrateGameBgMode();
   }, []);
 
   const prevModeRef = useRef(viewMode);

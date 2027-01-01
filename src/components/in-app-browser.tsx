@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { isTauri } from "@tauri-apps/api/core";
-import { invoke } from "@tauri-apps/api/core";
 import { Webview } from "@tauri-apps/api/webview";
 import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -11,6 +10,12 @@ import logger from "@/utils/logger";
 import { getConfig } from "@/utils/configService";
 import { isMobileApp } from "@/utils/platform";
 import { isTrayAvailable } from "@/utils/trayService";
+import {
+  minimizeWindow,
+  toggleMaximizeWindow,
+  minimizeToTray,
+  quitApp,
+} from "@/utils/windowService";
 import { CloseConfirmDialog } from "@/components/close-confirm-dialog";
 import {
   MinimizeIcon,
@@ -143,55 +148,39 @@ export function InAppBrowser() {
   }, []);
 
   const handleWindowMinimize = useCallback(async () => {
-    try {
-      await invoke("minimize_window");
-    } catch (error) {
-      logger.error("Failed to minimize window: " + error, "Browser");
-    }
+    await minimizeWindow();
   }, []);
 
   const handleWindowMaximize = useCallback(async () => {
-    try {
-      await invoke("toggle_maximize_window");
-      window.setTimeout(() => void checkMaximizedState(), 100);
-    } catch (error) {
-      logger.error("Failed to toggle maximize: " + error, "Browser");
-    }
+    await toggleMaximizeWindow();
+    window.setTimeout(() => void checkMaximizedState(), 100);
   }, [checkMaximizedState]);
 
   const runCloseAction = useCallback(
     async (action: "close" | "minimize_to_tray") => {
-      try {
-        if (action === "minimize_to_tray" && trayAvailable) {
-          await invoke("minimize_to_tray");
-        } else {
-          await invoke("app_quit");
-        }
-        const newAction = await getConfig<string>("close_action");
-        if (newAction) setCloseAction(newAction);
-      } catch (error) {
-        logger.error("Failed to execute close action: " + error, "Browser");
+      if (action === "minimize_to_tray" && trayAvailable) {
+        await minimizeToTray();
+      } else {
+        await quitApp();
       }
+      const newAction = await getConfig<string>("close_action");
+      if (newAction) setCloseAction(newAction);
     },
     [trayAvailable],
   );
 
   const handleWindowClose = useCallback(async () => {
-    try {
-      // 无系统托盘时「最小化到托盘」没有意义：直接退出。
-      if (!trayAvailable) {
-        await invoke("app_quit");
-        return;
-      }
-      if (closeAction === "ask") {
-        setShowCloseConfirm(true);
-      } else if (closeAction === "minimize_to_tray") {
-        await invoke("minimize_to_tray");
-      } else {
-        await invoke("app_quit");
-      }
-    } catch (error) {
-      logger.error("Failed to close window: " + error, "Browser");
+    // 无系统托盘时「最小化到托盘」没有意义：直接退出。
+    if (!trayAvailable) {
+      await quitApp();
+      return;
+    }
+    if (closeAction === "ask") {
+      setShowCloseConfirm(true);
+    } else if (closeAction === "minimize_to_tray") {
+      await minimizeToTray();
+    } else {
+      await quitApp();
     }
   }, [closeAction, trayAvailable]);
 

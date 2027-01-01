@@ -166,7 +166,7 @@ impl Logger {
             .create(true)
             .append(true)
             .open(&log_file_path)?;
-        *self.log_file.lock().unwrap() = Some(file);
+        *self.log_file.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
         Ok(())
     }
 
@@ -217,7 +217,7 @@ impl Logger {
 
         // 内存缓冲区
         {
-            let mut buf = self.memory_buffer.lock().unwrap();
+            let mut buf = self.memory_buffer.lock().unwrap_or_else(|e| e.into_inner());
             buf.push_back(entry.clone());
             if buf.len() > self.config.max_memory_entries {
                 buf.pop_front();
@@ -255,7 +255,7 @@ impl Logger {
 
     /// 获取当前内存中的所有日志
     pub fn get_recent_logs(&self) -> Vec<LogEntry> {
-        let buf = self.memory_buffer.lock().unwrap();
+        let buf = self.memory_buffer.lock().unwrap_or_else(|e| e.into_inner());
         buf.iter().cloned().collect()
     }
 

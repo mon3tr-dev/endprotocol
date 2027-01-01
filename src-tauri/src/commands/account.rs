@@ -11,6 +11,7 @@ use crate::models::login::{
 };
 use crate::models::role::RoleDisplayInfo;
 use crate::services::account_service::AccountService;
+use crate::utils::error::lock_or_err;
 
 /// 获取所有账户
 #[tauri::command]
@@ -24,7 +25,7 @@ pub async fn get_accounts(
     // 尝试从缓存获取 (根据懒加载状态自动选择精简版或完整版)
     {
         let config_service = service.get_config_service();
-        let config = config_service.lock().unwrap();
+        let config = lock_or_err(&config_service).map_err(|e| e.to_string())?;
         let all_config = config.get_all();
         drop(config);
 
@@ -283,7 +284,7 @@ pub async fn get_selected_account(
 ) -> Result<Option<String>, String> {
     let service = state.lock().await;
     let config = service.get_config_service();
-    let config_guard = config.lock().unwrap();
+    let config_guard = lock_or_err(&config).map_err(|e| e.to_string())?;
     Ok(config_guard.get("selected_account_id"))
 }
 
@@ -295,7 +296,7 @@ pub async fn set_selected_account(
 ) -> Result<bool, String> {
     let service = state.lock().await;
     let config = service.get_config_service();
-    let mut config_guard = config.lock().unwrap();
+    let mut config_guard = lock_or_err(&config).map_err(|e| e.to_string())?;
     config_guard
         .set(
             "selected_account_id".to_string(),

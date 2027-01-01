@@ -1,5 +1,8 @@
 # GameLauncherService（启动器/下载/进程管理）— 功能参考
 
+> **模块化拆分（MON-13）**：原单文件 `game_launcher_service.rs`（约 1.1 万行）已拆为目录模块 `src-tauri/src/services/game_launcher_service/`：`mod.rs`（结构体、核心访问器、自由函数/常量/类型）、`manifest.rs`（版本检查/清单解析/更新计划）、`download.rs`（下载/断点续传/安装更新/分卷下载与单文件下载辅助函数）、`verify.rs`（校验修复/暂存应用）、`preload.rs`（预下载与载荷状态）、`patch.rs`（差量补丁/整包补丁/解压应用）、`archive.rs`（加密压缩包提取与归档校验）、`notice.rs`（公告/Banner/背景媒体）、`switch.rs`（渠道切换）、`tests.rs`（全部单元测试）。下文行号仅对应当前 `mod.rs` 或原文件，定位符号请以符号名为准。
+
+
 > 逐行精读源码生成。行号基于当前工作区版本，仅用于快速定位。
 > 覆盖文件：`src-tauri/src/services/game_launcher_service.rs`（共 4990 行）。
 > 「进程启动/检测/杀死」「磁盘空间」「渠道特征识别」**不在本文件**，位于 `src-tauri/src/commands/launcher.rs`，下文关键流程中单独标注其行号。

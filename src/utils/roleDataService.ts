@@ -225,13 +225,13 @@ export class RoleDataService {
   ): Promise<Map<string, { name: string; cover: string }> | null> {
     const result = await this.queryData(roleId, 'wiki_catalog', []);
     if (!result || !result.__full__) {
-      console.log('[RoleDataService] getItemCatalog: no result or __full__');
+      logDebug('[RoleDataService] getItemCatalog: no result or __full__');
       return null;
     }
     const raw = result.__full__;
     const catalogArr = raw.data?.catalog;
     if (!Array.isArray(catalogArr)) {
-      console.log('[RoleDataService] getItemCatalog: catalogArr is not array, raw.data:', raw.data);
+      logDebug('[RoleDataService] getItemCatalog: catalogArr is not array', raw.data);
       return null;
     }
 
@@ -253,15 +253,11 @@ export class RoleDataService {
               name: item.name,
               cover,
             });
-            // 打印前3个item的原始结构
-            if (itemCount <= 3) {
-              console.log(`[RoleDataService] catalog item #${itemCount} raw:`, JSON.stringify(item).substring(0, 500));
-            }
           }
         }
       }
     }
-    console.log(`[RoleDataService] getItemCatalog: ${itemCount} items, ${withCover} with cover`);
+    logDebug(`[RoleDataService] getItemCatalog: ${itemCount} items, ${withCover} with cover`);
     return map;
   }
 

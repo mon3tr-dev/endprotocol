@@ -1,5 +1,10 @@
 import { isWindowsPlatform } from "@/utils/platform";
-import { getConfig, setConfig } from "@/utils/configService";
+import {
+  hydratePref,
+  readPref,
+  writePref,
+  writePrefCache,
+} from "@/utils/preferenceStore";
 
 /**
  * 视图模式。
@@ -14,9 +19,9 @@ import { getConfig, setConfig } from "@/utils/configService";
  */
 export type LauncherViewMode = "data" | "game" | "skland";
 
-/** WebView2 内的快速缓存键（同步读取，避免首屏闪烁） */
+/** 同步缓存键（WebView2 内的快速读取，避免首屏闪烁） */
 const STORAGE_KEY = "launcher_view_mode";
-/** 后端 app_config 中的权威键：清 WebView2 数据后仍能恢复 */
+/** 后端 app_config 中的权威键（与本地缓存同名，清 WebView2 数据后仍能恢复） */
 const CONFIG_KEY = "launcher_view_mode";
 
 function isViewMode(value: unknown): value is LauncherViewMode {
@@ -29,16 +34,14 @@ function normalizeMode(mode: LauncherViewMode): LauncherViewMode {
 }
 
 let currentMode: LauncherViewMode = (() => {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (isViewMode(stored)) {
-      const normalized = normalizeMode(stored);
-      if (normalized !== stored) {
-        localStorage.setItem(STORAGE_KEY, normalized);
-      }
-      return normalized;
+  const stored = readPref<unknown>(STORAGE_KEY, null);
+  if (isViewMode(stored)) {
+    const normalized = normalizeMode(stored);
+    if (normalized !== stored) {
+      writePrefCache(STORAGE_KEY, normalized);
     }
-  } catch {}
+    return normalized;
+  }
   return "data";
 })();
 
@@ -80,9 +83,7 @@ function applyMode(mode: LauncherViewMode) {
   previousMode = currentMode;
   currentMode = next;
   modeSwitchSeq += 1;
-  try {
-    localStorage.setItem(STORAGE_KEY, next);
-  } catch {}
+  writePrefCache(STORAGE_KEY, next);
   emit();
 }
 
@@ -106,11 +107,8 @@ export function setLauncherMode(mode: LauncherViewMode) {
   previousMode = currentMode;
   currentMode = next;
   modeSwitchSeq += 1;
-  try {
-    localStorage.setItem(STORAGE_KEY, next);
-  } catch {}
-  // 同步到后端，保证清缓存 / 重装 WebView2 数据后仍能恢复
-  void setConfig(CONFIG_KEY, next).catch(() => {});
+  // 同步写本地缓存并写回后端 ConfigService，保证清缓存 / 重装 WebView2 数据后仍能恢复
+  writePref(CONFIG_KEY, next);
   emit();
 }
 
@@ -127,17 +125,8 @@ export async function hydrateLauncherMode(): Promise<LauncherViewMode> {
   if (hydrated) return currentMode;
   hydrated = true;
 
-  try {
-    const saved = await getConfig<LauncherViewMode>(CONFIG_KEY);
-    if (isViewMode(saved)) {
-      applyMode(saved);
-    } else {
-      // 后端还没有该键：把当前（localStorage/默认）值写下去，建立权威记录
-      await setConfig(CONFIG_KEY, currentMode);
-    }
-  } catch {
-    // 读失败就保持现状，不影响启动
-  }
+  const saved = await hydratePref(CONFIG_KEY, isViewMode, currentMode);
+  if (saved) applyMode(saved);
   return currentMode;
 }
 
@@ -187,10 +176,8 @@ export type GameBgMode = "video" | "image";
 const BG_MODE_STORAGE_KEY = "game_bg_mode";
 
 let currentBgMode: GameBgMode = (() => {
-  try {
-    const stored = localStorage.getItem(BG_MODE_STORAGE_KEY);
-    if (stored === "video" || stored === "image") return stored;
-  } catch {}
+  const stored = readPref<unknown>(BG_MODE_STORAGE_KEY, null);
+  if (stored === "video" || stored === "image") return stored;
   return "video";
 })();
 
@@ -207,10 +194,19 @@ export function getGameBgMode(): GameBgMode {
 export function setGameBgMode(mode: GameBgMode) {
   if (currentBgMode === mode) return;
   currentBgMode = mode;
-  try {
-    localStorage.setItem(BG_MODE_STORAGE_KEY, mode);
-  } catch {}
+  writePref(BG_MODE_STORAGE_KEY, mode);
   emitBgMode();
+}
+
+/** 从 ConfigService 回灌背景模式（启动时调用一次）。 */
+export async function hydrateGameBgMode(): Promise<GameBgMode> {
+  const isBgMode = (v: unknown): v is GameBgMode => v === "video" || v === "image";
+  const saved = await hydratePref(BG_MODE_STORAGE_KEY, isBgMode, currentBgMode);
+  if (saved && saved !== currentBgMode) {
+    currentBgMode = saved;
+    emitBgMode();
+  }
+  return currentBgMode;
 }
 
 export function subscribeGameBgMode(fn: () => void): () => void {

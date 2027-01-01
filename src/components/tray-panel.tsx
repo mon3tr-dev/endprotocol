@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { invoke } from "@tauri-apps/api/core";
+import { useNow } from "@/hooks/useNow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { Img } from "@/utils/imageLoader";
-import logger from "@/utils/logger";
 import { loadTheme } from "@/utils/theme";
-import type { TrayUserInfo } from "@/utils/trayService";
+import { getTrayUserInfo, type TrayUserInfo } from "@/utils/trayService";
+import { showMainWindow, quitApp } from "@/utils/windowService";
 import { MorphIcon } from "morphicons/react";
 import type { IconInput } from "morphicons";
 import {
@@ -136,15 +136,11 @@ function Avatar({
 export function TrayPanel() {
   const { t } = useTranslation();
   const [userInfo, setUserInfo] = useState<TrayUserInfo>({});
-  const [now, setNow] = useState(() => Date.now());
+  const now = useNow();
 
   const loadUserInfo = useCallback(async () => {
-    try {
-      const info = await invoke<TrayUserInfo | null>("get_tray_user_info");
-      setUserInfo(info ?? {});
-    } catch (error) {
-      logger.warn("Failed to load tray user info: " + error, null, "TrayPanel");
-    }
+    const info = await getTrayUserInfo();
+    setUserInfo(info ?? {});
   }, []);
 
   useEffect(() => {
@@ -162,7 +158,6 @@ export function TrayPanel() {
     //（设置页拖动「毛玻璃清晰度」只写配置、不发事件，聚焦时重读才能跟上）
     const unlistenFocus = win.onFocusChanged(({ payload: focused }) => {
       if (focused) {
-        setNow(Date.now());
         void loadUserInfo();
         void loadTheme().catch(() => {
           // 主题重读失败时保持现有观感，不影响数据展示
@@ -172,12 +167,9 @@ export function TrayPanel() {
       }
     });
 
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-
     return () => {
       void unlistenUpdate.then((fn) => fn());
       void unlistenFocus.then((fn) => fn());
-      window.clearInterval(timer);
     };
   }, [loadUserInfo]);
 
@@ -241,10 +233,8 @@ export function TrayPanel() {
   const bpMax = userInfo.bpMaxLevel ?? 0;
 
   const handleShowMain = async () => {
-    try {
-      await invoke("show_main_window");
-    } catch (error) {
-      logger.error("Failed to show main window: " + error, null, "TrayPanel");
+    const ok = await showMainWindow();
+    if (!ok) {
       try {
         await getCurrentWindow().hide();
       } catch {
@@ -254,11 +244,7 @@ export function TrayPanel() {
   };
 
   const handleQuit = async () => {
-    try {
-      await invoke("app_quit");
-    } catch (error) {
-      logger.error("Failed to quit application: " + error, null, "TrayPanel");
-    }
+    await quitApp();
   };
 
   return (

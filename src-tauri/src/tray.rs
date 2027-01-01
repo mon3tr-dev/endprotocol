@@ -178,8 +178,7 @@ fn build_tray<R: Runtime>(
     app: &tauri::AppHandle<R>,
     tooltip: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let _tray = TrayIconBuilder::with_id(TRAY_ID)
-        .icon(app.default_window_icon().unwrap().clone())
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip(tooltip)
         .show_menu_on_left_click(false)
         .on_tray_icon_event(move |tray, event| {
@@ -203,8 +202,19 @@ fn build_tray<R: Runtime>(
                 }
                 _ => {}
             }
-        })
-        .build(app)?;
+        });
+
+    // 未配置默认窗口图标（或平台返回 None）时跳过图标设置，避免托盘初始化直接 panic。
+    match app.default_window_icon() {
+        Some(icon) => {
+            builder = builder.icon(icon.clone());
+        }
+        None => {
+            crate::log_warn!("[tray] default_window_icon unavailable, building tray without icon");
+        }
+    }
+
+    let _tray = builder.build(app)?;
 
     Ok(())
 }

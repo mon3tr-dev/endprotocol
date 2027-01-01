@@ -1,4 +1,7 @@
-﻿# 干员列表卡片（character-list）— 文件功能参考
+# 干员列表卡片（character-list）— 文件功能参考
+
+> **子组件拆分（MON-12）**：`char-select-modal.tsx` 的展示型子组件已抽到 `src/components/cards/character-list/char-select/`：`constants.ts`（图标路径、稀有度色阶、FilterKey / CharSelectModalProps）、`float-select.tsx`（FloatSelect）、`operator-card.tsx`（OperatorCard / rarityLineColorLocal）；素材封面解析与并发下载已抽到 `src/utils/materialCoverService.ts`。
+
 
 > 逐文件精读源码生成。行号基于当前工作区版本，仅用于快速定位。
 

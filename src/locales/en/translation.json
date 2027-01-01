@@ -147,6 +147,10 @@
     "edit": "Edit",
     "reset": "Reset",
     "no_data": "No data",
+    "card_load_failed": "Failed to load",
+    "plugin_page_unavailable": "Plugin page unavailable",
+    "plugin_page_unavailable_desc": "The plugin providing this page may be disabled, uninstalled, or failed to load.",
+    "back_to_dashboard": "Back to Dashboard",
     "remove": "Remove",
     "more": "More",
     "characters": "Characters"
@@ -596,7 +600,20 @@
       "qq_group_copy": "Copy group number",
       "qq_group_copied": "Copied",
       "qq_group_hint": "Copy the group number and search in QQ to join",
-      "qq_group_join": "Join the EndProtocol user group"
+      "qq_group_join": "Join the EndProtocol user group",
+      "preview_warning_title": "Switch to Preview Channel?",
+      "preview_warning_intro": "Preview builds contain new features and experimental changes still under development. Risks include:",
+      "preview_warning_item_1": "Unstable features that may cause crashes or data issues",
+      "preview_warning_item_2": "Incomplete testing with potential unknown bugs",
+      "preview_warning_item_3": "UI and behavior may change in future versions",
+      "preview_warning_footer": "We recommend using preview only if you want early access to new features.",
+      "preview_warning_confirm": "Confirm Switch",
+      "github_warning_title": "Switch to GitHub Source?",
+      "github_warning_intro": "GitHub is the official update source, but may present issues in certain regions:",
+      "github_warning_item_1": "Download speeds may be slow or connections may timeout",
+      "github_warning_item_2": "Update checks and installations may fail due to network issues",
+      "github_warning_item_3": "If network problems occur, switch back to the mirror source",
+      "github_warning_footer": "For a more stable download experience, we recommend using the mirror source."
     },
     "account": {
       "title": "Account Management",

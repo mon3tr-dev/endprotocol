@@ -95,11 +95,11 @@ impl CharWikiDetailService {
 
         self.save_to_disk(item_id, &json);
 
-        let mut cache = self.cache.lock().unwrap();
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         cache.insert(item_id.to_string(), json.clone());
         drop(cache);
 
-        let mut guard = self.merged.lock().unwrap();
+        let mut guard = self.merged.lock().unwrap_or_else(|e| e.into_inner());
         if let serde_json::Value::Object(ref mut map) = *guard {
             map.insert(item_id.to_string(), json.clone());
         }
@@ -115,17 +115,17 @@ impl CharWikiDetailService {
         token: &str,
     ) -> Result<serde_json::Value, AppError> {
         {
-            let cache = self.cache.lock().unwrap();
+            let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(data) = cache.get(item_id) {
                 return Ok(data.clone());
             }
         }
 
         if let Some(data) = self.load_from_disk(item_id) {
-            let mut cache = self.cache.lock().unwrap();
+            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
             cache.insert(item_id.to_string(), data.clone());
             drop(cache);
-            let mut guard = self.merged.lock().unwrap();
+            let mut guard = self.merged.lock().unwrap_or_else(|e| e.into_inner());
             if let serde_json::Value::Object(ref mut map) = *guard {
                 map.insert(item_id.to_string(), data.clone());
             }

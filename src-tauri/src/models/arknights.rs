@@ -1579,7 +1579,9 @@ mod tests {
             !attendance.resource_info_map.is_empty(),
             "resourceInfoMap 没解析到"
         );
-        let (id, value) = attendance.resource_info_map.iter().next().unwrap();
+        let Some((id, value)) = attendance.resource_info_map.iter().next() else {
+            panic!("resourceInfoMap 为空，夹具可能损坏或解析失败");
+        };
         assert!(!id.is_empty());
         assert!(
             value.get("name").and_then(|n| n.as_str()).is_some(),

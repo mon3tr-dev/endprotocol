@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { invoke } from "@tauri-apps/api/core";
-
-interface ScreenCaptureResult {
-  width: number;
-  height: number;
-  data: string;
-}
+import {
+  captureScreen,
+  finishScreenPick,
+  type ScreenCaptureResult,
+} from "@/utils/screenPickerService";
 
 interface ScreenColorPickerProps {
   onPick: (hex: string) => void;
@@ -29,7 +27,7 @@ export default function ScreenColorPicker({ onPick, onCancel }: ScreenColorPicke
 
   useEffect(() => {
     let cancelled = false;
-    invoke<ScreenCaptureResult>("capture_screen")
+    captureScreen()
       .then((r) => {
         if (!cancelled) setData(r);
       })
@@ -74,7 +72,7 @@ export default function ScreenColorPicker({ onPick, onCancel }: ScreenColorPicke
   }, [data]);
 
   const handleCancel = useCallback(() => {
-    void invoke("finish_screen_pick");
+    void finishScreenPick();
     onCancel();
   }, [onCancel]);
 
@@ -212,7 +210,7 @@ export default function ScreenColorPicker({ onPick, onCancel }: ScreenColorPicke
       if (!ctx) return;
       const px = ctx.getImageData(sx, sy, 1, 1).data;
       const toHex = (n: number) => n.toString(16).padStart(2, "0");
-      void invoke("finish_screen_pick");
+      void finishScreenPick();
       onPick(`#${toHex(px[0])}${toHex(px[1])}${toHex(px[2])}`);
     },
     [status, onPick],

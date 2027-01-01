@@ -4,11 +4,11 @@ import {
   useLayoutEffect,
   useRef,
   useCallback,
-  type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
+import { logDebug, logWarn } from "@/utils/logger";
+import { readPref, writePref } from "@/utils/preferenceStore";
 import {
   GlassAlertDialogCompound as GlassAlertDialog,
   GlassModalCompound as GlassModal,
@@ -100,352 +100,25 @@ import { getGame } from "@/plugins/gameRegistry";
 
 /** 渠道键按游戏分区：终末地 `launcher_channel`，明日方舟 `launcher_channel_arknights`。
  *  安装路径的分区键由 `launcherService.persistInstallPath` / `persistDetectedInstall` 统一处理。 */
-const STORAGE_BASE_CHANNEL = "launcher_channel";
-const STORAGE_KEY_SKIP_STOP_CONFIRM = "launcher_skip_stop_confirm";
+import {
+  STORAGE_BASE_CHANNEL,
+  STORAGE_KEY_SKIP_STOP_CONFIRM,
+  PILL_BASE,
+  PILL_INTERACTIVE,
+  PILL_TEXT,
+  ICON_PILL_SM,
+  CHANNEL_ICON_SRC,
+} from "./game-action/constants";
+import { ChannelIconAvatar } from "./game-action/channel-icon-avatar";
+import { formatDirLockError, formatEta } from "./game-action/format";
+import { ButtonProgressRing } from "./game-action/button-progress-ring";
+import {
+  DownloadArrowIcon,
+  ProgressFlyout,
+  DownloadProgressBody,
+} from "./game-action/progress-ui";
+import { DiskSpaceBar } from "./game-action/disk-space-bar";
 
-/** 游戏操作面板统一按钮风格（与预下载按钮、左下 banner 一致）
- *
- * 底色改走 `.lg-media-chip`（globals.css 里定义）：它和标题栏、侧栏、
- * 卡片共用同一套 tint × 密度 × 主题色染色，只是额外按 --lg-scrim-alpha
- * 压暗以适配视频/壁纸背景。此前这里写死 bg-black/40，是全应用里唯一
- * 一处无论 theme 深浅都保持纯黑四成的玻璃，也是"深浅不一"最明显的一处。
- *
- * **边缘只留柔光带，不写 `border` + `lg-hairline`**：那条 1px 实线在浅色
- * 主题下是接近白色的 `--separator`，叠在深色媒体玻璃上就是一圈硬边高光；
- * 而且 1px 实线 + border-radius + backdrop-filter 合成时圆角不做抗锯齿，
- * 边缘会呈台阶状（截图里右上角那组窗口按钮最明显）。柔光带由
- * `--lg-edge-layers` 在 `::before` 上画出，与左下 banner/公告框完全同源。
- * 唯一代价是拿不到 `border` 占位，所以几何尺寸不受影响（玻璃层是 inset:0，
- * 描边在盒外绘制本来也不占布局）。
- *
- * hover/按压提亮走 `.lg-glass-interactive`（提亮加在 ::before 玻璃层上）。
- * 不要改回在宿主上加 filter/brightness：宿主带 filter 会成为 backdrop root，
- * ::before 的 backdrop-filter 就采不到背后的视频，按钮一悬停便从毛玻璃
- * 变成一块半透明色。 */
-const PILL_BASE =
-  "lg-media-chip inline-flex items-center h-11 rounded-full whitespace-nowrap transition-all duration-200 shrink-0";
-const PILL_INTERACTIVE =
-  "lg-media-chip-interactive lg-glass-interactive cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed";
-const PILL_TEXT = "text-xs font-medium text-white/80";
-const ICON_PILL_SM =
-  "lg-media-chip inline-flex items-center justify-center h-8 w-8 rounded-full text-white/90 transition-all duration-200 shrink-0";
-
-const CHANNEL_ICON_SRC: Record<string, string> = {
-  official: "/channels/official.png",
-  bilibili: "/channels/bilibili.svg",
-  global: "/channels/global.png",
-  google_play: "/channels/google_play.svg",
-};
-
-function ChannelIconAvatar({ channel }: { channel: string }) {
-  const src = CHANNEL_ICON_SRC[channel];
-  if (!src) {
-    return (
-      <div className="w-8 h-8 rounded-full bg-primary/20 flex items-center justify-center shrink-0">
-        <span className="text-sm font-bold text-primary-text">
-          {CHANNEL_SHORT[channel]}
-        </span>
-      </div>
-    );
-  }
-  return <img src={src} alt="" className="w-8 h-8 rounded-lg shrink-0" />;
-}
-
-/** 目录占用错误（后端 `LOCKED_BY:进程名 (PID n)|…`）→ 可读正文；其余原样返回。
- *  模块级纯函数（不依赖组件状态，只接收现成的 `t`）：曾经是组件内的
- *  useCallback，被定义在 `handleConfirmSwitch` 之后，而依赖数组在**渲染期**
- *  求值，TDZ 直接崩掉整个面板（Cannot access 'formatDirLockError' before
- *  initialization）。提升到模块层后与声明顺序无关。 */
-function formatDirLockError(
-  error: unknown,
-  t: TFunction,
-): string {
-  const raw = String(error);
-  if (!raw.includes("LOCKED_BY:")) return raw;
-  const payload = raw.split("LOCKED_BY:")[1]?.split("\n")[0] ?? "";
-  const processes = payload
-    .split("|")
-    .map((p) => p.trim())
-    .filter(Boolean);
-  if (processes.length === 0) return raw;
-  return t("launcher.dir_locked_by", { processes: processes.join("\n") });
-}
-
-/** 剩余时间秒数 → `m:ss` / `h:mm:ss` */
-function formatEta(seconds: number): string {
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = seconds % 60;
-  return h > 0
-    ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
-    : `${m}:${String(s).padStart(2, "0")}`;
-}
-
-/** 环绕按钮描边显示下载进度，从按钮正上方开始顺时针绘制。
- *
- * 环必须贴着按钮的胶囊轮廓：`preserveAspectRatio="none"` 下的椭圆会被按
- * 按钮宽高非等比拉伸，越靠两端越向里收（44px 高、150px 宽的按钮上，
- * 圆角起点处就已内缩约 8px），画出来是一圈"橄榄形"，和按钮边缘对不上。
- * 所以这里量出按钮实际尺寸，按同一尺寸画圆角矩形路径（rx = 高度一半即胶囊），
- * 路径起点落在正上方中央，配合 `pathLength` 归一化让 `strokeDashoffset`
- * 始终等于剩余百分比。 */
-function ButtonProgressRing({ progress }: { progress: number }) {
-  const percent = Math.max(0, Math.min(100, progress));
-  const svgRef = useRef<SVGSVGElement>(null);
-  const [size, setSize] = useState({ w: 0, h: 0 });
-
-  // 按钮宽度随文案变化（「安装中…」↔「取消下载」），尺寸变了环要跟着重画
-  useLayoutEffect(() => {
-    const el = svgRef.current;
-    if (!el) return;
-    const measure = () => {
-      const { width, height } = el.getBoundingClientRect();
-      if (width <= 0 || height <= 0) return;
-      setSize((prev) =>
-        prev.w === width && prev.h === height ? prev : { w: width, h: height },
-      );
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  const w = size.w;
-  const h = size.h;
-  // 笔画外沿留 1px，正好压在按钮自身的 hairline 描边上
-  const inset = 1;
-  const r = Math.max(0, (h - inset * 2) / 2);
-  const d =
-    w > 0 && h > 0
-      ? `M ${w / 2} ${inset} L ${w - inset - r} ${inset} ` +
-        `A ${r} ${r} 0 0 1 ${w - inset - r} ${h - inset} ` +
-        `L ${inset + r} ${h - inset} ` +
-        `A ${r} ${r} 0 0 1 ${inset + r} ${inset} Z`
-      : "";
-
-  return (
-    <svg
-      ref={svgRef}
-      aria-hidden="true"
-      className="absolute inset-0 z-20 h-full w-full pointer-events-none text-primary"
-      viewBox={`0 0 ${w || 100} ${h || 100}`}
-    >
-      {d && (
-        <>
-          <path
-            d={d}
-            fill="none"
-            stroke="currentColor"
-            strokeOpacity="0.2"
-            strokeWidth="2"
-          />
-          <path
-            d={d}
-            fill="none"
-            stroke="currentColor"
-            strokeLinecap="round"
-            strokeWidth="2"
-            pathLength="100"
-            strokeDasharray="100"
-            strokeDashoffset={100 - percent}
-            className="transition-[stroke-dashoffset] duration-300"
-          />
-        </>
-      )}
-    </svg>
-  );
-}
-
-/** 下载/安装中按钮里的图标：静止的托盘 + 循环向下滑出的箭头。
- *
- * 刻意不用 `animate-spin` 的转圈圈——转圈表达的是「在等一个说不清的时长」，
- * 而下载/安装是「内容正落进来」，向下的箭头更贴切；箭头每轮滑到底部时淡出，
- * 再从上方重新出现，看起来就是连续的「往下搬」。 */
-function DownloadArrowIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      aria-hidden="true"
-      className={className}
-      fill="none"
-      stroke="currentColor"
-      viewBox="0 0 24 24"
-    >
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth={2}
-        d="M4 16.5v1a3 3 0 003 3h10a3 3 0 003-3v-1"
-      />
-      <g className="launcher-download-arrow">
-        <path
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          strokeWidth={2}
-          d="M12 3.5v7M8.5 8 12 11.5 15.5 8"
-        />
-      </g>
-    </svg>
-  );
-}
-
-/** 进度浮层外壳（固定 portal，安装/校验/预下载共用同一外观）
- *
- * 材质用 `.lg-media-chip`（媒体层：深 tint 固定、不随主题变），不能用
- * `.lg-regular`——后者浅色主题下是半透白底，而浮层内容（DownloadProgressBody、
- * 切换阶段文案）全是写死的 `text-white/*` 白字设计，浅色模式下白字压白底
- * 直接看不清。浮层永远压在游戏壁纸/视频上，与时间胶囊、「取消切换」按钮同属
- * 游戏 HUD，就该用同一套媒体层材质：无论主题深浅、壁纸亮暗都是深底白字。
- *
- * 定位与外层分离：外层只负责 fixed 定位 + 居中/翻转位移，内层才是玻璃宿主。
- * 一一对应两条硬约束：
- *  1. **玻璃宿主自己不能带 transform** —— 宿主一旦有 transform 就成为
- *     backdrop root，`::before` 的 backdrop-filter 采不到背后的视频，玻璃
- *     退化成半透明色块。居中位移必须由外层承担。
- *  2. 入场动画走 `animate-scale-in`（`--lg-dur-slow` / `--lg-ease-emphasized`
- *     + fill-mode backwards），与下拉、右键菜单、消息浮层同一套。这里原先
- *     写的是内联 `animation: switch-flyin 0.15s ease-out`，而 `switch-flyin`
- *     这个 `@keyframes` **在项目里根本不存在** —— 浮层其实一直在无动画硬闪。
- *     同时 `.lg-media-chip` 不自带阴影，原先的 `shadow-2xl` 是一层写死的
- *     黑色投影，与 `--lg-shadow-float` 那套令牌不是一回事，一并去掉。 */
-function ProgressFlyout({
-  pos,
-  children,
-}: {
-  pos: { x: number; y: number };
-  children: ReactNode;
-}) {
-  return createPortal(
-    <div
-      className="pointer-events-none fixed z-[200]"
-      style={{
-        left: pos.x,
-        top: pos.y,
-        transform:
-          pos.y < 200 ? "translate(-50%, 0)" : "translate(-50%, -100%)",
-      }}
-    >
-      <div className="lg-media-chip w-64 rounded-xl px-4 py-3 animate-scale-in">
-        {children}
-      </div>
-    </div>,
-    document.body,
-  );
-}
-
-/** 进度浮层里的下载型内容：已下载/总量 + 进度条 + 速度/剩余时间 + 当前文件 */
-function DownloadProgressBody({
-  downloaded,
-  total,
-  speed,
-  currentFile,
-  calculatingLabel,
-}: {
-  downloaded: number;
-  total: number;
-  speed: number;
-  currentFile?: string | null;
-  calculatingLabel: string;
-}) {
-  return (
-    <>
-      <div className="flex items-center justify-between text-xs text-white/50 mb-1.5">
-        <span>{formatBytes(downloaded)}</span>
-        <span>{formatBytes(total)}</span>
-      </div>
-      <div className="w-full h-1.5 rounded-full bg-white/10 mb-2 overflow-hidden">
-        <div
-          className="h-full rounded-full bg-primary transition-all duration-300"
-          style={{ width: `${total > 0 ? (downloaded / total) * 100 : 0}%` }}
-        />
-      </div>
-      <div className="flex items-center justify-between text-[10px] text-white/40">
-        <span>{speed > 0 ? `${formatBytes(Math.round(speed))}/s` : "—"}</span>
-        <span>
-          {total > downloaded
-            ? speed > 0
-              ? formatEta(Math.round((total - downloaded) / speed))
-              : calculatingLabel
-            : ""}
-        </span>
-      </div>
-      {currentFile && (
-        <div
-          className="mt-1.5 text-[10px] text-white/30 truncate"
-          title={currentFile}
-        >
-          {currentFile.split("/").pop()}
-        </div>
-      )}
-    </>
-  );
-}
-
-/** 磁盘占用三色条（已用 / 需要下载 / 下载后剩余），安装确认与预下载确认共用 */
-function DiskSpaceBar({
-  diskSpace,
-  needBytes,
-  labels,
-}: {
-  diskSpace: DiskSpace;
-  needBytes: number;
-  labels: { used: string; need: string; free: string };
-}) {
-  const diskUsed = diskSpace.total - diskSpace.free;
-  const freeAfter = diskSpace.free - needBytes;
-  const totalSpace = diskSpace.total;
-  const usedPct = totalSpace > 0 ? (diskUsed / totalSpace) * 100 : 0;
-  const needPct = totalSpace > 0 ? (needBytes / totalSpace) * 100 : 0;
-  const freePct = totalSpace > 0 ? (freeAfter / totalSpace) * 100 : 0;
-  const insufficient = freeAfter < 0;
-
-  return (
-    <div className="space-y-2">
-      <div className="w-full h-3 rounded-full bg-white/5 overflow-hidden flex">
-        {usedPct > 0 && (
-          <div
-            className="h-full bg-blue-400/70 transition-all duration-300"
-            style={{ width: `${Math.min(usedPct, 100)}%` }}
-          />
-        )}
-        {needPct > 0 && (
-          <div
-            className={`h-full transition-all duration-300 ${insufficient ? "bg-red-400/70" : "bg-emerald-400/70"}`}
-            style={{ width: `${Math.min(needPct, 100 - usedPct)}%` }}
-          />
-        )}
-        {freePct > 0 && (
-          <div
-            className="h-full bg-white/10 transition-all duration-300"
-            style={{ width: `${Math.min(freePct, 100 - usedPct - needPct)}%` }}
-          />
-        )}
-      </div>
-      <div className="flex items-center gap-4 text-[11px] text-muted">
-        <div className="flex items-center gap-1.5">
-          <div className="w-2 h-2 rounded-sm bg-blue-400/70" />
-          <span>
-            {labels.used}: {formatBytes(diskUsed)}
-          </span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <div
-            className={`w-2 h-2 rounded-sm ${insufficient ? "bg-red-400/70" : "bg-emerald-400/70"}`}
-          />
-          <span>
-            {labels.need}: {formatBytes(needBytes)}
-          </span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <div className="w-2 h-2 rounded-sm bg-white/10" />
-          <span>
-            {labels.free}: {formatBytes(freeAfter > 0 ? freeAfter : 0)}
-          </span>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 export interface GameActionPanelProps {
   /**
@@ -646,7 +319,8 @@ function GameActionPanelInner({ game: pinnedGame }: GameActionPanelProps = {}) {
   // 界面就一直要求下载游戏。
   useEffect(() => {
     if (CHANNEL_GAME[channel] !== game) return;
-    localStorage.setItem(gameConfigKey(STORAGE_BASE_CHANNEL, game), channel);
+    // localStorage 仅作同步缓存，ConfigService（app_config.json）为权威存储
+    writePref(gameConfigKey(STORAGE_BASE_CHANNEL, game), channel);
   }, [channel, game]);
 
   // 切换游戏：把安装路径 / 渠道换成该游戏自己那一份，并清掉上一个游戏的派生状态。
@@ -719,22 +393,21 @@ function GameActionPanelInner({ game: pinnedGame }: GameActionPanelProps = {}) {
       setStatusReady(true);
       return;
     }
-    console.log(
-      "[checkStatus] Starting for channel:",
-      channel,
-      "path:",
-      installPath,
+    logDebug(
+      "[checkStatus] Starting",
+      { channel, installPath },
+      "GameActionPanel",
     );
     try {
       const status = await checkGameStatus(channel, installPath);
-      console.log("[checkStatus] Got status:", status);
+      logDebug("[checkStatus] Got status", status, "GameActionPanel");
       setGameStatus(status);
     } catch (e) {
-      console.log("[checkStatus] FAILED:", e);
+      logWarn("[checkStatus] FAILED", e, "GameActionPanel");
       setGameStatus(null);
     } finally {
       setStatusReady(true);
-      console.log("[checkStatus] Done, statusReady=true");
+      logDebug("[checkStatus] Done, statusReady=true", undefined, "GameActionPanel");
     }
   }, [channel, installPath]);
 
@@ -1385,11 +1058,10 @@ function GameActionPanelInner({ game: pinnedGame }: GameActionPanelProps = {}) {
       if (y - fh < 8) y = r.bottom + 8;
       setProgressFlyoutPos({ x, y });
     }
-    console.log(
-      "[switch] Starting switch:",
-      detectedChannel,
-      "->",
-      targetChannel,
+    logDebug(
+      "[switch] Starting switch",
+      { from: detectedChannel, to: targetChannel },
+      "GameActionPanel",
     );
     // 切服同样是一条长任务：下载差异文件 + 备份 + 替换，动辄几分钟。
     startLauncherTask("game-switch", {
@@ -1404,25 +1076,25 @@ function GameActionPanelInner({ game: pinnedGame }: GameActionPanelProps = {}) {
     try {
       await switchChannel(detectedChannel, targetChannel, installPath);
       finishLauncherTask("success");
-      console.log("[switch] switchChannel completed OK");
+      logDebug("[switch] switchChannel completed OK", undefined, "GameActionPanel");
       setChannel(targetChannel);
       setDetectedChannel(targetChannel);
       // 换服只在同一游戏内发生，但仍旧按渠道归属落盘，别写错分区。
       await persistDetectedInstall(installPath, targetChannel);
-      console.log("[switch] States reset, calling checkStatus...");
+      logDebug("[switch] Calling checkStatus", undefined, "GameActionPanel");
       checkStatus()
         .then(() => {
-          console.log("[switch] checkStatus completed");
+          logDebug("[switch] checkStatus completed", undefined, "GameActionPanel");
         })
         .catch((e) => {
-          console.log("[switch] checkStatus failed:", e);
+          logWarn("[switch] checkStatus failed", e, "GameActionPanel");
         });
     } catch (err) {
       finishLauncherTask(
         userCancelledRef.current ? "cancelled" : "error",
         userCancelledRef.current ? undefined : String(err),
       );
-      console.log("[switch] switchChannel FAILED:", err);
+      logWarn("[switch] switchChannel FAILED", err, "GameActionPanel");
       if (!userCancelledRef.current) {
         addMessage({
           type: "urgent",
@@ -2345,7 +2017,7 @@ function GameActionPanelInner({ game: pinnedGame }: GameActionPanelProps = {}) {
       return;
     }
     if (gameRunning) {
-      if (localStorage.getItem(STORAGE_KEY_SKIP_STOP_CONFIRM) === "1") {
+      if (readPref<string>(STORAGE_KEY_SKIP_STOP_CONFIRM, "0") === "1") {
         handleKill();
       } else {
         setConfirmAction("stop-game");
@@ -2393,7 +2065,7 @@ function GameActionPanelInner({ game: pinnedGame }: GameActionPanelProps = {}) {
         checkStatus();
       } else if (confirmAction === "stop-game") {
         if (confirmCheckbox)
-          localStorage.setItem(STORAGE_KEY_SKIP_STOP_CONFIRM, "1");
+          writePref(STORAGE_KEY_SKIP_STOP_CONFIRM, "1");
         handleKill();
       } else if (confirmAction === "resume-install") {
         startInstall(deleteFiles); // deleteFiles=true → clean cache → fresh; deleteFiles=false → resume

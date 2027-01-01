@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { GlassButton, GlassCard, GlassProgressCircle } from "@/components/ui/glass";
 import { useTranslation } from "react-i18next";
+import { useNow } from "@/hooks/useNow";
 import { BaseCardProps } from "../registry/types";
 import { useCardData } from "../base/use-card-data";
 import { CardConfigService } from "@/utils/cardConfigService";
@@ -54,7 +55,7 @@ export default function RecruitmentCard({
   const [isRoleSelectOpen, setIsRoleSelectOpen] = useState(false);
   const [accounts, setAccounts] = useState<Account[]>([]);
   // 每秒重算倒计时（数据本身来自缓存，无需重新请求）
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const nowMs = useNow();
 
   const effectiveRoleId = customRoleId ?? defaultRoleId;
 
@@ -65,11 +66,6 @@ export default function RecruitmentCard({
         : Promise.resolve(null),
     reloadKey: effectiveRoleId,
   });
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
 
   const loadSettings = useCallback(async () => {
     try {

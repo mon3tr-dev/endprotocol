@@ -147,6 +147,10 @@
     "edit": "编辑",
     "reset": "重置",
     "no_data": "暂无数据",
+    "card_load_failed": "加载失败",
+    "plugin_page_unavailable": "插件页面不可用",
+    "plugin_page_unavailable_desc": "提供该页面的插件可能已被停用、卸载或加载失败。",
+    "back_to_dashboard": "返回仪表板",
     "remove": "移除",
     "more": "更多",
     "characters": "个干员"
@@ -596,7 +600,20 @@
       "qq_group_copy": "复制群号",
       "qq_group_copied": "已复制",
       "qq_group_hint": "复制群号，在 QQ 中搜索加入",
-      "qq_group_join": "点击加入 EndProtocol 用户群"
+      "qq_group_join": "点击加入 EndProtocol 用户群",
+      "preview_warning_title": "切换到测试版通道？",
+      "preview_warning_intro": "测试版包含尚在开发中的新功能和实验性改动，可能存在以下风险：",
+      "preview_warning_item_1": "功能不稳定，可能导致应用崩溃或数据异常",
+      "preview_warning_item_2": "尚未经过完整测试，可能存在未知缺陷",
+      "preview_warning_item_3": "界面和交互可能在后续版本中发生变更",
+      "preview_warning_footer": "建议仅在需要提前体验新功能时使用测试版。",
+      "preview_warning_confirm": "确认切换",
+      "github_warning_title": "切换到 GitHub 源？",
+      "github_warning_intro": "GitHub 是应用的官方更新源，但在中国大陆地区可能存在以下问题：",
+      "github_warning_item_1": "由于网络环境差异，下载速度可能较慢或连接超时",
+      "github_warning_item_2": "更新检查和安装过程可能因网络波动而失败",
+      "github_warning_item_3": "如遇网络问题，请切换回镜像源重试",
+      "github_warning_footer": "如需更稳定的下载体验，建议使用镜像源。"
     },
     "account": {
       "title": "账户管理",

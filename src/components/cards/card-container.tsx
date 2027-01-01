@@ -58,7 +58,13 @@ const generateGridSVG = (isDragging: boolean) => {
   </svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 };
-export const CONTAINER_HEIGHT = 2000; // Available height (scrollable)
+/**
+ * 旧版固定画布高度（保留导出仅为兼容外部引用）。
+ *
+ * @deprecated 画布高度现在由 `containerHeight` 按卡片布局的 `max(y + h)` 动态计算，
+ * 不再有固定 2000px 上限，避免大布局被截断。
+ */
+export const CONTAINER_HEIGHT = 2000;
 
 interface FreeDragCardProps {
   card: CardConfig;
@@ -589,7 +595,8 @@ export function CardContainer({
   const [sortedCards, setSortedCards] = useState<CardConfig[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const [mousePosition, setMousePosition] = useState({ x: 0, y: 0 });
+  // 鼠标位置只用于拖拽时的自动滚动判断，放在 ref 里避免每次 mousemove 触发重渲染
+  const mousePositionRef = useRef({ x: 0, y: 0 });
   const [extraHeight, setExtraHeight] = useState(0);
   const [draggedViaLongPress, setDraggedViaLongPress] = useState(false);
   const [highlightGrid, setHighlightGrid] = useState<{
@@ -762,17 +769,17 @@ export function CardContainer({
     logger.info("Drag started: " + event.active.id, "CardContainer");
   };
 
-  // Track mouse position during drag
+  // Track mouse position during drag (ref only, no re-render per move)
   useEffect(() => {
     if (!isDragging) return;
 
     const handleMouseMove = (e: MouseEvent) => {
-      setMousePosition({ x: e.clientX, y: e.clientY });
+      mousePositionRef.current = { x: e.clientX, y: e.clientY };
     };
 
     // Also listen to pointermove for better compatibility with dnd-kit
     const handlePointerMove = (e: PointerEvent) => {
-      setMousePosition({ x: e.clientX, y: e.clientY });
+      mousePositionRef.current = { x: e.clientX, y: e.clientY };
     };
 
     window.addEventListener("mousemove", handleMouseMove);
@@ -783,16 +790,14 @@ export function CardContainer({
     };
   }, [isDragging]);
 
-  // Auto-scroll and expand when dragging near bottom edge
+  // Auto-scroll when dragging near bottom edge (rAF loop, stops when drag ends)
   useEffect(() => {
     if (!isDragging) return;
 
+    let rafId = 0;
     const checkAutoScroll = () => {
       const windowHeight = window.innerHeight;
-      const mouseY = mousePosition.y;
-
-      // Calculate mouse position relative to viewport bottom
-      const distanceFromBottom = windowHeight - mouseY;
+      const distanceFromBottom = windowHeight - mousePositionRef.current.y;
 
       // If mouse is within 150px of bottom edge
       if (distanceFromBottom < 150 && distanceFromBottom > 0) {
@@ -800,11 +805,12 @@ export function CardContainer({
         const scrollSpeed = Math.max(10, (150 - distanceFromBottom) / 3);
         window.scrollBy({ top: scrollSpeed, behavior: "auto" });
       }
+      rafId = requestAnimationFrame(checkAutoScroll);
     };
 
-    const interval = setInterval(checkAutoScroll, 50);
-    return () => clearInterval(interval);
-  }, [isDragging, mousePosition]);
+    rafId = requestAnimationFrame(checkAutoScroll);
+    return () => cancelAnimationFrame(rafId);
+  }, [isDragging]);
 
   // Handle drag move - auto scroll based on dragged element position
   const handleDragMove = (event: DragMoveEvent) => {
@@ -820,9 +826,9 @@ export function CardContainer({
       cardLeft = rect.left;
     }
     // Method 2: Fallback to mouse position
-    else if (mousePosition.y > 0) {
-      cardBottom = mousePosition.y;
-      cardLeft = mousePosition.x;
+    else if (mousePositionRef.current.y > 0) {
+      cardBottom = mousePositionRef.current.y;
+      cardLeft = mousePositionRef.current.x;
     }
 
     if (cardBottom === null || cardLeft === null) return;

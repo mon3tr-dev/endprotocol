@@ -6,11 +6,11 @@ import {
   CustomModalFooter,
 } from "@/components/custom-modal";
 import { useState, useEffect } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import { Img } from "@/utils/imageLoader";
 import logger from "@/utils/logger";
 import { addMessage } from "@/utils/messageStore";
+import { saveSelectedRoles as persistSelectedRoles } from "@/utils/accountService";
 
 interface RoleDisplayInfo {
   roleId: string;
@@ -72,13 +72,8 @@ export default function RoleSelectModal({
         selectedRoles.includes(role.roleId),
       );
 
-      // 调用后端保存
-      await invoke("save_selected_roles", {
-        cred,
-        token,
-        userId,
-        selectedRoles: selectedRoleDetails,
-      });
+      // 调用后端保存（统一走 Service 层）
+      await persistSelectedRoles(cred, token, userId, selectedRoleDetails);
 
       onSuccess();
       onClose();

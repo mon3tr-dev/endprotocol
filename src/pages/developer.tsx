@@ -296,8 +296,16 @@ export default function DeveloperPage() {
 
   useEffect(() => {
     if (!captureStatus?.recording) return;
-    const timer = setInterval(refreshCapture, 2000);
-    return () => clearInterval(timer);
+    // 页面不可见（窗口最小化 / 切到后台）时暂停轮询，回到前台立即补一次
+    const tick = () => {
+      if (document.visibilityState === "visible") void refreshCapture();
+    };
+    const timer = setInterval(tick, 2000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
   }, [captureStatus?.recording, refreshCapture]);
 
   useEffect(() => {
@@ -367,9 +375,16 @@ export default function DeveloperPage() {
   }, []);
 
   useEffect(() => {
-    fetchBackendLogs();
-    const interval = setInterval(fetchBackendLogs, 3000);
-    return () => clearInterval(interval);
+    const tick = () => {
+      if (document.visibilityState === "visible") void fetchBackendLogs();
+    };
+    tick();
+    const interval = setInterval(tick, 3000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", tick);
+    };
   }, [fetchBackendLogs]);
 
   useEffect(() => {

@@ -6,6 +6,7 @@
 
 use serde::Serialize;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use sysinfo::{Components, CpuRefreshKind, Disks, Networks, System};
@@ -138,12 +139,20 @@ pub struct SystemResourceService {
     temperatures_at: Option<Instant>,
     gpu_cache: Vec<GpuInfo>,
     gpu_cache_at: Option<Instant>,
+    /// 上次探测 `nvidia-smi` 失败的时间（用于负缓存，避免无 N 卡机器反复 spawn 子进程）
+    gpu_last_failure_at: Option<Instant>,
     /// PDH「% Processor Performance」后台采样值（>100 表示睿频）
     cpu_perf_percent: Arc<Mutex<Option<f64>>>,
+    /// 通知 PDH 采样线程退出（服务 Drop 时置 true）
+    cpu_perf_stop: Arc<AtomicBool>,
 }
 
 const TEMPERATURE_REFRESH_INTERVAL: Duration = Duration::from_secs(3);
-const GPU_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
+/// GPU 采样间隔独立放宽：`nvidia-smi` 是子进程，启动开销几十~上百毫秒，
+/// 没必要跟着 CPU 的 1s 刷新节奏走。
+const GPU_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
+/// 探测失败后的冷却时间（无 N 卡 / 驱动未就绪时不必每 5s 再试一次）。
+const GPU_FAILURE_RETRY_INTERVAL: Duration = Duration::from_secs(60);
 
 impl SystemResourceService {
     pub fn new() -> Self {
@@ -159,7 +168,8 @@ impl SystemResourceService {
         // 温度传感器首次采集较慢，延迟到第一次 snapshot 时刷新。
         let components = Components::new().expect("sysinfo: failed to init Components");
         let cpu_perf_percent = Arc::new(Mutex::new(None));
-        spawn_cpu_performance_thread(cpu_perf_percent.clone());
+        let cpu_perf_stop = Arc::new(AtomicBool::new(false));
+        spawn_cpu_performance_thread(cpu_perf_percent.clone(), cpu_perf_stop.clone());
 
         Self {
             system,
@@ -170,7 +180,9 @@ impl SystemResourceService {
             temperatures_at: None,
             gpu_cache: Vec::new(),
             gpu_cache_at: None,
+            gpu_last_failure_at: None,
             cpu_perf_percent,
+            cpu_perf_stop,
         }
     }
 
@@ -401,20 +413,40 @@ impl SystemResourceService {
             return self.gpu_cache.clone();
         }
 
+        // 负缓存：上次探测失败且还在冷却期内，直接返回空，不重复 spawn nvidia-smi
+        if self.gpu_cache.is_empty()
+            && self
+                .gpu_last_failure_at
+                .map(|t| t.elapsed() < GPU_FAILURE_RETRY_INTERVAL)
+                .unwrap_or(false)
+        {
+            errors.push("gpu_unavailable".to_string());
+            return Vec::new();
+        }
+
         match probe_nvidia_smi() {
             Ok(gpus) => {
                 if gpus.is_empty() {
                     errors.push("gpu_unavailable".to_string());
                 }
                 self.gpu_cache = gpus;
+                self.gpu_last_failure_at = None;
             }
             Err(_) => {
                 errors.push("gpu_unavailable".to_string());
                 self.gpu_cache = Vec::new();
+                self.gpu_last_failure_at = Some(Instant::now());
             }
         }
         self.gpu_cache_at = Some(Instant::now());
         self.gpu_cache.clone()
+    }
+}
+
+impl Drop for SystemResourceService {
+    fn drop(&mut self) {
+        // 通知 PDH 采样线程退出，避免服务重建时残留后台线程
+        self.cpu_perf_stop.store(true, Ordering::Relaxed);
     }
 }
 
@@ -526,7 +558,7 @@ fn pick_cpu_temperature(readings: &[TemperatureReading]) -> Option<f32> {
 /// 无法反映睿频/降频；`% Processor Performance` 是相对基准频率的百分比（睿频时 >100），
 /// 两者相乘即得当前实际频率。PDH 句柄非 `Send`，因此整个查询生命周期都在本线程内。
 #[cfg(windows)]
-fn spawn_cpu_performance_thread(cache: Arc<Mutex<Option<f64>>>) {
+fn spawn_cpu_performance_thread(cache: Arc<Mutex<Option<f64>>>, stop: Arc<AtomicBool>) {
     use windows_sys::Win32::System::Performance::{
         PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterValue,
         PdhOpenQueryW, PDH_FMT_COUNTERVALUE, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY,
@@ -553,6 +585,9 @@ fn spawn_cpu_performance_thread(cache: Arc<Mutex<Option<f64>>>) {
         let _ = PdhCollectQueryData(query);
         loop {
             std::thread::sleep(Duration::from_secs(1));
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
             if PdhCollectQueryData(query) != 0 {
                 continue;
             }
@@ -573,10 +608,11 @@ fn spawn_cpu_performance_thread(cache: Arc<Mutex<Option<f64>>>) {
                 }
             }
         }
+        PdhCloseQuery(query);
     });
 }
 
 #[cfg(not(windows))]
-fn spawn_cpu_performance_thread(_cache: Arc<Mutex<Option<f64>>>) {
+fn spawn_cpu_performance_thread(_cache: Arc<Mutex<Option<f64>>>, _stop: Arc<AtomicBool>) {
     // 非 Windows 平台暂不支持实测频率，保持 None（回退标称频率）
 }

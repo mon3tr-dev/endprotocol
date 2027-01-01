@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { GlassButton, GlassCard, GlassMeter, GlassProgressCircle } from "@/components/ui/glass";
 import { useTranslation } from "react-i18next";
+import { useNow } from "@/hooks/useNow";
 import { BaseCardProps } from "../registry/types";
 import { useCardData } from "../base/use-card-data";
 import { roleDataService } from "@/utils/roleDataService";
@@ -402,11 +403,7 @@ export default function AccountProgressCard({
     [accounts, effectiveRoleId],
   );
 
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
+  const now = useNow();
 
   if (isLoading) {
     return (

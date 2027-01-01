@@ -165,7 +165,7 @@ impl ArknightsService {
 
     /// 读缓存：内存优先，未命中读磁盘（读到的会回填内存）
     pub fn get_cached_player_info(&self, uid: &str) -> Option<ArknightsPlayerInfo> {
-        if let Some(cached) = self.memory.lock().unwrap().get(uid) {
+        if let Some(cached) = self.memory.lock().unwrap_or_else(|e| e.into_inner()).get(uid) {
             return Some(cached.clone());
         }
 
@@ -487,7 +487,7 @@ impl ArknightsService {
 
     /// 清空某个 uid 的全部缓存（解绑角色 / 删除账户时调用）
     pub fn clear_cache(&self, uid: &str) {
-        self.memory.lock().unwrap().remove(uid);
+        self.memory.lock().unwrap_or_else(|e| e.into_inner()).remove(uid);
 
         let mut removed = 0usize;
         for kind in ["player_info", "cultivate", "attendance"] {
@@ -607,7 +607,7 @@ mod tests {
         // 先只写文件，不经过内存
         service.write_cache_file("123", &fixture_info()).unwrap();
         assert!(
-            service.memory.lock().unwrap().get("123").is_none(),
+            service.memory.lock().unwrap_or_else(|e| e.into_inner()).get("123").is_none(),
             "write_cache_file 不该碰内存"
         );
 
@@ -616,7 +616,7 @@ mod tests {
         // 夹具取自 B 服账号（等级 85）
         assert_eq!(first.status.level, 85);
         assert!(
-            service.memory.lock().unwrap().contains_key("123"),
+            service.memory.lock().unwrap_or_else(|e| e.into_inner()).contains_key("123"),
             "读磁盘后应回填内存"
         );
 
@@ -647,11 +647,11 @@ mod tests {
         service.write_cache_file("999", &fixture_info()).unwrap();
         // 让它进内存
         let _ = service.get_cached_player_info("999");
-        assert!(service.memory.lock().unwrap().contains_key("999"));
+        assert!(service.memory.lock().unwrap_or_else(|e| e.into_inner()).contains_key("999"));
 
         service.clear_cache("999");
 
-        assert!(!service.memory.lock().unwrap().contains_key("999"));
+        assert!(!service.memory.lock().unwrap_or_else(|e| e.into_inner()).contains_key("999"));
         assert!(!dir.join("player_info_999.json").exists());
 
         let _ = std::fs::remove_dir_all(&dir);

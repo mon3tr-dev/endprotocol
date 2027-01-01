@@ -53,7 +53,7 @@ impl CharDetailService {
         user_id: &str,
     ) -> Result<Option<CharDetailData>, AppError> {
         {
-            let cache = self.cache.lock().unwrap();
+            let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(detail) = cache.get(role_id) {
                 log_debug!("Cache hit for role detail: {}", role_id);
                 return Ok(Some(detail.clone()));
@@ -69,7 +69,7 @@ impl CharDetailService {
         {
             Ok(response) => {
                 let detail = response.data.detail;
-                let mut cache = self.cache.lock().unwrap();
+                let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
                 cache.insert(role_id.to_string(), detail.clone());
                 log_info!("Cached char detail for role: {}", role_id);
                 Ok(Some(detail))
@@ -87,7 +87,7 @@ impl CharDetailService {
 
         for info in role_infos {
             {
-                let cache = self.cache.lock().unwrap();
+                let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
                 if cache.contains_key(&info.role_id) {
                     continue;
                 }
@@ -106,7 +106,7 @@ impl CharDetailService {
             {
                 Ok(response) => {
                     let detail = response.data.detail;
-                    let mut cache = self.cache.lock().unwrap();
+                    let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
                     cache.insert(info.role_id.clone(), detail);
                     log_debug!("Preloaded char detail for: {}", info.role_id);
                 }
@@ -118,15 +118,15 @@ impl CharDetailService {
 
         log_info!(
             "Preload completed, cached {} roles",
-            self.cache.lock().unwrap().len()
+            self.cache.lock().unwrap_or_else(|e| e.into_inner()).len()
         );
         Ok(())
     }
 
     /// 保留指定角色的详情缓存，清除其他所有
     pub fn retain_only(&self, role_id: Option<String>) {
-        let mut cache = self.cache.lock().unwrap();
-        let mut processed = self.processed_cache.lock().unwrap();
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let mut processed = self.processed_cache.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ref id) = role_id {
             let retained = cache.remove(id);
             cache.clear();
@@ -151,11 +151,11 @@ impl CharDetailService {
     /// 移除指定角色的缓存
     pub fn remove(&self, role_id: &str) {
         {
-            let mut cache = self.cache.lock().unwrap();
+            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
             cache.remove(role_id);
         }
         {
-            let mut processed = self.processed_cache.lock().unwrap();
+            let mut processed = self.processed_cache.lock().unwrap_or_else(|e| e.into_inner());
             processed.remove(role_id);
         }
         log_debug!("Released char detail cache for role: {}", role_id);
@@ -175,7 +175,7 @@ impl CharDetailService {
         log_debug!("get_char_detail_processed: role_id={}", role_id);
 
         {
-            let processed = self.processed_cache.lock().unwrap();
+            let processed = self.processed_cache.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(cached) = processed.get(role_id) {
                 log_debug!("Processed cache hit for role: {}", role_id);
                 return Ok(cached.clone());
@@ -205,7 +205,7 @@ impl CharDetailService {
             }
         })?;
 
-        let mut processed = self.processed_cache.lock().unwrap();
+        let mut processed = self.processed_cache.lock().unwrap_or_else(|e| e.into_inner());
         processed.insert(role_id.to_string(), json_value.clone());
 
         Ok(json_value)

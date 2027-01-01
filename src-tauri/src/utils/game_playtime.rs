@@ -156,7 +156,7 @@ pub fn init(config_service: Arc<StdMutex<ConfigService>>) {
             .unwrap_or(0)
     });
 
-    let mut inner = state().lock().unwrap();
+    let mut inner = state().lock().unwrap_or_else(|e| e.into_inner());
     for (tracker, total) in inner.trackers.iter_mut().zip(totals) {
         *tracker = Tracker::new();
         tracker.total_seconds = total;
@@ -195,7 +195,7 @@ async fn poll_loop() {
 /// 否则一次写 `app_config.json` 的磁盘 I/O 会卡住另一个游戏的 `snapshot`（IPC 查询）。
 fn update(game: PlaytimeGame, running: bool) -> Option<u64> {
     let now = now_secs();
-    let mut inner = state().lock().unwrap();
+    let mut inner = state().lock().unwrap_or_else(|e| e.into_inner());
     let app_start = inner.app_start;
     let tracker = &mut inner.trackers[game.index()];
     advance(game, tracker, running, now, app_start)
@@ -257,7 +257,7 @@ pub fn snapshot(game: PlaytimeGame) -> GamePlaytime {
 }
 
 fn snapshot_at(game: PlaytimeGame, now: u64) -> GamePlaytime {
-    let inner = state().lock().unwrap();
+    let inner = state().lock().unwrap_or_else(|e| e.into_inner());
     snapshot_of(game, &inner.trackers[game.index()], now)
 }
 
@@ -281,7 +281,7 @@ fn snapshot_of(game: PlaytimeGame, tracker: &Tracker, now: u64) -> GamePlaytime 
 /// 应用退出时收尾：仍在运行的游戏把当前会话计到此刻并落盘。
 pub fn finalize() {
     let now = now_secs();
-    let mut inner = state().lock().unwrap();
+    let mut inner = state().lock().unwrap_or_else(|e| e.into_inner());
     let mut pending = [0u64; 2];
     for game in GAMES {
         let tracker = &mut inner.trackers[game.index()];

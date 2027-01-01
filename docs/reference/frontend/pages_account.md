@@ -1,5 +1,8 @@
 # 账户页面 src/pages/account.tsx — 功能参考
 
+> **子组件拆分（MON-10）**：页面级展示组件已抽到 `src/pages/account/`：`glass-field-input.tsx`（GlassFieldInput）、`role-group.tsx`（RoleGroup）、`game-role-row.tsx`（GameRoleRow）、`skland-profile-details.tsx`（SklandProfileDetails）、`qr-code-image.tsx`（QRCodeImage）、`utils.ts`（isEndfieldAccount）。下文行号仅用于定位，请以符号名为准。
+
+
 > 逐行精读源码生成。行号基于当前工作区版本，仅用于快速定位。文件总计 **4005 行**。
 
 **文件职责**：账户管理页面，负责森空岛主账号与其游戏子角色的展示/绑定/解绑、游戏账户选中与切换，以及通过密码 / 短信验证码 / 扫码三种方式添加登录账户，并处理登出、资料查看、失败重试。账户数据获取频繁失败时展示「账号不可用」并提供**重新登录**（只选方式、不强制输手机号；扫码授权后校验是否为目标账户，不一致则拦截）。

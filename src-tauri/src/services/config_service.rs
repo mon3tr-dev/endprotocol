@@ -191,7 +191,7 @@ impl ConfigService {
         }
 
         let removed = {
-            let mut cache = self.cache.lock().unwrap();
+            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
             cache.remove(key).is_some()
         };
         if removed {
@@ -214,7 +214,7 @@ impl ConfigService {
     ///
     /// ⚠️ 仅供后端内部使用。暴露给前端的请用 [`ConfigService::get_all_public`]。
     pub fn get_all(&self) -> HashMap<String, Value> {
-        let cache = self.cache.lock().unwrap();
+        let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         cache.clone()
     }
 
@@ -224,7 +224,7 @@ impl ConfigService {
     /// 注意 `account_token_*` 这类混合键：只有机密子字段被剔除，
     /// `user_info` / `roles` 等非机密子字段保留。
     pub fn get_all_public(&self) -> HashMap<String, Value> {
-        let cache = self.cache.lock().unwrap();
+        let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         cache
             .iter()
             .map(|(key, value)| {
@@ -304,7 +304,7 @@ impl ConfigService {
     /// 不写入空值 —— 业务层会据此提示重新登录。
     pub fn reload_secrets(&mut self) {
         let keys: Vec<String> = {
-            let cache = self.cache.lock().unwrap();
+            let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
             cache
                 .keys()
                 .filter(|k| secret_registry::has_secret_fields(k))
@@ -321,7 +321,7 @@ impl ConfigService {
                     crate::log_warn!("[config] failed to parse secret {key}.{field}");
                     continue;
                 };
-                let mut cache = self.cache.lock().unwrap();
+                let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(obj) = cache.get_mut(&key).and_then(|v| v.as_object_mut()) {
                     obj.insert(field.to_string(), value);
                 }
@@ -344,7 +344,7 @@ impl ConfigService {
     /// 任一步崩溃，下次启动会重跑迁移（凭据库写入幂等）。
     pub fn migrate_to_v2(&mut self) -> Result<(), AppError> {
         let version = {
-            let cache = self.cache.lock().unwrap();
+            let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
             cache
                 .get("schema_version")
                 .and_then(|v| v.as_u64())
@@ -368,7 +368,7 @@ impl ConfigService {
         // 2. 机密字段写入凭据库
         let secret_keys: Vec<(String, Vec<(String, Value)>)> = {
             type SecretKeyEntry = (String, Vec<(String, Value)>);
-            let cache = self.cache.lock().unwrap();
+            let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
             cache
                 .iter()
                 .filter(|(k, _)| secret_registry::has_secret_fields(k))

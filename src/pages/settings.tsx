@@ -2036,40 +2036,19 @@ export default function SettingsPage() {
               <GlassAlertDialog.Header>
                 <GlassAlertDialog.Icon status="warning" />
                 <GlassAlertDialog.Heading>
-                  {i18n.language === "zh"
-                    ? "切换到测试版通道？"
-                    : "Switch to Preview Channel?"}
+                  {t("settings.update.preview_warning_title")}
                 </GlassAlertDialog.Heading>
               </GlassAlertDialog.Header>
               <GlassAlertDialog.Body>
                 <div className="space-y-2">
-                  <p>
-                    {i18n.language === "zh"
-                      ? "测试版包含尚在开发中的新功能和实验性改动，可能存在以下风险："
-                      : "Preview builds contain new features and experimental changes still under development. Risks include:"}
-                  </p>
+                  <p>{t("settings.update.preview_warning_intro")}</p>
                   <ul className="list-disc pl-4 space-y-1 text-[13px]">
-                    {i18n.language === "zh" ? (
-                      <>
-                        <li>功能不稳定，可能导致应用崩溃或数据异常</li>
-                        <li>尚未经过完整测试，可能存在未知缺陷</li>
-                        <li>界面和交互可能在后续版本中发生变更</li>
-                      </>
-                    ) : (
-                      <>
-                        <li>
-                          Unstable features that may cause crashes or data
-                          issues
-                        </li>
-                        <li>Incomplete testing with potential unknown bugs</li>
-                        <li>UI and behavior may change in future versions</li>
-                      </>
-                    )}
+                    <li>{t("settings.update.preview_warning_item_1")}</li>
+                    <li>{t("settings.update.preview_warning_item_2")}</li>
+                    <li>{t("settings.update.preview_warning_item_3")}</li>
                   </ul>
                   <p className="text-muted text-[13px]">
-                    {i18n.language === "zh"
-                      ? "建议仅在需要提前体验新功能时使用测试版。"
-                      : "We recommend using preview only if you want early access to new features."}
+                    {t("settings.update.preview_warning_footer")}
                   </p>
                 </div>
               </GlassAlertDialog.Body>
@@ -2081,10 +2060,10 @@ export default function SettingsPage() {
                     setPendingChannel(null);
                   }}
                 >
-                  {i18n.language === "zh" ? "取消" : "Cancel"}
+                  {t("common.cancel")}
                 </GlassButton>
                 <GlassButton variant="primary" onPress={confirmPreviewChannel}>
-                  {i18n.language === "zh" ? "确认切换" : "Confirm Switch"}
+                  {t("settings.update.preview_warning_confirm")}
                 </GlassButton>
               </GlassAlertDialog.Footer>
             </GlassAlertDialog.Dialog>
@@ -2104,45 +2083,19 @@ export default function SettingsPage() {
               <GlassAlertDialog.Header>
                 <GlassAlertDialog.Icon status="warning" />
                 <GlassAlertDialog.Heading>
-                  {i18n.language === "zh"
-                    ? "切换到 GitHub 源？"
-                    : "Switch to GitHub Source?"}
+                  {t("settings.update.github_warning_title")}
                 </GlassAlertDialog.Heading>
               </GlassAlertDialog.Header>
               <GlassAlertDialog.Body>
                 <div className="space-y-2">
-                  <p>
-                    {i18n.language === "zh"
-                      ? "GitHub 是应用的官方更新源，但在中国大陆地区可能存在以下问题："
-                      : "GitHub is the official update source, but may present issues in certain regions:"}
-                  </p>
+                  <p>{t("settings.update.github_warning_intro")}</p>
                   <ul className="list-disc pl-4 space-y-1 text-[13px]">
-                    {i18n.language === "zh" ? (
-                      <>
-                        <li>由于网络环境差异，下载速度可能较慢或连接超时</li>
-                        <li>更新检查和安装过程可能因网络波动而失败</li>
-                        <li>如遇网络问题，请切换回镜像源重试</li>
-                      </>
-                    ) : (
-                      <>
-                        <li>
-                          Download speeds may be slow or connections may timeout
-                        </li>
-                        <li>
-                          Update checks and installations may fail due to
-                          network issues
-                        </li>
-                        <li>
-                          If network problems occur, switch back to the mirror
-                          source
-                        </li>
-                      </>
-                    )}
+                    <li>{t("settings.update.github_warning_item_1")}</li>
+                    <li>{t("settings.update.github_warning_item_2")}</li>
+                    <li>{t("settings.update.github_warning_item_3")}</li>
                   </ul>
                   <p className="text-muted text-[13px]">
-                    {i18n.language === "zh"
-                      ? "如需更稳定的下载体验，建议使用镜像源。"
-                      : "For a more stable download experience, consider using the mirror source."}
+                    {t("settings.update.github_warning_footer")}
                   </p>
                 </div>
               </GlassAlertDialog.Body>
@@ -2154,10 +2107,10 @@ export default function SettingsPage() {
                     setPendingSource(null);
                   }}
                 >
-                  {i18n.language === "zh" ? "取消" : "Cancel"}
+                  {t("common.cancel")}
                 </GlassButton>
                 <GlassButton variant="primary" onPress={confirmGithubSource}>
-                  {i18n.language === "zh" ? "确认切换" : "Confirm Switch"}
+                  {t("settings.update.preview_warning_confirm")}
                 </GlassButton>
               </GlassAlertDialog.Footer>
             </GlassAlertDialog.Dialog>

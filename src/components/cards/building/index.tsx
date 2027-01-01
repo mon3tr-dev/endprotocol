@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { GlassButton, GlassCard, GlassProgressCircle } from "@/components/ui/glass";
 import { useTranslation } from "react-i18next";
+import { useNow } from "@/hooks/useNow";
 import { BaseCardProps } from "../registry/types";
 import { useCardData } from "../base/use-card-data";
 import { CardConfigService } from "@/utils/cardConfigService";
@@ -43,7 +44,7 @@ export default function BuildingCard({
   );
   const [isRoleSelectOpen, setIsRoleSelectOpen] = useState(false);
   const [accounts, setAccounts] = useState<Account[]>([]);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const nowMs = useNow();
 
   const effectiveRoleId = customRoleId ?? defaultRoleId;
 
@@ -55,11 +56,7 @@ export default function BuildingCard({
     reloadKey: effectiveRoleId,
   });
 
-  // 无人机补满倒计时按秒重算
-  useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
+  // 无人机补满倒计时按秒重算（useNow 内部统一刷新）
 
   const loadSettings = useCallback(async () => {
     try {

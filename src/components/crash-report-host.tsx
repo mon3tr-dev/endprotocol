@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { invoke } from "@tauri-apps/api/core";
 import { MorphIcon } from "morphicons/react";
 import { AlertTriangle, Copy, Download, FolderOpen, RotateCcw, UserRound, X } from "lucide";
 import { GlassButton } from "@/components/ui/glass";
 import { addMessage } from "@/utils/messageStore";
+import { resetApiHealth } from "@/utils/accountService";
+import { quitApp } from "@/utils/windowService";
 import { GlassModalCompound as GlassModal } from "@/components/ui/modal";
 import {
   acknowledgeCrashReports,
@@ -284,7 +285,7 @@ export function CrashReportHost() {
     if (report.source === "api") {
       void (async () => {
         try {
-          await invoke("reset_api_health");
+          await resetApiHealth();
         } catch {
           // 即使重置失败也尝试重新加载。
         }
@@ -340,7 +341,7 @@ export function CrashReportHost() {
                   onQuit={
                     report.source === "backend-panic" && report.fatal
                       ? () => {
-                          void invoke("app_quit");
+                          void quitApp();
                         }
                       : undefined
                   }
