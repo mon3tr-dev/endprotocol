@@ -469,6 +469,8 @@ export default function DeveloperPage() {
     setIsExportingDiagnostics(true);
     try {
       const path = await exportDiagnostics("Developer log export");
+      // 用户在保存对话框中取消：静默中止。
+      if (!path) return;
       await revealDiagnostics(path);
       pushGlobalAlert(
         "success",

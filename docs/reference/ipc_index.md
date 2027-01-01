@@ -62,7 +62,7 @@
 | `download_feed_images` | [src-tauri/src/commands/image.rs:569](backend/commands.md) | [src/utils/imageDownloadService.ts](../../src/utils/imageDownloadService.ts) |
 | `download_file` | [src-tauri/src/commands/updater.rs:365](backend/commands.md) | — |
 | `download_image` | [src-tauri/src/commands/image.rs:218](backend/commands.md) | [src/components/cards/character-list/char-select-modal.tsx](../../src/components/cards/character-list/char-select-modal.tsx)<br>[src/utils/imageCacheManager.ts](../../src/utils/imageCacheManager.ts) |
-| `export_diagnostics` | [src-tauri/src/commands/diagnostics.rs:15](backend/commands.md) | [src/utils/diagnostics.ts](../../src/utils/diagnostics.ts) |
+| `export_diagnostics` | [src-tauri/src/commands/diagnostics.rs:15](backend/commands.md)（异步；用户经原生对话框自选保存位置，取消返回 null） | [src/utils/diagnostics.ts](../../src/utils/diagnostics.ts) |
 | `extract_steam_icon` | [src-tauri/src/commands/startup.rs:450](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `fetch_url` | [src-tauri/src/commands/updater.rs:337](backend/commands.md) | [src/utils/announcementService.ts](../../src/utils/announcementService.ts)<br>[src/utils/updateService.ts](../../src/utils/updateService.ts) |
 | `finish_screen_pick` | [src-tauri/src/commands/color_picker.rs:56](backend/commands.md) | [src/components/screen-color-picker.tsx](../../src/components/screen-color-picker.tsx) |

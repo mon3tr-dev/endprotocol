@@ -3,14 +3,29 @@ use serde::Serialize;
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::Mutex;
+use std::time::SystemTime;
 
 use super::paths;
 
 /// 调试日志单条上限：避免超长 payload 拖慢日志面板与文件写入。
 const MAX_DEBUG_MESSAGE_CHARS: usize = 800;
+
+/// 日志目录总配额（`app-*.log`、`startup.log` 等，不含 `crashes/` 子目录——
+/// 崩溃报告在 `crash.rs` 里有独立的 50MB 配额）。
+/// 历史上日志按天 append 且从不清理，实测膨胀到 2GB；超出配额的部分按最旧优先“覆盖”删除。
+const MAX_LOG_TOTAL_BYTES: u64 = 150 * 1024 * 1024;
+
+/// 单个日志文件的轮转阈值：达到后把当前文件改名归档（`.rN.log`），重新开新文件。
+/// 没有这一层的话，DEBUG 长跑一天内就能写出一个远超配额的巨型文件，
+/// 配额清扫时只能整文件截断，滚动窗口完全失效。
+const MAX_LOG_FILE_BYTES: u64 = 32 * 1024 * 1024;
+
+/// 累计写入多少字节后做一次配额维护（轮转 + 目录清扫）。
+/// 不做逐条 `stat`——每 512KB 才看一次目录，开销可忽略。
+const MAINTENANCE_INTERVAL_BYTES: u64 = 512 * 1024;
 
 /// 当前进程是否持有可用的控制台（GUI 子系统启动且未 AttachConsole 时为 false）。
 /// std 的 `eprintln!` 在 stderr 句柄不可用时会 panic，控制台写入前必须先检查。
@@ -139,6 +154,10 @@ pub struct Logger {
     level: AtomicU8,
     log_file: Mutex<Option<File>>,
     memory_buffer: Mutex<VecDeque<LogEntry>>,
+    /// 当前正在写入的日志文件路径（轮转时需要先关句柄再改名，必须知道路径）。
+    current_log_path: Mutex<Option<PathBuf>>,
+    /// 距上次配额维护累计写入的字节数（达到阈值触发轮转/清扫）。
+    pending_maintenance: AtomicU64,
 }
 
 impl Logger {
@@ -149,6 +168,8 @@ impl Logger {
             level,
             log_file: Mutex::new(None),
             memory_buffer: Mutex::new(VecDeque::new()),
+            current_log_path: Mutex::new(None),
+            pending_maintenance: AtomicU64::new(0),
         };
 
         if logger.config.log_to_file {
@@ -160,12 +181,19 @@ impl Logger {
 
     fn init_log_file(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         std::fs::create_dir_all(&self.config.log_dir)?;
+        // 启动时先把存量日志压回配额（此时还没有“正在写的文件”，全部可删）。
+        // 老版本从未清理日志目录，实测膨胀到 2GB；这一步在首次升级启动时一次性回收。
+        enforce_dir_quota(&self.config.log_dir, None);
         let date = Local::now().format("%Y-%m-%d");
         let log_file_path = self.config.log_dir.join(format!("app-{}.log", date));
         let file = OpenOptions::new()
             .create(true)
             .append(true)
             .open(&log_file_path)?;
+        *self
+            .current_log_path
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(log_file_path);
         *self.log_file.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
         Ok(())
     }
@@ -245,10 +273,82 @@ impl Logger {
         // 文件输出（无颜色）
         if self.config.log_to_file {
             if let Ok(mut file_guard) = self.log_file.lock() {
-                if let Some(ref mut file) = *file_guard {
-                    let _ = writeln!(file, "{}", formatted);
-                    let _ = file.flush();
+                let needs_maintenance = {
+                    let bytes_written = formatted.len() as u64 + 1;
+                    let mut triggered = false;
+                    if let Some(file) = file_guard.as_mut() {
+                        let _ = writeln!(file, "{}", formatted);
+                        let _ = file.flush();
+                        triggered = self
+                            .pending_maintenance
+                            .fetch_add(bytes_written, Ordering::Relaxed)
+                            + bytes_written
+                            >= MAINTENANCE_INTERVAL_BYTES;
+                    }
+                    triggered
+                };
+                // 配额维护放在锁内做：轮转需要先关句柄（Windows 不允许改名打开中的文件）。
+                if needs_maintenance {
+                    self.run_maintenance(&mut file_guard);
                 }
+            }
+        }
+    }
+
+    /// 配额维护：单文件超阈值先轮转，再把整个目录压回总配额。
+    /// 由 `write_log` 在累计写入量达到 [`MAINTENANCE_INTERVAL_BYTES`] 后调用。
+    fn run_maintenance(&self, file_guard: &mut Option<File>) {
+        self.pending_maintenance.store(0, Ordering::Relaxed);
+        let active = self
+            .current_log_path
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let Some(active) = active else {
+            return;
+        };
+        let oversized = std::fs::metadata(&active)
+            .map(|meta| meta.len() >= MAX_LOG_FILE_BYTES)
+            .unwrap_or(false);
+        if oversized {
+            self.rotate_log_file(file_guard);
+        }
+        enforce_dir_quota(&self.config.log_dir, Some(&active));
+    }
+
+    /// 轮转当前日志文件：关句柄 → 改名归档为 `.rN.log` → 重新打开同名新文件。
+    ///
+    /// Windows 上打开中的文件不能改名，必须先 drop 掉 `File` 句柄；
+    /// 因此本函数要求调用方持有 `log_file` 锁并直接传入槽位。
+    fn rotate_log_file(&self, file_guard: &mut Option<File>) {
+        let path = self
+            .current_log_path
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let Some(path) = path else {
+            return;
+        };
+        *file_guard = None;
+        let archived = next_rotation_path(&path);
+        if std::fs::rename(&path, &archived).is_err() {
+            // 改名失败（文件被杀毒软件/编辑器等外部占用）：退化为截断覆盖，保证不超限。
+            if let Ok(file) = OpenOptions::new().write(true).open(&path) {
+                let _ = file.set_len(0);
+            }
+        }
+        match OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+        {
+            Ok(file) => *file_guard = Some(file),
+            Err(_) => {
+                // 重开失败：之后的所有文件写入静默跳过（内存缓冲照常），下次维护重试。
+                *self
+                    .current_log_path
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = None;
             }
         }
     }
@@ -297,6 +397,84 @@ impl Logger {
     }
 }
 
+/// 列出日志目录中受配额管理的文件（`app-*.log`、`startup.log`），返回
+/// `(路径, 修改时间, 大小)`，只看根目录文件，不递归子目录（`crashes/` 有独立配额）。
+fn collect_quota_files(dir: &Path) -> Vec<(PathBuf, SystemTime, u64)> {
+    let mut files = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return files;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        let managed =
+            name == "startup.log" || (name.starts_with("app-") && name.ends_with(".log"));
+        if !managed {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        let modified = metadata
+            .modified()
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        files.push((path, modified, metadata.len()));
+    }
+    files
+}
+
+/// 把日志目录压回总配额：从最旧开始删除，超出的部分全部“覆盖”；
+/// `protected` 是当前正在写的活跃文件，删除阶段跳过它——若删完其余文件后
+/// 仍超限（只剩活跃文件且它自身巨大），则直接截断覆盖。
+fn enforce_dir_quota(dir: &Path, protected: Option<&Path>) {
+    let mut files = collect_quota_files(dir);
+    let total: u64 = files.iter().map(|(_, _, size)| size).sum();
+    if total <= MAX_LOG_TOTAL_BYTES {
+        return;
+    }
+    // 修改时间升序：最旧的先删。
+    files.sort_by_key(|(_, modified, _)| *modified);
+    let mut remaining = total;
+    for (path, _, size) in &files {
+        if remaining <= MAX_LOG_TOTAL_BYTES {
+            break;
+        }
+        if protected.map(|active| path.as_path() == active).unwrap_or(false) {
+            continue;
+        }
+        if std::fs::remove_file(path).is_ok() {
+            remaining = remaining.saturating_sub(*size);
+        }
+    }
+    if remaining > MAX_LOG_TOTAL_BYTES {
+        if let Some(active) = protected {
+            if let Ok(file) = OpenOptions::new().write(true).open(active) {
+                let _ = file.set_len(0);
+            }
+        }
+    }
+}
+
+/// 为轮转生成归档文件名：`app-2027-01-01.log` → `app-2027-01-01.r1.log`、`.r2.log`…
+fn next_rotation_path(path: &Path) -> PathBuf {
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("app");
+    for sequence in 1..1000u32 {
+        let candidate = path.with_file_name(format!("{stem}.r{sequence}.log"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    path.with_file_name(format!("{stem}.r-{}.log", std::process::id()))
+}
+
 /// 全局日志实例
 static GLOBAL_LOGGER: std::sync::OnceLock<Logger> = std::sync::OnceLock::new();
 
@@ -318,6 +496,8 @@ fn fallback_logger() -> &'static Logger {
         level: AtomicU8::new(LogLevel::Info as u8),
         log_file: Mutex::new(None),
         memory_buffer: Mutex::new(VecDeque::new()),
+        current_log_path: Mutex::new(None),
+        pending_maintenance: AtomicU64::new(0),
     })
 }
 

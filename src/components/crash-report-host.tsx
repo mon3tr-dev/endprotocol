@@ -171,6 +171,11 @@ export function CrashActionBar({
     setStatus(t("crash.action_exporting"));
     try {
       const path = await exportDiagnostics(formatCrashReport(report));
+      // 用户在保存对话框中取消：静默中止。
+      if (!path) {
+        setStatus(null);
+        return;
+      }
       await revealDiagnostics(path);
       setStatus(`${t("crash.action_exported")}: ${path}`);
     } catch (error) {

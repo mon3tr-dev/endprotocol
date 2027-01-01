@@ -147,7 +147,7 @@
 | `get_backend_logs` | commands/logs.rs:4 | 无 | `Vec<LogEntry>` | `utils::logger::get_logger().get_recent_logs()` |
 | `set_log_level` | commands/logs.rs:11 | `level: String`（`"debug"｜"info"｜"warn"｜"error"`） | `Result<(), String>` | `LogLevel::parse` → `utils::logger::set_log_level`（运行时切换，持久化由前端 `set_config` 负责） |
 | `get_log_dir` | commands/diagnostics.rs:7 | 无 | `Result<String, String>` | `utils::paths::log_dir()` |
-| `export_diagnostics` | commands/diagnostics.rs:15 | `app: AppHandle`、`frontend_logs: Vec<FrontendLogEntry>`、`context: Option<String>` | `Result<String, String>` | `utils::diagnostics::export` |
+| `export_diagnostics` | commands/diagnostics.rs:15 | `app: AppHandle`、`frontend_logs: Vec<FrontendLogEntry>`、`context: Option<String>` | `Result<Option<String>, String>`（异步；`None` = 保存对话框取消） | 原生另存为对话框（`tauri-plugin-dialog`）→ `utils::diagnostics::export` |
 | `get_pending_crash_reports` | commands/diagnostics.rs:25 | 无 | `Vec<CrashReportInfo>` | `utils::crash::pending_reports` |
 | `ack_crash_reports` | commands/diagnostics.rs:31 | `paths: Vec<String>` | `Result<(), String>` | `utils::crash::acknowledge` |
 | `get_api_health` | commands/diagnostics.rs:37 | 无 | `ApiHealthSnapshot` | `utils::api_health::snapshot` |
@@ -953,10 +953,10 @@ Tauri 的 `emit` 每次调用就是一次 webview 的 `evaluate_script`：序列
 - 逻辑：`utils::paths::log_dir()` 返回应用日志目录；前端配合 `revealItemInDir` 打开。
 
 ### `export_diagnostics`
-- 位置：diagnostics.rs:15（同步）
+- 位置：diagnostics.rs:15（**异步**）
 - 参数：`app: AppHandle`、`frontend_logs: Vec<FrontendLogEntry>`、`context: Option<String>`（前端 `invoke` 传 `frontendLogs` / `context`）
-- 返回：`Result<String, String>`（zip 文件绝对路径）
-- 逻辑：`utils::diagnostics::export` 打包前端日志、后端内存日志、日志文件、崩溃报告与 manifest。
+- 返回：`Result<Option<String>, String>`（zip 文件绝对路径；`None` = 用户在保存对话框中取消）
+- 逻辑：先经 `tauri-plugin-dialog`（Rust 侧 `DialogExt`）弹原生「另存为」对话框，由用户自选保存位置（默认文件名 `endprotocol-diagnostics-YYYYMMDD-HHMMSS.zip`）；用户取消返回 `Ok(None)`。zip 打包在 `spawn_blocking` 中调 `utils::diagnostics::export`（移动端没有保存对话框，回落到旧版 `logs/exports/`）。
 
 ### `get_pending_crash_reports`
 - 位置：diagnostics.rs:25（同步）

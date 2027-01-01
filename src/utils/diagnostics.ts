@@ -12,9 +12,11 @@ export interface BackendCrashReport {
 }
 
 /**
- * 打包前端/后端日志、崩溃报告和系统信息，返回 zip 文件路径。
+ * 打包前端/后端日志、崩溃报告和系统信息为 zip。
+ * 桌面端先弹出原生"另存为"对话框，由用户自选保存位置；
+ * 用户取消对话框时返回 null（调用方应静默中止，不要报错）。
  */
-export async function exportDiagnostics(context?: string): Promise<string> {
+export async function exportDiagnostics(context?: string): Promise<string | null> {
   const merged = new Map<string, LogEntry>();
   for (const entry of [...logger.getPersistedLogs(), ...logger.getLogs()]) {
     merged.set(
@@ -28,7 +30,7 @@ export async function exportDiagnostics(context?: string): Promise<string> {
       ...entry,
       data: sanitizeLogData(entry.data),
     }));
-  return invoke<string>("export_diagnostics", {
+  return invoke<string | null>("export_diagnostics", {
     frontendLogs,
     context: context ?? null,
   });

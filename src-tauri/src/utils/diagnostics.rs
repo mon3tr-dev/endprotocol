@@ -2,7 +2,7 @@ use chrono::Local;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
@@ -35,9 +35,15 @@ pub fn export(
     app: &tauri::AppHandle,
     frontend_logs: Vec<FrontendLogEntry>,
     context: Option<String>,
+    target_dir: Option<&str>,
 ) -> Result<String, String> {
     let log_dir = paths::log_dir().map_err(|error| error.to_string())?;
-    let export_dir = log_dir.join("exports");
+    // 保存位置由用户通过原生保存对话框自选（桌面端）；`target_dir` 为空时
+    // （移动端没有保存对话框）回落到旧版 `logs/exports/` 目录。
+    let export_dir = match target_dir {
+        Some(dir) if !dir.trim().is_empty() => PathBuf::from(dir),
+        _ => log_dir.join("exports"),
+    };
     fs::create_dir_all(&export_dir).map_err(|error| error.to_string())?;
 
     let file_name = format!(
@@ -138,6 +144,23 @@ fn write_archive_contents(
     }
 
     Ok(())
+}
+
+/// 清理旧版导出目录 `logs/exports/`（仅桌面）。
+///
+/// 诊断导出现在由用户通过原生保存对话框自选位置，桌面端不再往该目录写文件；
+/// 而历史堆积在里面的诊断 zip（内含整份日志的拷贝）正是日志目录膨胀到 2GB 的
+/// 组成部分之一，启动时一次性删除。移动端没有保存对话框，仍走 `logs/exports/`，
+/// 因此该清理只在桌面编译。
+#[cfg(desktop)]
+pub fn cleanup_legacy_exports() {
+    let Ok(log_dir) = paths::log_dir() else {
+        return;
+    };
+    let export_dir = log_dir.join("exports");
+    if export_dir.is_dir() {
+        let _ = fs::remove_dir_all(&export_dir);
+    }
 }
 
 fn add_text(

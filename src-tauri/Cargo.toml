@@ -25,6 +25,8 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "~2.13.0", features = ["unstable"] }
 tauri-plugin-opener = "~2.7"
 tauri-plugin-fs = "~2.8.0"
+# 诊断导出的原生“另存为”对话框（Rust 侧 DialogExt 调用，前端无需 JS 包）
+tauri-plugin-dialog = "~2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # 0.13 起默认 TLS 后端换 rustls；native-tls 维持 SChannel 行为。

@@ -184,9 +184,9 @@
 ---
 
 ## `src-tauri/src/utils/logger.rs`
-**职责**：自研日志系统（491 行）：控制台彩色输出 + 按日期文件落盘 + 内存环形缓冲（供前端读取），支持运行时切换日志级别；未开启开发者模式时默认 INFO，DEBUG 不进入内存/文件/控制台。包含 `tracing` 桥接层（输出裁剪到模块短名与紧凑字段）与 9 个导出宏。
-**导出**：`LogLevel`、`LogEntry`、`LoggerConfig`、`Logger`、`console_available`、`eprint_console`、`init_logger`、`get_logger`、`try_get_logger`、`set_log_level`、`init_tracing_subscriber`、宏 `log_debug!` / `log_info!` / `log_warn!` / `log_error!` / `log_debug_module!` / `log_info_module!` / `log_warn_module!` / `log_error_module!` / `safe_eprintln!`。私有项：`TracingBridgeLayer`、`TracingVisitor`、`GLOBAL_LOGGER`、`MAX_DEBUG_MESSAGE_CHARS`、`NOISY_TARGETS`、`is_noisy_target`。
-**主要依赖**：`chrono`（Local 时间）、`serde::Serialize`、`tracing` / `tracing-subscriber`、`super::paths`、`std::sync::{atomic::{AtomicU8, Ordering}, Mutex}`。
+**职责**：自研日志系统：控制台彩色输出 + 按日期文件落盘 + 内存环形缓冲（供前端读取），支持运行时切换日志级别；未开启开发者模式时默认 INFO，DEBUG 不进入内存/文件/控制台。**带磁盘配额治理**：日志目录总量上限 150MB（超出按最旧优先覆盖删除）、单文件 32MB 轮转（归档为 `.rN.log`）。包含 `tracing` 桥接层（输出裁剪到模块短名与紧凑字段）与 9 个导出宏。
+**导出**：`LogLevel`、`LogEntry`、`LoggerConfig`、`Logger`、`console_available`、`eprint_console`、`init_logger`、`get_logger`、`try_get_logger`、`set_log_level`、`init_tracing_subscriber`、宏 `log_debug!` / `log_info!` / `log_warn!` / `log_error!` / `log_debug_module!` / `log_info_module!` / `log_warn_module!` / `log_error_module!` / `safe_eprintln!`。私有项：`TracingBridgeLayer`、`TracingVisitor`、`GLOBAL_LOGGER`、`MAX_DEBUG_MESSAGE_CHARS`、`MAX_LOG_TOTAL_BYTES`、`MAX_LOG_FILE_BYTES`、`MAINTENANCE_INTERVAL_BYTES`、`NOISY_TARGETS`、`is_noisy_target`、`collect_quota_files`、`enforce_dir_quota`、`next_rotation_path`。
+**主要依赖**：`chrono`（Local 时间）、`serde::Serialize`、`tracing` / `tracing-subscriber`、`super::paths`、`std::sync::{atomic::{AtomicU64, AtomicU8, Ordering}, Mutex}`、`std::time::SystemTime`。
 
 ### 日志级别与条目
 
@@ -213,13 +213,17 @@
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `struct Logger` | logger.rs:126 | 持有 `config`、`level: AtomicU8`（运行时可调，避免每条日志加锁）、`log_file: Mutex<Option<File>>`、`memory_buffer: Mutex<VecDeque<LogEntry>>` |
+| `struct Logger` | logger.rs:126 | 持有 `config`、`level: AtomicU8`（运行时可调，避免每条日志加锁）、`log_file: Mutex<Option<File>>`、`memory_buffer: Mutex<VecDeque<LogEntry>>`、`current_log_path: Mutex<Option<PathBuf>>`（轮转需先关句柄再改名）、`pending_maintenance: AtomicU64`（累计写入量，达到 `MAINTENANCE_INTERVAL_BYTES`=512KB 触发配额维护） |
 | `Logger::new(config) -> Result<Self, Box<dyn Error>>` | logger.rs:135 | 用 `config.log_level` 初始化原子级别；`log_to_file` 为真时调用 `init_log_file` |
-| `init_log_file` | logger.rs:151 | `create_dir_all(log_dir)` → 文件名 `app-%Y-%m-%d.log` → `create(true).append(true)` 打开并存入 Mutex |
+| `init_log_file` | logger.rs:151 | `create_dir_all(log_dir)` → **先 `enforce_dir_quota(log_dir, None)` 把存量日志压回 150MB 配额**（此时全部文件可删，升级后首次启动一次性回收历史 2GB）→ 文件名 `app-%Y-%m-%d.log` → `create(true).append(true)` 打开并存入 Mutex，路径记入 `current_log_path` |
 | `format_timestamp` | logger.rs:163 | `%Y-%m-%d %H:%M:%S%.3f`（本地时间，毫秒精度） |
 | `level()` / `set_level()` / `is_enabled()` | logger.rs:167、171、175 | 读取/写入原子级别；`is_enabled` 即 `level >= current` |
 | `truncate_debug(message)` | logger.rs:179 | DEBUG 消息按字符截断到 800，追加 `… (N chars)`，避免超长 payload |
-| `write_log(level, module, message)` | logger.rs:188 | 核心写入：**入口先按当前级别过滤**（低于级别直接 return，不进入内存/文件）→ 构造 `LogEntry` 入内存 `VecDeque`，超 `max_memory_entries` 则 `pop_front`；控制台仅当 `log_to_console && console_available()`；文件 `writeln!` 后立即 `flush()` |
+| `write_log(level, module, message)` | logger.rs:188 | 核心写入：**入口先按当前级别过滤**（低于级别直接 return，不进入内存/文件）→ 构造 `LogEntry` 入内存 `VecDeque`，超 `max_memory_entries` 则 `pop_front`；控制台仅当 `log_to_console && console_available()`；文件 `writeln!` 后立即 `flush()`；累计写入字节达 512KB 时在**文件锁内**调 `run_maintenance`（轮转必须先 drop 句柄，Windows 不允许改名打开中的文件） |
+| `run_maintenance(file_guard)`（私有） | logger.rs | 单文件 ≥ `MAX_LOG_FILE_BYTES`(32MB) 先 `rotate_log_file`，再 `enforce_dir_quota(log_dir, Some(active))` |
+| `rotate_log_file(file_guard)`（私有） | logger.rs | 关句柄 → 改名归档为 `app-<日期>.rN.log`（`next_rotation_path` 取最小未占用 N）→ 重开同名新文件；改名失败（外部占用）退化为 `set_len(0)` 截断覆盖 |
+| `collect_quota_files(dir)`（私有） | logger.rs | 列出根目录下受配额管理的文件（`app-*.log`、`startup.log`）的 `(路径, mtime, 大小)`，不递归 `crashes/` |
+| `enforce_dir_quota(dir, protected)`（私有） | logger.rs | 总量 > `MAX_LOG_TOTAL_BYTES`(150MB) 时按 mtime 升序删最旧（跳过 protected 活跃文件）；只剩活跃文件仍超限时 `set_len(0)` 截断覆盖 |
 | `get_recent_logs() -> Vec<LogEntry>` | logger.rs:247 | 克隆整个内存缓冲；调用方 commands/logs.rs（`get_backend_logs` 命令） |
 | `info(&self, message: &str)` | logger.rs:252 | module 固定 `"backend"` |
 | `debug_fmt/info_fmt/warn_fmt/error_fmt(fmt: Arguments)` | logger.rs:256、260、264、268 | 接收 `format_args!`，供同名宏使用 |
@@ -251,7 +255,7 @@
 - **输出目标**：stderr（控制台，带 ANSI 色）与日志文件（无色）；内存缓冲同时保留 5000 条供前端 `get_backend_logs` 拉取。
 - **级别过滤**：内存缓冲、文件与控制台共用当前级别，**DEBUG 在开发者模式关闭时不会写入任何目标**；DEBUG 消息超过 800 字符自动截断。
 - **tracing 桥接**：模块名只保留最后一段（如 `game_launcher_service`），消息不再重复完整 crate 路径。
-- **轮转/清理**：仅有「按启动日期命名 `app-YYYY-MM-DD.log`」这一按日分文件的**命名**策略——文件句柄在 `init_logger` 时打开一次，**跨天不会切换文件，也没有任何旧日志删除/轮转逻辑**，历史日志会无限累积（异常项）。
+- **轮转/清理（2027-01 引入磁盘配额）**：日志目录（`app-*.log` + `startup.log`，不含 `crashes/`）总量硬上限 **150MB**，超出按最旧优先删除（“剩下的全部覆盖”）；单文件 32MB 触发轮转归档为 `.rN.log`。维护按累计写入 512KB 触发，启动时也全量清扫一次。历史背景：旧版本 append 不清理，实测膨胀到 2GB。
 
 ---
 
@@ -651,9 +655,9 @@
 ---
 
 ## `src-tauri/src/utils/crash.rs`
-**职责**：崩溃捕获与崩溃报告管理（约 250 行）。安装全局 panic hook，把 panic 消息、线程、位置、回溯、应用版本与系统信息写入 `logs/crashes/crash-*.log`；运行中通过 `app:crash` 事件通知前端；启动时读取未确认报告供弹窗展示，并提供 `.ack` 标记。
-**导出**：`CrashReportInfo`、`CrashEventPayload`、`set_app_handle`、`install_panic_hook`、`crash_dir`、`pending_reports`、`acknowledge`。私有：`APP_HANDLE`、`HOOK_INSTALLED`、`IN_HOOK`、`handle_panic`、`panic_message`、`write_report`、`ack_path`、`truncate_chars`。
-**主要依赖**：`chrono`、`serde::Serialize`、`std::backtrace::Backtrace`、`std::panic`、`tauri::{AppHandle, Emitter}`、`super::paths`、`super::logger::try_get_logger`。
+**职责**：崩溃捕获与崩溃报告管理（约 300 行）。安装全局 panic hook，把 panic 消息、线程、位置、回溯、应用版本与系统信息写入 `logs/crashes/crash-*.log`；运行中通过 `app:crash` 事件通知前端；启动时读取未确认报告供弹窗展示，并提供 `.ack` 标记。**崩溃目录有独立 50MB 配额**（不计入运行日志的 150MB），启动时与每次写报告后由 `enforce_quota` 压回。
+**导出**：`CrashReportInfo`、`CrashEventPayload`、`set_app_handle`、`install_panic_hook`、`crash_dir`、`enforce_quota`、`pending_reports`、`acknowledge`。私有：`APP_HANDLE`、`HOOK_INSTALLED`、`IN_HOOK`、`MAX_CRASH_TOTAL_BYTES`、`handle_panic`、`panic_message`、`write_report`、`ack_path`、`truncate_chars`。
+**主要依赖**：`chrono`、`serde::Serialize`、`std::backtrace::Backtrace`、`std::panic`、`std::time::SystemTime`、`tauri::{AppHandle, Emitter}`、`super::paths`、`super::logger::try_get_logger`。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
@@ -663,35 +667,37 @@
 | `install_panic_hook()` | :43 | 幂等替换全局 panic hook；`lib.rs` 在业务初始化前调用 |
 | `handle_panic(info)`（私有） | :50 | `IN_HOOK` 防递归；捕获 payload/位置/线程/回溯；写报告、写后端日志、安全写 stderr；有 handle 时 `emit("app:crash")` |
 | `crash_dir()` | :132 | `%LOCALAPPDATA%\cn.msk-network.endprotocol\logs\crashes` |
-| `write_report(content)`（私有） | :138 | 文件名为 `crash-YYYYMMDD-HHMMSS-<pid>.log` |
-| `pending_reports()` | :152 | 扫描 `crash-*.log`，跳过已有 `.log.ack` 的文件；按时间倒序取最近 5 条 |
-| `acknowledge(paths)` | :211 | 仅接受崩溃目录内的 `.log`，写入 `crash-*.log.ack` 标记已读；防路径穿越 |
-| `truncate_chars` / `ack_path`（私有） | :240 / :244 | 字符级截断；ack 文件路径 |
+| `write_report(content)`（私有） | :138 | 文件名为 `crash-YYYYMMDD-HHMMSS-<pid>.log`；写完后调用 `enforce_quota()` |
+| `enforce_quota()` | :152 | 崩溃目录总量 > `MAX_CRASH_TOTAL_BYTES`(50MB) 时按 mtime 升序删最旧（含对应 `.log.ack`，孤儿 ack 一并清）；目录不可用时静默跳过。调用方：`write_report`、`lib.rs` 启动 |
+| `pending_reports()` | :152 之后 | 扫描 `crash-*.log`，跳过已有 `.log.ack` 的文件；按时间倒序取最近 5 条 |
+| `acknowledge(paths)` | :211 之后 | 仅接受崩溃目录内的 `.log`，写入 `crash-*.log.ack` 标记已读；防路径穿越 |
+| `truncate_chars` / `ack_path`（私有） | 文件尾 | 字符级截断；ack 文件路径 |
 
-**备注**：崩溃目录与 `app-YYYY-MM-DD.log` 同属 `logs/`；`export_diagnostics` 会把所有 `crash-*.log` 一并打包。`write_report` 失败时仅通过 `safe_eprintln` 输出，不再递归触发 hook。
+**备注**：崩溃目录与 `app-YYYY-MM-DD.log` 同属 `logs/`，但配额独立（50MB，见 `MAX_CRASH_TOTAL_BYTES`）；`export_diagnostics` 会把所有 `crash-*.log` 一并打包。`write_report` 失败时仅通过 `safe_eprintln` 输出，不再递归触发 hook。
 
 ---
 
 ## `src-tauri/src/utils/diagnostics.rs`
-**职责**：诊断日志导出（约 163 行）。把前端日志、后端内存日志、当日 `app-*.log` / `startup.log`、崩溃报告与系统/API 状态清单打包成 zip，写入 `logs/exports/`。
-**导出**：`FrontendLogEntry`、`export`。私有：`DiagnosticsManifest`、`write_archive_contents`、`add_text`、`add_file`。
+**职责**：诊断日志导出（约 180 行）。把前端日志、后端内存日志、当日 `app-*.log` / `startup.log`、崩溃报告与系统/API 状态清单打包成 zip。**保存位置由用户通过原生保存对话框自选**（桌面端，`commands/diagnostics.rs` 弹对话框后传入路径）；移动端回落到旧版 `logs/exports/`。
+**导出**：`FrontendLogEntry`、`export`、`cleanup_legacy_exports`（仅桌面）。私有：`DiagnosticsManifest`、`write_archive_contents`、`add_text`、`add_file`。
 **主要依赖**：`chrono`、`serde`、`zip`（`ZipWriter` / `SimpleFileOptions` / `CompressionMethod`）、`super::{api_health, crash, logger, paths}`、`tauri::AppHandle`。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
 | `FrontendLogEntry`（`Deserialize`/`Serialize`） | :13-22 | 与 `src/utils/logger.ts` 的 `LogEntry` 对齐：`timestamp`、`level`（数字）、`message`、`module`、`source`、`data?` |
 | `DiagnosticsManifest`（`Serialize`） | :24-32 | 应用名、版本（`app.package_info()`）、ISO 时间、OS/架构、调用方上下文、`ApiHealthSnapshot` |
-| `export(app, frontend_logs, context)` | :34 | 创建 `endprotocol-diagnostics-YYYYMMDD-HHMMSS.zip`；失败时删除半成品并返回错误 |
+| `export(app, frontend_logs, context, target_dir)` | :34 | 第 4 参为用户自选的目标目录（`None`/空 → 旧版 `logs/exports/`）；创建 `endprotocol-diagnostics-YYYYMMDD-HHMMSS.zip`；失败时删除半成品并返回错误 |
 | `write_archive_contents(...)`（私有） | :62 | 依次写入 `manifest.json`、`frontend-logs.json`、`backend-logs.txt`、`logs/app-*.log`、`logs/startup.log`、`crashes/crash-*.log` |
-| `add_text` / `add_file`（私有） | :143 / :155 | 向 zip 写入字符串 / 文件字节（Deflated 压缩） |
+| `cleanup_legacy_exports()`（私有目录清理，`#[cfg(desktop)]`） | :141 | 删除旧版 `logs/exports/` 整目录——桌面端导出已改为用户自选位置，历史堆积的诊断 zip（含整份日志拷贝）是日志膨胀的组成部分；启动时由 `lib.rs` 调用。移动端仍走该目录，故仅桌面编译 |
+| `add_text` / `add_file`（私有） | 文件尾 | 向 zip 写入字符串 / 文件字节（Deflated 压缩） |
 
-**备注**：不打包 `app_config.json`、网络抓包或图片缓存，避免泄露凭证；由命令 `export_diagnostics`（`commands/diagnostics.rs:15`）调用，前端在崩溃弹窗、Splash 错误面板与开发者页「导出诊断日志」按钮中使用。
+**备注**：不打包 `app_config.json`、网络抓包或图片缓存，避免泄露凭证；由命令 `export_diagnostics`（`commands/diagnostics.rs`）调用，前端在崩溃弹窗、Splash 错误面板与开发者页「导出诊断日志」按钮中使用；用户取消保存对话框时命令返回 `null`，前端静默中止。
 
 ---
 
 ## 本文件发现的异常
 
-1. **logger.rs 无日志轮转/清理**：仅按启动日期命名 `app-YYYY-MM-DD.log`，文件句柄常驻不跨天切换，旧日志永不删除；同时文件与内存缓冲不做级别过滤（Debug 全量落盘）。
+1. ~~**logger.rs 无日志轮转/清理**：仅按启动日期命名 `app-YYYY-MM-DD.log`，文件句柄常驻不跨天切换，旧日志永不删除；同时文件与内存缓冲不做级别过滤（Debug 全量落盘）。~~ **已修复（2027-01）**：日志目录 150MB 总配额 + 单文件 32MB 轮转 + 启动清扫（见 `MAX_LOG_TOTAL_BYTES` / `MAX_LOG_FILE_BYTES` / `enforce_dir_quota` / `run_maintenance`）；级别过滤也已存在（低级别不进内存/文件）。
 2. ~~**`LoggerConfig::default()` 中 `current_dir().unwrap()`** 在 cwd 不可用时会 panic~~ **已修复**（Android 适配）：改为 `paths::log_dir()` → `current_dir()/logs` → `temp_dir()/endprotocol-logs` 的逐级回退，全程无 panic。
 3. **HTTP 客户端超时策略不统一**：`http_client::create_client`（30s）仅被 3 个 service 使用，多处仍直接 `reqwest::Client::new()`（无显式超时），game_launcher_service 另建自定义 client。
 4. **hg_crypto 的测试 `test_decrypt_roundtrip_key_iv` 只断言常量长度**（hg_crypto.rs:126-130），并未真正验证解密逻辑；AES key/IV 为明文硬编码（逆向常量）。

@@ -5,9 +5,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
+use std::time::SystemTime;
 use tauri::{AppHandle, Emitter};
 
 use super::paths;
+
+/// 崩溃报告目录的独立配额：50MB，不计入运行日志的 150MB（`logger.rs`）。
+/// 崩溃报告带完整 backtrace，单份可能很大，且 panic 钩子无法做增量轮转，
+/// 因此只按“最旧优先删除”整体压回配额。
+const MAX_CRASH_TOTAL_BYTES: u64 = 50 * 1024 * 1024;
 
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 static HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
@@ -145,7 +151,50 @@ fn write_report(content: &str) -> Result<PathBuf, String> {
     );
     let path = dir.join(file_name);
     fs::write(&path, content).map_err(|error| error.to_string())?;
+    enforce_quota();
     Ok(path)
+}
+
+/// 把崩溃目录压回 [`MAX_CRASH_TOTAL_BYTES`] 配额内：按修改时间从最旧开始删除
+/// `crash-*.log`（连同它对应的 `.ack` 标记，孤儿 `.ack` 也会被清掉）。
+/// 启动时（`lib.rs`）与每次写报告后调用；目录不存在/不可读时静默跳过。
+pub fn enforce_quota() {
+    let Ok(dir) = crash_dir() else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return;
+    };
+    let mut files: Vec<(PathBuf, SystemTime, u64)> = entries
+        .flatten()
+        .filter(|entry| entry.path().is_file())
+        .filter_map(|entry| {
+            let name = entry.file_name().to_str()?.to_string();
+            let is_report = name.starts_with("crash-")
+                && (name.ends_with(".log") || name.ends_with(".log.ack"));
+            if !is_report {
+                return None;
+            }
+            let metadata = entry.metadata().ok()?;
+            let modified = metadata.modified().ok()?;
+            Some((entry.path(), modified, metadata.len()))
+        })
+        .collect();
+    let total: u64 = files.iter().map(|(_, _, size)| size).sum();
+    if total <= MAX_CRASH_TOTAL_BYTES {
+        return;
+    }
+    // 修改时间升序：最旧的先删。
+    files.sort_by_key(|(_, modified, _)| *modified);
+    let mut remaining = total;
+    for (path, _, size) in files {
+        if remaining <= MAX_CRASH_TOTAL_BYTES {
+            break;
+        }
+        if fs::remove_file(&path).is_ok() {
+            remaining = remaining.saturating_sub(size);
+        }
+    }
 }
 
 /// 读取尚未确认（未生成 .ack）的崩溃报告，按时间倒序返回最近 5 条。

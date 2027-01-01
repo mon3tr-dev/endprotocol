@@ -141,6 +141,11 @@ function bindFailureActions() {
         "./diagnostics"
       );
       const path = await exportDiagnostics(`Startup failure: ${detail}`);
+      // 用户在保存对话框中取消：静默中止。
+      if (!path) {
+        setFailureStatus("");
+        return;
+      }
       await revealDiagnostics(path);
       setFailureStatus(`${i18n.t("crash.action_exported")}: ${path}`);
     } catch (error) {

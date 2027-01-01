@@ -94,6 +94,9 @@ pub fn run() {
     // 在任何业务逻辑之前安装崩溃捕获，确保初始化阶段 panic 也能落盘。
     utils::crash::install_panic_hook();
 
+    // 启动即把存量崩溃报告压回 50MB 独立配额（移动端目录未就绪时静默跳过）。
+    utils::crash::enforce_quota();
+
     // `--dx11` / `--game` 只与 `--launch-game` 组合生效；缺省时在 start_game_from_config
     // 中读取应用设置（DX11 按游戏各存一份）。
     let requested_dx11 = args.iter().any(|arg| arg == DX11_ARG).then_some(true);
@@ -130,6 +133,11 @@ pub fn run() {
     #[cfg(desktop)]
     utils::logger::init_tracing_subscriber();
 
+    // 一次性清理旧版导出目录 logs/exports/：导出已改为用户自选保存位置（桌面端），
+    // 历史堆积的诊断 zip 也是日志膨胀的组成部分，见 utils/diagnostics.rs。
+    #[cfg(desktop)]
+    utils::diagnostics::cleanup_legacy_exports();
+
     // 桌面：单实例插件（第二实例参数转发）与其就绪标记 / 请求队列。
     // 移动端（Android/iOS）没有"第二实例"概念，插件也不支持
     // （crate 级 cfg(not(android, ios))，init 不存在），整体跳过。
@@ -156,6 +164,9 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
+        // 原生文件对话框：诊断导出的“另存为”由 Rust 侧 DialogExt 调用
+        // （commands/diagnostics.rs），前端无需引入 plugin-dialog 的 JS 包。
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_apk_installer::init())
         // 系统栏 inset 查询：Android 15+ 强制 edge-to-edge，WebView 会排到状态栏/
         // 手势条之下，而 wry 不会把 inset 告诉 WebView（`env(safe-area-inset-*)`

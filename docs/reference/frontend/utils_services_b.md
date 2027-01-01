@@ -581,14 +581,14 @@
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `exportDiagnostics(context?)` | :17 | 合并 `logger.getPersistedLogs()` 与 `logger.getLogs()`（按时间戳/级别/模块/消息去重排序），`invoke("export_diagnostics", { frontendLogs, context })`；返回 zip 路径 |
+| `exportDiagnostics(context?)` | :17 | 合并 `logger.getPersistedLogs()` 与 `logger.getLogs()`（按时间戳/级别/模块/消息去重排序），`invoke("export_diagnostics", { frontendLogs, context })`；返回 zip 路径，**保存位置由用户在原生另存为对话框中选择，取消时返回 `null`（调用方应静默中止）** |
 | `sanitizeLogData(value)`（私有） | :37 | Error → `{name,message,stack}`；JSON 往返去除不可序列化/循环引用，失败回退 `String(value)` |
 | `revealDiagnostics(path)` | :57 | `revealItemInDir(path)` 在文件管理器中定位 zip |
 | `openLogDirectory()` | :62 | `invoke("get_log_dir")` 后 `revealItemInDir(dir)` |
 | `getPendingCrashReports()` | :67 | `invoke("get_pending_crash_reports")` → `BackendCrashReport[]` |
 | `acknowledgeCrashReports(paths)` | :71 | `invoke("ack_crash_reports", { paths })`；空数组直接返回 |
 
-**备注**：导出 zip 由后端 `utils/diagnostics.rs` 组装，包含 `manifest.json`、`frontend-logs.json`、`backend-logs.txt`、`logs/app-*.log`、`logs/startup.log`、`crashes/crash-*.log`，不包含 `app_config.json`。调用方：`CrashReportHost`/`GlobalErrorFallback`/开发者页导出按钮/启动 Splash 失败面板（动态导入）。
+**备注**：导出 zip 由后端 `utils/diagnostics.rs` 组装（桌面端保存位置走 `tauri-plugin-dialog` 的原生对话框，Rust 侧调用、前端无需 plugin-dialog JS 包），包含 `manifest.json`、`frontend-logs.json`、`backend-logs.txt`、`logs/app-*.log`、`logs/startup.log`、`crashes/crash-*.log`，不包含 `app_config.json`。调用方：`CrashReportHost`/`GlobalErrorFallback`/开发者页导出按钮/启动 Splash 失败面板（动态导入）——三处均对返回 `null`（对话框取消）做了静默中止。
 
 ## `src/utils/gachaIntervals.ts`
 **职责**：统一计算角色/武器寻访中每个六星事件的间隔；各卡池独立计数，供统计卡片、六星间隔折线图、累计图与保底图共用。
