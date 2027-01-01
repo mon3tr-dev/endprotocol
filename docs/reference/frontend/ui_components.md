@@ -1349,6 +1349,7 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 | `DiscordIcon` | icons.tsx:64 | 内联路径的 Discord 图标（createMorphIcon 接收路径数组） |
 | `TwitterIcon` | icons.tsx:68 | Twitter/X 图标 |
 | `GithubIcon` | icons.tsx:72 | GitHub 图标 |
+| `QqIcon` | icons.tsx:80 | 腾讯 QQ 彩色企鹅矢量图标（直接取自本地 QQNT 安装包 `resource/icons/brand_qq_color_24.svg`；黑/白企鹅 + 红围巾 + 橙嘴/脚，`currentColor` 黑色部分固定为 `#111111` 以兼容深色主题），props：`size` 默认 24；设置页「交流群」一键加群按钮与二维码弹窗使用 |
 | `MoonIcon`/`SunIcon`/`ComputerIcon`/`HeartIcon`/`SearchIcon`/`HomeIcon`/`ChartIcon`/`SettingsIcon`/`UsersIcon`/`ProjectsIcon`/`CalendarIcon`/`HelpIcon`/`DeveloperIcon`/`AccountIcon`/`StarIcon`/`GachaIcon`/`MedalIcon`/`BookmarkIcon`/`TagIcon`/`FolderIcon`/`BellIcon`/`MegaphoneIcon`/`PlusIcon`/`ChevronLeftIcon`/`EditIcon`/`TrashIcon` | icons.tsx:77-106 | lucide 图标（Moon/Sun/Monitor/Heart/Search/Home/BarChart3/Settings/Users/FolderOpen/Calendar/HelpCircle/Code/User/Star/Sparkles/Award/Bookmark/Tag/Folder/Bell/Megaphone/Plus/ChevronLeft/Pencil/Trash2）的 MorphIcon 封装；`MegaphoneIcon` 用于 urgent 公告弹窗 |
 | `TerminalIcon`/`CopyIcon`/`ExternalLinkIcon`/`GamepadIcon` | icons.tsx:101-104 | lucide 图标（Terminal/Copy/ExternalLink/Gamepad2）的 MorphIcon 封装，用于游戏启动快捷弹窗的命令/快捷方式/Steam 板块 |
 | `MapIcon`/`SatelliteIcon`/`ClockIcon`/`FactoryIcon` | icons.tsx:105-109 | lucide 图标（Map/Satellite/**Clock**/**Factory**）的 MorphIcon 封装；Clock 用于侧栏「公开招募」，Factory 用于侧栏「基地数据」 |

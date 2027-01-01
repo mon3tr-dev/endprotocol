@@ -8,6 +8,7 @@ import {
   GlassSkeleton,
   GlassSwitch,
 } from "@/components/ui/glass";
+import { QqIcon } from "@/components/icons";
 import { GameLaunchSettings } from "@/components/game-launch-settings";
 import { AppearanceSettings } from "@/components/appearance-settings";
 import { NetworkSettings } from "@/components/network-settings";
@@ -69,11 +70,12 @@ import { KoFiButton } from "@/components/ko-fi-button";
  * 交流群（QQ 群）信息。
  * 一键加群链接来自 QQ 群官网的「分享群」/ 一键加群（qun.qq.com/join.html 生成的短链，
  * 由群主在后台取得；改群或链接失效时只需替换 QQ_GROUP_JOIN_URL）。
- * 徽标用本地打包的官方群徽标图，点击直接打开加群链接；群号旁提供复制。
+ * 入群入口是自绘的 QQ 图标按钮（不再用官方群徽标位图）+ 群号复制 + 入群二维码
+ * （`public/assets/qq-group-qr.webp`，由群二维码原图裁成正方形，点击可放大）。
  */
 const QQ_GROUP_NUMBER = "1139405597";
 const QQ_GROUP_JOIN_URL = "https://qm.qq.com/q/uklZKdanK0";
-const QQ_GROUP_BADGE_SRC = "/assets/qq-group-badge.png";
+const QQ_GROUP_QR_SRC = "/assets/qq-group-qr.webp";
 
 export default function SettingsPage() {
   const { t, i18n } = useTranslation();
@@ -98,9 +100,10 @@ export default function SettingsPage() {
     left: 0,
     width: 0,
   });
-  // 交流群：点击徽标 / 群号复制群号后的短暂反馈
+  // 交流群：点击群号复制后的短暂反馈 / 二维码放大弹窗
   const [qqGroupCopied, setQqGroupCopied] = useState(false);
   const qqGroupCopiedTimerRef = useRef<number | null>(null);
+  const [qqQrOpen, setQqQrOpen] = useState(false);
   const [refreshOnSwitch, setRefreshOnSwitch] = useState(false);
   const [lazyLoadEnabled, setLazyLoadEnabled] = useState(true);
   const [wikiDetailPreload, setWikiDetailPreload] = useState(false);
@@ -209,7 +212,7 @@ export default function SettingsPage() {
     { key: "zh", label: "简体中文" },
   ];
 
-  // 复制交流群群号（点击官方 QQ 群徽标或群号均可触发）
+  // 复制交流群群号（点击群号按钮触发）
   const handleCopyQqGroup = useCallback(async () => {
     try {
       await navigator.clipboard.writeText(QQ_GROUP_NUMBER);
@@ -1800,7 +1803,7 @@ export default function SettingsPage() {
 
             <SettingsDivider />
 
-            {/* Community: QQ group（官方群徽标图 = 一键加群链接；群号可复制） */}
+            {/* Community: QQ group（自绘 QQ 图标按钮一键加群 + 群号复制 + 扫码入群二维码） */}
             <div id="settings-community">
               <h4 className="text-sm font-semibold text-foreground mb-2">
                 {t("settings.update.community")}
@@ -1808,63 +1811,124 @@ export default function SettingsPage() {
               <p className="text-xs text-muted mb-3">
                 {t("settings.update.community_desc")}
               </p>
-              <div className="flex flex-wrap items-center gap-3">
-                <a
-                  href={QQ_GROUP_JOIN_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={t("settings.update.qq_group_join")}
-                  aria-label={t("settings.update.qq_group_join")}
-                  className="shrink-0 rounded-md transition-transform duration-200 hover:scale-105 active:scale-95"
-                >
-                  <img
-                    src={QQ_GROUP_BADGE_SRC}
-                    alt="加入QQ群"
-                    draggable={false}
-                    className="h-[22px] w-[90px] select-none"
-                  />
-                </a>
+              <div className="lg-material flex flex-col gap-4 rounded-2xl border border-separator/60 p-3.5 sm:flex-row sm:items-center sm:gap-5 sm:p-4">
+                {/* 左：群标识 + 一键加群 + 群号复制 */}
+                <div className="flex min-w-0 flex-1 flex-col gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white p-1.5 shadow-[0_8px_20px_-10px_rgba(0,0,0,0.28)] ring-1 ring-black/5">
+                      <QqIcon className="h-full w-full" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-foreground">
+                        {t("settings.update.qq_group_name")}
+                      </p>
+                      <p className="mt-0.5 truncate text-[11px] text-muted">
+                        {t("settings.update.qq_group_sub")}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={QQ_GROUP_JOIN_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={t("settings.update.qq_group_join")}
+                      className="group inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#2cc7ff] to-[#0b7dff] px-3.5 py-2 text-[13px] font-semibold text-white shadow-[0_10px_24px_-12px_rgba(11,125,255,0.9)] ring-1 ring-white/20 transition-all duration-200 hover:-translate-y-px hover:brightness-110 active:translate-y-0 active:scale-[0.98]"
+                    >
+                      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white p-0.5 shadow-sm">
+                        <QqIcon className="h-full w-full" />
+                      </span>
+                      <span>{t("settings.update.qq_group_join_btn")}</span>
+                      <svg
+                        className="h-3.5 w-3.5 opacity-80 transition-transform duration-200 group-hover:translate-x-0.5"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                        strokeWidth="2"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          d="M9 5l7 7-7 7"
+                        />
+                      </svg>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyQqGroup()}
+                      title={t("settings.update.qq_group_hint")}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-separator/70 bg-foreground/[0.03] px-3 py-2 text-[13px] font-semibold text-foreground transition-colors lg-hoverable hover:border-primary/40 hover:bg-primary/[0.06]"
+                    >
+                      <span className="tabular-nums">{QQ_GROUP_NUMBER}</span>
+                      {qqGroupCopied ? (
+                        <svg
+                          className="w-3.5 h-3.5 text-success-text"
+                          fill="none"
+                          stroke="currentColor"
+                          viewBox="0 0 24 24"
+                          strokeWidth="2"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M20 6 9 17l-5-5"
+                          />
+                        </svg>
+                      ) : (
+                        <svg
+                          className="w-3.5 h-3.5 text-muted"
+                          fill="none"
+                          stroke="currentColor"
+                          viewBox="0 0 24 24"
+                          strokeWidth="1.75"
+                        >
+                          <rect x="9" y="9" width="13" height="13" rx="2" />
+                          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                        </svg>
+                      )}
+                      <span
+                        className={`text-[11px] font-normal ${
+                          qqGroupCopied ? "text-success-text" : "text-muted"
+                        }`}
+                      >
+                        {qqGroupCopied
+                          ? t("settings.update.qq_group_copied")
+                          : t("settings.update.qq_group_copy")}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* 右：入群二维码（点击放大，方便手机扫码） */}
                 <button
                   type="button"
-                  onClick={() => void handleCopyQqGroup()}
-                  title={t("settings.update.qq_group_hint")}
-                  className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-sm font-semibold text-foreground transition-colors lg-hoverable"
+                  onClick={() => setQqQrOpen(true)}
+                  title={t("settings.update.qq_group_qr_hint")}
+                  aria-label={t("settings.update.qq_group_qr_hint")}
+                  className="group relative mx-auto w-[124px] shrink-0 cursor-zoom-in overflow-hidden rounded-2xl ring-1 ring-separator/70 shadow-[0_12px_28px_-16px_rgba(0,0,0,0.55)] transition-all duration-200 hover:-translate-y-0.5 hover:ring-[#12b7f5]/60 active:scale-[0.98] sm:mx-0 sm:w-[132px]"
                 >
-                  <span className="tabular-nums">{QQ_GROUP_NUMBER}</span>
-                  {qqGroupCopied ? (
-                    <svg
-                      className="w-3.5 h-3.5 text-success-text"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                      strokeWidth="2"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M20 6 9 17l-5-5"
-                      />
-                    </svg>
-                  ) : (
-                    <svg
-                      className="w-3.5 h-3.5 text-muted"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                      strokeWidth="1.75"
-                    >
-                      <rect x="9" y="9" width="13" height="13" rx="2" />
-                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                    </svg>
-                  )}
-                  <span
-                    className={`text-[11px] font-normal ${
-                      qqGroupCopied ? "text-success-text" : "text-muted"
-                    }`}
-                  >
-                    {qqGroupCopied
-                      ? t("settings.update.qq_group_copied")
-                      : t("settings.update.qq_group_copy")}
+                  <img
+                    src={QQ_GROUP_QR_SRC}
+                    alt={t("settings.update.qq_group_scan")}
+                    draggable={false}
+                    className="block aspect-square w-full select-none"
+                  />
+                  <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+                    <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/90 text-black shadow-lg">
+                      <svg
+                        className="h-4 w-4"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                        strokeWidth="2"
+                      >
+                        <circle cx="11" cy="11" r="7" />
+                        <path
+                          strokeLinecap="round"
+                          d="M21 21l-4.3-4.3M11 8v6M8 11h6"
+                        />
+                      </svg>
+                    </span>
                   </span>
                 </button>
               </div>
@@ -2112,6 +2176,60 @@ export default function SettingsPage() {
                 <GlassButton variant="primary" onPress={confirmGithubSource}>
                   {t("settings.update.preview_warning_confirm")}
                 </GlassButton>
+              </GlassAlertDialog.Footer>
+            </GlassAlertDialog.Dialog>
+          </GlassAlertDialog.Container>
+        </GlassAlertDialog.Backdrop>
+      </GlassAlertDialog>
+
+      {/* QQ Group QR Dialog（交流群二维码放大，手机扫码入群） */}
+      <GlassAlertDialog isOpen={qqQrOpen} onOpenChange={setQqQrOpen}>
+        <GlassAlertDialog.Backdrop>
+          <GlassAlertDialog.Container>
+            <GlassAlertDialog.Dialog className="sm:max-w-[360px]">
+              <GlassAlertDialog.CloseTrigger />
+              <GlassAlertDialog.Header>
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white p-1 shadow-sm ring-1 ring-black/5">
+                  <QqIcon className="h-full w-full" />
+                </span>
+                <div className="min-w-0">
+                  <GlassAlertDialog.Heading className="truncate text-base">
+                    {t("settings.update.qq_group_name")}
+                  </GlassAlertDialog.Heading>
+                  <p className="mt-0.5 text-xs tabular-nums text-muted">
+                    QQ · {QQ_GROUP_NUMBER}
+                  </p>
+                </div>
+              </GlassAlertDialog.Header>
+              <GlassAlertDialog.Body>
+                <img
+                  src={QQ_GROUP_QR_SRC}
+                  alt={t("settings.update.qq_group_scan")}
+                  draggable={false}
+                  className="mx-auto block w-full max-w-[288px] select-none rounded-2xl ring-1 ring-separator/60"
+                />
+                <p className="mt-3 text-center text-xs text-muted">
+                  {t("settings.update.qq_group_modal_hint")}
+                </p>
+              </GlassAlertDialog.Body>
+              <GlassAlertDialog.Footer className="[&>*]:flex-1">
+                <GlassButton
+                  variant="tertiary"
+                  onPress={() => setQqQrOpen(false)}
+                >
+                  {t("common.close")}
+                </GlassButton>
+                <a
+                  href={QQ_GROUP_JOIN_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#2cc7ff] to-[#0b7dff] px-3.5 py-2 text-[13px] font-semibold text-white shadow-[0_10px_24px_-12px_rgba(11,125,255,0.9)] ring-1 ring-white/20 transition-all duration-200 hover:brightness-110 active:scale-[0.98]"
+                >
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white p-0.5 shadow-sm">
+                    <QqIcon className="h-full w-full" />
+                  </span>
+                  {t("settings.update.qq_group_join_btn")}
+                </a>
               </GlassAlertDialog.Footer>
             </GlassAlertDialog.Dialog>
           </GlassAlertDialog.Container>

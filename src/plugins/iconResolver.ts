@@ -7,9 +7,19 @@ type IconComponent = ComponentType<{ className?: string; size?: number }>;
 
 const registry: Record<string, IconComponent> = {};
 
+/** 函数组件与 `React.forwardRef` / `React.memo` 返回的组件对象都算图标组件。 */
+function isIconComponent(value: unknown): boolean {
+  return (
+    typeof value === "function" ||
+    (typeof value === "object" &&
+      value !== null &&
+      "$$typeof" in (value as Record<string, unknown>))
+  );
+}
+
 function registerAll(source: Record<string, any>) {
   for (const [key, value] of Object.entries(source)) {
-    if (typeof value !== "function") continue;
+    if (!isIconComponent(value)) continue;
     registry[key] = value as IconComponent;
     // `ChartIcon` → `Chart`
     if (key.endsWith("Icon") && key.length > 4) {
@@ -42,7 +52,7 @@ function createImageIcon(url: string): IconComponent {
 export function resolvePluginIcon(
   icon?: string | ComponentType<any>,
 ): IconComponent {
-  if (typeof icon === "function") return icon as IconComponent;
+  if (isIconComponent(icon)) return icon as IconComponent;
   if (typeof icon === "string" && icon.trim()) {
     const name = icon.trim();
     if (/^(\/|https?:\/\/|data:image\/)/i.test(name)) {
