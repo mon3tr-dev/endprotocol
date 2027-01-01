@@ -1243,6 +1243,8 @@
     "no_account_title": "No Skland account yet",
     "no_account_desc": "The media feed needs Skland credentials. Add an account on the Accounts page first.",
     "detail_title": "Post detail",
+    "prev_post": "Previous post",
+    "next_post": "Next post",
     "comments_title": "Comments",
     "comments_total": "{{count}} total",
     "no_comments": "No comments yet",

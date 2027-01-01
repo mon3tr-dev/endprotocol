@@ -1631,6 +1631,15 @@ export default function MediaFeedPage() {
     );
   }, []);
 
+  /** 详情页内手动切上/下一条：替换栈顶，并在接近列表末尾时静默预取下一页 */
+  const handlePostNavigate = useCallback((entry: FeedEntry) => {
+    replaceTopEntry(entry);
+    const index = entries.findIndex((item) => item.item.id === entry.item.id);
+    if (hasMore && index >= 0 && entries.length - 1 - index <= 5) {
+      void loadMoreRef.current(true);
+    }
+  }, [entries, hasMore, replaceTopEntry]);
+
   if (accounts.length === 0) {
     return (
       <div className="flex flex-col pb-28 wide:pb-8 narrow:px-4 narrow:pt-[calc(var(--safe-area-top)_+_1rem)]">
@@ -1684,6 +1693,8 @@ export default function MediaFeedPage() {
             videoQueue={autoAdvanceQueue}
             onVideoQueueAdvance={replaceTopEntry}
             onVideoQueueExhausted={() => void handleVideoQueueExhausted()}
+            postQueue={entries}
+            onPostNavigate={handlePostNavigate}
             onEditItem={() => pushView({ kind: "compose", editingId: currentView.entry.item.id, initial: null })}
             onDeletedItem={(deletedId) => {
               sessionSeqRef.current += 1;

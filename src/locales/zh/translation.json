@@ -1243,6 +1243,8 @@
     "no_account_title": "还没有森空岛账户",
     "no_account_desc": "媒体推送需要森空岛登录凭证，请先在「账户」页添加账户。",
     "detail_title": "内容详情",
+    "prev_post": "上一篇",
+    "next_post": "下一篇",
     "comments_title": "评论",
     "comments_total": "共 {{count}} 条",
     "no_comments": "还没有评论",

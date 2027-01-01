@@ -15,7 +15,7 @@ import { LoadingBlock } from "@/components/ui/loading-block";
 import { MediaPager } from "@/components/ui/media-pager";
 import { RemoteThumb } from "@/components/ui/remote-thumb";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { ChevronLeftIcon, CommentIcon, DownloadIcon, LoadingIcon } from "@/components/ui/app-icon";
+import { ChevronLeftIcon, ChevronRightIcon, CommentIcon, DownloadIcon, LoadingIcon } from "@/components/ui/app-icon";
 import { pushGlobalAlert } from "@/components/ui/global-alert";
 import { addMessage } from "@/utils/messageStore";
 import { downloadImagesBatchToFolder } from "@/utils/imageDownloadService";
@@ -1111,6 +1111,10 @@ export interface FeedDetailViewProps {
   onVideoQueueAdvance?: (entry: FeedEntry) => void;
   /** 连播切到队列末尾时回调（外层据此再拉一页视频流） */
   onVideoQueueExhausted?: () => void;
+  /** 当前首页帖子流（不限视频）：用于详情页内手动切换上一条 / 下一条 */
+  postQueue?: FeedEntry[];
+  /** 手动切到上一条 / 下一条帖子时回调（外层替换栈顶，不压栈） */
+  onPostNavigate?: (entry: FeedEntry) => void;
   /**
    * 打开动画的起点（被点击卡片的封面矩形）。
    *
@@ -1145,6 +1149,8 @@ export function FeedDetailView({
   videoQueue,
   onVideoQueueAdvance,
   onVideoQueueExhausted,
+  postQueue,
+  onPostNavigate,
   origin,
   animateIn = true,
   onEditItem,
@@ -1766,6 +1772,56 @@ export function FeedDetailView({
   /** 「下一条」：滑动手势的目标（与播完自动连播用同一套推进逻辑） */
   const nextEntry = canAutoAdvance ? videoQueue?.[queueIndex + 1] : undefined;
 
+  const postIndex = useMemo(() => {
+    if (!postQueue?.length) return -1;
+    return postQueue.findIndex((candidate) => candidate.item.id === itemId);
+  }, [itemId, postQueue]);
+  const prevPost = postIndex > 0 ? postQueue?.[postIndex - 1] : undefined;
+  const nextPost = postIndex >= 0 ? postQueue?.[postIndex + 1] : undefined;
+
+  const renderPostNavActions = (tone: "default" | "onMedia") => {
+    if (!onPostNavigate || postIndex < 0 || !postQueue || postQueue.length < 2) {
+      return undefined;
+    }
+    const onMedia = tone === "onMedia";
+    const btnClass = onMedia
+      ? "rounded-full bg-black/45 text-white hover:bg-black/70"
+      : undefined;
+    return (
+      <>
+        <GlassButton
+          isIconOnly
+          variant="ghost"
+          size="sm"
+          isDisabled={!prevPost}
+          onPress={() => prevPost && onPostNavigate(prevPost)}
+          aria-label={t("media_feed_page.prev_post")}
+          title={t("media_feed_page.prev_post")}
+          className={btnClass}
+        >
+          <ChevronLeftIcon size={16} />
+        </GlassButton>
+        <span
+          className={`px-1 text-xs tabular-nums ${onMedia ? "text-white/75" : "text-muted"}`}
+        >
+          {postIndex + 1} / {postQueue.length}
+        </span>
+        <GlassButton
+          isIconOnly
+          variant="ghost"
+          size="sm"
+          isDisabled={!nextPost}
+          onPress={() => nextPost && onPostNavigate(nextPost)}
+          aria-label={t("media_feed_page.next_post")}
+          title={t("media_feed_page.next_post")}
+          className={btnClass}
+        >
+          <ChevronRightIcon size={16} />
+        </GlassButton>
+      </>
+    );
+  };
+
   /**
    * 上滑 / 向下滚滚轮 → 下一条。
    *
@@ -1917,6 +1973,7 @@ export function FeedDetailView({
           <FeedViewHeader
             title={entry?.item.title || t("media_feed_page.detail_title")}
             onBack={handleClose}
+            actions={renderPostNavActions("default")}
           />
         )}
 
@@ -1948,6 +2005,7 @@ export function FeedDetailView({
               tone="onMedia"
               title={entry?.item.title || t("media_feed_page.detail_title")}
               onBack={handleClose}
+              actions={renderPostNavActions("onMedia")}
             />
           </div>
         ) : null}
