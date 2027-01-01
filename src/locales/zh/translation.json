@@ -1191,7 +1191,9 @@
       "open_bulletin": "查看游戏内公告",
       "title": "游戏公告",
       "loading": "公告加载中…",
-      "close": "关闭公告"
+      "close": "关闭公告",
+      "load_failed": "公告加载失败",
+      "retry": "重试"
     }
   },
   "todo_page": {

@@ -487,10 +487,10 @@
 | `getCachedPageData` | game-page.tsx:42 | 读缓存（无则 `undefined`） |
 | `fetchPageData` | game-page.tsx:48 | 拉某游戏的数据并写入缓存；已在拉或已拉到直接返回（**切换动画不能等网络**） |
 | `prefetchOtherGame` | game-page.tsx:72 | 预取另一个游戏的数据：第一次切过去时不用等网络，推移动画立刻就能播 |
-| `GamePageContent` | game-page.tsx:113 | 页面内容层。props `game`、`data`。内部自持横幅轮播状态（`bannerIndex`/`bannerHovered`/`bannerDir`/`outgoingBanner`/`bannerPrevRef`）——**每页独立**，推移时两页各转各的；右侧公告区只展示启动器公告（`data.announcements` 分类 Tab + 列表，点击走 `openInAppBrowser`），底部左下角不再混入游戏内公告。终末地页 Banner 右上角常驻公告图标按钮（`createMorphIcon(Megaphone)`，`z-[4]`），点击设置 `bulletinOpen=true` 打开 `GameBulletinModal`。横幅多于 1 张时悬停浮现**翻页键**：左右渐变箭头（`createMorphIcon(ChevronLeft/Right)`——lucide 包导出的是图标节点数组不是组件，直接 JSX 渲染会报 "got: array"，必须经 morph 封装）+ 底部页点（当前页加宽高亮），手动翻页直接 `setBannerIndex`，复用 URL 判据的「推动」动画 |
+| `GamePageContent` | game-page.tsx:113 | 页面内容层。props `game`、`data`。内部自持横幅轮播状态（`bannerIndex`/`bannerHovered`/`bannerDir`/`outgoingBanner`/`bannerPrevRef`）——**每页独立**，推移时两页各转各的；右侧公告区只展示启动器公告（`data.announcements` 分类 Tab + 列表，点击走 `openInAppBrowser`），底部左下角不再混入游戏内公告。终末地页在右侧「公告新闻资讯」分类 Tab 行右端常驻游戏内公告图标按钮（`createMorphIcon(Megaphone)`，分类 Tab 横向滚动、图标 `shrink-0` 固定在最右端；分类为空时 Tab 行与图标仍保留），点击设置 `bulletinOpen=true` 打开 `GameBulletinModal`。横幅多于 1 张时悬停浮现**翻页键**：左右渐变箭头（`createMorphIcon(ChevronLeft/Right)`——lucide 包导出的是图标节点数组不是组件，直接 JSX 渲染会报 "got: array"，必须经 morph 封装）+ 底部页点（当前页加宽高亮），手动翻页直接 `setBannerIndex`，复用 URL 判据的「推动」动画 |
 
 **备注**：
-- **横幅与启动器公告均接 `openInAppBrowser`**：横幅 `<img>` 点 `banners[bannerIndex].jump_url`；启动器公告行点 `item.jump_url` 走 `openInAppBrowser`。游戏内官方公告网页只由 Banner 右上角公告图标打开 `GameBulletinModal`。横幅 `jump_url` 空串表示纯展示，此时不发请求。两者都带 `cursor-pointer`，**样式与行为必须一起搬**——`b631ce1` 把这套标记从 `layouts/dashboard.tsx` 搬进本文件时只搬了 `cursor-pointer`、漏掉了两个 `onClick`，于是横幅和公告行都「看起来能点、点下去毫无反应」，内置浏览器打不开。
+- **横幅与启动器公告均接 `openInAppBrowser`**：横幅 `<img>` 点 `banners[bannerIndex].jump_url`；启动器公告行点 `item.jump_url` 走 `openInAppBrowser`。游戏内官方公告网页只由右侧公告分类 Tab 行右端的公告图标打开 `GameBulletinModal`。横幅 `jump_url` 空串表示纯展示，此时不发请求。两者都带 `cursor-pointer`，**样式与行为必须一起搬**——`b631ce1` 把这套标记从 `layouts/dashboard.tsx` 搬进本文件时只搬了 `cursor-pointer`、漏掉了两个 `onClick`，于是横幅和公告行都「看起来能点、点下去毫无反应」，内置浏览器打不开。
 - **数据必须先于动画到位**：后端拉公告/背景要走 HTTP，耗时不可控。所以切游戏时先看缓存：有就直接开始推移；没有就等拉完再推（等的时候旧页还留在原地，用户看到的是「新页推上来」，而不是「旧页没了、新页一片空白」）。
 - **横幅「推动」动画的判据用 URL 而不是下标**：换游戏时整组横幅被换掉，下标可能没变（两个游戏都从第 0 张开始）但内容全变了，只看下标会漏掉这种情况，新旧横幅会硬碰硬地闪一下。离场图存**对象** `{url, index}` 而不是下标——旧横幅已不在新列表里，按下标回查会取到新游戏的第一条（错的图）。
 - 页面层**不含背景**：背景由 `layouts/dashboard.tsx` 的页面层统一渲染，避免两层背景互相穿插。
@@ -506,11 +506,12 @@
 | --- | --- | --- |
 | `GameBulletinModal` | game-bulletin-modal.tsx | props `{ isOpen, onClose, game }`。基于 `GlassModal`（与 `CustomModal` 同一框架：portal、`lg-scrim` 遮罩外点关闭、Escape 监听、`lg-float-in` 动画）。`Dialog` 用 `before:!content-none` 去掉 `lg-regular::before` 玻璃层并去阴影边框，`Container size="full"` 内层宽度 `min(96vw, calc(88dvh * 16 / 9), 1520px)` 固定 16:9 |
 | 官方 iframe URL | game-bulletin-modal.tsx | `platform=Windows`、`channel/subChannel`（B 服 `2`，其余 `1`）、`server=1`、`lang`（B 服 `zh-cn`，其余按 UI 语言 `zh-cn`/`en-us`）以及 `hg_iframe=1`、`hg_parent_origin=<encodeURIComponent(window.location.origin)>`（必须等于父页面真实 origin，WVSDK 用它校验 `postMessage` 来源与回包 origin） |
-| WVSDK 父窗口桥 `message` 监听 | game-bulletin-modal.tsx | 仅处理 `event.source === iframe.contentWindow` 且 `event.origin === "https://ef-webview.hypergryph.com"` 的 JSON 消息：`ready`（列表与字体加载完成后发出，收起加载胶囊）→ 显示 iframe；`close`（官方右上角关闭按钮、iframe 内 Escape、手柄 B 键触发 `WebView.close()`）→ 调 `onClose()`；`syncInfo`（带 `callbackId`，**必须回包 `{ list: string[] }`**，缺失会触发页面 `o.list.reduce` 异常分支）→ 回本地已读 cid 列表；`readBulletin` → 记录已读 cid 到 `localStorage`（键 `endprotocol.game_bulletin.read_cids`）；`openExternalBrowser` / `openMiniWebView` → 校验 `http(s)` 后 `openInAppBrowser(url)` 并在需要时回 `{status:0,errorCode:0}`。20s 兜底超时强制收起加载层 |
+| WVSDK 父窗口桥 `message` 监听 | game-bulletin-modal.tsx | 仅处理 `event.source === iframe.contentWindow` 且 `event.origin === "https://ef-webview.hypergryph.com"` 的 JSON 消息：`close`（官方右上角关闭按钮、iframe 内 Escape、手柄 B 键触发 `WebView.close()`）→ 调 `onClose()`；`syncInfo`（带 `callbackId`，**必须回包 `{ list: string[] }`**，缺失会触发页面 `o.list.reduce` 异常分支）→ 标记本次尝试收到 `syncInfo` 并回本地已读 cid 列表；`ready` → **仅当收到过 `syncInfo` 才视为真就绪**（收起加载胶囊并显示 iframe），否则视为官方 `networkError` 分支的假 `ready` 进入自动重试；`readBulletin` → 记录已读 cid 到 `localStorage`（键 `endprotocol.game_bulletin.read_cids`）；`openExternalBrowser` / `openMiniWebView` → 校验 `http(s)` 后 `openInAppBrowser(url)`；带 `callbackId` 的非 `syncInfo` 桥调用统一回 `{status:0,errorCode:0}` |
+| 假 `ready` 自动重试与手动重试 | game-bulletin-modal.tsx | 官方 `At(aggregate)` 5s 超时/失败或 `syncInfo` 失败会跳过 `syncInfo` 直接发 `ready` 并渲染「通讯异常」。组件在 iframe `opacity-0` 期间拦截假 `ready`，最多 3 次自动重试（退避 `600*(n-1)` ms，通过修改 `key`/`#ep_attempt` hash 重挂 iframe 但 URL query 不变）；每次挂载另有 15s 无 `ready` 看门狗；每次打开先以 `fetch(..., {mode:'no-cors', cache:'no-store'})` 预热 `game-hub.hypergryph.com` 连接。3 次仍失败才展示 `load_failed` 胶囊与「重试」按钮（`manualRetry` 重置计数并立即重挂 iframe），任何时刻胶囊上都有关闭按钮 |
 
 **备注**：
 - 官方页 `html/body` 无背景色（仅 PlayStation 设 `#191919`），主体 `.HW7qtE` 面板按 `1rem = 160 * min(w/1920, h/1080)` 缩放，16:9 iframe 内两侧与上下天然透明，因此浮在启动器窗口上无需注入跨域 CSS。
-- 无 `invoke` / Tauri 事件；i18n 仅用 `launcher.bulletin.{title,loading,close,open_bulletin}`。
+- 无 `invoke` / Tauri 事件；i18n 使用 `launcher.bulletin.{title,loading,close,open_bulletin,load_failed,retry}`。
 
 
 ## `src/components/endfield-screenshot-gallery.tsx`
@@ -666,7 +667,7 @@
 | game-background-video.tsx | 77 | `GameBackgroundVideo`（命名 + 默认）、`GameBackgroundVideoProps`、`MAX_REBUILDS` |
 | background-tasks.tsx | 440 | `BackgroundTasksButton`、`formatTaskPercent`、`formatTaskEta`、`formatTaskBytes` |
 | game-page.tsx | 369 | `GamePageContent`、`EMPTY_PAGE_DATA`、`fetchPageData`、`getCachedPageData`、`prefetchOtherGame` |
-| game-bulletin-modal.tsx | 222 | `GameBulletinModal` |
+| game-bulletin-modal.tsx | 306 | `GameBulletinModal` |
 | endfield-screenshot-gallery.tsx | 1161 | `EndfieldScreenshotGallery` |
 | role-select-modal.tsx | 182 | 默认 `RoleSelectModal` |
 | tab-editor-modal.tsx | 244 | `TabEditorModal` |

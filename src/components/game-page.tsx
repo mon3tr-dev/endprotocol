@@ -322,18 +322,6 @@ export function GamePageContent({ game, data }: GamePageProps) {
                   />
                 </div>
 
-                {game === "endfield" && (
-                  <button
-                    type="button"
-                    aria-label={t("launcher.bulletin.open_bulletin")}
-                    title={t("launcher.bulletin.open_bulletin")}
-                    onClick={() => setBulletinOpen(true)}
-                    className="absolute top-1.5 right-1.5 z-[4] flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white/90 backdrop-blur-sm shadow transition-all duration-200 hover:bg-black/75 hover:scale-105 hover:text-white cursor-pointer"
-                  >
-                    <BulletinIcon className="h-4 w-4" />
-                  </button>
-                )}
-
                 {/* 翻页键：左右箭头 + 底部页点。
                     桌面上悬停才浮现，触屏上**常驻**（hover-reveal）——
                     否则手机上根本没有翻页入口：TapTailwind 的 hover 变体
@@ -388,10 +376,10 @@ export function GamePageContent({ game, data }: GamePageProps) {
             )}
 
             {/* Announcements — right side */}
-            {announcementCategories.length > 0 ? (
-              <div className="flex-1 flex flex-col min-w-0 overflow-hidden max-h-32 lg:max-h-none">
-                {/* Tabs */}
-                <div className="flex items-center gap-0 px-3 pt-2 shrink-0 overflow-x-auto scroll-touch [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="flex-1 flex flex-col min-w-0 overflow-hidden max-h-32 lg:max-h-none">
+              {/* Tabs + game bulletin entry at the right end of the tab row */}
+              <div className="flex items-center px-3 pt-2 shrink-0">
+                <div className="flex flex-1 min-w-0 items-center gap-0 overflow-x-auto scroll-touch [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   {announcementCategories.map((cat, i) => (
                     <button
                       key={cat}
@@ -407,8 +395,21 @@ export function GamePageContent({ game, data }: GamePageProps) {
                     </button>
                   ))}
                 </div>
+                {game === "endfield" && (
+                  <button
+                    type="button"
+                    aria-label={t("launcher.bulletin.open_bulletin")}
+                    title={t("launcher.bulletin.open_bulletin")}
+                    onClick={() => setBulletinOpen(true)}
+                    className="ml-2 mb-0.5 shrink-0 flex h-6 w-6 items-center justify-center rounded-md text-white/65 transition-colors duration-200 hover:bg-white/10 hover:text-white cursor-pointer"
+                  >
+                    <BulletinIcon className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
 
-                {/* List */}
+              {/* List */}
+              {announcementCategories.length > 0 ? (
                 <div className="flex-1 px-3 pb-2 pt-1 space-y-0.5 overflow-y-auto scroll-touch">
                   {filteredAnnouncements.slice(0, 6).map((item, i) => (
                     <div
@@ -427,12 +428,12 @@ export function GamePageContent({ game, data }: GamePageProps) {
                     </div>
                   ))}
                 </div>
-              </div>
-            ) : (
-              <div className="flex-1 flex items-center justify-center text-xs text-white/30">
-                {""}
-              </div>
-            )}
+              ) : (
+                <div className="flex-1 flex items-center justify-center text-xs text-white/30">
+                  {""}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Game action panel — right side (desktop) / below (mobile) */}

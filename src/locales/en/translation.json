@@ -1191,7 +1191,9 @@
       "open_bulletin": "View in-game bulletins",
       "title": "Game Bulletin",
       "loading": "Loading bulletins…",
-      "close": "Close bulletins"
+      "close": "Close bulletins",
+      "load_failed": "Failed to load bulletins",
+      "retry": "Retry"
     }
   },
   "todo_page": {
