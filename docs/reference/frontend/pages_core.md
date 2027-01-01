@@ -428,7 +428,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 | `fetchInFlightRef` / `loadMore` | media-feed.tsx:1258 / 1268 | 翻页并发保护 / 翻页 |
 | `loadMoreRef` | media-feed.tsx:1350 | 指向最新 `loadMore` |
 | `handleVideoQueueExhausted` | media-feed.tsx:1454 | 连播队列到底后再拉视频流并并入主列表 |
-| `handlePostNavigate` | `replaceTopEntry` 之后 | 详情顶栏手动切上/下一条：替换栈顶（不压栈），距当前队列末尾 ≤5 条且 `hasMore` 时调 `loadMoreRef.current(true)` 预取 |
+| `handlePostLoadNext` / `postNextLoading` | `replaceTopEntry` 之后 | 详情顶栏「下一篇」在已加载到底时的动态加载：调 `loadMoreRef.current(true, 10)` 拉 10 条新内容（`loadMore` 现返回去重后的新条目数组），有结果则 `replaceTopEntry(fresh[0])` 直接切过去 |
 | `FeedView`（`@/types/feed`）/ `viewStack` | media-feed.tsx:68 / 557 | 内容视图栈：空栈 = 首页帖子流，栈顶 = 当前视图；详情交叉淡出由 `closingDetail` / `isDetailCrossfading`（:566）控制 |
 | `unreadSeqRef` / `unreadOwnerRef` | media-feed.tsx:605 / 612 | 未读角标会话栅栏 / 所属账户（与 `sessionSeqRef` 分开） |
 | `refreshUnread` | media-feed.tsx:819 | 拉未读角标（用 `unreadTotalCount(count)`，带会话栅栏，窄屏首页快捷铃铛复用同一 `unreadTotal`） |

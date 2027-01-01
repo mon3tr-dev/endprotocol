@@ -1115,6 +1115,12 @@ export interface FeedDetailViewProps {
   postQueue?: FeedEntry[];
   /** 手动切到上一条 / 下一条帖子时回调（外层替换栈顶，不压栈） */
   onPostNavigate?: (entry: FeedEntry) => void;
+  /** 当前推荐流是否还有下一页（决定末条时「下一篇」是否仍可点） */
+  postHasMore?: boolean;
+  /** 正在拉取下一页时禁用「下一篇」并显示加载态 */
+  postNextLoading?: boolean;
+  /** 已加载列表到底时点击「下一篇」：外层拉取下一页（10 条）并直接切过去 */
+  onPostLoadNext?: () => void;
   /**
    * 打开动画的起点（被点击卡片的封面矩形）。
    *
@@ -1151,6 +1157,9 @@ export function FeedDetailView({
   onVideoQueueExhausted,
   postQueue,
   onPostNavigate,
+  postHasMore,
+  postNextLoading,
+  onPostLoadNext,
   origin,
   animateIn = true,
   onEditItem,
@@ -1780,13 +1789,12 @@ export function FeedDetailView({
   const nextPost = postIndex >= 0 ? postQueue?.[postIndex + 1] : undefined;
 
   const renderPostNavActions = (tone: "default" | "onMedia") => {
-    if (!onPostNavigate || postIndex < 0 || !postQueue || postQueue.length < 2) {
-      return undefined;
-    }
+    if (!onPostNavigate || postIndex < 0) return undefined;
     const onMedia = tone === "onMedia";
     const btnClass = onMedia
       ? "rounded-full bg-black/45 text-white hover:bg-black/70"
       : undefined;
+    const canGoNext = Boolean(nextPost) || (Boolean(postHasMore) && Boolean(onPostLoadNext));
     return (
       <>
         <GlassButton
@@ -1801,22 +1809,22 @@ export function FeedDetailView({
         >
           <ChevronLeftIcon size={16} />
         </GlassButton>
-        <span
-          className={`px-1 text-xs tabular-nums ${onMedia ? "text-white/75" : "text-muted"}`}
-        >
-          {postIndex + 1} / {postQueue.length}
-        </span>
         <GlassButton
           isIconOnly
           variant="ghost"
           size="sm"
-          isDisabled={!nextPost}
-          onPress={() => nextPost && onPostNavigate(nextPost)}
+          isDisabled={!canGoNext || Boolean(postNextLoading)}
+          onPress={() => {
+            if (nextPost) onPostNavigate(nextPost);
+            else onPostLoadNext?.();
+          }}
           aria-label={t("media_feed_page.next_post")}
           title={t("media_feed_page.next_post")}
           className={btnClass}
         >
-          <ChevronRightIcon size={16} />
+          {postNextLoading
+            ? <LoadingIcon size={16} className="animate-spin" />
+            : <ChevronRightIcon size={16} />}
         </GlassButton>
       </>
     );

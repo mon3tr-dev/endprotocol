@@ -1266,10 +1266,10 @@ export default function MediaFeedPage() {
    */
   const watermarkKickRef = useRef<() => void>(() => {});
   const loadMore = useCallback(
-    async (silent = true) => {
-      if (!userId || fetchInFlightRef.current || loading || !hasMore) return;
+    async (silent = true, pageSize: number = FEED_PAGE_SIZE): Promise<FeedEntry[]> => {
+      if (!userId || fetchInFlightRef.current || loading || !hasMore) return [];
       // 退避期内不自动补（用户手动刷新会重新走 loadFirstPage，不受影响）
-      if (retryTimerRef.current) return;
+      if (retryTimerRef.current) return [];
 
       fetchInFlightRef.current = true;
       const seq = sessionSeqRef.current;
@@ -1288,16 +1288,18 @@ export default function MediaFeedPage() {
               gameId,
               listId: listIdRef.current,
               pageToken: pageTokenRef.current,
-              pageSize: FEED_PAGE_SIZE,
+              pageSize,
             });
 
       // 期间刷新/切分区了：这一页属于旧会话，丢弃
       if (seq !== sessionSeqRef.current) {
         fetchInFlightRef.current = false;
         if (!silent) setLoadingMore(false);
-        return;
+        return [];
       }
 
+      const knownIds = new Set(entries.map((entry) => entry.item.id));
+      const freshEntries = page?.list.filter((e) => !knownIds.has(e.item.id)) ?? [];
       if (page) {
         // 去重：服务端偶尔会重复塞同一条运营内容
         setEntries((prev) => {
@@ -1338,8 +1340,9 @@ export default function MediaFeedPage() {
 
       if (!silent) setLoadingMore(false);
       fetchInFlightRef.current = false;
+      return freshEntries;
     },
-    [feedTab, gameId, hasMore, loading, userId],
+    [entries, feedTab, gameId, hasMore, loading, userId],
   );
 
   /**
@@ -1631,14 +1634,18 @@ export default function MediaFeedPage() {
     );
   }, []);
 
-  /** 详情页内手动切上/下一条：替换栈顶，并在接近列表末尾时静默预取下一页 */
-  const handlePostNavigate = useCallback((entry: FeedEntry) => {
-    replaceTopEntry(entry);
-    const index = entries.findIndex((item) => item.item.id === entry.item.id);
-    if (hasMore && index >= 0 && entries.length - 1 - index <= 5) {
-      void loadMoreRef.current(true);
+  /** 详情页已加载列表到底时：按 10 条拉下一页并直接切到第一条新内容 */
+  const [postNextLoading, setPostNextLoading] = useState(false);
+  const handlePostLoadNext = useCallback(async () => {
+    if (postNextLoading || !hasMore) return;
+    setPostNextLoading(true);
+    try {
+      const fresh = await loadMoreRef.current(true, 10);
+      if (fresh.length > 0) replaceTopEntry(fresh[0]);
+    } finally {
+      setPostNextLoading(false);
     }
-  }, [entries, hasMore, replaceTopEntry]);
+  }, [hasMore, postNextLoading, replaceTopEntry]);
 
   if (accounts.length === 0) {
     return (
@@ -1694,7 +1701,10 @@ export default function MediaFeedPage() {
             onVideoQueueAdvance={replaceTopEntry}
             onVideoQueueExhausted={() => void handleVideoQueueExhausted()}
             postQueue={entries}
-            onPostNavigate={handlePostNavigate}
+            onPostNavigate={replaceTopEntry}
+            postHasMore={hasMore}
+            postNextLoading={postNextLoading}
+            onPostLoadNext={() => void handlePostLoadNext()}
             onEditItem={() => pushView({ kind: "compose", editingId: currentView.entry.item.id, initial: null })}
             onDeletedItem={(deletedId) => {
               sessionSeqRef.current += 1;
