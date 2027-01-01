@@ -500,18 +500,20 @@
 ## `src/components/game-bulletin-modal.tsx`
 **职责**：终末地**官方游戏内公告网页**弹窗——不自建列表/详情数据请求，直接在 Modal 内嵌官方页面 `https://ef-webview.hypergryph.com/page/game_bulletin`，利用官方 WVSDK iframe 桥接管关闭、外链与已读同步，外层容器去掉玻璃底色使其像浮在窗口上的 Modal。
 **导出**：`GameBulletinModal`
-**主要依赖**：`react`、`react-i18next`、`lucide` + `@/components/morph-icon`（`createMorphIcon`）、`@/components/ui/modal`（`GlassModal` 共享框架）、`@/stores/inAppBrowser`（`openInAppBrowser`）、`@/utils/launcherService`（`readGameChannel`）
+**主要依赖**：`react`、`react-i18next`、`lucide` + `@/components/morph-icon`（`createMorphIcon`）、`@/components/ui/modal`（`GlassModal` 共享框架）、`@/components/ui/spinner`（`GlassSpinner`）、`@/stores/inAppBrowser`（`openInAppBrowser`）、`@/utils/launcherService`（`readGameChannel`）
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
 | `GameBulletinModal` | game-bulletin-modal.tsx | props `{ isOpen, onClose, game }`。基于 `GlassModal`（与 `CustomModal` 同一框架：portal、`lg-scrim` 遮罩外点关闭、Escape 监听、`lg-float-in` 动画）。`Dialog` 用 `before:!content-none` 去掉 `lg-regular::before` 玻璃层并去阴影边框，`Container size="full"` 内层宽度 `min(96vw, calc(88dvh * 16 / 9), 1520px)` 固定 16:9 |
 | 官方 iframe URL | game-bulletin-modal.tsx | `platform=Windows`、`channel/subChannel`（B 服 `2`，其余 `1`）、`server=1`、`lang`（B 服 `zh-cn`，其余按 UI 语言 `zh-cn`/`en-us`）以及 `hg_iframe=1`、`hg_parent_origin=<encodeURIComponent(window.location.origin)>`（必须等于父页面真实 origin，WVSDK 用它校验 `postMessage` 来源与回包 origin） |
-| WVSDK 父窗口桥 `message` 监听 | game-bulletin-modal.tsx | 仅处理 `event.source === iframe.contentWindow` 且 `event.origin === "https://ef-webview.hypergryph.com"` 的 JSON 消息：`close`（官方右上角关闭按钮、iframe 内 Escape、手柄 B 键触发 `WebView.close()`）→ 调 `onClose()`；`syncInfo`（带 `callbackId`，**必须回包 `{ list: string[] }`**，缺失会触发页面 `o.list.reduce` 异常分支）→ 标记本次尝试收到 `syncInfo` 并回本地已读 cid 列表；`ready` → **仅当收到过 `syncInfo` 才视为真就绪**（收起加载胶囊并显示 iframe），否则视为官方 `networkError` 分支的假 `ready` 进入自动重试；`readBulletin` → 记录已读 cid 到 `localStorage`（键 `endprotocol.game_bulletin.read_cids`）；`openExternalBrowser` / `openMiniWebView` → 校验 `http(s)` 后 `openInAppBrowser(url)`；带 `callbackId` 的非 `syncInfo` 桥调用统一回 `{status:0,errorCode:0}` |
-| 假 `ready` 自动重试与手动重试 | game-bulletin-modal.tsx | 官方 `At(aggregate)` 5s 超时/失败或 `syncInfo` 失败会跳过 `syncInfo` 直接发 `ready` 并渲染「通讯异常」。组件在 iframe `opacity-0` 期间拦截假 `ready`，最多 3 次自动重试（退避 `600*(n-1)` ms，通过修改 `key`/`#ep_attempt` hash 重挂 iframe 但 URL query 不变）；每次挂载另有 15s 无 `ready` 看门狗；每次打开先以 `fetch(..., {mode:'no-cors', cache:'no-store'})` 预热 `game-hub.hypergryph.com` 连接。3 次仍失败才展示 `load_failed` 胶囊与「重试」按钮（`manualRetry` 重置计数并立即重挂 iframe），任何时刻胶囊上都有关闭按钮 |
+| WVSDK 父窗口桥 `message` 监听 | game-bulletin-modal.tsx | 仅处理 `event.source === iframe.contentWindow` 且 `event.origin === "https://ef-webview.hypergryph.com"` 的 JSON 消息：`close`（官方右上角关闭按钮、iframe 内 Escape、手柄 B 键触发 `WebView.close()`）→ 调 `onClose()`；`syncInfo`（带 `callbackId`，**必须回包 `{ list: string[] }`**，缺失会触发页面 `o.list.reduce` 异常分支）→ 标记本次尝试收到 `syncInfo` 并回本地已读 cid 列表；`ready` → **仅当收到过 `syncInfo` 才视为真就绪**（收起加载胶囊并显示 iframe），否则视为官方 `networkError` 分支的假 `ready` 进入自动重试；`readBulletin` → 记录已读 `{cid, version}` 到父窗口 `localStorage`；`openExternalBrowser` / `openMiniWebView` → 校验 `http(s)` 后 `openInAppBrowser(url)`；带 `callbackId` 的非 `syncInfo` 桥调用统一回 `{status:0,errorCode:0}` |
+| 已读持久化 `buildReadList` / `addReadCid` | game-bulletin-modal.tsx | 官方 Windows 平台不写 iframe 自身 localStorage，已读完全依赖宿主桥：父窗口 `localStorage` 键 `endprotocol.game_bulletin.read_history` 存 `Record<cid, {v: version, ts: unix秒}>`（自动迁移旧键 `endprotocol.game_bulletin.read_cids` 字符串数组，`v=-1` 首次同步线上 version）。`syncInfo` 回包 `{list: string[]}` 由 `buildReadList` 生成：对齐官方 `endfield-bulletin-read-history` 规则，30 天未再出现的条目清理过期、线上 `version` 高于本地 `v` 时视为未读（重新显示 `BREAKING NEWS` / 分类橙钻红点），其余有效 cid 字符串放入 `list`（官方 `i.reduce` 据此建 `history[cid]=true`）。`readBulletin`（`payload.cid`/`payload.version`）立即写入并持久化，跨应用重启保留 |
+| 骨架加载与交叉淡入 | game-bulletin-modal.tsx | `ready=false` 时显示与官方 `.HW7qtE` 面板同轮廓（宽 90.42%、高 83.33%、圆角 12px 深色底）的骨架屏：顶部 `.task-progress-indeterminate` 不定进度条 + Tab/列表/正文脉冲占位（错峰 `animationDelay`），中央叠 `lg-media-chip` 深色玻璃状态胶囊（`GlassSpinner` + 文案；`attempt>1` 显示 `retrying` 带 `{{count}}/{{max}}`）；真 `ready` 后 iframe 与骨架用 `duration-500 ease-out` 交叉淡入淡出（骨架常驻，隐藏时 `opacity-0` + `pointer-events-none`） |
+| 假 `ready` 自动重试与手动重试 | game-bulletin-modal.tsx | 官方 `At(aggregate)` 5s 超时/失败或 `syncInfo` 失败会跳过 `syncInfo` 直接发 `ready` 并渲染「通讯异常」。组件在 iframe `opacity-0` 期间拦截假 `ready`，最多 3 次自动重试（退避 `600*(n-1)` ms，通过修改 `key`/`#ep_attempt` hash 重挂 iframe 但 URL query 不变）；每次挂载另有 15s 无 `ready` 看门狗；每次打开先以 `fetch(..., {mode:'no-cors', cache:'no-store'})` 预热 `game-hub.hypergryph.com` 连接（iframe 本身由 `isOpen` 条件挂载，重开自然新建，无需额外 bump `reloadSeq`）。3 次仍失败才展示 `load_failed` 胶囊与「重试」按钮（`manualRetry` 重置计数并立即重挂 iframe），任何时刻胶囊上都有关闭按钮 |
 
 **备注**：
 - 官方页 `html/body` 无背景色（仅 PlayStation 设 `#191919`），主体 `.HW7qtE` 面板按 `1rem = 160 * min(w/1920, h/1080)` 缩放，16:9 iframe 内两侧与上下天然透明，因此浮在启动器窗口上无需注入跨域 CSS。
-- 无 `invoke` / Tauri 事件；i18n 使用 `launcher.bulletin.{title,loading,close,open_bulletin,load_failed,retry}`。
+- 无 `invoke` / Tauri 事件；i18n 使用 `launcher.bulletin.{title,loading,retrying,close,open_bulletin,load_failed,retry}`。
 
 
 ## `src/components/endfield-screenshot-gallery.tsx`
@@ -667,7 +669,7 @@
 | game-background-video.tsx | 77 | `GameBackgroundVideo`（命名 + 默认）、`GameBackgroundVideoProps`、`MAX_REBUILDS` |
 | background-tasks.tsx | 440 | `BackgroundTasksButton`、`formatTaskPercent`、`formatTaskEta`、`formatTaskBytes` |
 | game-page.tsx | 369 | `GamePageContent`、`EMPTY_PAGE_DATA`、`fetchPageData`、`getCachedPageData`、`prefetchOtherGame` |
-| game-bulletin-modal.tsx | 306 | `GameBulletinModal` |
+| game-bulletin-modal.tsx | 476 | `GameBulletinModal` |
 | endfield-screenshot-gallery.tsx | 1161 | `EndfieldScreenshotGallery` |
 | role-select-modal.tsx | 182 | 默认 `RoleSelectModal` |
 | tab-editor-modal.tsx | 244 | `TabEditorModal` |

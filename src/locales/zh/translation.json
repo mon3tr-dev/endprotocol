@@ -1191,6 +1191,7 @@
       "open_bulletin": "查看游戏内公告",
       "title": "游戏公告",
       "loading": "公告加载中…",
+      "retrying": "加载缓慢，正在重试（{{count}}/{{max}}）…",
       "close": "关闭公告",
       "load_failed": "公告加载失败",
       "retry": "重试"
