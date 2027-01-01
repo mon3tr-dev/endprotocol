@@ -347,6 +347,7 @@ Applies to every repo in this workspace: `endprotocol`, `endprotocol-cloud`, `en
 Applies when Linear MCP tools are configured and available in the current session:
 
 - **Before implementation**: create or update a Linear issue with the implementation plan (scope, key steps, verification approach) and set it to an in-progress state; link or reference any existing GitHub issue.
+- **Issue labels**: always label issues by task type — `Bug`, `Feature`, or `Improvement`; create a new label when none of the three fits (e.g. docs-only, chores).
 - **During / after implementation**: keep the issue updated as scope changes, and once work is complete and verified, post a summary comment (what changed, verification results, commit hash) and move the issue to the appropriate completed/review state.
 - **Version project**: every issue and project update must belong to the version project matching its version tag. Map `vX.Y.Z-preNN` / `vX.Y.Z-rcNN` / `vX.Y.Z` to project `EndProtocol vX.Y.Z` (e.g. all `v0.1.7-pre01`...`v0.1.7-pre99` issues go to `EndProtocol v0.1.7`; team `Mon3tr-dev`, project label `vX.Y.Z`). If that project does not exist, create it first as `EndProtocol vX.Y.Z` (with label `vX.Y.Z`) under team `Mon3tr-dev`, then attach the issue/update. Project updates (progress, health, release notes) follow the same rule - post them on the version project, not at workspace/team scope.
 - **Fallback**: if Linear MCP is not configured or unavailable, skip this workflow silently - never block implementation on Linear access.
