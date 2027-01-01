@@ -105,11 +105,11 @@
 
 ### `src/pages/marketplace.tsx`（路由 `/marketplace`）
 
-**职责**：独立插件市场页面（不再内嵌在 `/plugins` 页；侧边栏底部导航「插件市场」与侧边栏搜索目录 `nav-marketplace` 进入，`/marketplace` 已加入 `App.tsx` 的 `ROUTES` 恢复白名单）。页面形态参考 Qoder 插件市场：页头（标题、简介、搜索框、刷新、网页版）+ 左侧分类栏（全部插件 / 已安装 / 按分类聚合，带数量；窄屏为横向分类条）+ 主区 16:9 封面卡片网格（分类徽标、已安装徽标、图标、名称、作者、简介、下载量、安装按钮 / 已安装 Chip）+ 点击卡片进入详情视图（返回、封面与配图缩略图切换画廊、名称 / 标识 / 作者 / 描述、下载量 / 最新版本 / 更新时间统计、安装按钮、项目主页、README（`PluginReadme` 渲染）、版本历史、插件信息、安装说明、网页版链接）。数据经 `src/utils/marketplaceService.ts` 从 `https://marketplace.msk-network.cn/api/packages`（公开只读）拉取；列表响应已含 `readme` / `versions` / `coverUrl` / `images`，无需额外请求。
+**职责**：独立**全屏**插件市场页面（不再内嵌在 `/plugins` 页；侧边栏底部导航「插件市场」与侧边栏搜索目录 `nav-marketplace` 进入，`/marketplace` 已加入 `App.tsx` 的 `ROUTES` 恢复白名单；路由由 `src/layouts/fullscreen.tsx` 的 `FullscreenLayout` 承载，**不走 `DashboardLayout`**，不渲染应用侧边栏、底栏与页面内边距）。页面形态参考 Qoder 插件市场（整窗双栏）：左侧固定导航栏（`wide:` 桌面显示——品牌图标 + 标题 + 平台域名 + 返回应用按钮、分类集合列表（全部插件 / 已安装 / 按分类聚合，带数量；选中态在进入详情后清空）、底部「网页版」按钮）+ 右侧主区（顶栏：搜索框 / 刷新；详情态改为「返回市场」+ 包名；窄屏顶栏带返回应用 + 网页版图标按钮，其下为横向分类条 `wide:hidden`）+ 可滚动内容区（列表：16:9 封面卡片网格，`sm:2 / xl:3 / 2xl:4` 列；详情：`renderDetail` 渲染封面与配图缩略图切换画廊、名称 / 标识 / 作者 / 描述、下载量 / 最新版本 / 更新时间统计、安装按钮、项目主页、README（`PluginReadme` 渲染）、版本历史、插件信息、安装说明、网页版链接）。数据经 `src/utils/marketplaceService.ts` 从 `https://marketplace.msk-network.cn/api/packages`（公开只读）拉取；列表响应已含 `readme` / `versions` / `coverUrl` / `images`，无需额外请求。
 
 | 导出 | 位置 | 说明 |
 | --- | --- | --- |
-| `default MarketplacePage` | 组件 | 状态：`items` / `loading` / `refreshing` / `error` / `query` / `collection`（`all` \| `installed` \| `category:<分类>`）/ `selectedId` / `activeMedia` / `installingId`；已安装列表来自 `usePluginInfos()`；分类与搜索均在客户端本地过滤（一次拉全量，按 `sort=updated`）；`selectedId` 命中包时渲染详情视图，否则列表视图 |
+| `default MarketplacePage` | 组件 | 状态：`items` / `loading` / `refreshing` / `error` / `query` / `collection`（`all` \| `installed` \| `category:<分类>`）/ `selectedId` / `activeMedia` / `installingId`；已安装列表来自 `usePluginInfos()`；分类与搜索均在客户端本地过滤（一次拉全量，按 `sort=updated`）；`selectedId` 命中包时右侧主区渲染 `renderDetail(pkg)`（左栏保持可见），否则渲染列表；`selectCollection` 切分类并清空 `selectedId`；`goBackToApp` 读 `window.history.state.idx`：有历史退一格（`navigate(-1)`），否则回 `/`（启动恢复直达 `/marketplace` 时） |
 
 **安装链路**：第三方风险确认弹窗（复用 `plugins.third_party_warning_*` / `plugins.cancel`）→ `installPluginFromUrl(pkg.id, zipUrl, pkg.latest.sha256)`（后端 `plugin_install_url`，SHA-256 校验；`downloadUrl` 经 `absoluteMarketplaceUrl` 拼成绝对 HTTPS URL）→ `refreshExternalPlugins()` 刷新 `usePluginInfos()` 订阅 → 成功 / 失败均经 `addMessage` 提示，失败同时 `logger.warn` 记录。已知分类 `plugin/game/tool/theme/service` 用 `marketplace.categories.*` 文案，其余分类原样显示。
 

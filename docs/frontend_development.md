@@ -7,7 +7,7 @@
 | 目录 | 内容 | 对应 reference 文档 |
 | --- | --- | --- |
 | `src/pages/` | 10 个页面（dashboard、account、char-select、characters、gacha-records、attendance、medals、todo、settings、developer） | [pages_*.md](reference/frontend/pages_core.md) |
-| `src/layouts/` | dashboard / default 布局 | [pages_core.md](reference/frontend/pages_core.md) |
+| `src/layouts/` | dashboard / default / fullscreen 布局 | [pages_core.md](reference/frontend/pages_core.md) |
 | `src/components/` | 弹窗、面板、侧栏、图表等大组件（约 29 个 tsx，含 `network-settings.tsx`） | [components_dialogs.md](reference/frontend/components_dialogs.md)、[components_settings_panels.md](reference/frontend/components_settings_panels.md)、[components_sidebar_charts.md](reference/frontend/components_sidebar_charts.md)、[components_game_action_panel.md](reference/frontend/components_game_action_panel.md) |
 | `src/components/ui/` | 37 个通用 UI 组件 + `glass/` | [ui_components.md](reference/frontend/ui_components.md) |
 | `src/components/cards/` | 卡片系统：`registry/`、`base/`、`card-container.tsx`、`_template/` 与 11 张卡片（含 system-resource、todo） | [cards_core.md](reference/frontend/cards_core.md) 及各 `cards_*.md` |
@@ -48,7 +48,7 @@
 ### 3.2 新增页面路由
 
 1. 在 `src/pages/` 创建页面组件
-2. 在 `src/App.tsx` 用 `React.lazy(() => import("@/pages/..."))` 声明页面组件，再用 `react-router-dom` 的 `<Route>` 注册（页面加载态由 `layouts/dashboard.tsx` 的 `<main>` 内 `Suspense` 兜底，勿在路由内重复包裹）
+2. 在 `src/App.tsx` 用 `React.lazy(() => import("@/pages/..."))` 声明页面组件，再用 `react-router-dom` 的 `<Route>` 注册（页面加载态由 `layouts/dashboard.tsx` 的 `<main>` 内 `Suspense` 兜底，勿在路由内重复包裹；独立全屏页用 `layouts/fullscreen.tsx` 的 `FullscreenLayout`，它自带 `Suspense` 与背景/标题栏/内置浏览器）
 3. 如路由需可恢复，把路径加入 `App.tsx` 的 `ROUTES` 白名单
 4. 导航入口：`src/components/dashboard-sidebar.tsx` 或 `navbar.tsx`（入口与侧栏结构见 [components_sidebar_charts.md](reference/frontend/components_sidebar_charts.md)）
 

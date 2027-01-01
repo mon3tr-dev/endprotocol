@@ -146,6 +146,29 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 - **invoke 命令**：无。
 - **异常**：全仓库搜索显示该组件**未被任何文件 import**（`App.tsx` 未使用），属未挂载的遗留布局；改动它不会影响现有界面。
 
+## `src/layouts/fullscreen.tsx`
+**职责**：全屏页面外壳（当前仅 `/marketplace` 插件市场页使用）。与 `DashboardLayout` 平级的独立前台：**不渲染**应用侧边栏、移动端底部导航与页面内边距，整窗空间交给页面自身布局（对标 Qoder 的全屏插件市场）。
+
+**保留的窗口级能力**（脱离 `DashboardLayout` 后必须自带）：
+- 背景三层：`dashboard-background` / `frost-main`（不挂 `frost-with-sidebar`）/ `dashboard-veil`，与数据模式同源；
+- 桌面端 `CustomTitlebar`（`wide:` 显示，保留窗口拖拽区与窗口控制按钮；窄屏走 `main` 的 `narrow:pt-[var(--safe-area-top)]` 让开状态栏）；
+- `Suspense` 懒加载兜底（`GlassProgressCircle`，与页面自身加载态同款——原先由 `DashboardLayout` 提供）；
+- `<InAppBrowser />`（页面内 `openInAppBrowser` 的唯一挂载点必须存在，否则点了网页版没有反应）。
+
+**导出**：`export default function FullscreenLayout`（默认导出，props `{ children: React.ReactNode }`）。
+
+**主要依赖**：`@/components/custom-titlebar`（`CustomTitlebar`）、`@/components/in-app-browser`（`InAppBrowser`）、`@/components/ui/glass`（`GlassProgressCircle`）、`react`（`Suspense`）。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `FullscreenLayoutProps` | fullscreen.tsx:7 | 接口：`children: React.ReactNode` |
+| `default FullscreenLayout` | fullscreen.tsx:23 | 外壳：`div.relative.flex.h-screen.flex-col` → 背景三层 → 标题栏（`hidden wide:block`）→ `main[data-guide="page-content"]`（`relative z-10 flex-1 min-h-0`）内 `Suspense` → `{children}`，末尾挂 `<InAppBrowser />` |
+
+**备注**：
+- 无 invoke 命令、无 config 键、无事件。
+- `main` 带 `data-guide="page-content"` 锚点（与 `DashboardLayout` 同约定），但该外壳不处理 `guidePreview` 示例预览分支——市场页不在蒙版引导的页面序列里。
+- 页面若需「返回应用」，自行用 `useNavigate`（有 `window.history.state.idx` 历史退一格，否则回 `/`），见 `pages/marketplace.tsx` 的 `goBackToApp`。
+
 ## `src/pages/account.tsx`
 
 **窄屏模式分流（Android「我的」页）**：组件顶层读 `useIsBelowSm()` 与 `useSearchParams()`，得到 `showMePage = isBelowSm && !forceDesktop`（`forceDesktop` 即 `?desktop=1`）。`useIsBelowSm()` **现在只看操作系统**（`isNarrowLayout()`，仅 Android），不再看视口宽度 —— 桌面窗口拖窄也会一直留在桌面账户工作台。为真时在**全部 hooks 之后、主 return 之前** `return <MePage />`（见 `components_sidebar_charts.md` 的 `me-page.tsx` 段）。

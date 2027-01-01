@@ -1857,6 +1857,7 @@
     "no_description": "暂无简介",
     "no_cover": "暂无封面",
     "back": "返回市场",
+    "back_to_app": "返回应用",
     "latest_version": "最新版本",
     "updated_at": "更新于 {{date}}",
     "about_title": "插件介绍",

@@ -1857,6 +1857,7 @@
     "no_description": "No description",
     "no_cover": "No cover",
     "back": "Back to marketplace",
+    "back_to_app": "Back to app",
     "latest_version": "Latest version",
     "updated_at": "Updated {{date}}",
     "about_title": "About",

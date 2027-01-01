@@ -2,6 +2,7 @@ import { lazy, useEffect, useRef, useState } from "react";
 import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import DashboardLayout from "@/layouts/dashboard";
+import FullscreenLayout from "@/layouts/fullscreen";
 import OobeFlow from "@/components/oobe-flow";
 import AppGuide from "@/components/app-guide";
 import { getConfig, setConfig } from "@/utils/configService";
@@ -302,9 +303,9 @@ function App({ needsOobe = false, needsGuide = false }: AppProps) {
         />
         <Route
           element={
-            <DashboardLayout>
+            <FullscreenLayout>
               <MarketplacePage />
-            </DashboardLayout>
+            </FullscreenLayout>
           }
           path="/marketplace"
         />

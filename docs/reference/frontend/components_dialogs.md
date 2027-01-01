@@ -641,7 +641,7 @@
 
 **备注**：
 - 配置键：`oobe_guide_completed`（经 `@/utils/oobe`）；步骤切换中的路由写入会同时触发 `RouteRestore` 更新 `last_route`，关闭引导时恢复原路由并写回。
-- `data-guide` 锚点：`sidebar`/`account-entry`/`settings-entry`（`dashboard-sidebar.tsx`）、`view-switch`（`custom-titlebar.tsx`）、`mobile-nav`（`mobile-bottom-nav.tsx`）、`page-content`（`layouts/dashboard.tsx` 森空岛 main、数据模式 main、游戏模式示例预览容器，以及 `components/game-page.tsx` 游戏模式内容层）、`community-feed`（`components/guide-sample/community.tsx` 的右侧帖子流 section，仅社区引导步使用，避免高亮整页导致浮层位置不可控）。
+- `data-guide` 锚点：`sidebar`/`account-entry`/`settings-entry`（`dashboard-sidebar.tsx`）、`view-switch`（`custom-titlebar.tsx`）、`mobile-nav`（`mobile-bottom-nav.tsx`）、`page-content`（`layouts/dashboard.tsx` 森空岛 main、数据模式 main、游戏模式示例预览容器、`layouts/fullscreen.tsx` 全屏页 main，以及 `components/game-page.tsx` 游戏模式内容层）、`community-feed`（`components/guide-sample/community.tsx` 的右侧帖子流 section，仅社区引导步使用，避免高亮整页导致浮层位置不可控）。
 - 无 `invoke`/`listen`；i18n 使用 `oobe.guide.*`（17 个步骤 key）；桌面/窄屏切换使用 `isNarrowLayout()`（按平台而非窗口宽度），Windows 判断使用 `isWindowsPlatform()`。
 - 示例数据预览：引导激活时 `guidePreview` store 置为 `true`，`layouts/dashboard.tsx` 的三个前台分支均改为渲染 `GuideSamplePage`（见下节），跳过真实页面挂载、API 请求与轮询；关闭引导后恢复。
 - 页面切换使用 `navigate(..., { replace: true })`，不会在浏览器历史中留下逐页记录；引导期间 `mask-guide` 全屏拦截点击，只能通过提示框的下一步/上一步/跳过或方向键/Esc 操作。
