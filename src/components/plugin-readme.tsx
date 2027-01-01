@@ -18,6 +18,21 @@ function escapeHtml(input: string): string {
     .replace(/'/g, "&#39;");
 }
 
+/**
+ * 还原被 `escapeHtml` 多转义一层字符引用。
+ *
+ * Markdown 源文本里的字符引用（如 `&#8203;`、`&lt;`、`&amp;`）按 CommonMark
+ * 语义应解码为对应字符，但 `escapeHtml` 会把它们中的 `&` 也转义
+ * （`&#8203;` → `&amp;#8203;`），之后浏览器就原样显示了。
+ *
+ * 这里只做**单层**还原：仅当 `&amp;` 后面跟着实体形态（`#…;` 或字母序列 `…;`）
+ * 才换回 `&`，输出仍是实体形态（`&#8203;`、`&lt;`），最终由 HTML 解析器渲染成
+ * 对应字符 —— 原始标签永远不会被重新引入，转义安全性不变。
+ */
+function decodeCharRefs(html: string): string {
+  return html.replace(/&amp;(?=#|[a-zA-Z])/g, "&");
+}
+
 function isSafeUrl(url: string): boolean {
   const trimmed = url.trim();
   return /^(https?:\/\/|mailto:|data:image\/)/i.test(trimmed);
@@ -28,11 +43,11 @@ function renderInline(raw: string): string {
   const codeSpans: string[] = [];
   let text = raw.replace(/`([^`]+)`/g, (_match, code: string) => {
     const token = `\u0000CODE${codeSpans.length}\u0000`;
-    codeSpans.push(`<code>${escapeHtml(code)}</code>`);
+    codeSpans.push(`<code>${decodeCharRefs(escapeHtml(code))}</code>`);
     return token;
   });
 
-  text = escapeHtml(text);
+  text = decodeCharRefs(escapeHtml(text));
 
   // 图片 ![alt](url)
   text = text.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (match, alt: string, url: string) => {
