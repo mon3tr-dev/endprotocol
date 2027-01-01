@@ -100,3 +100,16 @@
 - 内置记录始终视为 `source: "builtin"`，用户目录存在覆盖包时携带 `dir`（插件管理页据此提供「移除更新覆盖」）；移除覆盖后恢复随包版本与清单；
 - 内置更新同样支持 `checkPluginUpdate` / `updatePlugin` / `maybeCheckDueUpdates`，检查 URL 可回退随包清单的 `update.url`；
 - 槽位注入（`app.global` / `attendance.page.actions` / `gacha.page.actions` / `settings.sections`）随插件事务注册，停用 / 重载 / 卸载时自动 dispose。
+
+## 5. 插件市场区块（marketplace）
+
+### `src/components/plugin-marketplace.tsx`
+
+**职责**：`/plugins` 页内嵌的在线插件市场区块。从 `https://marketplace.msk-network.cn/api/packages`（公开只读 API，直接 `fetch`，Webview origin 在平台 `ALLOWED_ORIGINS` 白名单内）拉取插件列表，带 250ms 防抖搜索（客户端本地过滤）与手动刷新；每个条目展示图标 / 名称 / 简介 / 最新版本 / 作者 / 下载量，已安装插件显示「已安装」徽标。
+
+| 导出 | 位置 | 说明 |
+| --- | --- | --- |
+| `PluginMarketplace` | 组件 | Props：`installedIds: string[]`（已安装插件 id，用于标记）、`onChanged: () => Promise<void>`（安装成功后由父组件刷新列表）；`src/pages/plugins.tsx` 传入并放在插件目录卡片之后 |
+| `MarketplacePackage` | 类型 | 市场条目（id / name / description / iconUrl / downloads / owner / latest，`latest.downloadUrl` 为平台相对路径，安装时拼接 `MARKETPLACE_ORIGIN` 成绝对 HTTPS URL） |
+
+**安装链路**：第三方风险确认弹窗（复用 `plugins.third_party_warning_*`）→ `installPluginFromUrl(pkg.id, zipUrl, pkg.latest.sha256)`（后端 `plugin_install_url`，SHA-256 校验）→ `refreshExternalPlugins()` + `onChanged()` → 成功 / 失败均经 `addMessage` 提示；请求带 `requestRef` 防竞态，fetch 失败经 `logger.warn` 记录并内联展示重试按钮。市场平台本体为独立仓库 `endprotocol-marketplace`（`F:/endprotocol-marketplace`，Cloudflare Workers + D1 + R2），其 `update.json` 端点与客户端更新器契约见 `src/plugins/types.ts` 的 `PluginUpdateMeta`。

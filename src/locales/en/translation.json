@@ -1817,6 +1817,19 @@
     "remove_override": "Remove update override",
     "remove_override_confirm_title": "Remove update override?",
     "remove_override_confirm_body": "This will delete the user-installed update override for \"{{name}}\" and restore the builtin version shipped with the app.",
-    "override_removed_message": "Removed update override for \"{{name}}\"; builtin version restored"
+    "override_removed_message": "Removed update override for \"{{name}}\"; builtin version restored",
+    "market": {
+      "title": "Plugin Marketplace",
+      "search_placeholder": "Search marketplace…",
+      "loading": "Fetching marketplace…",
+      "load_failed": "Plugin marketplace is unreachable",
+      "empty": "No plugins in the marketplace yet",
+      "install": "Install",
+      "installing": "Installing…",
+      "installed_badge": "Installed",
+      "installed_message": "Installed \"{{name}}\" from the marketplace",
+      "install_failed": "Failed to install marketplace plugin",
+      "downloads": "{{count}} downloads"
+    }
   }
 }
