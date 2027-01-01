@@ -240,11 +240,16 @@ fn arknights_screenshot_root_dir() -> Result<PathBuf, String> {
 }
 
 /// 单级路径段校验：账号 id 与文件名都必须是单组件、不含目录分隔符。
+///
+/// 必须同时拒绝 `/` 与 `\`：`Path` 的分隔符语义随平台变化（`\` 在 Linux 上
+/// 只是普通字符），只靠 `components()` 会在 Linux 放行含反斜杠的段。
 fn is_safe_single_segment(segment: &str) -> bool {
     let path = std::path::Path::new(segment);
     !segment.is_empty()
         && segment != "."
         && segment != ".."
+        && !segment.contains('/')
+        && !segment.contains('\\')
         && path.components().count() == 1
         && path
             .file_name()

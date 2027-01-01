@@ -756,7 +756,7 @@
 - 位置：image.rs:292（同步）；参数：无；返回：`Result<ArknightsScreenshotGallery, String>`。**无 OCR**：从 `%USERPROFILE%\Pictures\Arknights_Screenshots` 枚举一级子目录（子目录名即游戏账号 id，非昵称），只认目录、忽略根目录散落文件与符号链接；返回根目录路径、目录是否存在、`accounts`（有截图的账号 id + 张数，按 id 排序）与 `screenshots`（每项含 `accountId`、文件名/路径/大小/修改时间，按修改时间倒序）。非 Windows 明确报错，尚不存在的目录作为空图库返回。
 
 ### `delete_arknights_screenshot`
-- 位置：image.rs:400（同步）；参数：`account_id: String`、`file_name: String`；返回：`Result<(), String>`。账号 id 与文件名都必须是单路径段（`is_safe_single_segment`，拒绝 `.`/`..`/分隔符），文件名还要通过扩展名校验；通过规范化父目录校验「文件确实位于 `Arknights_Screenshots/<account_id>/`」后删除单个常规文件，不接受任意路径。
+- 位置：image.rs:400（同步）；参数：`account_id: String`、`file_name: String`；返回：`Result<(), String>`。账号 id 与文件名都必须是单路径段（`is_safe_single_segment`，拒绝 `.`/`..`/`/`/`\`，跨平台显式拒绝反斜杠），文件名还要通过扩展名校验；通过规范化父目录校验「文件确实位于 `Arknights_Screenshots/<account_id>/`」后删除单个常规文件，不接受任意路径。
 
 ### 截图 OCR 命令（`commands/ocr.rs`）
 - `initialize_ocr`：从配置的 HTTPS 源下载 PP-OCRv5 Mobile Recognition ONNX 模型和匹配字典，校验 SHA-256 后缓存至应用数据目录并创建可复用的 CPU Session。**只在用户显式开启图库 OCR 后由前端调用**，不随应用启动、也不随图库打开自动联网。
