@@ -434,7 +434,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 | `refreshUnread` | media-feed.tsx:819 | 拉未读角标（用 `unreadTotalCount(count)`，带会话栅栏，窄屏首页快捷铃铛复用同一 `unreadTotal`） |
 | `pushView` / `popView` / `openEntry` / `openAuthor` | media-feed.tsx:669 / 703 / 785 / 792 | 压栈 / 弹栈 / 打开详情 / 打开主页 |
 | `openNotificationLink` | media-feed.tsx:869 | 文本内链接统一落点（站内帖子换完整条目压栈，其余走内置浏览器） |
-| `replaceTopEntry` | media-feed.tsx:1623 | 连播切下一条（替换栈顶，`animateIn: false`） |
+| `replaceTopEntry` | media-feed.tsx:1623 | 切条替换栈顶（`animateIn: false`）；可选第二参 `switchDir` 记入手动切条方向，连播调用不传 |
 | `accountOptions` | media-feed.tsx:1531 | 账户下拉选项（头像走 `icon`，`hint` 显示固定标记或重复昵称尾号） |
 | `listVirtualizer` / `virtualRows` | media-feed.tsx:1597 / 1604 | TanStack Virtual 动态测量，`overscan=1`；保持 `.lg-material` 上限 |
 | `PULL_TO_REFRESH_THRESHOLD` / `PULL_TO_REFRESH_MAX` | media-feed.tsx:88 / :89 | 下拉刷新手势阈值（首页 scrollTop 为 0 时识别） |

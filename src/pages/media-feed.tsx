@@ -1623,13 +1623,13 @@ export default function MediaFeedPage() {
    * 画面推到了这个位置，新实例若再播一次打开动画（没起点时是淡入），
    * 观感就是「刚滑到位又闪一下」。可见的只有「新的一条已经就位」。
    */
-  const replaceTopEntry = useCallback((entry: FeedEntry) => {
+  const replaceTopEntry = useCallback((entry: FeedEntry, switchDir?: "next" | "prev") => {
     setViewStack((prev) =>
       prev.length === 0
-        ? [{ kind: "detail", entry, animateIn: false }]
+        ? [{ kind: "detail", entry, animateIn: false, switchDir }]
         : [
             ...prev.slice(0, -1),
-            { kind: "detail", entry, animateIn: false },
+            { kind: "detail", entry, animateIn: false, switchDir },
           ],
     );
   }, []);
@@ -1641,7 +1641,7 @@ export default function MediaFeedPage() {
     setPostNextLoading(true);
     try {
       const fresh = await loadMoreRef.current(true, 10);
-      if (fresh.length > 0) replaceTopEntry(fresh[0]);
+      if (fresh.length > 0) replaceTopEntry(fresh[0], "next");
     } finally {
       setPostNextLoading(false);
     }
@@ -1700,8 +1700,9 @@ export default function MediaFeedPage() {
             videoQueue={autoAdvanceQueue}
             onVideoQueueAdvance={replaceTopEntry}
             onVideoQueueExhausted={() => void handleVideoQueueExhausted()}
+            switchDirection={currentView.switchDir}
             postQueue={entries}
-            onPostNavigate={replaceTopEntry}
+            onPostNavigate={(target, dir) => replaceTopEntry(target, dir)}
             postHasMore={hasMore}
             postNextLoading={postNextLoading}
             onPostLoadNext={() => void handlePostLoadNext()}

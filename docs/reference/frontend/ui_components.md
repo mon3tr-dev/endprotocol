@@ -5,7 +5,7 @@
 
 ## `src/components/feed/feed-detail-view.tsx`
 **职责**：内容详情**整窗视图**（不是弹窗）。占满 `<main>` 内容区，左上角统一返回键（`FeedViewHeader`）；图文帖走「左媒体 / 右信息」两栏，纯文字帖走「左正文与互动 / 右作者与评论区」两栏（`FeedInfoPanel.splitBody`），视频帖走「沉浸式」（媒体铺满 + 浮层按钮 + 右侧滑出评论面板，返回键浮在画面上）。
-**导出**：`FeedDetailView`（props: `entry` / `userId` / `onBack` / `onCloseStart?` / `onEntryChanged` / `onOpenLink?` / `onOpenAuthor?` / `videoQueue?` / `onVideoQueueAdvance?` / `onVideoQueueExhausted?` / `postQueue?` / `onPostNavigate?` / `postHasMore?` / `postNextLoading?` / `onPostLoadNext?` / `origin?` / `animateIn?`）、`EntryPatch`。`origin` 是共享元素打开动画的起点矩形；`animateIn` 缺省 `true`，连播/上滑切过来的那一条传 `false`。`onOpenLink` 是正文/热评/评论里**行内链接**的落点，不传 = 内置浏览器。`onCloseStart` 在关闭动画启动时通知页面层提前挂载并淡入背后的瀑布流/上一层视图。
+**导出**：`FeedDetailView`（props: `entry` / `userId` / `onBack` / `onCloseStart?` / `onEntryChanged` / `onOpenLink?` / `onOpenAuthor?` / `videoQueue?` / `onVideoQueueAdvance?` / `onVideoQueueExhausted?` / `switchDirection?` / `postQueue?` / `onPostNavigate?` / `postHasMore?` / `postNextLoading?` / `onPostLoadNext?` / `origin?` / `animateIn?`）、`EntryPatch`。`origin` 是共享元素打开动画的起点矩形；`animateIn` 缺省 `true`，连播/上滑切过来的那一条传 `false`。`onOpenLink` 是正文/热评/评论里**行内链接**的落点，不传 = 内置浏览器。`onCloseStart` 在关闭动画启动时通知页面层提前挂载并淡入背后的瀑布流/上一层视图。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
@@ -25,10 +25,11 @@
 | `FeedDetailViewProps` | 约 703 | `entry`（已收窄为 `FeedEntry`，视图栈保证非空）等，见上 |
 | `FeedDetailView` | 约 757 | 取数（详情 + 第一页评论）、可写点赞/收藏/关注/评论状态、查看器与视频/图文形态切换、连播调度、上滑手势 |
 | `nextEntry` | 约 943 | `videoQueue[queueIndex + 1]`：上滑手势的目标。没有它时手势**不启用**（滑到一半去等接口只能弹回来） |
-| `postIndex` / `prevPost` / `nextPost` / `renderPostNavActions` | `postIndex` 在 `nextEntry` 之后 | 详情页内手动切上/下一条：队列取外层传入的 `postQueue`（首页推荐流 `entries`，不限视频帖），顶栏 `FeedViewHeader.actions` 渲染「上一篇 / 下一篇」两个按钮（不显示 `xx/xx` 计数，普通顶栏与视频悬浮顶栏各一份）；当前帖在 `postQueue` 中时显示，切换走 `onPostNavigate`（外层直接传 `replaceTopEntry`）。已加载到底且 `postHasMore` 时「下一篇」仍可点，转调 `onPostLoadNext`（拉下一页 **10** 条后切到第一条新内容），期间 `postNextLoading` 显示转圈并禁用。与视频自动连播 `videoQueue` 相互独立 |
+| `postIndex` / `prevPost` / `nextPost` / `renderPostNavActions` | `postIndex` 在 `nextEntry` 之后 | 详情页内手动切上/下一条：队列取外层传入的 `postQueue`（首页推荐流 `entries`，不限视频帖），顶栏 `FeedViewHeader.actions` 渲染「上一篇 / 下一篇」两个按钮（不显示 `xx/xx` 计数，普通顶栏与视频悬浮顶栏各一份）；当前帖在 `postQueue` 中时显示，切换走 `onPostNavigate(entry, dir)`（外层写 `FeedView.switchDir` 并 `replaceTopEntry` 替换栈顶，`switchDir` 透传为 `switchDirection`）。已加载到底且 `postHasMore` 时「下一篇」仍可点，转调 `onPostLoadNext`（拉下一页 **10** 条后切到第一条新内容），期间 `postNextLoading` 显示转圈并禁用。与视频自动连播 `videoQueue` 相互独立 |
 | `swipe` | 约 956 | `useFeedSwipeAdvance({enabled, onAdvance})`。`enabled = canAutoAdvance && nextEntry && !commentsOpen`；`onAdvance` 复用 `advanceRef`，与「播完自动切」走同一条路径 |
 | `EntryPatch` | 约 42 | `{like?, collect?, commentDelta?}`：详情视图 → 列表的回写通道 |
 | `postImageUrls` / `handleDownloadAllImages` | `FeedDetailView` 内 `galleryImages` 之后 | 汇总图集 `imageList` 与正文 `paragraphs` 内嵌图片块的 `image.url` 并按 URL 去重；按钮在舞台右下角单图下载钮左侧（仅非视频帖且 `postImageUrls.length > 1` 时渲染），调 `downloadImagesBatchToFolder`（后端再按文件名去重并跳过磁盘同名文件），结果经 `addMessage` 汇总（含「打开所在文件夹」动作），全失败走 `pushGlobalAlert` |
+| 手动切条过渡与顶部加载条 | `switchDirection` / `.feed-post-switch-next` / `.feed-post-switch-prev` / `.feed-post-progress-bar` | `switchDirection` 存在时，顶栏保持锚定，主体行（媒体+信息栏）按方向做 `28px` 横向滑移 + 微缩放 + 淡入（`--lg-dur-base` / `--lg-ease-emphasized`，终态 `opacity:1` 不影响玻璃稳态）；`loading || postNextLoading` 期间在根容器 `top-0` 铺 `z-20` 的 `h-0.5` 不定态主色进度条，覆盖「拉下一页等待 + 详情/评论请求」两段空窗。自动连播/上滑切条不传 `switchDirection`，不播这套动画 |
 | `stageBackdrop` | 约 1174 | 舞台 mica 底色的 `--stage-*` 变量，由 `useStageBackdrop` 按**第一项媒体**（图或视频封面）算出。铺在**包住顶栏与舞台的那层 div**（约 1329）上，而不是只铺舞台 —— 视频帖的悬浮顶栏与浮层互动数字是舞台的**兄弟节点**，变量铺在舞台上它们读不到，会回落到 `:root` 的浅色兜底，表现就是「视频播放时顶部一条白色渐变条」。舞台那一层（约 1449）仍写一份，值相同。视频帖传 `forceDark` |
 | `FeedInfoPanel.paragraphs` / `.onOpenLink` | 约 282 / 317 | 正文/热评/评论列表统一走 `FeedRichParagraphs`（`feed-rich-text.tsx`），每段是 `FeedInlineRun[][]`，由 `documentRuns` / `commentBodyRuns` 产出；三处渲染都带上 `onOpenLink`（正文约 513、热评约 644、评论约 735）。**只有正文卡带 `collapsible={bodyCollapsible}`**（约 516）——非文字帖超长折叠为约 8 行并给「展开全文 / 收起全文」，文字帖（`viewKind=3`）一律不折叠；热评与评论列表保持全文 |
 

@@ -1114,7 +1114,9 @@ export interface FeedDetailViewProps {
   /** 当前首页帖子流（不限视频）：用于详情页内手动切换上一条 / 下一条 */
   postQueue?: FeedEntry[];
   /** 手动切到上一条 / 下一条帖子时回调（外层替换栈顶，不压栈） */
-  onPostNavigate?: (entry: FeedEntry) => void;
+  onPostNavigate?: (entry: FeedEntry, direction: "next" | "prev") => void;
+  /** 手动切条的方向：用于入场滑移方向；自动连播/手势切条不传 */
+  switchDirection?: "next" | "prev";
   /** 当前推荐流是否还有下一页（决定末条时「下一篇」是否仍可点） */
   postHasMore?: boolean;
   /** 正在拉取下一页时禁用「下一篇」并显示加载态 */
@@ -1155,6 +1157,7 @@ export function FeedDetailView({
   videoQueue,
   onVideoQueueAdvance,
   onVideoQueueExhausted,
+  switchDirection,
   postQueue,
   onPostNavigate,
   postHasMore,
@@ -1802,7 +1805,7 @@ export function FeedDetailView({
           variant="ghost"
           size="sm"
           isDisabled={!prevPost}
-          onPress={() => prevPost && onPostNavigate(prevPost)}
+          onPress={() => prevPost && onPostNavigate(prevPost, "prev")}
           aria-label={t("media_feed_page.prev_post")}
           title={t("media_feed_page.prev_post")}
           className={btnClass}
@@ -1815,7 +1818,7 @@ export function FeedDetailView({
           size="sm"
           isDisabled={!canGoNext || Boolean(postNextLoading)}
           onPress={() => {
-            if (nextPost) onPostNavigate(nextPost);
+            if (nextPost) onPostNavigate(nextPost, "next");
             else onPostLoadNext?.();
           }}
           aria-label={t("media_feed_page.next_post")}
@@ -1951,6 +1954,14 @@ export function FeedDetailView({
         closing ? "flip-out" : "",
       ].join(" ")}
     >
+      {(loading || postNextLoading) ? (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 z-20 h-0.5 overflow-hidden"
+        >
+          <div className="feed-post-progress-bar h-full w-1/3 rounded-full bg-primary" />
+        </div>
+      ) : null}
       <div
         /*
          * 舞台变量铺在**这一层**，不是舞台那一层。
@@ -2026,7 +2037,16 @@ export function FeedDetailView({
          * `wide:hidden` / `wide:flex` 两份兄弟节点 —— 那会把信息面板
          * 和评论列表渲染两次（DOM 翻倍、详情里两份头像各下载一次）。
          */}
-        <div className="flex min-h-0 flex-1 flex-col wide:flex-row">
+        <div
+          className={[
+            "flex min-h-0 flex-1 flex-col wide:flex-row",
+            switchDirection && !closing
+              ? switchDirection === "next"
+                ? "feed-post-switch-next"
+                : "feed-post-switch-prev"
+              : "",
+          ].join(" ")}
+        >
           {/*
            * 媒体舞台。
            *

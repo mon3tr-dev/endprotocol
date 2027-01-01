@@ -1855,6 +1855,53 @@ html[data-window-radius="self"] {
     backwards;
 }
 
+/* 详情页内手动切上/下一篇：顶栏保持锚定，正文与媒体按方向轻滑入 + 淡入。
+ * 动画收敛到终态 opacity=1，玻璃材质稳态不受影响。 */
+@keyframes feed-post-switch-next {
+  from {
+    opacity: 0;
+    transform: translate3d(28px, 0, 0) scale(0.994);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes feed-post-switch-prev {
+  from {
+    opacity: 0;
+    transform: translate3d(-28px, 0, 0) scale(0.994);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.feed-post-switch-next {
+  animation: feed-post-switch-next var(--lg-dur-base) var(--lg-ease-emphasized)
+    backwards;
+}
+
+.feed-post-switch-prev {
+  animation: feed-post-switch-prev var(--lg-dur-base) var(--lg-ease-emphasized)
+    backwards;
+}
+
+@keyframes feed-post-progress {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(310%);
+  }
+}
+
+.feed-post-progress-bar {
+  animation: feed-post-progress 1.05s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
 /*
  * ⚠️ 不要给动画元素加 `contain: paint` / `overflow: hidden`：
  * 两者都会按**元素的最终盒子**裁切，而 FLIP 的第一帧是「缩小并移到卡片位置」，

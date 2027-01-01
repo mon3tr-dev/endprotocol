@@ -351,7 +351,7 @@ export interface FeedGameRef {
 }
 
 export type FeedView =
-  | { kind: "detail"; entry: FeedEntry; origin?: DOMRect | null; animateIn?: boolean }
+  | { kind: "detail"; entry: FeedEntry; origin?: DOMRect | null; animateIn?: boolean; switchDir?: "next" | "prev" }
   | { kind: "search" }
   | { kind: "profile"; authorId: string; origin?: DOMRect | null }
   | { kind: "notifications" }
