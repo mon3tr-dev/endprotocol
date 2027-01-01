@@ -470,7 +470,7 @@ abstract class SandboxFrame {
       }
       if (path === "unregister") {
         const dispose = this.registrations.get(String(args[0]));
-        if (dispose) {
+        if (typeof dispose === "function") {
           this.registrations.delete(String(args[0]));
           dispose();
         }
