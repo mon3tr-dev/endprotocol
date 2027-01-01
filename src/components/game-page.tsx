@@ -21,6 +21,7 @@ import { openInAppBrowser } from "@/stores/inAppBrowser";
 import { GameActionPanel } from "@/components/game-action-panel";
 import { GameSidebarRail } from "@/components/game-sidebar-rail";
 import { EndfieldScreenshotGallery } from "@/components/endfield-screenshot-gallery";
+import { ArknightsScreenshotGallery } from "@/components/arknights-screenshot-gallery";
 import {
   GameBulletinModal,
   supportsGameBulletin,
@@ -251,6 +252,7 @@ export function GamePageContent({ game, data }: GamePageProps) {
       {/* 右侧官方社媒栏：收起为浮标，靠近右边缘展开，悬停出二维码 */}
       <GameSidebarRail items={data.sidebars} />
       {game === "endfield" && <EndfieldScreenshotGallery />}
+      {game === "arknights" && <ArknightsScreenshotGallery />}
 
       {/* Content layer */}
       <div

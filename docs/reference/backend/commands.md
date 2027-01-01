@@ -104,6 +104,8 @@
 | `get_gacha_record_stats` | commands/gacha.rs:758 | `account_state`、`gacha_state`、`arknights_gacha_state`、`role_id: String` | `Result<serde_json::Value, String>` | 按游戏分流读档后 `GachaService::{group_records_by_pool, count_by_rarity, count_by_char}`（统计函数与游戏无关） |
 | `get_endfield_screenshots` | commands/image.rs:71 | 无 | `Result<EndfieldScreenshotGallery, String>` | 枚举当前 Windows 用户 `Pictures/ENDFIELD` 下的常见截图并按修改时间倒序返回 |
 | `delete_endfield_screenshot` | commands/image.rs:138 | `file_name: String` | `Result<(), String>` | 校验单文件名、扩展名与规范化目录边界后删除指定截图 |
+| `get_arknights_screenshots` | commands/image.rs:292 | 无 | `Result<ArknightsScreenshotGallery, String>` | 枚举 `Pictures/Arknights_Screenshots` 下按账号 id 命名的一级子目录里的截图，附带账号列表与计数 |
+| `delete_arknights_screenshot` | commands/image.rs:400 | `account_id: String`、`file_name: String` | `Result<(), String>` | 校验账号 id 与文件名均为单路径段、扩展名与目录边界后删除指定截图 |
 | `initialize_ocr` | commands/ocr.rs:10 | `app: AppHandle`、`service: State<Arc<OcrService>>`（仅桌面） | `Result<OcrModelInfo, String>` | 按需下载并校验 PP-OCRv5 模型/字典，CPU ONNX Session 初始化后复用 |
 | `get_ocr_status` | commands/ocr.rs:26 | `service: State<Arc<OcrService>>`（仅桌面） | `Result<OcrStatus, String>` | 返回模型下载/初始化状态 |
 | `get_ocr_model_info` | commands/ocr.rs:37 | `service: State<Arc<OcrService>>`（仅桌面） | `Result<OcrModelInfo, String>` | 返回模型版本、来源、哈希、大小与 ONNX Runtime 信息 |
@@ -749,6 +751,12 @@
 
 ### `delete_endfield_screenshot`
 - 位置：image.rs:138（同步）；参数：`file_name: String`；返回：`Result<(), String>`。只接受不含路径分隔符的支持图片文件名；通过符号链接元数据与规范化父目录校验后删除 `Pictures/ENDFIELD` 中的单个常规文件，不接受任意路径。
+
+### `get_arknights_screenshots`
+- 位置：image.rs:292（同步）；参数：无；返回：`Result<ArknightsScreenshotGallery, String>`。**无 OCR**：从 `%USERPROFILE%\Pictures\Arknights_Screenshots` 枚举一级子目录（子目录名即游戏账号 id，非昵称），只认目录、忽略根目录散落文件与符号链接；返回根目录路径、目录是否存在、`accounts`（有截图的账号 id + 张数，按 id 排序）与 `screenshots`（每项含 `accountId`、文件名/路径/大小/修改时间，按修改时间倒序）。非 Windows 明确报错，尚不存在的目录作为空图库返回。
+
+### `delete_arknights_screenshot`
+- 位置：image.rs:400（同步）；参数：`account_id: String`、`file_name: String`；返回：`Result<(), String>`。账号 id 与文件名都必须是单路径段（`is_safe_single_segment`，拒绝 `.`/`..`/分隔符），文件名还要通过扩展名校验；通过规范化父目录校验「文件确实位于 `Arknights_Screenshots/<account_id>/`」后删除单个常规文件，不接受任意路径。
 
 ### 截图 OCR 命令（`commands/ocr.rs`）
 - `initialize_ocr`：从配置的 HTTPS 源下载 PP-OCRv5 Mobile Recognition ONNX 模型和匹配字典，校验 SHA-256 后缓存至应用数据目录并创建可复用的 CPU Session。**只在用户显式开启图库 OCR 后由前端调用**，不随应用启动、也不随图库打开自动联网。

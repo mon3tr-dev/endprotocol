@@ -1193,7 +1193,12 @@
       "ocr_indexing_short": "Scanning progress",
       "ocr_summary": "{{users}} users detected across {{total}} screenshots",
       "ocr_disabled_hint": "Turn on “Detect screenshot owner” to filter screenshots by game account",
-      "ocr_need_accounts": "No Skland account added yet, so detected names cannot be matched to an account"
+      "ocr_need_accounts": "No Skland account added yet, so detected names cannot be matched to an account",
+      "arknights_title": "Arknights Screenshots",
+      "arknights_empty_desc": "Screenshots are archived per game account: create one subfolder named after each account id under Pictures\\Arknights_Screenshots.",
+      "all_accounts": "All accounts",
+      "no_account_screenshots": "No screenshots for this account",
+      "account_summary": "{{accounts}} accounts, {{total}} screenshots in total"
     },
     "sidebar": {
       "title": "Official Channels",

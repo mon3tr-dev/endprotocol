@@ -2190,7 +2190,7 @@ function GameActionPanelInner({ game: pinnedGame }: GameActionPanelProps = {}) {
             </div>
           )}
 
-          {game === "endfield" && (
+          {(game === "endfield" || game === "arknights") && (
             <button
               type="button"
               onClick={openScreenshotGallery}

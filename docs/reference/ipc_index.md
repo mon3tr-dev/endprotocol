@@ -49,6 +49,7 @@
 | `create_game_shortcut` | [src-tauri/src/commands/startup.rs:458](backend/commands.md) | [src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
 | `delete_background_image` | [src-tauri/src/commands/image.rs:621](backend/commands.md) | [src/components/appearance-settings.tsx](../../src/components/appearance-settings.tsx) |
 | `delete_endfield_screenshot` | [src-tauri/src/commands/image.rs:180](backend/commands.md) | [src/utils/screenshotGalleryService.ts](../../src/utils/screenshotGalleryService.ts) |
+| `delete_arknights_screenshot` | [src-tauri/src/commands/image.rs:400](backend/commands.md) | [src/utils/arknightsScreenshotService.ts](../../src/utils/arknightsScreenshotService.ts) |
 | `delete_skland_account` | [src-tauri/src/commands/account.rs:172](backend/commands.md) | [src/utils/accountService.ts](../../src/utils/accountService.ts) |
 | `delete_skland_feed_comment` | [src-tauri/src/commands/feed_web.rs:95](backend/commands.md) | — |
 | `delete_skland_feed_item` | [src-tauri/src/commands/feed_web.rs:125](backend/commands.md) | — |
@@ -81,6 +82,7 @@
 | `get_backgrounds_dir` | [src-tauri/src/commands/image.rs:572](backend/commands.md) | — |
 | `get_card_settings` | [src-tauri/src/commands/card_config.rs:10](backend/commands.md) | [src/utils/cardConfigService.ts](../../src/utils/cardConfigService.ts) |
 | `get_config` | [src-tauri/src/commands/config.rs:11](backend/commands.md) | [src/utils/configService.ts](../../src/utils/configService.ts)<br>[src/utils/launcherService.ts](../../src/utils/launcherService.ts) |
+| `get_arknights_screenshots` | [src-tauri/src/commands/image.rs:292](backend/commands.md) | [src/utils/arknightsScreenshotService.ts](../../src/utils/arknightsScreenshotService.ts) |
 | `get_endfield_screenshots` | [src-tauri/src/commands/image.rs:107](backend/commands.md) | [src/utils/screenshotGalleryService.ts](../../src/utils/screenshotGalleryService.ts) |
 | `get_feed_download_dir` | [src-tauri/src/commands/image.rs:373](backend/commands.md) | [src/utils/imageDownloadService.ts](../../src/utils/imageDownloadService.ts) |
 | `get_gacha_pool_meta` | [src-tauri/src/commands/gacha.rs:147](backend/commands.md) | — |

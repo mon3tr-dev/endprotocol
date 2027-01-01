@@ -31,6 +31,7 @@ import {
   GlassSelect,
   GlassSwitch,
   GlassTooltip,
+  SelectAvatar,
   type GlassSelectOption,
 } from "@/components/ui/glass";
 import { Img } from "@/utils/imageLoader";
@@ -82,6 +83,10 @@ interface GalleryUser {
   screenshotCount: number;
   /** 是否来自本地已添加账户（API）。 */
   fromAccount: boolean;
+  /** 账户头像地址（仅本地账户有；终末地角色有头像，明日方舟角色为空串）。 */
+  avatarUrl: string;
+  /** 头像兜底首字：本地账户取昵称首字，未匹配账户取 OCR 名或 UID 首字。 */
+  avatarName: string;
 }
 
 interface OcrStatusLineProps {
@@ -212,6 +217,8 @@ export function EndfieldScreenshotGallery() {
   >({});
   /** OCR 识别出的 UID → 昵称。 */
   const [apiUidNames, setApiUidNames] = useState<Map<string, string>>(new Map());
+  /** UID → 账户头像地址（终末地角色有头像；明日方舟角色没有，为空串走首字兜底）。 */
+  const [apiUidAvatars, setApiUidAvatars] = useState<Map<string, string>>(new Map());
   const [hasAccounts, setHasAccounts] = useState(false);
   const [selectedUid, setSelectedUid] = useState("");
 
@@ -259,6 +266,7 @@ export function EndfieldScreenshotGallery() {
       );
 
       const names = new Map<string, string>();
+      const avatars = new Map<string, string>();
       // 终末地角色优先：本图库只收终末地截图。同名 UID 下若先写入明日方舟
       // 的 `Sciencekill#1309`，页脚那个 `Sciencekill` 就被盖掉了。
       const roles = results.flatMap(({ result }) =>
@@ -273,10 +281,14 @@ export function EndfieldScreenshotGallery() {
         if (!nickname) continue;
         for (const uid of [role.roleId, role.bindingUid]) {
           const normalized = uid?.trim();
-          if (normalized && !names.has(normalized)) names.set(normalized, nickname);
+          if (normalized && !names.has(normalized)) {
+            names.set(normalized, nickname);
+            avatars.set(normalized, role.avatarUrl?.trim() ?? "");
+          }
         }
       }
       setApiUidNames(names);
+      setApiUidAvatars(avatars);
     } catch (error) {
       logError("Failed to load screenshot user names", error, "ScreenshotGallery");
     }
@@ -465,31 +477,37 @@ export function EndfieldScreenshotGallery() {
         t("launcher.screenshots.unknown_user"),
       screenshotCount: count,
       fromAccount: apiUidNames.has(uid),
+      avatarUrl: apiUidAvatars.get(uid) ?? "",
+      avatarName: apiUidNames.get(uid) || recognized || uid,
     })).sort((left, right) => {
       // 已登录账户排在前面，其余再按名字排。
       if (left.fromAccount !== right.fromAccount) return left.fromAccount ? -1 : 1;
       return left.nickname.localeCompare(right.nickname, i18n.language);
     });
-  }, [apiUidNames, gallery, i18n.language, screenshotIndex, t]);
+  }, [apiUidNames, apiUidAvatars, gallery, i18n.language, screenshotIndex, t]);
 
   const filterOptions = useMemo<GlassSelectOption[]>(
     () => [
       {
         value: ALL_USERS,
         label: t("launcher.screenshots.all_users"),
+        icon: <MorphIcon icon={Images} size={13} aria-hidden />,
       },
       ...userOptions.map((user) => ({
         value: user.uid,
         label: (
-          <span className="flex w-full items-center justify-between gap-3">
-            <span className="min-w-0 truncate">
-              {user.nickname}
-              <span className="ml-1.5 text-xs text-muted">{user.uid}</span>
-            </span>
-            <span className="shrink-0 text-xs tabular-nums text-muted">
-              {user.screenshotCount}
-            </span>
+          <span className="flex w-full min-w-0 items-center gap-1.5">
+            <span className="truncate">{user.nickname}</span>
+            <span className="truncate text-xs text-muted">{user.uid}</span>
           </span>
+        ),
+        // 张数放 hint（菜单行右侧的次要文本），不再塞进 label 自排版。
+        hint: String(user.screenshotCount),
+        icon: (
+          <SelectAvatar
+            src={user.avatarUrl || undefined}
+            name={user.avatarName}
+          />
         ),
       })),
     ],
@@ -795,14 +813,14 @@ export function EndfieldScreenshotGallery() {
 
               {!selected && (
                 <div className="shrink-0 border-b border-separator/60">
-                  {/* 工具栏：左侧筛选（宽度放开，昵称尽量不截断），
-                      进度条**紧跟在筛选框右侧**（不再是下方独立一行），
-                      弹性空隙把开关推到最右端。 */}
+                  {/* 工具栏：左侧筛选（紧凑定宽，弹出菜单与触发器同宽，
+                      太宽会像一整条横幅），进度条**紧跟在筛选框右侧**
+                      （不再是下方独立一行），弹性空隙把开关推到最右端。 */}
                   <div className="flex h-12 items-center gap-3 px-4 sm:px-6">
-                    {/* 筛选框：`flex-1` + `max-w-[32rem]`。
-                        宽屏时宽度固定为 32rem（昵称基本不截断），识别状态条
-                        因此始终停在同一个位置；窄屏时它自己收缩，不会把
-                        状态条和开关挤出窗口。 */}
+                    {/* 筛选框：定宽 `w-72`。菜单宽度跟随触发器，之前用
+                        `flex-1 max-w-[32rem]` 时菜单也跟着铺到 32rem，
+                        一两行的下拉显得像整条横幅；收窄后头像 + 昵称 + UID
+                        + 张数刚好一行，长昵称由 `truncate` 省略。 */}
                     <GlassSelect
                       size="sm"
                       value={selectedUid || ALL_USERS}
@@ -810,7 +828,7 @@ export function EndfieldScreenshotGallery() {
                       onChange={(value) =>
                         setSelectedUid(value === ALL_USERS ? "" : value)
                       }
-                      className="min-w-0 flex-1 max-w-[32rem]"
+                      className="w-72 min-w-0 max-w-full"
                     />
 
                     {/* 识别状态：紧跟筛选框右侧。空闲时不渲染（识别前已确认

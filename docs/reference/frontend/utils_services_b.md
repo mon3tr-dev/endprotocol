@@ -260,6 +260,19 @@
 | `recognizeEndfieldScreenshots` | `invoke("recognize_endfield_screenshots", { fileNames })`；**批量识别**，后端会话池并行（实测约 2.9x）。图库索引用它，而不是循环调用单张版 |
 | `deleteEndfieldScreenshot` | `invoke("delete_endfield_screenshot", { fileName })`；只传文件名，不传任意路径；失败记录日志后 rethrow |
 
+## `src/utils/arknightsScreenshotService.ts`
+**职责**：明日方舟截图图库的 IPC 封装及返回类型。**没有 OCR**：截图目录 `%USERPROFILE%\Pictures\Arknights_Screenshots` 下的一级子目录名即游戏账号 id，后端按子目录枚举并直接返回 `accountId`，前端据此筛选。失败会记录到前端日志并继续向调用方抛错，由图库显示错误态。
+**导出**：类型 `ArknightsScreenshot`、`ArknightsScreenshotAccount`、`ArknightsScreenshotGallery`；函数 `getArknightsScreenshots`、`deleteArknightsScreenshot`。
+**主要依赖**：`@tauri-apps/api/core`（`invoke`）、`./logger`（`logError`）。
+
+| 符号 | 说明 |
+| --- | --- |
+| `ArknightsScreenshot` | `{ accountId, name, path, sizeBytes, modifiedAt }`；`accountId` 为所属子目录名（游戏账号 id），`modifiedAt` 为 Unix 秒时间戳或 null |
+| `ArknightsScreenshotAccount` | `{ accountId, screenshotCount }`；只含有截图的账号 |
+| `ArknightsScreenshotGallery` | `{ directory, directoryExists, accounts, screenshots }`；`accounts` 按账号 id 排序 |
+| `getArknightsScreenshots` | `invoke("get_arknights_screenshots")`；失败记录日志后 rethrow |
+| `deleteArknightsScreenshot` | `invoke("delete_arknights_screenshot", { accountId, fileName })`；两个参数均为单路径段，由后端再校验目录边界；失败记录日志后 rethrow |
+
 ## `src/utils/screenshotGalleryOcr.ts`
 **职责**：终末地截图 OCR 开关与索引适配层。通过 `screenshotGalleryService` 调用 Rust PP-OCRv5 Mobile Recognition；以文件名、修改时间和大小缓存识别结果，刷新时只处理新建或变更截图。OCR 默认关闭，开关状态持久化在 `ConfigService`。
 **导出**：常量 `OCR_ENABLED_CONFIG_KEY`；类型 `ScreenshotOcrEntry`、`ScreenshotOcrIndex`；函数 `indexEndfieldScreenshots`、`computeScreenshotOcrPending`、`readScreenshotOcrIndex`、`cancelScreenshotOcrIndex`、`resetScreenshotOcrIndex`、`getScreenshotOcrEnabled`、`setScreenshotOcrEnabled`。

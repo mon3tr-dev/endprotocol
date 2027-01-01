@@ -325,6 +325,9 @@ pub fn run() {
             commands::image::delete_background_image,
             commands::image::get_endfield_screenshots,
             commands::image::delete_endfield_screenshot,
+            // Arknights screenshots: account subdirectories, no OCR needed
+            commands::image::get_arknights_screenshots,
+            commands::image::delete_arknights_screenshot,
             // Endfield screenshot OCR (the model is downloaded and verified on first use)
             commands::ocr::initialize_ocr,
             commands::ocr::get_ocr_status,

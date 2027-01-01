@@ -186,6 +186,234 @@ pub fn delete_endfield_screenshot(file_name: String) -> Result<(), String> {
     Ok(())
 }
 
+/// 明日方舟截图根目录：`%USERPROFILE%\Pictures\Arknights_Screenshots`。
+///
+/// 与终末地不同，这里**没有 OCR**：目录下的一级子目录名就是游戏账号 id
+/// （不是昵称），截图按账号预先归档，前端直接用子目录名筛选。
+const ARKNIGHTS_SCREENSHOT_ROOT: &str = "Arknights_Screenshots";
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArknightsScreenshot {
+    /// 所属账号（子目录名，游戏账号 id）。
+    account_id: String,
+    name: String,
+    path: String,
+    size_bytes: u64,
+    modified_at: Option<u64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArknightsScreenshotAccount {
+    /// 子目录名，即游戏账号 id。
+    account_id: String,
+    screenshot_count: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArknightsScreenshotGallery {
+    directory: String,
+    directory_exists: bool,
+    /// 有截图的账号（子目录），按账号 id 排序，供前端筛选下拉直接使用。
+    accounts: Vec<ArknightsScreenshotAccount>,
+    screenshots: Vec<ArknightsScreenshot>,
+}
+
+/// 明日方舟截图根目录（仅 Windows）。
+fn arknights_screenshot_root_dir() -> Result<PathBuf, String> {
+    #[cfg(windows)]
+    {
+        let user_profile = std::env::var_os("USERPROFILE")
+            .ok_or_else(|| "The current Windows user profile is unavailable".to_string())?;
+        Ok(PathBuf::from(user_profile)
+            .join("Pictures")
+            .join(ARKNIGHTS_SCREENSHOT_ROOT))
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = ARKNIGHTS_SCREENSHOT_ROOT;
+        Err("The Arknights screenshot gallery is only available on Windows".to_string())
+    }
+}
+
+/// 单级路径段校验：账号 id 与文件名都必须是单组件、不含目录分隔符。
+fn is_safe_single_segment(segment: &str) -> bool {
+    let path = std::path::Path::new(segment);
+    !segment.is_empty()
+        && segment != "."
+        && segment != ".."
+        && path.components().count() == 1
+        && path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| name == segment)
+            .unwrap_or(false)
+}
+
+/// 解析「账号 id / 文件名」到根目录内的规范路径，并校验未越界。
+fn resolve_arknights_screenshot_path(account_id: &str, file_name: &str) -> Result<PathBuf, String> {
+    if !is_safe_single_segment(account_id) {
+        return Err("Invalid Arknights screenshot account id".to_string());
+    }
+    if !is_valid_screenshot_file_name(file_name) {
+        return Err("Invalid Arknights screenshot file name".to_string());
+    }
+
+    let root = arknights_screenshot_root_dir()?.canonicalize().map_err(|error| {
+        format!("Failed to resolve Arknights screenshot directory: {error}")
+    })?;
+    let account_dir = root.join(account_id);
+    let candidate = account_dir.join(file_name);
+    let metadata = fs::symlink_metadata(&candidate)
+        .map_err(|error| format!("Failed to inspect screenshot '{file_name}': {error}"))?;
+    if !metadata.file_type().is_file() {
+        return Err("The selected screenshot is not a regular file".to_string());
+    }
+
+    let canonical_file = candidate
+        .canonicalize()
+        .map_err(|error| format!("Failed to resolve screenshot '{file_name}': {error}"))?;
+    if canonical_file.parent() != Some(account_dir.as_path()) {
+        return Err(
+            "The selected screenshot is outside the Arknights screenshot directory".to_string(),
+        );
+    }
+
+    Ok(canonical_file)
+}
+
+/// 枚举明日方舟截图：一级子目录 = 账号 id，目录内直接放截图文件。
+///
+/// 根目录散落的文件不属于任何账号，忽略；符号链接子目录不跟随。
+#[tauri::command]
+pub fn get_arknights_screenshots() -> Result<ArknightsScreenshotGallery, String> {
+    let root = arknights_screenshot_root_dir()?;
+    if root.exists() && !root.is_dir() {
+        return Err(format!(
+            "Arknights screenshot path is not a directory: '{}'",
+            root.display()
+        ));
+    }
+    let directory_exists = root.is_dir();
+    let mut screenshots = Vec::new();
+    let mut accounts: Vec<ArknightsScreenshotAccount> = Vec::new();
+
+    if directory_exists {
+        let canonical_root = root.canonicalize().map_err(|error| {
+            format!(
+                "Failed to resolve Arknights screenshot directory '{}': {}",
+                root.display(),
+                error
+            )
+        })?;
+
+        let read_dir = fs::read_dir(&canonical_root).map_err(|error| {
+            format!(
+                "Failed to read Arknights screenshot directory '{}': {}",
+                canonical_root.display(),
+                error
+            )
+        })?;
+        let mut account_ids: Vec<String> = Vec::new();
+        for entry in read_dir {
+            let entry =
+                entry.map_err(|error| format!("Failed to read a screenshot entry: {}", error))?;
+            // 只认一级子目录；散落的文件与符号链接不属于任何账号。
+            let file_type = entry
+                .file_type()
+                .map_err(|error| format!("Failed to inspect screenshot entry: {}", error))?;
+            if !file_type.is_dir() {
+                continue;
+            }
+            let account_id = entry.file_name().to_string_lossy().into_owned();
+            if !is_safe_single_segment(&account_id) {
+                continue;
+            }
+            account_ids.push(account_id);
+        }
+        account_ids.sort();
+
+        for account_id in &account_ids {
+            let account_dir = canonical_root.join(account_id);
+            let mut count: u64 = 0;
+            let entries = fs::read_dir(&account_dir).map_err(|error| {
+                format!(
+                    "Failed to read Arknights screenshot account '{}': {}",
+                    account_dir.display(),
+                    error
+                )
+            })?;
+            for entry in entries {
+                let entry = entry
+                    .map_err(|error| format!("Failed to read a screenshot entry: {}", error))?;
+                let file_type = entry
+                    .file_type()
+                    .map_err(|error| format!("Failed to inspect screenshot entry: {}", error))?;
+                if !file_type.is_file() || !is_supported_screenshot(&entry.path()) {
+                    continue;
+                }
+                let metadata = entry.metadata().map_err(|error| {
+                    format!("Failed to inspect screenshot metadata: {}", error)
+                })?;
+                let modified_at = metadata
+                    .modified()
+                    .ok()
+                    .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+                    .map(|duration| duration.as_secs());
+                screenshots.push(ArknightsScreenshot {
+                    account_id: account_id.clone(),
+                    name: entry.file_name().to_string_lossy().into_owned(),
+                    path: account_dir.join(entry.file_name()).to_string_lossy().into_owned(),
+                    size_bytes: metadata.len(),
+                    modified_at,
+                });
+                count += 1;
+            }
+            if count > 0 {
+                accounts.push(ArknightsScreenshotAccount {
+                    account_id: account_id.clone(),
+                    screenshot_count: count,
+                });
+            }
+        }
+    }
+
+    screenshots.sort_by(|left, right| {
+        right
+            .modified_at
+            .unwrap_or_default()
+            .cmp(&left.modified_at.unwrap_or_default())
+    });
+
+    Ok(ArknightsScreenshotGallery {
+        directory: root.to_string_lossy().into_owned(),
+        directory_exists,
+        accounts,
+        screenshots,
+    })
+}
+
+#[tauri::command]
+pub fn delete_arknights_screenshot(account_id: String, file_name: String) -> Result<(), String> {
+    let canonical_file = resolve_arknights_screenshot_path(&account_id, &file_name)?;
+
+    fs::remove_file(&canonical_file).map_err(|error| {
+        format!(
+            "Failed to delete screenshot '{}/{}': {}",
+            account_id, file_name, error
+        )
+    })?;
+    log_info!(
+        "[image] Deleted Arknights screenshot '{}/{}'",
+        account_id,
+        file_name
+    );
+    Ok(())
+}
+
 /// 读取本地图片文件，以**原始字节**返回。
 ///
 /// 这里刻意返回 `tauri::ipc::Response` 而不是 `Vec<u8>`：`Vec<u8>` 会被序列化成
@@ -759,5 +987,16 @@ mod tests {
         assert!(!is_valid_screenshot_file_name("nested/capture.png"));
         assert!(!is_valid_screenshot_file_name("capture.exe"));
         assert!(!is_valid_screenshot_file_name(""));
+    }
+
+    #[test]
+    fn arknights_account_id_must_be_single_segment() {
+        use super::is_safe_single_segment;
+        assert!(is_safe_single_segment("197154331"));
+        assert!(!is_safe_single_segment(""));
+        assert!(!is_safe_single_segment("."));
+        assert!(!is_safe_single_segment(".."));
+        assert!(!is_safe_single_segment("a/b"));
+        assert!(!is_safe_single_segment("a\\b"));
     }
 }

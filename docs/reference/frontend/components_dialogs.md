@@ -474,9 +474,9 @@
 ---
 
 ## `src/components/game-page.tsx`
-**职责**：游戏模式下的**「一页」**——某个游戏（终末地 / 明日方舟）的完整内容层（右侧官方社媒栏 + 终末地截图图库入口 + 底部横幅公告盒 + 操作面板）。切游戏走**整页推移**（旧页与新页同时在场、各自被推走），所以每一页必须持有自己的数据，不能共用一份 state。
+**职责**：游戏模式下的**「一页」**——某个游戏（终末地 / 明日方舟）的完整内容层（右侧官方社媒栏 + 截图图库（终末地 OCR 版 / 明日方舟按账号子目录版）+ 底部横幅公告盒 + 操作面板）。切游戏走**整页推移**（旧页与新页同时在场、各自被推走），所以每一页必须持有自己的数据，不能共用一份 state。
 **导出**：`GamePageContent`、`EMPTY_PAGE_DATA`、`fetchPageData`、`getCachedPageData`、`prefetchOtherGame`；类型 `GamePageData`、`GamePageProps`
-**主要依赖**：`react`、`@/utils/launcherService`（`getNoticeContent`、`getBackgroundImage`、`readGameChannel`、类型 `BannerItem`/`SidebarItem`）、`@/stores/launcherGame`（`LauncherGame`）、`@/stores/inAppBrowser`（`openInAppBrowser`）、`@/components/game-action-panel`、`@/components/game-sidebar-rail`、`@/components/endfield-screenshot-gallery`、`@/components/game-bulletin-modal`（`GameBulletinModal`）
+**主要依赖**：`react`、`@/utils/launcherService`（`getNoticeContent`、`getBackgroundImage`、`readGameChannel`、类型 `BannerItem`/`SidebarItem`）、`@/stores/launcherGame`（`LauncherGame`）、`@/stores/inAppBrowser`（`openInAppBrowser`）、`@/components/game-action-panel`、`@/components/game-sidebar-rail`、`@/components/endfield-screenshot-gallery`、`@/components/arknights-screenshot-gallery`、`@/components/game-bulletin-modal`（`GameBulletinModal`）
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
@@ -534,8 +534,8 @@
 | `handleToggleOcr` | 组件内部 | 切换并持久化 OCR 开关；开启→立即下载模型并开始识别；**关闭→只叫停后续分块（`cancelScreenshotOcrIndex`），保留已识别结果与内存索引**，不回读缓存、不删缓存 |
 | `OcrStatusLine` | endfield-screenshot-gallery.tsx | **单行内联**的识别状态：张数 + 细进度条 + 百分比，渲染在**筛选下拉框右侧**（不再占下方独立一行）。空闲时返回 `null`，由工具栏里的弹性空隙吸收宽度。三种状态：下载模型（旋转图标 + 进度条 + 百分比/字节）、正在识别（张数 + 进度条 + 百分比）、出错（警告图标 + 截断文案，`title` 显示完整错误） |
 | `computeScreenshotOcrPending` | screenshotGalleryOcr.ts | 判定哪些截图还需要扫描。**打开识别开关前**先调用它：全部命中缓存时直接回填索引、**不进入忙碌态**——否则状态条会亮一帧再熄灭，观感就是「切换开关时进度条闪一下」 |
-| `loadApiUidNames` | 组件内部 | 把已添加账户的角色昵称映射到 `roleId` **与** `bindingUid` 两个键；终末地角色优先，避免被明日方舟的 `Name#1309` 抢先覆盖 |
-| `userOptions` / `filterOptions` | 组件内部 | 以 OCR UID 分组计数；API 角色昵称优先，否则取该 UID 的 OCR 昵称，都没有则显示「未识别用户」。`filterOptions` 把 `{昵称, UID, 张数}` 渲染成下拉行 |
+| `loadApiUidNames` | 组件内部 | 把已添加账户的角色昵称**与头像**映射到 `roleId` **与** `bindingUid` 两个键；终末地角色优先，避免被明日方舟的 `Name#1309` 抢先覆盖。明日方舟角色没有头像（空串），下拉自动落首字兜底 |
+| `userOptions` / `filterOptions` | 组件内部 | 以 OCR UID 分组计数；API 角色昵称优先，否则取该 UID 的 OCR 昵称，都没有则显示「未识别用户」。`filterOptions` 渲染成 `icon: SelectAvatar`（API 头像 / 首字纯色兜底）+ `{昵称, UID}` + `hint: 张数` 的下拉行 |
 | `visibleScreenshots` | 组件内部 | 按当前筛选 UID 过滤；预览键盘切换遵循当前筛选结果 |
 
 **备注**：
@@ -545,7 +545,7 @@
 - **关闭识别不丢索引**：关闭只停止「继续扫」，已识别的条目留在 state 与 `localStorage` 里，筛选照常可用；重新开启时只补扫新增/变更的图。原先关闭会 `clearScreenshotOcrIndex()` + 清空 state，等于「关一下再开要整批重扫」。
 - **布局**：标题下方副标题一行承载四类信息，按优先级取一条：未添加账户告警 → 识别关闭提示 → 当前筛选张数 → 「已识别 N 个用户，共 M 张截图」。四者都是单行 `truncate`，换文字不改变高度。
 
-- **工具栏（单行 `h-12`）**：`[筛选框][识别状态][开关]`。筛选框用 `flex-1 max-w-[32rem] min-w-0`——宽屏固定 32rem 让昵称尽量不截断、且识别状态条停在固定位置；窄屏自行收缩不溢出。识别进度**内联在筛选框右侧**（不再占下方独立一行），开关由 `ml-auto` 压到最右端，识别状态出现/消失时开关位置不变。
+- **工具栏（单行 `h-12`）**：`[筛选框][识别状态][开关]`。筛选框定宽 `w-72 min-w-0 max-w-full`——`GlassSelect` 的弹出菜单与触发器同宽，早期 `flex-1 max-w-[32rem]` 会把菜单也铺成 32rem 一条横幅；收窄后头像 + 昵称 + UID + 张数刚好一行，长昵称 `truncate` 省略。识别进度**内联在筛选框右侧**（不再占下方独立一行），开关由 `ml-auto` 压到最右端，识别状态出现/消失时开关位置不变。筛选行带 `icon: <SelectAvatar src={avatarUrl} name={avatarName}/>`（本地账户显示 API 头像，未匹配账户显示昵称/UID 首字纯色圆底），张数放 `hint`。
 
 - ⚠️ **不要在工具栏与网格之间再加独立提示行**：曾用一条固定 `h-8` 的提示槽放「开启后可筛选 / 未添加账户」，本意是防切换时抖动，但它在「已开启识别且有账户」时没有任何内容，工具栏下方就永远挂着一条空带。这些提示现已并入副标题（同样单行、同样不改变高度），空带随之消失。卡片内的用户 Chip 位固定 `h-5`，识别前留空、识别后填内容，卡片高度不变。
 - 识别由 Rust `ort` + CPU ONNX Runtime 执行，**先只裁左下角页脚**（大部分截图一次命中），页脚取不到 UID 才回退整图；模型与字典首次下载后校验 SHA-256 并复用 Session。截图不上传。
@@ -554,6 +554,28 @@
 - ⚠️ **缩略图卡片用 `.lg-material-flat`，不是 `.lg-material`**：截图数量随目录增长、网格不分页也不虚拟化（`visibleScreenshots.map` 有多少渲染多少），每张卡若都挂 `backdrop-filter` 就是一层常驻的合成层；而这些卡 16:10 的主体已被 `object-cover` 封面图铺满，壁纸只在圆角处漏出几像素 —— 模糊在这里既看不出效果，又全额付合成成本。判断依据是**实例数**而非「内容层不许模糊」，与 feed 卡片同一条规则，见 [types_locales_styles.md](types_locales_styles.md) 的 `.lg-material-flat` 行。
 - ⚠️ **缩略图删除键不用 `lg-control`**：它同样带 `backdrop-filter`，且「一卡一键」照样无上限；`opacity-0` 只是不可见，不保证合成器跳过着色层。现用压在图上的实色浮层 `bg-black/60 text-white hover:bg-danger`（媒体层纯色语言，同 `MEDIA_BADGE_CLASS`）。保留 `opacity-0 group-hover:opacity-100` 而**不用** `visibility`，是因为 `visibility` 会连带影响子元素的 `backdrop-filter`，且键盘 `focus-visible:opacity-100` 需要它保持可聚焦。
 - **不要用 `<label htmlFor>` 包住 `GlassSwitch`**：Radix Switch 本身是 button，label 会再转发一次点击，表现为「开关点了没反应」。当前用普通容器 + 独立可点标题区。
+
+---
+
+## `src/components/arknights-screenshot-gallery.tsx`
+**职责**：明日方舟游戏模式中的截图图库，与终末地图库同一套交互（网格 + 原图预览 + 键盘翻页 + 确认删除 + 打开目录 + 刷新），**但没有 OCR**。截图按账号预先归档：`%USERPROFILE%\Pictures\Arknights_Screenshots` 下的一级子目录名就是游戏账号 id（非昵称），后端按子目录枚举并为每张截图打 `accountId`，前端直接用它做筛选与展示。**入口按钮与终末地共用**（`game-action-panel.tsx` 里同一颗按钮对 `endfield`/`arknights` 均渲染），打开状态共用 `@/stores/screenshotGallery`（同一时刻只挂载其中一个图库，互不冲突）。仅 `game === "arknights"` 时挂载。
+**导出**：`ArknightsScreenshotGallery`
+**主要依赖**：`@/utils/arknightsScreenshotService`（截图 IPC）、`@/stores/screenshotGallery`（打开状态唯一数据源）、`@/utils/accountService`（已添加账户及 API 角色名，仅展示用）、`@/utils/imageLoader`（`Img` 懒加载本地原图）、`@tauri-apps/plugin-opener`（打开截图目录）、`GlassAlertDialog`/`GlassButton`/`GlassChip`/`GlassSelect`/`GlassTooltip`、`MorphIcon`、`react-i18next`。
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `ALL_ACCOUNTS` | arknights-screenshot-gallery.tsx | 筛选下拉「全部账号」的哨兵值（`GlassSelect` 只接受字符串值） |
+| `loadApiAccountNames` | 组件内部 | 把已添加森空岛账户的角色昵称映射到 `roleId` 与 `bindingUid` 两个键；明日方舟角色优先。**匹配不到就原样显示账号 id**，不猜名字 |
+| `accountOptions` | 组件内部 | 以 `gallery.accounts`（后端按账号 id 排序）为基础聚合下拉行：`icon: SelectAvatar`（本地账户头像，明日方舟角色无头像则首字纯色兜底；未匹配账户取账号 id 首字）+ `{昵称（可缺）, 账号 id}`，张数放 `hint`；有 API 昵称的账号排前面。「全部账号」行用 `Images` 图标做前缀。筛选框定宽 `w-72`（弹出菜单与触发器同宽，避免铺成整条横幅） |
+| `visibleScreenshots` | 组件内部 | 按当前筛选账号 id 过滤；预览键盘切换遵循当前筛选结果 |
+| `subtitle` | 组件内部 | 标题副标题一行：筛选中显示张数，否则「N 个账号，共 M 张截图」 |
+| `accountLabel` | 组件内部 | 账号 id → 展示名（API 昵称优先） |
+
+**备注**：
+- IPC：`get_arknights_screenshots` / `delete_arknights_screenshot`，统一经 `arknightsScreenshotService` 封装；图片仍走 `Img` 缓存懒加载。无 OCR、无模型下载、无后台任务上报。
+- 卡片账号 Chip **恒挂载**（有截图必有账号子目录），不存在终末地图库「识别后才长出 Chip」的抖动问题；Chip 颜色 `primary` 表示该账号 id 匹配到了本地已添加账户。
+- 后端只认 `Arknights_Screenshots` 的**一级子目录**，根目录散落文件与符号链接忽略；空子目录不计入 `accounts`。删除接受「账号 id + 文件名」两个参数，均校验单路径段并验证规范化路径仍在对应账号目录内。
+- 文案位于 `launcher.screenshots.*` 的 `arknights_title` / `arknights_empty_desc` / `all_accounts` / `no_account_screenshots` / `account_summary`（中/英文），其余复用终末地图库的通用文案键。
 
 ---
 
@@ -673,6 +695,7 @@
 | game-page.tsx | 369 | `GamePageContent`、`EMPTY_PAGE_DATA`、`fetchPageData`、`getCachedPageData`、`prefetchOtherGame` |
 | game-bulletin-modal.tsx | 549 | `GameBulletinModal`、`supportsGameBulletin` |
 | endfield-screenshot-gallery.tsx | 1161 | `EndfieldScreenshotGallery` |
+| arknights-screenshot-gallery.tsx | 710 | `ArknightsScreenshotGallery` |
 | role-select-modal.tsx | 182 | 默认 `RoleSelectModal` |
 | tab-editor-modal.tsx | 244 | `TabEditorModal` |
 | tab-selector.tsx | 207 | `TabSelector` |

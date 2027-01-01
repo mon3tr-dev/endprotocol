@@ -1193,7 +1193,12 @@
       "ocr_indexing_short": "识别进度",
       "ocr_summary": "已识别 {{users}} 个用户，共 {{total}} 张截图",
       "ocr_disabled_hint": "开启「识别截图用户」后可按游戏账号筛选截图",
-      "ocr_need_accounts": "尚未添加森空岛账户，识别出的用户名无法与账户对应"
+      "ocr_need_accounts": "尚未添加森空岛账户，识别出的用户名无法与账户对应",
+      "arknights_title": "明日方舟截图",
+      "arknights_empty_desc": "截图按游戏账号归档：请在 Pictures\\Arknights_Screenshots 下为每个账号建立以其 id 命名的子文件夹。",
+      "all_accounts": "全部账号",
+      "no_account_screenshots": "该账号没有截图",
+      "account_summary": "{{accounts}} 个账号，共 {{total}} 张截图"
     },
     "sidebar": {
       "title": "官方社媒",
