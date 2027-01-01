@@ -316,7 +316,7 @@ webpki-roots = "1.0"
 | tokio | 1.x | 异步运行时 |
 | serde / serde_json | 1.x | 序列化 |
 | windows-sys | 0.101 | Win32 API（GDI 截屏、窗口、Shell，仅 Windows 目标） |
-| rfd | 0.18 | 原生文件 / 目录选择框（仅桌面目标） |
+| rfd | 0.18 | 原生文件 / 目录选择框（仅桌面目标）；`default-features = false, features = ["gtk3"]`——Linux 上 rfd 要求恰好一个后端，而 `tauri-plugin-dialog` 默认启用 `gtk3`，不能再用 rfd 默认的 `xdg-portal`（否则 build.rs panic，CI Linux job 全红） |
 | keyring | 4.2 | OS 凭据库（Windows Credential Manager / macOS Keychain / Secret Service / Android Keystore） |
 | walkdir | 3.x | 安装目录文件扫描（部分传递依赖仍解析到 2.5.x，属正常） |
 | zip | 9.x | 游戏补丁包解压（`aes-crypto` + `deflate-flate2`） |

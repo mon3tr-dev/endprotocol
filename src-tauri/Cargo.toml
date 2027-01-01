@@ -99,7 +99,11 @@ windows-native-keyring-store = "1.1"
 tauri = { version = "~2.13.0", features = ["tray-icon"] }
 reqwest = { version = "0.13", features = ["native-tls"] }
 tauri-plugin-single-instance = "~2.5"
-rfd = "0.18"
+# rfd 在 Linux 上要求「恰好启用一个」后端特性（build.rs 否则 panic）。
+# tauri-plugin-dialog 的默认特性在 Linux 启用 `gtk3`；这里必须关掉 rfd 默认的
+# `xdg-portal` + `wayland`，否则两个后端同时生效，CI 的 Linux job 全红。
+# 显式写 `gtk3` 与 tauri-plugin-dialog 对齐（GTK3 依赖由 webkit2gtk-4.1-dev 带入）。
+rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
 # 原生插件宿主子进程通过 libloading 加载编译好的 Rust cdylib（DLL/SO/Dylib）。
 libloading = "0.9"
 # Desktop OCR: CPU-only ONNX Runtime. Pin the runtime binding and image decoder

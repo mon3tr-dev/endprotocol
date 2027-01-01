@@ -249,7 +249,7 @@
 | `dependencies.indexmap` | :52 | 有序 map（带 `serde`） |
 | `dependencies.tauri-plugin-process` | :52 | `2.3.1`，应用重启 |
 | `dependencies.tauri-plugin-single-instance` | :53 | `2`，第二实例参数转发；Windows 命名互斥体按登录会话命名空间隔离 |
-| `dependencies.rfd` | Cargo.toml（桌面 target 段） | `0.18`，原生文件对话框（游戏目录与用户选定的快捷方式保存位置）；**仅桌面目标编译**（Android 无实现，无法构建），`commands/launcher.rs` / `commands/startup.rs` 的对话框命令在移动端提供返回明确错误的 stub |
+| `dependencies.rfd` | Cargo.toml（桌面 target 段） | `0.18`，`default-features = false, features = ["gtk3"]`（Linux 后端必须与 `tauri-plugin-dialog` 默认启用的 `gtk3` 对齐且恰好一个，rfd 默认的 `xdg-portal`+`wayland` 会与它冲突导致 Linux build.rs panic）；原生文件对话框（游戏目录与用户选定的快捷方式保存位置）；**仅桌面目标编译**（Android 无实现，无法构建），`commands/launcher.rs` / `commands/startup.rs` 的对话框命令在移动端提供返回明确错误的 stub |
 | `dependencies.libloading` | Cargo.toml（桌面 target 段） | `0.8`，原生插件宿主子进程加载 Rust cdylib（DLL/SO/Dylib）；仅 `--ep-plugin-host` 分支使用，详见 [plugin_sandbox.md](plugin_sandbox.md) |
 | `target.x86_64-pc-windows-msvc.rustflags` | :57-58 | 意图是 `-fuse-ld=lld`（lld 链接器）——**该 key 在 Cargo.toml 中无效**，见文末异常 |
 | `target.'cfg(not(any(android,ios)))'.dependencies` | Cargo.toml 末段 | **桌面专属依赖**（Android/iOS 不编译）：`tauri`（补 `tray-icon` + `unstable` feature）、`reqwest`（补 `native-tls`，维持 Windows SChannel）、`tauri-plugin-single-instance`（插件 crate 级不支持移动端）、`tauri-plugin-updater`、`rfd`、`libloading`。同包在公共段与桌面段重复声明时 feature 按目标合并 |
