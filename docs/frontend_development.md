@@ -27,6 +27,7 @@
 - **错误处理**: 封装层统一 `try/catch` + `logError`，并明确失败时的返回值约定（空数组/`false`/`null`）。
 - **徽标/状态标签**: 一律用 `GlassChip`（`@/components/ui/glass`，`size="sm"` + `variant="soft"` + `color` 取 `GlassChipTone` 语义色，参考 `ui/status-badge.tsx`），**禁止自绘胶囊**（自定义 border/padding/字号的裸 span）；插件注入宿主页面的状态徽标同样适用。
 - **小浮层（hover flyout / 下拉）**: 展开与收起必须播 `globals.css` 的 `lg-float-in-sm` / `lg-float-out-sm`（入场只做 transform，退出才淡出），采用「关闭后保持挂载约 200ms 播完退出动画再卸载」模式（见 `feed-comment-composer.tsx`；内置插件仓库 `plugins/cloud/src/badges.tsx` 的 `HoverFlyout` 同理），不得无动画瞬间出现/消失。
+- **悬停提示（tooltip）**: 纯文本提示直接写原生 `title` 即可——全局 `NativeTooltipHost`（挂在 `Provider` 与托盘面板上）会自动拦截并替换为玻璃气泡（`TooltipPanel`），不会弹出系统白框黑底框，也**不要**为了纯文本提示给每个按钮手包 `GlassTooltip`（多余包装节点会改变 flex/grid 布局）。需要富文本内容、键盘聚焦弹出时用 `GlassTooltip`；`iframe` 的 `title` 是无障碍名称会被保留。
 
 ## 3. 拓展位置与方法
 

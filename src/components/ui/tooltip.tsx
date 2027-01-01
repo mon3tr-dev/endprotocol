@@ -25,19 +25,21 @@ export interface GlassTooltipProps extends React.HTMLAttributes<HTMLSpanElement>
   variant?: TooltipVariant;
 }
 
-type TooltipVariant = "glass" | "clear" | "media";
+export type TooltipVariant = "glass" | "clear" | "media";
 
 /** 浮层锚点：触发元素在视口里的位置 + 该往上还是往下弹 */
-interface TooltipAnchor {
+export interface TooltipAnchor {
   left: number;
   top: number;
   placement: "top" | "bottom";
 }
 
 interface TooltipApi {
-  open: (trigger: HTMLElement | null) => void;
+  open: (trigger: Element | null) => void;
   close: () => void;
   anchor: TooltipAnchor | null;
+  /** 正在播退出动画（保持挂载约 190ms 再卸载） */
+  closing: boolean;
   /** 悬停触发的浮层每次打开都重新挂载，入场动画才会重放 */
   seq: number;
 }
@@ -63,7 +65,7 @@ const VIEWPORT_PAD = 8;
  * 宽度后再算（见下方 `useLayoutEffect`）。凭估算的最大宽度提前夹取会把
  * 短文案从触发元素旁边推开，气泡看着就「脱锚」了。
  */
-function anchorOf(trigger: HTMLElement): TooltipAnchor {
+export function anchorOf(trigger: Element): TooltipAnchor {
   const rect = trigger.getBoundingClientRect();
   // 估算高度：浮层多为单行/两行说明，留 96px 判断翻转足够
   const need = 96;
@@ -75,11 +77,16 @@ function anchorOf(trigger: HTMLElement): TooltipAnchor {
   };
 }
 
+export const TOOLTIP_EXIT_MS = 190;
+
 function useTooltipApi(): TooltipApi {
   const canHover = useSupportsHover();
   const [anchor, setAnchor] = useState<TooltipAnchor | null>(null);
+  const [closing, setClosing] = useState(false);
   const [seq, setSeq] = useState(0);
   const timer = useRef<number | null>(null);
+  const exitTimer = useRef<number | null>(null);
+  const hasAnchor = useRef(false);
 
   const clearTimer = useCallback(() => {
     if (timer.current !== null) {
@@ -88,38 +95,63 @@ function useTooltipApi(): TooltipApi {
     }
   }, []);
 
+  const clearExitTimer = useCallback(() => {
+    if (exitTimer.current !== null) {
+      window.clearTimeout(exitTimer.current);
+      exitTimer.current = null;
+    }
+  }, []);
+
   const open = useCallback(
-    (trigger: HTMLElement | null) => {
+    (trigger: Element | null) => {
       if (!canHover || !trigger) return;
       clearTimer();
+      clearExitTimer();
+      hasAnchor.current = true;
+      setClosing(false);
       setAnchor(anchorOf(trigger));
       setSeq((n) => n + 1);
     },
-    [canHover, clearTimer],
+    [canHover, clearTimer, clearExitTimer],
   );
 
   const close = useCallback(() => {
     clearTimer();
-    setAnchor(null);
-  }, [clearTimer]);
+    clearExitTimer();
+    if (hasAnchor.current && exitTimer.current === null) {
+      setClosing(true);
+      exitTimer.current = window.setTimeout(() => {
+        exitTimer.current = null;
+        hasAnchor.current = false;
+        setAnchor(null);
+        setClosing(false);
+      }, TOOLTIP_EXIT_MS);
+    }
+  }, [clearTimer, clearExitTimer]);
 
   // 滚动/缩放时锚点会失效：直接收起，而不是让浮层飘在错误的位置
   useEffect(() => {
-    if (!anchor) return;
-    const onDismiss = () => setAnchor(null);
+    if (!anchor || closing) return;
+    const onDismiss = () => close();
     window.addEventListener("scroll", onDismiss, true);
     window.addEventListener("resize", onDismiss);
     return () => {
       window.removeEventListener("scroll", onDismiss, true);
       window.removeEventListener("resize", onDismiss);
     };
-  }, [anchor]);
+  }, [anchor, closing, close]);
 
-  useEffect(() => clearTimer, [clearTimer]);
+  useEffect(
+    () => () => {
+      clearTimer();
+      clearExitTimer();
+    },
+    [clearTimer, clearExitTimer],
+  );
 
   return useMemo(
-    () => ({ open, close, anchor: canHover ? anchor : null, seq }),
-    [open, close, anchor, canHover, seq],
+    () => ({ open, close, anchor: canHover ? anchor : null, closing, seq }),
+    [open, close, anchor, closing, canHover, seq],
   );
 }
 
@@ -155,18 +187,20 @@ const TOOLTIP_VARIANT: Record<TooltipVariant, string> = {
 };
 
 const TOOLTIP_PANEL =
-  "animate-fade-in rounded-xl px-3 py-2 text-left text-xs leading-relaxed w-max max-w-[min(20rem,calc(100vw-2rem))] whitespace-normal break-words";
+  "rounded-xl px-3 py-2 text-left text-xs leading-relaxed w-max max-w-[min(20rem,calc(100vw-2rem))] whitespace-normal break-words";
 
-function TooltipPanel({
+export function TooltipPanel({
   anchor,
   seq,
   variant = "glass",
+  closing = false,
   className,
   children,
 }: {
   anchor: TooltipAnchor;
   seq: number;
   variant?: TooltipVariant;
+  closing?: boolean;
   className?: string;
   children?: React.ReactNode;
 }) {
@@ -205,7 +239,12 @@ function TooltipPanel({
     >
       <div
         ref={panelRef}
-        className={cn(TOOLTIP_PANEL, TOOLTIP_VARIANT[variant], className)}
+        className={cn(
+          TOOLTIP_PANEL,
+          TOOLTIP_VARIANT[variant],
+          closing ? "lg-float-out-sm" : "lg-float-in-sm",
+          className,
+        )}
       >
         {children}
       </div>
@@ -299,6 +338,7 @@ function TooltipContent({
       anchor={api.anchor}
       seq={api.seq}
       variant={variant}
+      closing={api.closing}
       className={className}
     >
       {children}

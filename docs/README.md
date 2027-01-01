@@ -102,7 +102,7 @@
 | **应用版本 / 项目版本代号** | 版本号由 CI 从 git tag 注入 `package.json` 与 `src-tauri/tauri.conf.json`；代号在 `package.json` 的 `codename`（当前 `wafarin`），经 `vite.config.ts` → `src/utils/appInfoService.ts`（`APP_CODENAME`）供标题栏（名称下方右对齐小字）、设置页关于卡（右侧带日文引号的大号纯文字 `「wafarin」`，位置在版本号旁而非徽标）、「我的」页展示；启动 Splash 另在 `index.html` 静态展示（名称上方左对齐）；Splash/标题栏/设置页代号前景统一用 Segoe Print 手写体 + 华法琳主色调渐变（血液红→宝石蓝，见 `globals.css` 的 `--codename-gradient` 与 `.codename-accent-text`） | [entry_and_app.md](reference/frontend/entry_and_app.md)、[components_dialogs.md](reference/frontend/components_dialogs.md)、[utils_services_b.md](reference/frontend/utils_services_b.md)（appInfoService.ts） |
 | 国际化文案 | `src/locales/{zh,en}/translation.json`、`src/i18n.ts` | [types_locales_styles.md](reference/frontend/types_locales_styles.md) |
 | 全局样式 / 主题变量 / 玻璃拟态 | `src/styles/globals.css`、`src/utils/theme.ts` | [types_locales_styles.md](reference/frontend/types_locales_styles.md)、[utils_services_a.md](reference/frontend/utils_services_a.md) |
-| 通用 UI 组件（按钮/弹窗/选择器…） | `src/components/ui/` | [ui_components.md](reference/frontend/ui_components.md) |
+| 通用 UI 组件（按钮/弹窗/选择器…）与悬停提示 | `src/components/ui/`、`src/components/native-tooltip-host.tsx`（原生 `title` 全局替换玻璃气泡） | [ui_components.md](reference/frontend/ui_components.md) |
 | 路由与应用入口 | `src/main.tsx`、`src/App.tsx` | [entry_and_app.md](reference/frontend/entry_and_app.md) |
 | 卡片间事件联动 | `window` CustomEvent `"cardAction"` | [cards_core.md](reference/frontend/cards_core.md) |
 | 状态事件（Tauri emit/listen） | 各 service / 组件的 `emit`/`listen` | 各 reference 文档的「备注」段落 |
@@ -166,7 +166,7 @@
 | [reference/frontend/cards_system_todo.md](reference/frontend/cards_system_todo.md) | `system-resource/`、`todo/` 两类新卡片（含 `todoStore`、相关 types/utils/设置分区/`pages/todo.tsx`） |
 | [reference/frontend/utils_services_a.md](reference/frontend/utils_services_a.md) | 账户/配置/**代理**/卡片配置/仪表板/角色/标签页/启动器/**托盘**/**后台任务中心（taskStore、launcherTasks）**等 18 个服务封装（含每个函数对应的命令名） |
 | [reference/frontend/utils_services_b.md](reference/frontend/utils_services_b.md) | 更新、Wiki 解析、图片缓存、技能描述解析、日志、崩溃上报、诊断导出、滚动条、启动进度、**首次启动引导状态（OOBE）**、**启动过场动画几何与配置**、Feed 视图快照缓存（`feedViewCache.ts`，有界 LRU/TTL） |
-| [reference/frontend/ui_components.md](reference/frontend/ui_components.md) | `src/components/ui/` 全部 39 个通用组件（含 `mask-guide.tsx`、`radio-group.tsx`、`remote-thumb.tsx`）+ `primitives`/`icons`/`morph-icon`（含每个组件的 props） |
+| [reference/frontend/ui_components.md](reference/frontend/ui_components.md) | `src/components/ui/` 全部 39 个通用组件（含 `mask-guide.tsx`、`radio-group.tsx`、`remote-thumb.tsx`）+ `primitives`/`icons`/`morph-icon`（含每个组件的 props）+ `src/components/native-tooltip-host.tsx` |
 | [reference/frontend/types_locales_styles.md](reference/frontend/types_locales_styles.md) | `src/types/*`、`locales/*`（命名空间清单）、`globals.css`（主题变量体系） |
 
 ---

@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { TrayPanel } from "./components/tray-panel";
+import { NativeTooltipHost } from "./components/native-tooltip-host";
 import "./styles/globals.css";
 import { getConfig } from "./utils/configService";
 import { listen } from "@tauri-apps/api/event";
@@ -72,5 +73,6 @@ applyWindowEffectsSupport();
 ReactDOM.createRoot(document.getElementById("tray-panel-root")!).render(
   <React.StrictMode>
     <TrayPanel />
+    <NativeTooltipHost />
   </React.StrictMode>,
 );

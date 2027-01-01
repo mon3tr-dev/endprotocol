@@ -104,14 +104,14 @@
 **备注**：疑似死代码（未被任何入口 import），后续 Agent 若要清理可整体删除，但需先全局确认无引用。
 
 ## `src/provider.tsx`
-**职责**：应用级 UI 基础设施的组合层：最外层错误边界 + 崩溃/API 熔断提示宿主 + 全局弹窗宿主（全局 Alert、确认对话框、**应用更新弹窗**、**urgent 公告弹窗**），子内容包在其中。
-**导出**：`Provider`（provider.tsx:11）。
-**主要依赖**：`@/components/ui/error-boundary`（ErrorBoundary）、`@/components/ui/global-error-fallback`（GlobalErrorFallback）、`@/components/ui/global-alert`（仅工具函数，提示写入消息队列；不再挂载 Host）、`@/components/ui/confirm-dialog`（ConfirmDialogHost）、`@/components/crash-report-host`（CrashReportHost）、`@/components/update-dialog-host`（UpdateDialogHost）、`@/components/announcement-host`（AnnouncementHost）。
+**职责**：应用级 UI 基础设施的组合层：最外层错误边界 + 崩溃/API 熔断提示宿主 + 全局弹窗宿主（确认对话框、**应用更新弹窗**、**urgent 公告弹窗**）+ **全局原生 `title` 提示替换宿主 `NativeTooltipHost`**，子内容包在其中。
+**导出**：`Provider`（provider.tsx:14）。
+**主要依赖**：`@/components/ui/error-boundary`（ErrorBoundary）、`@/components/ui/global-error-fallback`（GlobalErrorFallback）、`@/components/ui/global-alert`（仅工具函数，提示写入消息队列；不再挂载 Host）、`@/components/ui/confirm-dialog`（ConfirmDialogHost）、`@/components/crash-report-host`（CrashReportHost）、`@/components/update-dialog-host`（UpdateDialogHost）、`@/components/announcement-host`（AnnouncementHost）、`@/components/native-tooltip-host`（`NativeTooltipHost`）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `ProviderProps`（接口） | provider.tsx:6 | `children: React.ReactNode` |
-| `Provider` | provider.tsx:12-30 | 结构：`ErrorBoundary(fallback=(error) => <GlobalErrorFallback error={error}/>)` 内依次渲染 `ConfirmDialogHost`、`CrashReportHost`、`UpdateDialogHost`、`AnnouncementHost`、`children` |
+| `ProviderProps`（接口） | provider.tsx:10 | `children: React.ReactNode` |
+| `Provider` | provider.tsx:14-32 | 结构：`ErrorBoundary(fallback=(error) => <GlobalErrorFallback error={error}/>)` 内依次渲染 `ConfirmDialogHost`、`CrashReportHost`、`UpdateDialogHost`、`AnnouncementHost`、`NativeTooltipHost`、`PluginSlot`、`children` |
 
 **备注**：仅在 `main.tsx` 中被使用，包在 `BrowserRouter` 内、`App` 外。**`UpdateDialogHost` 必须留在这一层**——消息中心的「立即更新」是全局入口，而设置页是路由懒加载、离开即卸载，挂在页面里的更新弹窗会让该按钮在非设置页时无人接收（见 [`components_settings_panels.md`](components_settings_panels.md#srccomponentsupdate-dialog-hosttsx)）。
 
@@ -136,11 +136,11 @@
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `initLanguage()` | tray-panel.tsx:25-38 | 读 `app.language`，缺省按 `navigator.language` 推断 zh/en 并 `setInitialLanguage`；失败仅记日志 |
-| `refreshThemeColor()` | tray-panel.tsx:40-46 | 主题色没有独立事件，故随 `theme-changed` 一并重读 `theme_color` + `theme_custom_colors` 并 `applyThemeColor` |
-| `initTheme()` | tray-panel.tsx:48-67 | `loadTheme()` 一次性应用模式/主题色/清晰度（失败回退 `system`），并注册 `listen("theme-changed")` 同步三者 |
-| 顶层调用 | tray-panel.tsx:71-74 | 模块加载即执行 `void initLanguage()`、`void initTheme()`，随后 `applyWindowEffectsSupport()` 写定窗口磨砂/圆角属性（托盘是同 label 独立的 webview，不继承主窗口） |
-| 渲染调用 | tray-panel.tsx:76-80 | `StrictMode > TrayPanel` 挂到 `#tray-panel-root` |
+| `initLanguage()` | tray-panel.tsx:26-39 | 读 `app.language`，缺省按 `navigator.language` 推断 zh/en 并 `setInitialLanguage`；失败仅记日志 |
+| `refreshThemeColor()` | tray-panel.tsx:41-47 | 主题色没有独立事件，故随 `theme-changed` 一并重读 `theme_color` + `theme_custom_colors` 并 `applyThemeColor` |
+| `initTheme()` | tray-panel.tsx:49-68 | `loadTheme()` 一次性应用模式/主题色/清晰度（失败回退 `system`），并注册 `listen("theme-changed")` 同步三者 |
+| 顶层调用 | tray-panel.tsx:68-71 | 模块加载即执行 `void initLanguage()`、`void initTheme()`，随后 `applyWindowEffectsSupport()` 写定窗口磨砂/圆角属性（托盘是同 label 独立的 webview，不继承主窗口） |
+| 渲染调用 | tray-panel.tsx:73-78 | `StrictMode > (TrayPanel + NativeTooltipHost)` 挂到 `#tray-panel-root`（托盘不经 `Provider`，故单独挂载原生提示拦截宿主） |
 
 **备注**：
 - 双入口区分：根目录 `src/tray-panel.tsx` 是 HTML 入口（tray-panel.html 引用，vite.config.ts:40 定义 rollup input `tray-panel`，Tauri 窗口 label `tray-panel`，见 `src-tauri/src/lib.rs::create_full_windows`）；`src/components/tray-panel.tsx` 是被渲染的组件本体。

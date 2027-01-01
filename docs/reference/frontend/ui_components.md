@@ -520,6 +520,21 @@
 - **头部卡是 `lg-material-flat`**（2026-12 定稿）：实例数上它够格走真玻璃（整页只有这一块，不随翻页增长），但底行的**收藏按钮是 `lg-control`**，其 `::before` 已带一层 backdrop-filter —— 宿主再挂 `.lg-material` 就是两层嵌套模糊，违反 nesting 禁令。`-flat` 是同族材质（少一层实时模糊、实度高 14%），卡片本来就盖着封面图与大字号标题，透不透出壁纸看不出差别。滚动仍在外面那层 `overflow-y-auto`，头部卡自己只挂 `overflow-hidden`（纯裁切不建 backdrop root）。
 - **快照恢复**：`VolumeSnapshot`（key `feed:volume:<userId>:<volumeId>`）缓存头区 `detail`/条目/翻页游标/滚动位置；返回时同步恢复并跳过同 `userId:volumeId` 的详情与条目首屏请求，`useLayoutEffect` 还原滚动；键不一致时清除恢复标记并按正常流程加载。
 
+## `src/components/native-tooltip-host.tsx`
+**职责**：全局原生 `title` 提示框拦截器。捕获阶段监听 `document` 的 `mouseover`/`mouseout`，在指针进入时临时摘除祖先链上的 `title`（阻止 WebView 系统白框黑底气泡），并用 `GlassTooltip` 同款 `TooltipPanel` 渲染玻璃气泡；离开该元素、指针离开窗口或窗口失焦时把 `title` 原样写回。无需给每个按钮包一层会改变 flex/grid 布局的 `GlassTooltip` 容器，也覆盖第三方透传与插件动态注入的 `title`。`iframe` 的 `title` 属无障碍名称，不摘除。
+**导出**：`NativeTooltipHost`
+**主要依赖**：`@/components/ui/tooltip`（`TooltipPanel`、`anchorOf`、`TOOLTIP_EXIT_MS`）、`@/hooks/useMediaQuery`（`useSupportsHover`）
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `SHOW_DELAY_MS` | native-tooltip-host.tsx:12 | 首次悬停弹出延迟 260ms（扫过图标不连闪）；浮层已展开时跨元素移动立即切换内容并重播入场 |
+| `variantOf` | native-tooltip-host.tsx:24 | 读取触发元素的 `data-tooltip-variant`（`glass`/`clear`/`media`，非法值回退 `glass`） |
+| `NativeTooltipHost` | native-tooltip-host.tsx:43 | 渲染 `null` 或 `TooltipPanel` 门户。显式 `data-tooltip` 也可作为提示文本（优先级低于同元素 `title`）。挂载于 `src/provider.tsx` 与 `src/tray-panel.tsx`（托盘整独立 webview）；触屏（`useSupportsHover() === false`）不启用。监听点击（`pointerdown`）、滚动（捕获）、缩放立即收起气泡 |
+
+**备注**：
+- 与 `GlassTooltip` 分工：纯文本 `title` 直接交给本宿主全局替换；需要富文本内容、键盘聚焦弹出或不希望移除 `title` 语义时，仍用 `<GlassTooltip><…/><GlassTooltip.Content>…</GlassTooltip.Content></GlassTooltip>`。
+- 退出动画遵循全站浮层标准：`lg-float-out-sm` 播完（`TOOLTIP_EXIT_MS` = 190ms）再卸载，期间重新进入会取消卸载定时器。
+
 ## `src/components/ui/account-avatar.tsx`
 **职责**：账户头像组件，图片加载失败时回退为首字母占位符；`src` 变化（如重新登录后换成新头像）时自动重试。
 **导出**：`AccountAvatar`
@@ -1192,29 +1207,28 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 | `ToggleGroupItem` | toggle-group.tsx:34 | forwardRef 直通 `Item`；选中态不再铺 `bg-primary/20` 实色（选中指示由外部拨杆/胶囊承担），hover 走 `.lg-hoverable`；**圆角只由调用点给出（基类不写 `rounded-*`）**——基类曾带 `first:rounded-l-md` / `last:rounded-r-md`（10px），与调用点的 `rounded-full`（`calc(infinity * 1px)`）混用会触发 border-radius 重叠缩放，把具体值那一侧压成 0px，首/末项悬浮高亮块被渲染成直角并顶出胶囊 |
 
 ## `src/components/ui/tooltip.tsx`
-**职责**：玻璃风格的悬浮提示（hover / 键盘聚焦触发，portal 到 `document.body` 的 `fixed` 浮层）。**替代原生 `title`** —— 系统画的黑色方块与应用玻璃语言无关，不能换行、不跟随主题，长文案尤其难看。
-**导出**：`Tooltip`、`GlassTooltip`、`GlassTooltipProps`
+**职责**：玻璃风格的悬浮提示（hover / 键盘聚焦触发，portal 到 `document.body` 的 `fixed` 浮层）。**替代原生 `title`**；纯文本 `title` 的全局自动替换另见 `src/components/native-tooltip-host.tsx`。
+**导出**：`Tooltip`、`GlassTooltip`、`GlassTooltipProps`、`TooltipVariant`、`TooltipAnchor`、`TOOLTIP_EXIT_MS`、`anchorOf`、`TooltipPanel`
 **主要依赖**：`react`（Context/useRef/useState/useLayoutEffect/useMemo）、`react-dom`（`createPortal`）、`@/lib/utils`（`cn`）、**`@/hooks/useMediaQuery`（`useSupportsHover`）**
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `GlassTooltipProps` | tooltip.tsx:14 | 继承 `HTMLAttributes<HTMLSpanElement>`；`delay?`（默认 120ms，扫过不连闪）、`variant?`（见下） |
-| `TooltipVariant` / `TOOLTIP_VARIANT` | tooltip.tsx:29 / :135 | 三档材质：`glass`（`lg-regular`，数据页默认）/ `clear`（`lg-clear`，压在照片视频上、文字仍是主题色）/ `media`（`lg-media-chip`，游戏 HUD 恒白字深底）。**media 档不加 `border`**，只保留柔光带 |
-| `anchorOf` | tooltip.tsx:64 | 量触发元素 `getBoundingClientRect()`，默认弹在上方，上方不足 96px 翻到下方；只给候选中心点，**不做夹取** |
-| `TooltipPanel` | tooltip.tsx:150 | 门户渲染主体。`useLayoutEffect` 量出真实宽度后把中心夹在视口内（贴边图标的气泡不会被推出屏幕），再用 `translate(calc(-50% + Npx), …)` 定位；`key={seq}` 保证每次打开重放入场 |
-| `TOOLTIP_PANEL` | tooltip.tsx:142 | 共用外观：`animate-fade-in`（纯位移）+ `rounded-xl` + `px-3 py-2 text-xs leading-relaxed` + `max-w-[min(20rem,…)]` + `whitespace-normal break-words`（**允许换行**，长说明不会被拉成一条长带） |
-| `useTooltipApi` | tooltip.tsx:82 | 状态机：`anchor` / `seq` / `open` / `close`；滚动与窗口缩放时直接收起，避免气泡飘在错位处 |
-| `useTriggerHandlers` | tooltip.tsx:186 | 触发器共用逻辑：延迟弹出 + 离开即收 + 卸载清定时器 |
-| `GlassTooltip` | tooltip.tsx:214 | 触发容器 `relative inline-flex`，只响应 hover；调用方的 `onMouseEnter/onMouseLeave` 仍会被转发 |
-| `GlassTooltip.Content` | tooltip.tsx:250 | `role="tooltip"`。**触屏（`useSupportsHover()` 为 false）不渲染** —— 触屏没有悬停，气泡永远不显形，且它的定位层可能接住手指点击 |
-| `TooltipProps` / `Tooltip` | tooltip.tsx:271 / :277 | 额外响应 `onFocusCapture`/`onBlurCapture`（键盘聚焦也弹出），其余同 `GlassTooltip` |
-| `Tooltip.Content` | tooltip.tsx:315 | 与 `GlassTooltip.Content` 同实现（共用 `TooltipPanel`），差别仅在上面的触发方式 |
+| `GlassTooltipProps` | tooltip.tsx:15 | 继承 `HTMLAttributes<HTMLSpanElement>`；`delay?`（默认 120ms，扫过不连闪）、`variant?`（见下） |
+| `TooltipVariant` / `TOOLTIP_VARIANT` | tooltip.tsx:28 / :183 | 三档材质：`glass`（`lg-regular`，数据页默认）/ `clear`（`lg-clear`，压在照片视频上、文字仍是主题色）/ `media`（`lg-media-chip`，游戏 HUD 恒白字深底）。**media 档不加 `border`**，只保留柔光带 |
+| `TooltipAnchor` / `anchorOf` | tooltip.tsx:31 / :68 | `anchorOf(trigger: Element)` 量触发元素 `getBoundingClientRect()`，默认弹在上方，上方不足 96px 翻到下方；只给候选中心点，**不做夹取**。导出供全局 `NativeTooltipHost` 复用 |
+| `TOOLTIP_EXIT_MS` | tooltip.tsx:80 | 退出驻留时长 `190ms`（配合 `--lg-dur-fast: 180ms`） |
+| `TooltipPanel` | tooltip.tsx:192 | 门户渲染主体（导出供 `NativeTooltipHost` 共用）。`useLayoutEffect` 量出真实宽度后把中心夹在视口内（贴边图标的气泡不会被推出屏幕），再用 `translate(calc(-50% + Npx), …)` 定位；`key={seq}` 保证每次打开重放入场；`closing` 时内层面板换为退出动画类 |
+| `TOOLTIP_PANEL` | tooltip.tsx:189 | 共用外观：`rounded-xl` + `px-3 py-2 text-xs leading-relaxed` + `max-w-[min(20rem,…)]` + `whitespace-normal break-words`（**允许换行**，长说明不会被拉成一条长带）；动画类按 `closing` 取 `lg-float-out-sm` 或 `lg-float-in-sm`（写在内层面板，不覆盖外壳定位 transform） |
+| `useTooltipApi` | tooltip.tsx:82 | 状态机：`anchor` / `closing` / `seq` / `open` / `close`；`close()` 置 `closing=true` 并在 `TOOLTIP_EXIT_MS` 后清空 `anchor` 卸载；`open()` 取消待执行的卸载；滚动与窗口缩放触发收起 |
+| `useTriggerHandlers` | tooltip.tsx:257 | 触发器共用逻辑：延迟弹出 + 离开即收（走 `close` 播退出）+ 卸载清定时器 |
+| `GlassTooltip` | tooltip.tsx:287 | 触发容器 `relative inline-flex`，只响应 hover；调用方的 `onMouseEnter/onMouseLeave` 仍会被转发 |
+| `GlassTooltip.Content` | tooltip.tsx:324 | `role="tooltip"`（由 `TooltipPanel` 外壳提供）。**触屏（`useSupportsHover()` 为 false）不渲染** —— 触屏没有悬停，气泡永远不显形，且它的定位层可能接住手指点击 |
+| `TooltipProps` / `Tooltip` | tooltip.tsx:351 / :357 | 额外响应 `onFocusCapture`/`onBlurCapture`（键盘聚焦也弹出），其余同 `GlassTooltip` |
+| `Tooltip.Content` | tooltip.tsx:402 | 与 `GlassTooltip.Content` 同实现（共用 `TooltipPanel`），差别仅在上面的触发方式 |
 
 **备注**：
 - 用法固定为「容器 + `.Content` 兄弟节点」：`<GlassTooltip><X/><GlassTooltip.Content>…</GlassTooltip.Content></GlassTooltip>`。`variant` 通过 Context 下发，写在容器上即可。
-- **入场只做位移/缩放，绝不做淡入**：`opacity < 1` 会让玻璃宿主成为 backdrop root，`backdrop-filter` 当场失效（`globals.css` §动效系统 的硬约束，`.animate-fade-in` 是纯位移实现）。
-- **不要再在提示里写公式**：这是给用户看的一句话说明，不是技术文档。口径细节留在 `utils/gachaPulls.ts` 的注释里。
-- 长文案（日志全文、文件路径）也可以走它，但**装在 `pointer-events-none` 的浮层里的 `title` 是死代码**（永远不触发），别在那里补提示。
+- **入场只做位移/缩放，绝不做淡入**：`lg-float-in-sm` 仅 transform；退出才用 `lg-float-out-sm` 淡出（元素本就在消失，`opacity < 1` 只在退出阶段出现）。注意位移/缩放动画必须放在内层材质面板上，不能覆盖外壳 `translate(...)` 定位。
 
 ## `src/components/ui/radio-group.tsx`
 **职责**：原生单选组（radio group），不依赖 Radix ToggleGroup。用于「N 选一」且需要明确必选语义的场景（如设置页的网络代理协议 HTTP / SOCKS5）。
