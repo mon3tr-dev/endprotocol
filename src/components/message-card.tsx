@@ -162,7 +162,7 @@ export function MessageCard({
                   onClick={(e) => {
                     e.stopPropagation();
                     setLoadingAction(action.label);
-                    Promise.resolve(handler()).finally(() => {
+                    Promise.resolve(handler.call(undefined)).finally(() => {
                       setLoadingAction(null);
                     });
                   }}

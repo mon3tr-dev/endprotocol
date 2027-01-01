@@ -204,6 +204,7 @@ async function fetchSandboxAsset(url: URL, label: string): Promise<string> {
 function resolveApiPath(api: any, path: string): unknown {
   let current: any = api;
   for (const part of path.split(".").slice(1)) {
+    if (part === "__proto__" || part === "prototype" || part === "constructor") return undefined;
     if (current === null || current === undefined) return undefined;
     current = current[part];
   }
@@ -461,7 +462,7 @@ abstract class SandboxFrame {
           dispose = host.registerGame(pluginId, createProxiedGameDefinition(this, args[0]));
         }
         if (this.disposed) {
-          dispose();
+          dispose.call(null);
           return null;
         }
         this.registrations.set(regId, dispose);
@@ -489,7 +490,8 @@ abstract class SandboxFrame {
       }
       if (path === "off") {
         const key = `${String(args[1] ?? "ctx")}:${String(args[0] ?? "")}`;
-        this.eventOffs.get(key)?.();
+        const off = this.eventOffs.get(key);
+        if (off) off.call(null);
         this.eventOffs.delete(key);
         return null;
       }
@@ -528,7 +530,7 @@ abstract class SandboxFrame {
         if (typeof fn !== "function") {
           throw new Error(`Unsupported host capability '${path}'`);
         }
-        return (fn as (...params: any[]) => any)(...args);
+        return Reflect.apply(fn, undefined, args);
       }
       throw new Error(`Unknown sandbox call '${path}'`);
     };
