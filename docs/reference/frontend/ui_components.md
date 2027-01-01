@@ -1660,7 +1660,7 @@ character-list / domain-info / spaceship / attendance-settings-modal）都复用
 
 Feed 图片的「快速保存」透明底纯图标按钮（`ImageDownloadButton`）。props：`url`（原图地址）、`className`、`size`（默认 16）、`label`。点击时 `preventDefault` + `stopPropagation`，调用 `downloadImageToFolder(url)`（`src/utils/imageDownloadService.ts`）；图标在 下载中（`LoadingIcon` 旋转）→ 成功（`CheckIcon`，1.6s 后复原）之间切换；成功经 `addMessage` 发应用消息通知（`type: "info"`，title `media_feed_page.download_saved_title`，body 为保存路径，附 `media_feed_page.download_open_folder` 动作，内联 `onClick` 调 `revealItemInDir` 在资源管理器中定位该图片），失败经 `pushGlobalAlert` 提示原因。样式为 `bg-transparent` + 白色图标 + `drop-shadow`，不铺任何底色。
 
-使用位置：`feed-detail-view.tsx` 舞台当前图片右下角（经 `MediaPager.onActiveImageChange` 获知当前图片）、`feed-rich-text.tsx` 正文插图右上角、`feed-comment-images.tsx` 评论图片右上角、`image-viewer.tsx` 顶栏工具栏。
+使用位置：`feed-detail-view.tsx` 舞台当前图片右下角（经 `MediaPager.onActiveImageChange` 获知当前图片）、`feed-rich-text.tsx` 正文插图右上角、`feed-comment-images.tsx` 评论图片右上角、`image-viewer.tsx` 顶栏工具栏（此处经 `className` 覆盖为 `ToolButton` 同款 `--stage-arrow-bg` 圆角底色）。
 
 ## `media-pager.tsx` 新增 prop：`onActiveImageChange`
 

@@ -571,7 +571,7 @@ export function ImageViewer({
           <ImageDownloadButton
             url={image?.url ?? ""}
             size={16}
-            className="text-[color:var(--stage-fg-soft)] drop-shadow-none hover:text-[color:var(--stage-fg)]"
+            className="rounded-lg bg-[color:var(--stage-arrow-bg)] text-[color:var(--stage-fg-soft)] drop-shadow-none transition-colors hover:bg-[color:var(--stage-arrow-bg-hover)] hover:text-[color:var(--stage-fg)]"
           />
           <ToolButton
             label={t("image_viewer.close", "关闭 (Esc)")}
