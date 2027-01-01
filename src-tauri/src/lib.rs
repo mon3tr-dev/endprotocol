@@ -404,8 +404,6 @@ pub fn run() {
             commands::launcher::launcher_get_banners,
             commands::launcher::launcher_get_announcements,
             commands::launcher::launcher_get_notice_content,
-            commands::launcher::launcher_get_game_bulletins,
-            commands::launcher::launcher_get_game_bulletin_detail,
             commands::launcher::launcher_get_background_image,
             commands::launcher::launcher_start_game,
             commands::launcher::launcher_browse_folder,

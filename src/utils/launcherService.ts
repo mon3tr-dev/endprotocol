@@ -168,30 +168,6 @@ export interface LauncherNoticeContent {
   sidebars: SidebarItem[];
 }
 
-/** 游戏内公告（`game-hub.hypergryph.com/bulletin`）列表项 */
-export interface GameBulletinItem {
-  cid: string;
-  tab: string;
-  bulletin_type: number;
-  display_type: string;
-  title: string;
-  start_at: number;
-  focus: boolean;
-}
-
-/** 游戏内公告详情（`html` 已由后端清洗） */
-export interface GameBulletinDetail {
-  cid: string;
-  tab: string;
-  display_type: string;
-  title: string;
-  header: string;
-  start_at: number;
-  html: string;
-  image_url: string;
-  jump_url: string;
-}
-
 /**
  * 侧边栏条目（后端 `get_sidebar_rsp` 已合并成扁平结构）。
  *
@@ -366,24 +342,6 @@ export async function getBackgroundImage(
   channel: GameChannel,
 ): Promise<BackgroundMedia | null> {
   return invoke<BackgroundMedia | null>("launcher_get_background_image", {
-    channel,
-  });
-}
-
-/** 获取游戏内公告列表（聚合 `type=0` + `type=1`，后端已去重排序） */
-export async function getGameBulletins(
-  channel: GameChannel,
-): Promise<GameBulletinItem[]> {
-  return invoke<GameBulletinItem[]>("launcher_get_game_bulletins", { channel });
-}
-
-/** 获取游戏内公告详情（富文本 HTML 已经后端 ammonia 清洗） */
-export async function getGameBulletinDetail(
-  cid: string,
-  channel: GameChannel,
-): Promise<GameBulletinDetail> {
-  return invoke<GameBulletinDetail>("launcher_get_game_bulletin_detail", {
-    cid,
     channel,
   });
 }

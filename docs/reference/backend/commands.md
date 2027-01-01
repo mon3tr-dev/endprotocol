@@ -131,8 +131,6 @@
 | `launcher_get_banners` | commands/launcher.rs:373 | `service`、`channel` | `Result<Vec<BannerItem>, String>` | `GameLauncherService::get_banners` |
 | `launcher_get_announcements` | commands/launcher.rs:384 | `service`、`channel` | `Result<Vec<AnnouncementItem>, String>` | `GameLauncherService::get_announcements` |
 | `launcher_get_notice_content` | commands/launcher.rs:395 | `service`、`channel` | `Result<LauncherNoticeContent, String>` | `GameLauncherService::get_notice_content`（Banner + 公告 + 右侧栏 `sidebars` 合并内容） |
-| `launcher_get_game_bulletins` | commands/launcher.rs:541 | `service`、`channel` | `Result<Vec<GameBulletinItem>, String>` | `GameLauncherService::get_game_bulletins`（终末地游戏内公告，聚合 `type=0` + `type=1`） |
-| `launcher_get_game_bulletin_detail` | commands/launcher.rs:551 | `service`、`cid`、`channel` | `Result<GameBulletinDetail, String>` | `GameLauncherService::get_game_bulletin_detail`（HTML 经 ammonia 清洗） |
 | `launcher_get_background_image` | commands/launcher.rs:406 | `service`、`channel` | `Result<Option<BackgroundMedia>, String>` | `GameLauncherService::get_background_image` |
 | `launcher_start_game` | commands/launcher.rs:461 | `config_service: State<Arc<StdMutex<ConfigService>>>`、`install_path: String`、`channel: String`、`dx11: Option<bool>`（省略时读配置 `launcher_dx11`，默认 false） | `Result<LauncherResult, String>` | `parse_channel`、`process::terminate_processes`（原生快照清理同名残留）、`official_launcher::launch_via_official_parent`（已提权时本进程直接伪造官方父进程；否则提权 helper）/ 回退 `direct_launch` → `shell_execute_game`；DX11 开启时给游戏参数追加 `-force-d3d11`；Steam 启动且应用未提权时在 `warning` 返回 `overlay_unavailable` |
 | `launcher_browse_folder` | commands/launcher.rs:658 | 无 | `Result<Option<String>, String>` | 桌面：`rfd::FileDialog::pick_folder`；**移动端按 `#[cfg(not(desktop))]` 返回「Folder selection is not available on this platform」**（`rfd` 只在桌面目标编译） |
@@ -860,12 +858,6 @@ Tauri 的 `emit` 每次调用就是一次 webview 的 `evaluate_script`：序列
 
 ### `launcher_get_notice_content`
 - 位置：launcher.rs:395（async）；参数：`service`、`channel`；返回：`Result<LauncherNoticeContent, String>`；逻辑：`GameLauncherService::get_notice_content(&ch)`（Banner + 公告 + 右侧栏 `sidebars` 合并内容，一次 `batch_proxy_web_raw` 带 `get_banner`/`get_announcement`/`get_sidebar` 三项）。三项内容**各自独立**在为空时用回落渠道补（B服 → 官服、GooglePlay → Global），详见 [services_launcher.md](services_launcher.md) 的「公告内容回落」。
-
-### `launcher_get_game_bulletins`
-- 位置：launcher.rs:541（async）；参数：`service`、`channel`；返回：`Result<Vec<GameBulletinItem>, String>`；逻辑：`GameLauncherService::get_game_bulletins(&ch)`（明日方舟渠道返回空列表；终末地并发拉取 game-hub `/bulletin/v2/aggregate` 的 `type=0` 与 `type=1`，按 `cid` 去重、焦点置顶）。
-
-### `launcher_get_game_bulletin_detail`
-- 位置：launcher.rs:551（async）；参数：`service`、`cid`、`channel`；返回：`Result<GameBulletinDetail, String>`；逻辑：校验 `cid` 仅含字母数字后请求 `/bulletin/detail/{cid}`，`data.html` 经 `ammonia` 白名单清洗、`url_schemes` 限 `http/https`，返回富文本 `html` 或大图 `image_url` 与落地链接 `jump_url`。
 
 ### `launcher_get_background_image`
 - 位置：launcher.rs:406（async）；参数：`service`、`channel`；返回：`Result<Option<BackgroundMedia>, String>`；逻辑：`GameLauncherService::get_background_image(&ch)`。

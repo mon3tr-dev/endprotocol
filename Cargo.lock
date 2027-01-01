@@ -75,18 +75,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ammonia"
-version = "4.2.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31d30c5f6bff153d139047bcfc412b8e37a2d1430153f5bcf4d09994889bc143"
-dependencies = [
- "cssparser",
- "html5ever",
- "maplit",
- "url",
-]
-
-[[package]]
 name = "android_system_properties"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1137,7 +1125,6 @@ version = "0.1.7-pre10"
 dependencies = [
  "aes",
  "aes-gcm",
- "ammonia",
  "base64 0.23.1",
  "bytes",
  "cbc",
@@ -2513,12 +2500,6 @@ name = "lzma-rust2"
 version = "0.15.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e20f57f9918e5bd7bc58c22cdd70a6afc7375d4dd9683af5f2b34bd3d2bba619"
-
-[[package]]
-name = "maplit"
-version = "1.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e2e65a1a2e43cfcb47a895c4c8b10d1f4a61097f9f254f183aee60cad9c651d"
 
 [[package]]
 name = "markup5ever"

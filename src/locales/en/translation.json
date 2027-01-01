@@ -1188,22 +1188,10 @@
     "mode_skland": "Skland",
     "view_mode_aria": "View switcher: Data / Game / Skland",
     "bulletin": {
-      "source_ingame": "In-game",
-      "source_launcher": "Launcher",
-      "tab_events": "Events",
-      "tab_news": "News",
-      "tab_updates": "Notices",
-      "loading": "Loading…",
-      "load_failed": "Failed to load game bulletins",
-      "retry": "Retry",
-      "empty": "No game bulletins available",
-      "open_web": "Open official bulletin page",
-      "open_link": "Open related page",
-      "prev": "Previous",
-      "next": "Next",
-      "pin_badge": "Pinned",
-      "position": "{{current}} / {{total}}",
-      "image_link_hint": "Click image to open the event page"
+      "open_bulletin": "View in-game bulletins",
+      "title": "Game Bulletin",
+      "loading": "Loading bulletins…",
+      "close": "Close bulletins"
     }
   },
   "todo_page": {

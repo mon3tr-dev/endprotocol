@@ -476,7 +476,7 @@
 ## `src/components/game-page.tsx`
 **职责**：游戏模式下的**「一页」**——某个游戏（终末地 / 明日方舟）的完整内容层（右侧官方社媒栏 + 终末地截图图库入口 + 底部横幅公告盒 + 操作面板）。切游戏走**整页推移**（旧页与新页同时在场、各自被推走），所以每一页必须持有自己的数据，不能共用一份 state。
 **导出**：`GamePageContent`、`EMPTY_PAGE_DATA`、`fetchPageData`、`getCachedPageData`、`prefetchOtherGame`；类型 `GamePageData`、`GamePageProps`
-**主要依赖**：`react`、`@/utils/launcherService`（`getNoticeContent`、`getBackgroundImage`、`readGameChannel`、类型 `BannerItem`/`SidebarItem`）、`@/stores/launcherGame`（`LauncherGame`）、`@/stores/inAppBrowser`（`openInAppBrowser`）、`@/components/game-action-panel`、`@/components/game-sidebar-rail`、`@/components/endfield-screenshot-gallery`、`@/components/game-bulletin-panel`（`GameBulletinPanel`）
+**主要依赖**：`react`、`@/utils/launcherService`（`getNoticeContent`、`getBackgroundImage`、`readGameChannel`、类型 `BannerItem`/`SidebarItem`）、`@/stores/launcherGame`（`LauncherGame`）、`@/stores/inAppBrowser`（`openInAppBrowser`）、`@/components/game-action-panel`、`@/components/game-sidebar-rail`、`@/components/endfield-screenshot-gallery`、`@/components/game-bulletin-modal`（`GameBulletinModal`）
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
@@ -487,31 +487,31 @@
 | `getCachedPageData` | game-page.tsx:42 | 读缓存（无则 `undefined`） |
 | `fetchPageData` | game-page.tsx:48 | 拉某游戏的数据并写入缓存；已在拉或已拉到直接返回（**切换动画不能等网络**） |
 | `prefetchOtherGame` | game-page.tsx:72 | 预取另一个游戏的数据：第一次切过去时不用等网络，推移动画立刻就能播 |
-| `GamePageContent` | game-page.tsx:113 | 页面内容层。props `game`、`data`。内部自持横幅轮播状态（`bannerIndex`/`bannerHovered`/`bannerDir`/`outgoingBanner`/`bannerPrevRef`）——**每页独立**，推移时两页各转各的；右侧公告区由 `GameBulletinPanel` 承接（游戏内公告 / 启动器公告切换与弹窗阅读）。横幅多于 1 张时悬停浮现**翻页键**：左右渐变箭头（`createMorphIcon(ChevronLeft/Right)`——lucide 包导出的是图标节点数组不是组件，直接 JSX 渲染会报 "got: array"，必须经 morph 封装）+ 底部页点（当前页加宽高亮），手动翻页直接 `setBannerIndex`，复用 URL 判据的「推动」动画 |
+| `GamePageContent` | game-page.tsx:113 | 页面内容层。props `game`、`data`。内部自持横幅轮播状态（`bannerIndex`/`bannerHovered`/`bannerDir`/`outgoingBanner`/`bannerPrevRef`）——**每页独立**，推移时两页各转各的；右侧公告区只展示启动器公告（`data.announcements` 分类 Tab + 列表，点击走 `openInAppBrowser`），底部左下角不再混入游戏内公告。终末地页 Banner 右上角常驻公告图标按钮（`createMorphIcon(Megaphone)`，`z-[4]`），点击设置 `bulletinOpen=true` 打开 `GameBulletinModal`。横幅多于 1 张时悬停浮现**翻页键**：左右渐变箭头（`createMorphIcon(ChevronLeft/Right)`——lucide 包导出的是图标节点数组不是组件，直接 JSX 渲染会报 "got: array"，必须经 morph 封装）+ 底部页点（当前页加宽高亮），手动翻页直接 `setBannerIndex`，复用 URL 判据的「推动」动画 |
 
 **备注**：
-- **横幅接 `openInAppBrowser`，游戏内公告行走详情弹窗**：横幅 `<img>` 点 `banners[bannerIndex].jump_url`；启动器公告行在 `GameBulletinPanel` 内点 `item.jump_url` 走 `openInAppBrowser`，游戏内公告行点击则打开应用内阅读弹窗。横幅 `jump_url` 空串表示纯展示，此时不发请求。两者都带 `cursor-pointer`，**样式与行为必须一起搬**——`b631ce1` 把这套标记从 `layouts/dashboard.tsx` 搬进本文件时只搬了 `cursor-pointer`、漏掉了两个 `onClick`，于是横幅和公告行都「看起来能点、点下去毫无反应」，内置浏览器打不开。
+- **横幅与启动器公告均接 `openInAppBrowser`**：横幅 `<img>` 点 `banners[bannerIndex].jump_url`；启动器公告行点 `item.jump_url` 走 `openInAppBrowser`。游戏内官方公告网页只由 Banner 右上角公告图标打开 `GameBulletinModal`。横幅 `jump_url` 空串表示纯展示，此时不发请求。两者都带 `cursor-pointer`，**样式与行为必须一起搬**——`b631ce1` 把这套标记从 `layouts/dashboard.tsx` 搬进本文件时只搬了 `cursor-pointer`、漏掉了两个 `onClick`，于是横幅和公告行都「看起来能点、点下去毫无反应」，内置浏览器打不开。
 - **数据必须先于动画到位**：后端拉公告/背景要走 HTTP，耗时不可控。所以切游戏时先看缓存：有就直接开始推移；没有就等拉完再推（等的时候旧页还留在原地，用户看到的是「新页推上来」，而不是「旧页没了、新页一片空白」）。
 - **横幅「推动」动画的判据用 URL 而不是下标**：换游戏时整组横幅被换掉，下标可能没变（两个游戏都从第 0 张开始）但内容全变了，只看下标会漏掉这种情况，新旧横幅会硬碰硬地闪一下。离场图存**对象** `{url, index}` 而不是下标——旧横幅已不在新列表里，按下标回查会取到新游戏的第一条（错的图）。
 - 页面层**不含背景**：背景由 `layouts/dashboard.tsx` 的页面层统一渲染，避免两层背景互相穿插。
 
 ---
 
-## `src/components/game-bulletin-panel.tsx`
-**职责**：启动器左下角公告区右侧面板——默认展示终末地**游戏内公告**（`game-hub` bulletin，分类 `活动`/`新闻`/`公告` 对应 `events`/`news`/`updates`），也可切到「启动器公告」（原 `get_notice_content` 列表）；点击游戏内公告打开应用内阅读弹窗。
-**导出**：`GameBulletinPanel`、`GameBulletinPanelProps`
-**主要依赖**：`react`、`react-i18next`、`lucide` + `@/components/morph-icon`（`createMorphIcon`）、`@/components/custom-modal`、`@/components/ui/app-icon`（`CloseIcon`）、`@/utils/launcherService`（`getGameBulletins`、`getGameBulletinDetail`、类型）、`@/stores/inAppBrowser`（`openInAppBrowser`）
+## `src/components/game-bulletin-modal.tsx`
+**职责**：终末地**官方游戏内公告网页**弹窗——不自建列表/详情数据请求，直接在 Modal 内嵌官方页面 `https://ef-webview.hypergryph.com/page/game_bulletin`，利用官方 WVSDK iframe 桥接管关闭、外链与已读同步，外层容器去掉玻璃底色使其像浮在窗口上的 Modal。
+**导出**：`GameBulletinModal`
+**主要依赖**：`react`、`react-i18next`、`lucide` + `@/components/morph-icon`（`createMorphIcon`）、`@/components/ui/modal`（`GlassModal` 共享框架）、`@/stores/inAppBrowser`（`openInAppBrowser`）、`@/utils/launcherService`（`readGameChannel`）
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `GameBulletinPanelProps`（接口） | game-bulletin-panel.tsx:59 | `game`（启动器当前游戏）、`launcherAnnouncements`（启动器公告列表，用于切到「启动器」源及游戏内公告为空时的回落展示） |
-| `GameBulletinPanel` | game-bulletin-panel.tsx:71 | 面板主体 + 阅读弹窗。仅 `game === "endfield"` 拉取游戏内公告；`listCache` / `detailCache` 模块级缓存按 `channel` / `${channel}:${cid}` 去重缓存。列表项带焦点标签与 `MM/DD` 日期；`loadFailed` 且无启动器公告可回落时显示重试按钮。弹窗基于 `CustomModal`（`size="xl"`）：头部含分类胶囊、日期、`jump_url` 外链按钮与关闭按钮，正文支持 `picture` 大图（可点跳 `jump_url`）或富文本 `html`（`dangerouslySetInnerHTML`，容器 `onClick` 拦截 `<a>` 并仅对 `http(s)` 调 `openInAppBrowser`），底部支持同分类「上一条 / 下一条」循环切换 |
+| `GameBulletinModal` | game-bulletin-modal.tsx | props `{ isOpen, onClose, game }`。基于 `GlassModal`（与 `CustomModal` 同一框架：portal、`lg-scrim` 遮罩外点关闭、Escape 监听、`lg-float-in` 动画）。`Dialog` 用 `before:!content-none` 去掉 `lg-regular::before` 玻璃层并去阴影边框，`Container size="full"` 内层宽度 `min(96vw, calc(88dvh * 16 / 9), 1520px)` 固定 16:9 |
+| 官方 iframe URL | game-bulletin-modal.tsx | `platform=Windows`、`channel/subChannel`（B 服 `2`，其余 `1`）、`server=1`、`lang`（B 服 `zh-cn`，其余按 UI 语言 `zh-cn`/`en-us`）以及 `hg_iframe=1`、`hg_parent_origin=<encodeURIComponent(window.location.origin)>`（必须等于父页面真实 origin，WVSDK 用它校验 `postMessage` 来源与回包 origin） |
+| WVSDK 父窗口桥 `message` 监听 | game-bulletin-modal.tsx | 仅处理 `event.source === iframe.contentWindow` 且 `event.origin === "https://ef-webview.hypergryph.com"` 的 JSON 消息：`ready`（列表与字体加载完成后发出，收起加载胶囊）→ 显示 iframe；`close`（官方右上角关闭按钮、iframe 内 Escape、手柄 B 键触发 `WebView.close()`）→ 调 `onClose()`；`syncInfo`（带 `callbackId`，**必须回包 `{ list: string[] }`**，缺失会触发页面 `o.list.reduce` 异常分支）→ 回本地已读 cid 列表；`readBulletin` → 记录已读 cid 到 `localStorage`（键 `endprotocol.game_bulletin.read_cids`）；`openExternalBrowser` / `openMiniWebView` → 校验 `http(s)` 后 `openInAppBrowser(url)` 并在需要时回 `{status:0,errorCode:0}`。20s 兜底超时强制收起加载层 |
 
 **备注**：
-- 顶栏右侧「游戏内 / 启动器」分段胶囊只在终末地页显示；旁边外链图标在内嵌浏览器打开官方公告网页 `https://ef-webview.hypergryph.com/page/game_bulletin?platform=Windows&channel=1&lang=zh-cn&server=1&subChannel=1`（无需 token）。
-- i18n key 位于 `launcher.bulletin.*`（zh/en 均已补充）。
+- 官方页 `html/body` 无背景色（仅 PlayStation 设 `#191919`），主体 `.HW7qtE` 面板按 `1rem = 160 * min(w/1920, h/1080)` 缩放，16:9 iframe 内两侧与上下天然透明，因此浮在启动器窗口上无需注入跨域 CSS。
+- 无 `invoke` / Tauri 事件；i18n 仅用 `launcher.bulletin.{title,loading,close,open_bulletin}`。
 
----
 
 ## `src/components/endfield-screenshot-gallery.tsx`
 **职责**：终末地游戏模式中的截图图库。**入口按钮渲染在右上角「渠道指示」下方**（由 `game-action-panel.tsx` 通过 `@/stores/screenshotGallery` 请求打开）；支持按修改时间倒序浏览本机 `Pictures/ENDFIELD` 截图、原图预览与键盘切换、确认后删除、刷新列表及打开目录。**截图用户识别（OCR）由用户显式开启，默认关闭**；开启时才下载 PP-OCRv5 模型并对每张截图识别 UID/昵称，按 UID 建索引并允许按用户筛选。筛选显示名**一律优先使用已添加森空岛账户 API 返回的角色昵称**，无匹配账户时才回退到 OCR 识别值。索引按文件名、修改时间与大小持久化在本机 `localStorage`，图片内容不会上传。仅 `game === "endfield"` 时挂载。
@@ -666,7 +666,7 @@
 | game-background-video.tsx | 77 | `GameBackgroundVideo`（命名 + 默认）、`GameBackgroundVideoProps`、`MAX_REBUILDS` |
 | background-tasks.tsx | 440 | `BackgroundTasksButton`、`formatTaskPercent`、`formatTaskEta`、`formatTaskBytes` |
 | game-page.tsx | 369 | `GamePageContent`、`EMPTY_PAGE_DATA`、`fetchPageData`、`getCachedPageData`、`prefetchOtherGame` |
-| game-bulletin-panel.tsx | 539 | `GameBulletinPanel`、`GameBulletinPanelProps` |
+| game-bulletin-modal.tsx | 222 | `GameBulletinModal` |
 | endfield-screenshot-gallery.tsx | 1161 | `EndfieldScreenshotGallery` |
 | role-select-modal.tsx | 182 | 默认 `RoleSelectModal` |
 | tab-editor-modal.tsx | 244 | `TabEditorModal` |
