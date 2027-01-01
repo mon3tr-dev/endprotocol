@@ -1503,7 +1503,7 @@
     "downloading": "正在下载…",
     "downloaded": "已下载",
     "download_saved_title": "图片已保存",
-    "download_open_folder": "打开所在文件夹",
+    "download_dedup_title": "已存在同名图片，已跳过",    "download_open_folder": "打开所在文件夹",
     "download_failed": "下载失败：{{message}}",
     "download_all_images": "下载全部 ({{count}})",
     "download_all_title": "批量下载完成",

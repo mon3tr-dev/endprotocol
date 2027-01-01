@@ -1503,7 +1503,7 @@
     "downloading": "Downloading…",
     "downloaded": "Downloaded",
     "download_saved_title": "Image saved",
-    "download_open_folder": "Open folder",
+    "download_dedup_title": "Same-name image already exists, skipped",    "download_open_folder": "Open folder",
     "download_failed": "Download failed: {{message}}",
     "download_all_images": "Download all ({{count}})",
     "download_all_title": "Batch download finished",

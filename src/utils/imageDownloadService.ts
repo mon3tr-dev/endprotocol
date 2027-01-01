@@ -16,6 +16,8 @@ export interface DownloadedImage {
   path: string;
   fileName: string;
   directory: string;
+  /** 目标目录已有同名文件，未重复下载 */
+  deduplicated: boolean;
 }
 
 export interface BatchDownloadSummary {
@@ -67,7 +69,8 @@ export async function pickImageDownloadDir(): Promise<string | null> {
 /**
  * 把一张 Feed 图片（原图 URL）下载到预先指定的文件夹。
  *
- * 后端负责创建目录、带 Referer 拉取、重名自动加 ` (1)` 后缀，返回最终路径。
+ * 后端负责创建目录；目标目录已有同名文件时直接跳过并返回 `deduplicated: true`，
+ * 否则带 Referer 拉取并返回最终路径。
  * 前端只需要展示结果提示，不处理文件系统。
  */
 export async function downloadImageToFolder(url: string): Promise<DownloadImageResult> {

@@ -335,6 +335,8 @@ pub struct FeedImageDownload {
     path: String,
     file_name: String,
     directory: String,
+    /// 目标目录已有同名文件、本次未重新下载写盘。
+    deduplicated: bool,
 }
 
 #[derive(Serialize)]
@@ -436,39 +438,6 @@ fn sanitize_download_file_name(name: &str) -> Option<String> {
     }
 }
 
-/// 目标文件已存在时追加 ` (1)` / ` (2)` …，不覆盖用户已有的图片。
-fn unique_download_path(directory: &Path, file_name: &str) -> PathBuf {
-    let candidate = directory.join(file_name);
-    if !candidate.exists() {
-        return candidate;
-    }
-    let path = Path::new(file_name);
-    let stem = path
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or("image");
-    let extension = path.extension().and_then(|value| value.to_str());
-    for index in 1..10_000u32 {
-        let next_name = match extension {
-            Some(ext) => format!("{stem} ({index}).{ext}"),
-            None => format!("{stem} ({index})"),
-        };
-        let next = directory.join(next_name);
-        if !next.exists() {
-            return next;
-        }
-    }
-    let fallback = format!(
-        "{stem}-{}.{}",
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_millis())
-            .unwrap_or(0),
-        extension.unwrap_or("webp")
-    );
-    directory.join(fallback)
-}
-
 fn feed_download_file_name(url: &str, fallback_seed: &str) -> String {
     let raw_name = extract_filename_from_url(url)
         .and_then(|name| sanitize_download_file_name(&name))
@@ -506,7 +475,7 @@ async fn fetch_feed_image_bytes(
     Ok(bytes.to_vec())
 }
 
-/// 下载 Feed 图片原图到指定文件夹。
+/// 下载 Feed 图片原图到指定文件夹；目标目录已有同名文件时直接跳过并返回已有文件。
 ///
 /// 与 [`download_image`] 的区别：这里**不写图片缓存目录**，而是按用户配置
 /// （`feed_image_download_dir`，默认 `图片/EndProtocol/Feed`）落盘，并把最终
@@ -539,10 +508,25 @@ pub async fn download_feed_image(
         .to_string();
     let file_name = feed_download_file_name(&url, &seed);
 
+    let target = directory.join(&file_name);
+    if target.exists() {
+        log_info!(
+            "[download_feed_image] Skipped duplicate {} -> {}",
+            file_name,
+            target.display()
+        );
+        return Ok(FeedImageDownload {
+            path: target.to_string_lossy().to_string(),
+            file_name,
+            directory: directory.to_string_lossy().to_string(),
+            deduplicated: true,
+        });
+    }
+
     log_info!(
         "[download_feed_image] Downloading {} -> {}",
         crate::utils::redact::redact_url(&url),
-        directory.join(&file_name).display()
+        target.display()
     );
     let client = crate::utils::http_client::create_client();
     let bytes = fetch_feed_image_bytes(&client, &url).await.map_err(|msg| {
@@ -550,7 +534,7 @@ pub async fn download_feed_image(
         msg
     })?;
 
-    let destination = unique_download_path(&directory, &file_name);
+    let destination = target;
     fs::write(&destination, &bytes).map_err(|error| {
         let msg = format!(
             "Failed to save image to '{}': {}",
@@ -576,6 +560,7 @@ pub async fn download_feed_image(
         path,
         file_name: saved_name,
         directory: directory.to_string_lossy().to_string(),
+        deduplicated: false,
     })
 }
 
@@ -636,6 +621,7 @@ pub async fn download_feed_images(
                         path: destination.to_string_lossy().to_string(),
                         file_name: file_name.clone(),
                         directory: dir.to_string_lossy().to_string(),
+                        deduplicated: false,
                     })
                 }
                 .await;

@@ -727,9 +727,9 @@
 ### `download_feed_image` / `get_feed_download_dir` / `pick_feed_download_dir`
 - 位置：image.rs（`download_feed_image` async；另两个同步）
 - 参数：`download_feed_image(state: State<Arc<Mutex<ConfigService>>>, url: String)`；其余无参（`pick_feed_download_dir` 在桌面端用 rfd 原生目录选择框，移动端 stub 报错）
-- 返回：`download_feed_image` → `Result<FeedImageDownload, String>`（`{ path, fileName, directory }`，camelCase）；`get_feed_download_dir` → `Result<String, String>`；`pick_feed_download_dir` → `Result<Option<String>, String>`
+- 返回：`download_feed_image` → `Result<FeedImageDownload, String>`（`{ path, fileName, directory, deduplicated }`，camelCase；`deduplicated: true` 表示因同名跳过、未重新下载）；`get_feed_download_dir` → `Result<String, String>`；`pick_feed_download_dir` → `Result<Option<String>, String>`
 - 配置键：**`feed_image_download_dir`**（空串 / 未设置回落到默认 `图片/EndProtocol/Feed`，无图片目录时退回应用数据目录 `feed_downloads`）
-- 逻辑：校验 http(s) URL → 读取配置目录并 `create_dir_all` → 从 URL 取文件名（清理非法字符，无扩展名补 `.webp`）→ 与 `download_image` 相同的 `reqwest` + `capture::send` GET（带 `Referer: https://game.skland.com/`）→ 校验 HTTP 状态与空响应 → 目标重名自动追加 ` (1)` 后缀（不覆盖已有文件）→ 写盘并返回最终路径。**不写图片缓存目录**。
+- 逻辑：校验 http(s) URL → 读取配置目录并 `create_dir_all` → 从 URL 取文件名（清理非法字符，无扩展名补 `.webp`）→ **目标目录已有同名文件时直接跳过（不发请求、不写盘），返回已有文件路径并置 `deduplicated: true`** → 否则走与 `download_image` 相同的 `reqwest` + `capture::send` GET（带 `Referer: https://game.skland.com/`）→ 校验 HTTP 状态与空响应 → 写盘并返回路径（`deduplicated: false`）。**不写图片缓存目录**。
 - 调用方：`src/utils/imageDownloadService.ts` → `src/components/ui/image-download-button.tsx`（详情舞台 / 正文插图 / 评论图片 / 大图查看器顶栏）；设置页经 `get_feed_download_dir` / `pick_feed_download_dir` 展示与选择目录。
 
 ### `get_backgrounds_dir`

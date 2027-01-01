@@ -1075,7 +1075,7 @@ Feed 图片下载（原图保存到指定文件夹）的前端服务。
 | `getImageDownloadDir()` | `invoke("get_feed_download_dir")`，返回当前生效目录（后端已回落默认值）；失败返回空串 |
 | `setImageDownloadDir(dir)` | 空串走 `removeConfig`（恢复默认），否则 `setConfig` 写入 |
 | `pickImageDownloadDir()` | `invoke("pick_feed_download_dir")`，取消 / 移动端返回 `null` |
-| `downloadImageToFolder(url)` | `invoke("download_feed_image", { url })`，成功返回 `{ ok: true, path, fileName, directory }`，失败返回 `{ ok: false, message }` |
+| `downloadImageToFolder(url)` | `invoke("download_feed_image", { url })`，成功返回 `{ ok: true, path, fileName, directory, deduplicated }`（目标目录已有同名文件时跳过下载并返回 `deduplicated: true`），失败返回 `{ ok: false, message }` |
 | `downloadImagesBatchToFolder(urls)` | `invoke("download_feed_images", { urls })`（前端先按 URL 去重）；成功返回 `{ ok: true, downloaded, skipped, failed, directory }`（计数摘要），失败返回 `{ ok: false, message }` |
 
 

@@ -73,7 +73,9 @@ export function ImageDownloadButton({
       const savedPath = result.path;
       addMessage({
         type: "info",
-        title: t("media_feed_page.download_saved_title"),
+        title: result.deduplicated
+          ? t("media_feed_page.download_dedup_title")
+          : t("media_feed_page.download_saved_title"),
         body: savedPath,
         actions: [
           {

@@ -57,8 +57,8 @@
 | `do_attendance` | [src-tauri/src/commands/attendance.rs:183](backend/commands.md) | — |
 | `do_batch_attendance` | [src-tauri/src/commands/arknights.rs:119](backend/commands.md) | [src/utils/attendanceService.ts](../../src/utils/attendanceService.ts) |
 | `download_android_apk` | [src-tauri/src/commands/updater.rs:482](backend/commands.md) | [src/utils/updateService.ts](../../src/utils/updateService.ts) |
-| `download_feed_image` | [src-tauri/src/commands/image.rs:515](backend/commands.md) | [src/utils/imageDownloadService.ts](../../src/utils/imageDownloadService.ts) |
-| `download_feed_images` | [src-tauri/src/commands/image.rs:585](backend/commands.md) | [src/utils/imageDownloadService.ts](../../src/utils/imageDownloadService.ts) |
+| `download_feed_image` | [src-tauri/src/commands/image.rs:483](backend/commands.md) | [src/utils/imageDownloadService.ts](../../src/utils/imageDownloadService.ts) |
+| `download_feed_images` | [src-tauri/src/commands/image.rs:569](backend/commands.md) | [src/utils/imageDownloadService.ts](../../src/utils/imageDownloadService.ts) |
 | `download_file` | [src-tauri/src/commands/updater.rs:365](backend/commands.md) | — |
 | `download_image` | [src-tauri/src/commands/image.rs:218](backend/commands.md) | [src/components/cards/character-list/char-select-modal.tsx](../../src/components/cards/character-list/char-select-modal.tsx)<br>[src/utils/imageCacheManager.ts](../../src/utils/imageCacheManager.ts) |
 | `export_diagnostics` | [src-tauri/src/commands/diagnostics.rs:15](backend/commands.md) | [src/utils/diagnostics.ts](../../src/utils/diagnostics.ts) |
