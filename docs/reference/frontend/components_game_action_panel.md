@@ -15,7 +15,7 @@
 | 区间 | 内容 |
 | --- | --- |
 | 1–81 | import：React 钩子（含 `ReactNode`）、Portal、i18n、UI 组件、launcherService 全量接口、messageStore、**launcherTasks（后台任务事件桥）**、启动设置弹窗 |
-| 70–90 | 4 个 localStorage 键常量（70–73）+ 面板统一按钮风格常量 `PILL_BASE`/`PILL_INTERACTIVE`/`PILL_TEXT`（106–110：底色走 `.lg-media-chip` 玻璃，文字白色系；**边缘只用玻璃层的 `--lg-edge-layers` 柔光带，不写 `border` 宽度类**——`.lg-hairline` 只设 `border-color`、不产生边框，配上 `border` 才会出现那道 1px 硬边高光，与左下 banner 的柔和过渡不一致，且 1px 实线 + 圆角 + `backdrop-filter` 会让圆角裁剪出锯齿；交互态在 `PILL_INTERACTIVE` 上叠加 `lg-media-chip-interactive`（给媒体层胶囊设 1.08/0.94 两档提亮强度）+ `lg-glass-interactive`（把 brightness 加在 `::before` 玻璃层上）——**宿主不得带 `filter`**，否则按钮一悬停就从毛玻璃退化成半透明色，理由见 [types_locales_styles.md](types_locales_styles.md) 的「backdrop root 约束」） |
+| 70–152 | 4 个 localStorage 键常量 + 面板统一按钮风格常量 `PILL_BASE`/`PILL_INTERACTIVE`/`PILL_TEXT` + 小号图标胶囊 `ICON_PILL_SM` + 渠道图标映射 `CHANNEL_ICON_SRC` 与渠道徽标组件 `ChannelIconAvatar`（底色走 `.lg-media-chip` 玻璃，文字白色系；**边缘只用玻璃层的 `--lg-edge-layers` 柔光带，不写 `border` 宽度类**——`.lg-hairline` 只设 `border-color`、不产生边框，配上 `border` 才会出现那道 1px 硬边高光，与左下 banner 的柔和过渡不一致，且 1px 实线 + 圆角 + `backdrop-filter` 会让圆角裁剪出锯齿；交互态在 `PILL_INTERACTIVE` 上叠加 `lg-media-chip-interactive`（给媒体层胶囊设 1.08/0.94 两档提亮强度）+ `lg-glass-interactive`（把 brightness 加在 `::before` 玻璃层上）——**宿主不得带 `filter`**，否则按钮一悬停就从毛玻璃退化成半透明色，理由见 [types_locales_styles.md](types_locales_styles.md) 的「backdrop root 约束」） |
 | 93–347 | 本文件内部工具与子组件：`formatEta`(93)、`ButtonProgressRing`(110)、`DownloadArrowIcon`(183，下载/安装中按钮里的「下落箭头」图标)、`ProgressFlyout`(211)、`DownloadProgressBody`(236)、`DiskSpaceBar`(284) || 349–3131 | `GameActionPanel` 组件声明与 30+ 个 useState / useRef 初始化（含 `dx11`、`carouselIndex` 状态，与设置页同步） |
 | 301–387 | 确认对话框状态、`activeOp`/`progress`/`preparing`/`switching`/`switchProgress`/`switchTarget` 派生值 |
 | 340–440 | 渠道持久化、状态查询 `checkStatus`、渠道自动检测 effect、静默刷新 `refreshStatus`、游戏运行 3 秒轮询；本游戏累计时长 5 秒轮询 `refreshPlaytime`（按 `game` 重建，切换游戏先清空，平滑补间见 `ElapsedTime`） |
@@ -26,17 +26,16 @@
 | 1008–1044 | 三个 `useLayoutEffect`（主按钮浮层 / 预下载浮层 / 菜单浮层定位） |
 | 1046–1254 | 主按钮文案 `getButtonLabel`、标签变更触发动效（`animate-fade-in`，现已纯位移、无淡入）、图标 `getButtonIcon` |
 | 1256–1373 | 主按钮点击分发 `handleButtonClick`、确认回调 `handleConfirmAction` |
-| 1376–1552 | JSX 操作行：累计时长徽章（操作行首个子元素，位于开始游戏按钮左侧）+ 主操作按钮 + 预下载按钮（预下载/预下载中/已预下载）+ 预下载进度浮层、汉堡菜单按钮；DX11 快捷勾选（`@/components/ui/checkbox` 的方形 `Checkbox`，`[&>span]:rounded-[4px]` 收小圆角，与设置页 `launcher_dx11` 同步）**绝对定位悬浮于主按钮下方**（`absolute left-[5px] top-full`，不参与操作行布局、不把按钮顶起，且与按钮左边缘对齐）；右上角状态栏（绝对定位在内容层右上角，1545–1578，纵向堆叠：服务器指示徽章 + 检测中指示，点击渠道徽章开切服对话框） |
+| 1376–1552 | JSX 操作行：累计时长徽章（操作行首个子元素，位于开始游戏按钮左侧）+ 主操作按钮 + 预下载按钮（预下载/预下载中/已预下载）+ 预下载进度浮层、汉堡菜单按钮；DX11 快捷勾选（`@/components/ui/checkbox` 的方形 `Checkbox`，`[&>span]:rounded-[4px]` 收小圆角，与设置页 `launcher_dx11` 同步）**绝对定位悬浮于主按钮下方**（`absolute left-[8px] top-full`，不参与操作行布局、不把按钮顶起）；渠道入口 + 截图图库纯图标按钮放在功能按钮行**正上方**（2425–2505：`mb-2 flex items-center justify-end gap-2` 右对齐横排；终末地渠道入口为 React 状态驱动的悬停展开胶囊（状态 `channelHover`，由容器 `onMouseEnter`/`onMouseLeave`（及 `onFocus`/`onBlur`）切换，内联 `style.width` 在 32 与 `4 + targets.length * 24 + targets.length * 6 + 32` px 间过渡，不依赖 Tailwind `group-hover`——后者编译进 `@media (hover:hover)` 在部分 WebView 环境不触发）：收起宽 32px 满圆显示当前渠道图标，展开时右端锚定不动、向左平滑展开为玻璃胶囊并淡入 `switchableChannels(detectedChannel)` 的目标渠道小圆标（候选图标为 24px（半径 12px）圆钮、当前渠道图标保持 32px 贴右端；行内 `gap: 6`、`paddingLeft: 4`，使最左 24px 圆标圆心位于 (16,16)，与 32px 高胶囊左半圆曲率圆圆心精确重合，右端当前 32px 图标圆心同样对齐右半圆圆心，未展开时 `pointerEvents: none` + `tabIndex={-1}`），点击任一目标图标直接调用 `handleSwitchChannel(ch)` 弹出切换确认对话框，不再显示切换渠道选择 Modal；截图按钮保持 `ICON_PILL_SM` 32px 圆形玻璃钮，`title`/`aria-label` 提供文字提示；明日方舟仅显示静态渠道图标指示，DX11 与 `game-page.tsx` 外边距保持原样，原右上角文字状态栏已移除） |
 | 1554–1880 | 主按钮进度浮层（Portal）：准备/下载/校验/比较/修复/应用/切换 7 类进度展示 |
 | 1882–1884 | 汉堡菜单按钮（启动设置入口已并入菜单，不再单独占位） |
 | 1882–2060 | 汉堡菜单浮层（Portal）：游戏设置、启动设置、校验完整性、快速校验、清理临时文件、定位游戏 |
 | 2062–2081 | `QuickLaunchModal`、`GameSettingsModal` 条件挂载（quickLaunchOpen 状态） |
 | 2081–2423 | 通用确认对话框（5 种 confirmAction 分支 + 「不再提示」复选框） |
 | 2426–2517 | **预下载确认对话框**：提示将占用的磁盘空间（复用 `DiskSpaceBar`），空间不足禁用确认 |
-| 2520–2597 | 渠道选择对话框（首次安装、无法自动检测时）：按游戏分两组渲染，标题取 `launcher.game_group_{endfield,arknights}`，徽标取 `CHANNEL_SHORT` |
+| 3654–3724 | 渠道选择对话框（首次安装、无法自动检测时）：按游戏分两组渲染，标题取 `launcher.game_group_{endfield,arknights}`，徽标用 `ChannelIconAvatar`（四个终末地渠道取 `public/channels/` 下图标：官服 `official.png`（Hypergryph 官网标志）、B服 `bilibili.svg`、国际服 `global.png`（Gryphline 官网标志）、Google Play `google_play.svg`，其余渠道回退 `CHANNEL_SHORT` 字母圆标） |
 | 2600–2778 | 扫描结果 + 磁盘空间占用条对话框（同样复用 `DiskSpaceBar`） |
-| 2781–2858 | 渠道切换：目标渠道选择对话框（候选来自 `switchableChannels(detectedChannel)`，两个游戏都返回候选——实测明日方舟官/B 服差异完整在清单里；含 `switch_channel_account_warning` 账号不互通提示） |
-| 2861–2901 | 渠道切换确认对话框 |
+| 3967–4006 | 渠道切换确认对话框：由上方悬停胶囊内点击具体目标渠道图标触发（`switchConfirmTarget` 非空时打开），显示 `from → to` 并确认是否切换；原渠道选择 Modal（`switchOpen`）已删除 |
 | 2928–3012 | `GameSettingsModalProps` 接口与 `GameSettingsModal` 内部组件（未导出）：安装路径 + `GameLaunchSettingsFields` 共享设置，容器 `size="lg"`；`Dialog` 限制最大高度 `calc(100vh-3rem)` 并让 `Body` 内部滚动 |
 
 ## 组件与函数清单
@@ -45,6 +44,9 @@
 | --- | --- | --- |
 | `STORAGE_BASE_CHANNEL` | 89 | `"launcher_channel"`（渠道的分区键；安装路径的分区键交给 `launcherService.persistInstallPath` / `persistDetectedInstall`） |
 | `STORAGE_KEY_SKIP_STOP_CONFIRM` | 90 | `"launcher_skip_stop_confirm"`，停止游戏不再确认 |
+| `ICON_PILL_SM` | 130–131 | 功能按钮上方渠道/截图小图标钮的圆形玻璃胶囊样式（`h-8 w-8` 32px，底色 `.lg-media-chip`） |
+| `CHANNEL_ICON_SRC` | 133–138 | 终末地四渠道（`official`/`bilibili`/`global`/`google_play`）→ `/channels/` 静态图标路径映射 |
+| `ChannelIconAvatar` | 140–152 | 渠道徽标内部组件：命中 `CHANNEL_ICON_SRC` 渲染圆角 `img`，否则回退 `CHANNEL_SHORT` 字母圆标；用于首次安装渠道选择对话框 |
 | `formatEta` | 93–100 | 内部工具：剩余秒数 → `m:ss` / `h:mm:ss` |
 | `ButtonProgressRing` | 110–181 | 内部组件：环绕主按钮/预下载按钮描边的百分比进度环，按按钮实测尺寸画胶囊路径（见「进度环形状」） |
 | `DownloadArrowIcon` | 183–209 | 内部组件：下载/安装中按钮里的图标——静止托盘 + 循环向下滑出的箭头（`.launcher-download-arrow`，定义在 `globals.css`） |
@@ -86,7 +88,7 @@
 ## 关键功能分区
 
 **常量与状态初始化（47–166）**
-4 个 localStorage 键常量 + 统一按钮风格常量 `PILL_BASE`/`PILL_INTERACTIVE`/`PILL_TEXT`（106–110，面板内所有胶囊按钮共用，与预下载按钮及左下 banner 同为 `.lg-media-chip` 玻璃层，**边缘一律只留柔光带、不写 `border`**；运行/切换态改挂 `.lg-edge-danger` 换掉柔光带颜色 + `!text-danger-text`，不再用 `border-danger`）；状态包括：`channel`、`gameStatus`、`localActiveOp`、`installPath`、`detectedChannel`、`detecting`、`statusReady`、`flyoutOpen`、`hasTempFiles`、`settingsOpen`、`launchSettingsOpen`、`gameRunning`、`btnHovered`、`btnLabelKey`、`preloadProgress`、`downloadSpeed`、`channelSelectOpen`、`pendingInstallPath`、`scanResult`、`scanOpen`、`scanning`、`diskSpace`、`switchOpen`、`switchConfirmTarget`、`verifySpeed`、`progressFlyoutPos`、`menuFlyoutPos`、`confirmAction`、`confirmCheckbox`、`playtime`；refs：`prevBtnLabelRef`、`flyoutRef`、`btnRef`、`hamburgerRef`、`speedRef`、`verifySpeedRef`、`cancellingRef`、`menuFlyoutRef`、`pressTimerRef`（触屏长按主按钮的定时器）。派生值 `activeOp`（132，本地事件优先于轮询值）、`progress`（133–147）、`preparing`（148）、`switching`（151）、`switchProgress`（152–164）、`switchTarget`（165）；安装相关派生值 `isInstalled`/`hasUpdate`/`hasPreload`/`preloadCompleted`（782–785）、`preloadTotalBytes`（744，提前声明供 `handlePreload` 依赖数组使用）、`preloading`/`preloadPercent`（787–795）、`busyWithDownload = isActionRunning || preloading`（811，用于禁用渠道徽章与菜单项）。
+4 个 localStorage 键常量 + 统一按钮风格常量 `PILL_BASE`/`PILL_INTERACTIVE`/`PILL_TEXT`（106–110，面板内所有胶囊按钮共用，与预下载按钮及左下 banner 同为 `.lg-media-chip` 玻璃层，**边缘一律只留柔光带、不写 `border`**；运行/切换态改挂 `.lg-edge-danger` 换掉柔光带颜色 + `!text-danger-text`，不再用 `border-danger`）；状态包括：`channel`、`gameStatus`、`localActiveOp`、`installPath`、`detectedChannel`、`detecting`、`statusReady`、`flyoutOpen`、`hasTempFiles`、`settingsOpen`、`launchSettingsOpen`、`gameRunning`、`btnHovered`、`btnLabelKey`、`preloadProgress`、`downloadSpeed`、`channelSelectOpen`、`pendingInstallPath`、`scanResult`、`scanOpen`、`scanning`、`diskSpace`、`switchConfirmTarget`、`channelHover`、`verifySpeed`、`progressFlyoutPos`、`menuFlyoutPos`、`confirmAction`、`confirmCheckbox`、`playtime`；refs：`prevBtnLabelRef`、`flyoutRef`、`btnRef`、`hamburgerRef`、`speedRef`、`verifySpeedRef`、`cancellingRef`、`menuFlyoutRef`、`pressTimerRef`（触屏长按主按钮的定时器）。派生值 `activeOp`（132，本地事件优先于轮询值）、`progress`（133–147）、`preparing`（148）、`switching`（151）、`switchProgress`（152–164）、`switchTarget`（165）；安装相关派生值 `isInstalled`/`hasUpdate`/`hasPreload`/`preloadCompleted`（782–785）、`preloadTotalBytes`（744，提前声明供 `handlePreload` 依赖数组使用）、`preloading`/`preloadPercent`（787–795）、`busyWithDownload = isActionRunning || preloading`（811，用于禁用渠道徽章与菜单项）。
 
 **状态查询与渠道自动检测（168–272）**
 渠道写入 localStorage（168–170，**只写属于当前游戏的渠道**：`CHANNEL_GAME[channel] !== game` 时跳过，否则会把外来的渠道塞进本分区）；挂载时经 `restoreLaunchConfig` 从 app config 反向回灌 `launcher_install_path`/`launcher_channel` 到 localStorage 与 state（仅挂载一次，路径需存在才写——修复静默命令行启动后从托盘打开完整版时游戏面板显示「定位游戏」的问题；**回灌的渠道必须属于当前游戏**才采用）；`checkStatus` 触发 effect（254–256）；`detectChannel` effect（199–238，**每次都实打实问后端一遍，不用「路径 + 渠道」的本地缓存短路**）；`checkGameRunning` 每 3 秒轮询（268–272）。
@@ -112,7 +114,7 @@
 `handleLocate` 走 `browseFolder` + `detectChannel`；`handleInstall` 分三路：无路径 → 选目录后检测（有缓存弹 `resume-install`，检测失败弹渠道选择）、有路径但未检测到渠道 → 弹渠道选择、已检测 → 缓存续传或直接安装；`handleChannelSelected` 并行 `scanInstallDir` + `getDiskSpace`，失败则退回缓存判断流程。
 
 **渠道切换（719–774, 2781–2901）**
-选择器（2781）→ `handleSwitchChannel` 记录目标 → 确认框（2861）→ `handleConfirmSwitch` 计算浮层位置、调用 `switchChannel`、成功后同步 `channel`/`detectedChannel`/localStorage 并 `checkStatus`，失败经 `addMessage` 发 `switch-error` 紧急消息。切换中主按钮点击触发 `cancelSwitch`。右上角渠道徽章对两个游戏都可点击（终末地与明日方舟统一走同一入口）。
+上方悬停胶囊内目标图标点击 → `handleSwitchChannel` 记录目标 → 确认框（2861）→ `handleConfirmSwitch` 计算浮层位置、调用 `switchChannel`、成功后同步 `channel`/`detectedChannel`/localStorage 并 `checkStatus`，失败经 `addMessage` 发 `switch-error` 紧急消息。切换中主按钮点击触发 `cancelSwitch`。功能按钮上方的渠道图标按钮在终末地下可点击打开切服对话框（明日方舟无换服入口，仅作图标指示）。
 
 **启动 / 停止（776–804, 973–976, 1256–1299）**
 `handleStart` → `startGame`（附带 `readDx11()`；启用时后端给游戏进程追加 `-force-d3d11`）。成功且带 `warning` 时提示 `launcher.launch_fallback_body`；失败时按 token 映射 `launcher.launch_err_*`。运行中点击主按钮：`launcher_skip_stop_confirm === "1"` 直接 `handleKill`，否则弹 `stop-game` 确认框（可勾选不再提示）。

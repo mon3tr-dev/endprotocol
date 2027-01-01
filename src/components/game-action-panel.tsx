@@ -94,7 +94,7 @@ import { SettingsDivider } from "@/components/ui/settings-row";
 import { ElapsedTime } from "@/components/ui/elapsed-time";
 import { useIsTouchPrimary } from "@/hooks/useMediaQuery";
 import { MorphIcon } from "morphicons/react";
-import { Images } from "lucide";
+import { Images, Server } from "lucide";
 import { PluginGameActionPanel } from "@/components/plugin-game-action-panel";
 import { getGame } from "@/plugins/gameRegistry";
 
@@ -127,6 +127,29 @@ const PILL_BASE =
 const PILL_INTERACTIVE =
   "lg-media-chip-interactive lg-glass-interactive cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed";
 const PILL_TEXT = "text-xs font-medium text-white/80";
+const ICON_PILL_SM =
+  "lg-media-chip inline-flex items-center justify-center h-8 w-8 rounded-full text-white/90 transition-all duration-200 shrink-0";
+
+const CHANNEL_ICON_SRC: Record<string, string> = {
+  official: "/channels/official.png",
+  bilibili: "/channels/bilibili.svg",
+  global: "/channels/global.png",
+  google_play: "/channels/google_play.svg",
+};
+
+function ChannelIconAvatar({ channel }: { channel: string }) {
+  const src = CHANNEL_ICON_SRC[channel];
+  if (!src) {
+    return (
+      <div className="w-8 h-8 rounded-full bg-primary/20 flex items-center justify-center shrink-0">
+        <span className="text-sm font-bold text-primary-text">
+          {CHANNEL_SHORT[channel]}
+        </span>
+      </div>
+    );
+  }
+  return <img src={src} alt="" className="w-8 h-8 rounded-lg shrink-0" />;
+}
 
 /** 目录占用错误（后端 `LOCKED_BY:进程名 (PID n)|…`）→ 可读正文；其余原样返回。
  *  模块级纯函数（不依赖组件状态，只接收现成的 `t`）：曾经是组件内的
@@ -521,9 +544,9 @@ function GameActionPanelInner({ game: pinnedGame }: GameActionPanelProps = {}) {
   const [scanOpen, setScanOpen] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [diskSpace, setDiskSpace] = useState<DiskSpace | null>(null);
-  const [switchOpen, setSwitchOpen] = useState(false);
   const [switchConfirmTarget, setSwitchConfirmTarget] =
     useState<GameChannel | null>(null);
+  const [channelHover, setChannelHover] = useState(false);
   const [verifySpeed, setVerifySpeed] = useState(0);
   /** 下载中按钮文案轮播的下标：0=进度 1=速度 2=剩余时间 */
   const [carouselIndex, setCarouselIndex] = useState(0);
@@ -1324,7 +1347,6 @@ function GameActionPanelInner({ game: pinnedGame }: GameActionPanelProps = {}) {
     async (targetChannel: GameChannel) => {
       if (!installPath || !detectedChannel || targetChannel === detectedChannel)
         return;
-      setSwitchOpen(false);
       setSwitchConfirmTarget(targetChannel);
     },
     [installPath, detectedChannel],
@@ -2400,67 +2422,126 @@ function GameActionPanelInner({ game: pinnedGame }: GameActionPanelProps = {}) {
 
   return (
     <>
-      {/* 右上角状态栏：服务器/渠道指示 + 截图图库入口
-          截图入口在终末地下**始终可见**（它不依赖游戏是否安装），渠道指示仍按
-          安装状态显隐；两个条件取并集决定这一列要不要渲染。 */}
-      {((installPath && (isInstalled || (detecting && !detectedChannel))) ||
-        game === "endfield") && (
-        <div className="absolute right-4 top-4 z-20 lg:right-8 lg:top-8 flex flex-col items-end gap-2">
-          {/* 服务器/渠道指示：终末地可点击切换渠道；明日方舟没有换服入口，只作指示 */}
-          {isInstalled && detectedChannel && CHANNEL_GAME[detectedChannel] === "endfield" && (
-            <button
-              type="button"
-              onClick={() => setSwitchOpen(true)}
-              disabled={switching || busyWithDownload}
-              className={`${PILL_BASE} ${PILL_INTERACTIVE} ${PILL_TEXT} gap-1.5 px-4`}
-            >
-              <div
-                className={`w-1.5 h-1.5 rounded-full ${switching ? "bg-yellow-400/60 animate-pulse" : "bg-emerald-400/80"}`}
-              />
-              <span>
-                {switching
-                  ? t("launcher.switching")
-                  : CHANNEL_LABELS[detectedChannel][lang]}
-              </span>
-            </button>
-          )}
+      {/* 渠道 + 截图纯图标入口：放在功能按钮行正上方，靠右对齐 */}
+      {(isInstalled && detectedChannel) || game === "endfield" ? (
+        <div className="mb-2 flex items-center justify-end gap-2">
+          {isInstalled &&
+            detectedChannel &&
+            CHANNEL_GAME[detectedChannel] === "endfield" && (() => {
+              const targets = switchableChannels(detectedChannel);
+              // 胶囊高 32px（左半圆圆心 x=16）；候选图标直径 24px（r=12），左内边距 16-12=4px 使两者圆心重合
+              const expandedWidth =
+                4 + targets.length * 24 + targets.length * 6 + 32;
+              return (
+                <div
+                  onMouseEnter={() => setChannelHover(true)}
+                  onMouseLeave={() => setChannelHover(false)}
+                  onFocus={() => setChannelHover(true)}
+                  onBlur={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                      setChannelHover(false);
+                    }
+                  }}
+                  className="lg-media-chip relative flex h-8 items-center justify-end overflow-hidden rounded-full transition-[width] duration-200"
+                  style={{ width: channelHover ? expandedWidth : 32 }}
+                >
+                  <div
+                    className="flex h-full shrink-0 items-center justify-end"
+                    style={{ width: expandedWidth, gap: 6, paddingLeft: 4 }}
+                  >
+                    {targets.map((ch) => (
+                      <button
+                        key={ch}
+                        type="button"
+                        onClick={() => handleSwitchChannel(ch)}
+                        disabled={switching || busyWithDownload}
+                        aria-label={CHANNEL_LABELS[ch]?.[lang] || ch}
+                        title={CHANNEL_LABELS[ch]?.[lang] || ch}
+                        tabIndex={channelHover ? 0 : -1}
+                        style={{
+                          opacity: channelHover ? 1 : 0,
+                          pointerEvents: channelHover ? "auto" : "none",
+                        }}
+                        className="block h-6 w-6 shrink-0 rounded-full overflow-hidden transition-[opacity,transform] duration-150 hover:scale-110 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        {CHANNEL_ICON_SRC[ch] ? (
+                          <img
+                            src={CHANNEL_ICON_SRC[ch]}
+                            alt=""
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <span className="flex h-full w-full items-center justify-center bg-primary/20 text-xs font-bold text-primary-text">
+                            {CHANNEL_SHORT[ch]}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                    <div
+                      title={
+                        switching
+                          ? t("launcher.switching")
+                          : CHANNEL_LABELS[detectedChannel]?.[lang] || detectedChannel
+                      }
+                      aria-label={
+                        switching
+                          ? t("launcher.switching")
+                          : CHANNEL_LABELS[detectedChannel]?.[lang] || detectedChannel
+                      }
+                      className="relative h-8 w-8 shrink-0"
+                    >
+                      {CHANNEL_ICON_SRC[detectedChannel] ? (
+                        <img
+                          src={CHANNEL_ICON_SRC[detectedChannel]}
+                          alt=""
+                          className="h-full w-full rounded-full object-cover"
+                        />
+                      ) : (
+                        <MorphIcon icon={Server} size={14} aria-hidden />
+                      )}
+                      {switching && (
+                        <span className="absolute bottom-0 right-0 h-2 w-2 rounded-full bg-yellow-400 ring-1 ring-black/40 animate-pulse" />
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
-          {/* 明日方舟：只显示渠道，不提供换服入口（渠道差异不在清单里，换服需要重装） */}
           {isInstalled &&
             detectedChannel &&
             CHANNEL_GAME[detectedChannel] === "arknights" && (
-              <div className={`${PILL_BASE} ${PILL_TEXT} gap-1.5 px-4`}>
-                <div className="w-1.5 h-1.5 rounded-full bg-emerald-400/80" />
-                <span>{CHANNEL_LABELS[detectedChannel][lang]}</span>
+              <div
+                title={CHANNEL_LABELS[detectedChannel]?.[lang] || detectedChannel}
+                aria-label={CHANNEL_LABELS[detectedChannel]?.[lang] || detectedChannel}
+                className={ICON_PILL_SM}
+              >
+                <MorphIcon icon={Server} size={14} aria-hidden />
               </div>
             )}
 
-          {/* 识别渠道中的指示（未识别出渠道时显示） */}
           {detecting && !detectedChannel && (
             <div
-              className={`${PILL_BASE} ${PILL_TEXT} gap-1.5 px-4 text-white/60`}
+              title={t("launcher.detecting_channel")}
+              className={ICON_PILL_SM}
             >
-              <div className="w-1.5 h-1.5 rounded-full bg-yellow-400/60 animate-pulse" />
-              <span>{t("launcher.detecting_channel")}</span>
+              <div className="h-2 w-2 rounded-full bg-yellow-400/80 animate-pulse" />
             </div>
           )}
 
-          {/* 截图图库入口：紧跟在渠道指示下方，与它同一条右对齐线。
-              图库本体挂在 game-page，这里只负责把按钮摆进这一列。 */}
           {game === "endfield" && (
             <button
               type="button"
               onClick={openScreenshotGallery}
               aria-label={t("launcher.screenshots.open_gallery")}
               title={t("launcher.screenshots.open_gallery")}
-              className={`${PILL_BASE} ${PILL_INTERACTIVE} ${PILL_TEXT} gap-1.5 px-4`}
+              className={`${ICON_PILL_SM} ${PILL_INTERACTIVE}`}
             >
-              <MorphIcon icon={Images} size={15} aria-hidden />
-              <span>{t("launcher.screenshots.open_gallery")}</span>
+              <MorphIcon icon={Images} size={14} aria-hidden />
             </button>
           )}
         </div>
-      )}
+      ) : null}
 
       <div
         className="relative flex flex-wrap items-center justify-end gap-2 lg:inline-flex lg:flex-nowrap"
@@ -3648,11 +3729,7 @@ function GameActionPanelInner({ game: pinnedGame }: GameActionPanelProps = {}) {
                             disabled={scanning}
                             className="flex items-center gap-3 p-3 rounded-lg lg-material-row border border-separator/50 hover:border-primary/50 hover:bg-primary/10 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                           >
-                            <div className="w-8 h-8 rounded-full bg-primary/20 flex items-center justify-center shrink-0">
-                              <span className="text-sm font-bold text-primary-text">
-                                {CHANNEL_SHORT[ch]}
-                              </span>
-                            </div>
+                            <ChannelIconAvatar channel={ch} />
                             <span className="text-sm font-medium text-foreground/80">
                               {CHANNEL_LABELS[ch]?.[lang] || ch}
                             </span>
@@ -3892,80 +3969,6 @@ function GameActionPanelInner({ game: pinnedGame }: GameActionPanelProps = {}) {
                     }}
                   >
                     {t("launcher.confirm_preload_btn")}
-                  </GlassButton>
-                </GlassAlertDialog.Footer>
-              </GlassAlertDialog.Dialog>
-            </GlassAlertDialog.Container>
-          </GlassAlertDialog.Backdrop>
-        </GlassAlertDialog>
-      )}
-
-      {/* Channel Switch Dialog - Channel Picker */}
-      {switchOpen && detectedChannel && (
-        <GlassAlertDialog
-          isOpen
-          onOpenChange={(o) => {
-            if (!o) setSwitchOpen(false);
-          }}
-        >
-          <GlassAlertDialog.Backdrop className="z-[300]">
-            <GlassAlertDialog.Container>
-              <GlassAlertDialog.Dialog className="sm:max-w-[400px]">
-                <GlassAlertDialog.CloseTrigger />
-                <GlassAlertDialog.Header>
-                  <GlassAlertDialog.Icon status="info" />
-                  <GlassAlertDialog.Heading>
-                    {t("launcher.switch_channel_title")}
-                  </GlassAlertDialog.Heading>
-                </GlassAlertDialog.Header>
-                <GlassAlertDialog.Body>
-                  <p className="text-sm text-muted mb-4">
-                    {t("launcher.switch_channel_desc")}
-                  </p>
-                  <div className="flex flex-col gap-2">
-                    {switchableChannels(detectedChannel).map((ch) => (
-                      <button
-                        key={ch}
-                        type="button"
-                        onClick={() => handleSwitchChannel(ch)}
-                        disabled={ch === detectedChannel}
-                        className={`flex items-center gap-3 p-3 rounded-lg border transition-all cursor-pointer disabled:cursor-not-allowed ${
-                          ch === detectedChannel
-                            ? "lg-material-row border-primary/50 bg-primary/10 opacity-60"
-                            : "lg-material-row border border-separator/50 hover:border-primary/50 hover:bg-primary/10"
-                        }`}
-                      >
-                        <div
-                          className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
-                            ch === detectedChannel
-                              ? "bg-primary/30"
-                              : "bg-primary/20"
-                          }`}
-                        >
-                          <span className="text-sm font-bold text-primary-text">
-                            {CHANNEL_SHORT[ch]}
-                          </span>
-                        </div>
-                        <div className="flex flex-col items-start">
-                          <span className="text-sm font-medium text-foreground/80">
-                            {CHANNEL_LABELS[ch]?.[lang] || ch}
-                          </span>
-                          {ch === detectedChannel && (
-                            <span className="text-[11px] text-primary-text">
-                              {t("launcher.current_channel")}
-                            </span>
-                          )}
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </GlassAlertDialog.Body>
-                <GlassAlertDialog.Footer>
-                  <GlassButton
-                    variant="tertiary"
-                    onPress={() => setSwitchOpen(false)}
-                  >
-                    {t("launcher.cancel")}
                   </GlassButton>
                 </GlassAlertDialog.Footer>
               </GlassAlertDialog.Dialog>
