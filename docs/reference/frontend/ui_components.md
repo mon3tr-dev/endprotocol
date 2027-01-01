@@ -27,6 +27,7 @@
 | `nextEntry` | 约 943 | `videoQueue[queueIndex + 1]`：上滑手势的目标。没有它时手势**不启用**（滑到一半去等接口只能弹回来） |
 | `swipe` | 约 956 | `useFeedSwipeAdvance({enabled, onAdvance})`。`enabled = canAutoAdvance && nextEntry && !commentsOpen`；`onAdvance` 复用 `advanceRef`，与「播完自动切」走同一条路径 |
 | `EntryPatch` | 约 42 | `{like?, collect?, commentDelta?}`：详情视图 → 列表的回写通道 |
+| `postImageUrls` / `handleDownloadAllImages` | `FeedDetailView` 内 `galleryImages` 之后 | 汇总图集 `imageList` 与正文 `paragraphs` 内嵌图片块的 `image.url` 并按 URL 去重；按钮在舞台右下角单图下载钮左侧（仅非视频帖且 `postImageUrls.length > 1` 时渲染），调 `downloadImagesBatchToFolder`（后端再按文件名去重并跳过磁盘同名文件），结果经 `addMessage` 汇总（含「打开所在文件夹」动作），全失败走 `pushGlobalAlert` |
 | `stageBackdrop` | 约 1174 | 舞台 mica 底色的 `--stage-*` 变量，由 `useStageBackdrop` 按**第一项媒体**（图或视频封面）算出。铺在**包住顶栏与舞台的那层 div**（约 1329）上，而不是只铺舞台 —— 视频帖的悬浮顶栏与浮层互动数字是舞台的**兄弟节点**，变量铺在舞台上它们读不到，会回落到 `:root` 的浅色兜底，表现就是「视频播放时顶部一条白色渐变条」。舞台那一层（约 1449）仍写一份，值相同。视频帖传 `forceDark` |
 | `FeedInfoPanel.paragraphs` / `.onOpenLink` | 约 282 / 317 | 正文/热评/评论列表统一走 `FeedRichParagraphs`（`feed-rich-text.tsx`），每段是 `FeedInlineRun[][]`，由 `documentRuns` / `commentBodyRuns` 产出；三处渲染都带上 `onOpenLink`（正文约 513、热评约 644、评论约 735）。**只有正文卡带 `collapsible={bodyCollapsible}`**（约 516）——非文字帖超长折叠为约 8 行并给「展开全文 / 收起全文」，文字帖（`viewKind=3`）一律不折叠；热评与评论列表保持全文 |
 

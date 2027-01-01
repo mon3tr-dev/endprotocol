@@ -1502,7 +1502,11 @@
     "downloaded": "已下载",
     "download_saved_title": "图片已保存",
     "download_open_folder": "打开所在文件夹",
-    "download_failed": "下载失败：{{message}}"
+    "download_failed": "下载失败：{{message}}",
+    "download_all_images": "下载全部 ({{count}})",
+    "download_all_title": "批量下载完成",
+    "download_all_summary": "已下载 {{downloaded}} 张，跳过重复 {{skipped}} 张，失败 {{failed}} 张",
+    "download_all_failed": "全部下载失败（{{count}} 张）"
   },
   "image_viewer": {
     "zoom_in": "放大 (+)",

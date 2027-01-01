@@ -317,6 +317,7 @@ pub fn run() {
             commands::image::get_image_cache_dir,
             commands::image::download_image,
             commands::image::download_feed_image,
+            commands::image::download_feed_images,
             commands::image::get_feed_download_dir,
             commands::image::pick_feed_download_dir,
             commands::image::get_backgrounds_dir,

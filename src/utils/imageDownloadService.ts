@@ -18,6 +18,17 @@ export interface DownloadedImage {
   directory: string;
 }
 
+export interface BatchDownloadSummary {
+  downloaded: number;
+  skipped: number;
+  failed: number;
+  directory: string;
+}
+
+export type DownloadImagesResult =
+  | ({ ok: true } & BatchDownloadSummary)
+  | { ok: false; message: string };
+
 export type DownloadImageResult =
   | ({ ok: true } & DownloadedImage)
   | { ok: false; message: string };
@@ -68,6 +79,33 @@ export async function downloadImageToFolder(url: string): Promise<DownloadImageR
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     logger.warn(`Failed to download image '${trimmed}': ${message}`, "ImageDownload");
+    return { ok: false, message };
+  }
+}
+
+/**
+ * 批量下载一帖的原图：后端按文件名去重（同批重名或目标目录已有同名文件都跳过）。
+ */
+export async function downloadImagesBatchToFolder(urls: string[]): Promise<DownloadImagesResult> {
+  const cleaned = Array.from(new Set(urls.map((url) => url.trim()).filter(Boolean)));
+  if (!cleaned.length) return { ok: false, message: "Empty image URL list" };
+  try {
+    const result = await invoke<{
+      downloaded: DownloadedImage[];
+      skipped: number;
+      failed: string[];
+      directory: string;
+    }>("download_feed_images", { urls: cleaned });
+    return {
+      ok: true,
+      downloaded: result.downloaded.length,
+      skipped: result.skipped,
+      failed: result.failed.length,
+      directory: result.directory,
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    logger.warn(`Failed to batch download images: ${message}`, "ImageDownload");
     return { ok: false, message };
   }
 }

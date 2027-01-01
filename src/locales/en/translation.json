@@ -1502,7 +1502,11 @@
     "downloaded": "Downloaded",
     "download_saved_title": "Image saved",
     "download_open_folder": "Open folder",
-    "download_failed": "Download failed: {{message}}"
+    "download_failed": "Download failed: {{message}}",
+    "download_all_images": "Download all ({{count}})",
+    "download_all_title": "Batch download finished",
+    "download_all_summary": "Downloaded {{downloaded}}, skipped {{skipped}} duplicates, failed {{failed}}",
+    "download_all_failed": "All downloads failed ({{count}})"
   },
   "image_viewer": {
     "zoom_in": "Zoom in (+)",

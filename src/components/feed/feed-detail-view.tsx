@@ -14,7 +14,11 @@ import { ImageViewer } from "@/components/ui/image-viewer";
 import { LoadingBlock } from "@/components/ui/loading-block";
 import { MediaPager } from "@/components/ui/media-pager";
 import { RemoteThumb } from "@/components/ui/remote-thumb";
-import { ChevronLeftIcon, CommentIcon } from "@/components/ui/app-icon";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { ChevronLeftIcon, CommentIcon, DownloadIcon, LoadingIcon } from "@/components/ui/app-icon";
+import { pushGlobalAlert } from "@/components/ui/global-alert";
+import { addMessage } from "@/utils/messageStore";
+import { downloadImagesBatchToFolder } from "@/utils/imageDownloadService";
 import { FeedViewHeader } from "@/components/feed/feed-view-header";
 import { FeedRichParagraphs } from "@/components/feed/feed-rich-text";
 import { FeedCommentImages } from "@/components/feed/feed-comment-images";
@@ -1631,6 +1635,67 @@ export function FeedDetailView({
     [gallerySourceImages, sourceItem?.videoList],
   );
 
+  /** 本帖可下载的原图地址：图集 + 正文内嵌图片块（按 URL 初筛，后端再按文件名去重） */
+  const postImageUrls = useMemo(() => {
+    const urls: string[] = [];
+    for (const image of gallerySourceImages ?? []) {
+      if (image.url) urls.push(image.url);
+    }
+    for (const paragraph of paragraphs) {
+      for (const run of paragraph) {
+        if (run.kind === "image" && run.image?.url) urls.push(run.image.url);
+      }
+    }
+    return Array.from(new Set(urls));
+  }, [gallerySourceImages, paragraphs]);
+
+  const [downloadingAllImages, setDownloadingAllImages] = useState(false);
+  const handleDownloadAllImages = useCallback(async () => {
+    if (downloadingAllImages || !postImageUrls.length) return;
+    setDownloadingAllImages(true);
+    try {
+      const result = await downloadImagesBatchToFolder(postImageUrls);
+      if (!result.ok) {
+        pushGlobalAlert(
+          "danger",
+          t("media_feed_page.download_failed", { message: result.message }),
+        );
+        return;
+      }
+      if (result.downloaded === 0 && result.failed > 0) {
+        pushGlobalAlert(
+          "danger",
+          t("media_feed_page.download_all_failed", { count: result.failed }),
+        );
+        return;
+      }
+      addMessage({
+        type: result.failed > 0 ? "warn" : "info",
+        title: t("media_feed_page.download_all_title"),
+        body: `${t("media_feed_page.download_all_summary", {
+          downloaded: result.downloaded,
+          skipped: result.skipped,
+          failed: result.failed,
+        })}\n${result.directory}`,
+        actions: [
+          {
+            label: t("media_feed_page.download_open_folder"),
+            variant: "secondary",
+            onClick: async () => {
+              try {
+                await revealItemInDir(result.directory);
+              } catch (error) {
+                logError(`Failed to reveal ${result.directory}`, error);
+              }
+            },
+          },
+        ],
+      });
+    } finally {
+      setDownloadingAllImages(false);
+    }
+  }, [downloadingAllImages, postImageUrls, t]);
+
   /** 第一条视频在序列里的位置；视频帖打开时直接落在这里 */
   const videoIndex = useMemo(() => {
     const idx = mediaItems.findIndex((item) => item.kind === "video");
@@ -2041,9 +2106,30 @@ export function FeedDetailView({
                    * 快速下载：浮在当前图片右下角（避开右上角的页码徽标与底部居中的圆点）。
                    * 背景透明的纯图标，点击直接保存原图到设置里指定的文件夹。
                    */}
-                  {!isVideo && stageImage ? (
-                    <div className="absolute bottom-2 right-2 z-[2]">
-                      <ImageDownloadButton url={stageImage.url} />
+                  {!isVideo && (stageImage || postImageUrls.length > 1) ? (
+                    <div className="absolute bottom-2 right-2 z-[2] flex items-center gap-1.5">
+                      {postImageUrls.length > 1 ? (
+                        <button
+                          type="button"
+                          disabled={downloadingAllImages}
+                          onClick={() => void handleDownloadAllImages()}
+                          className="inline-flex h-8 items-center gap-1 rounded-full bg-[color:var(--stage-arrow-bg)] px-2.5 text-xs font-medium text-[color:var(--stage-fg-soft)] transition-colors hover:bg-[color:var(--stage-arrow-bg-hover)] hover:text-[color:var(--stage-fg)] disabled:opacity-60"
+                        >
+                          {downloadingAllImages ? (
+                            <LoadingIcon size={14} className="animate-spin" />
+                          ) : (
+                            <DownloadIcon size={14} />
+                          )}
+                          <span>
+                            {downloadingAllImages
+                              ? t("media_feed_page.downloading")
+                              : t("media_feed_page.download_all_images", {
+                                  count: postImageUrls.length,
+                                })}
+                          </span>
+                        </button>
+                      ) : null}
+                      {stageImage ? <ImageDownloadButton url={stageImage.url} /> : null}
                     </div>
                   ) : null}
 

@@ -717,6 +717,13 @@
 - 返回：`Result<String, String>`（本地文件路径）
 - 逻辑：① 空 URL 报错；② `file://` / `http://asset.localhost` 开头视为已本地化直接返回；③ `extract_filename_from_url` 去查询串取最后一段路径作文件名；④ `sub_dir` 为空时先 `resolve_url_subdir(&url)`（URL 注册表）定子目录，未命中则遍历 `all_sub_dir_names()` 扫描已有缓存命中即返回，仍无则回退 `misc`；⑤ `fs::create_dir_all` 建目录，文件已存在直接返回；⑥ 用 `reqwest` + `capture::send` GET（带 `Referer: https://game.skland.com/`）下载、写盘、返回路径。
 
+### `download_feed_images`
+- 位置：image.rs:585（async）
+- 参数：`state: State<Arc<Mutex<ConfigService>>>, urls: Vec<String>`
+- 返回：`Result<FeedBatchImageDownload, String>`（`{ downloaded: FeedImageDownload[], skipped: number, failed: string[], directory }`，camelCase）
+- 逻辑：与 `download_feed_image` 同一配置目录与请求链（`feed_download_file_name` / `fetch_feed_image_bytes` 两个共用 helper）；**按文件名去重（忽略大小写）**——同批重名或目标目录已存在同名文件一律计入 `skipped` 跳过，不追加 ` (1)` 后缀；并发上限 4（`futures_util::stream::buffer_unordered(4)`），单张失败记入 `failed` 不影响其余，结果按入参顺序排列。
+- 调用方：`src/utils/imageDownloadService.ts` 的 `downloadImagesBatchToFolder` → `feed-detail-view.tsx` 舞台右下角「下载全部」按钮。
+
 ### `download_feed_image` / `get_feed_download_dir` / `pick_feed_download_dir`
 - 位置：image.rs（`download_feed_image` async；另两个同步）
 - 参数：`download_feed_image(state: State<Arc<Mutex<ConfigService>>>, url: String)`；其余无参（`pick_feed_download_dir` 在桌面端用 rfd 原生目录选择框，移动端 stub 报错）

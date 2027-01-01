@@ -337,6 +337,15 @@ pub struct FeedImageDownload {
     directory: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeedBatchImageDownload {
+    downloaded: Vec<FeedImageDownload>,
+    skipped: usize,
+    failed: Vec<String>,
+    directory: String,
+}
+
 /// Feed 图片下载的默认文件夹：`图片/EndProtocol/Feed`。
 ///
 /// 桌面端走系统图片目录（`dirs::picture_dir()`，Windows 上是 `%USERPROFILE%\Pictures`）；
@@ -460,6 +469,43 @@ fn unique_download_path(directory: &Path, file_name: &str) -> PathBuf {
     directory.join(fallback)
 }
 
+fn feed_download_file_name(url: &str, fallback_seed: &str) -> String {
+    let raw_name = extract_filename_from_url(url)
+        .and_then(|name| sanitize_download_file_name(&name))
+        .unwrap_or_else(|| format!("feed_image_{fallback_seed}.webp"));
+    if Path::new(&raw_name).extension().is_some() {
+        raw_name
+    } else {
+        format!("{raw_name}.webp")
+    }
+}
+
+async fn fetch_feed_image_bytes(
+    client: &reqwest::Client,
+    url: &str,
+) -> Result<Vec<u8>, String> {
+    let response = capture::send(
+        client,
+        client
+            .get(url)
+            .header("Referer", "https://game.skland.com/"),
+    )
+    .await
+    .map_err(|error| format!("Failed to download image: {}", error))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("Image server returned HTTP {}", status.as_u16()));
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|error| format!("Failed to read image response: {}", error))?;
+    if bytes.is_empty() {
+        return Err("Downloaded image is empty".to_string());
+    }
+    Ok(bytes.to_vec())
+}
+
 /// 下载 Feed 图片原图到指定文件夹。
 ///
 /// 与 [`download_image`] 的区别：这里**不写图片缓存目录**，而是按用户配置
@@ -486,22 +532,12 @@ pub async fn download_feed_image(
         msg
     })?;
 
-    let raw_name = extract_filename_from_url(&url)
-        .and_then(|name| sanitize_download_file_name(&name))
-        .unwrap_or_else(|| {
-            format!(
-                "feed_image_{}.webp",
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map(|duration| duration.as_millis())
-                    .unwrap_or(0)
-            )
-        });
-    let file_name = if Path::new(&raw_name).extension().is_some() {
-        raw_name
-    } else {
-        format!("{raw_name}.webp")
-    };
+    let seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or(0)
+        .to_string();
+    let file_name = feed_download_file_name(&url, &seed);
 
     log_info!(
         "[download_feed_image] Downloading {} -> {}",
@@ -509,34 +545,10 @@ pub async fn download_feed_image(
         directory.join(&file_name).display()
     );
     let client = crate::utils::http_client::create_client();
-    let response = capture::send(
-        &client,
-        client
-            .get(&url)
-            .header("Referer", "https://game.skland.com/"),
-    )
-    .await
-    .map_err(|error| {
-        let msg = format!("Failed to download image: {}", error);
+    let bytes = fetch_feed_image_bytes(&client, &url).await.map_err(|msg| {
         log_warn!("[download_feed_image] {}", msg);
         msg
     })?;
-
-    let status = response.status();
-    if !status.is_success() {
-        let msg = format!("Image server returned HTTP {}", status.as_u16());
-        log_warn!("[download_feed_image] {}", msg);
-        return Err(msg);
-    }
-
-    let bytes = response.bytes().await.map_err(|error| {
-        let msg = format!("Failed to read image response: {}", error);
-        log_warn!("[download_feed_image] {}", msg);
-        msg
-    })?;
-    if bytes.is_empty() {
-        return Err("Downloaded image is empty".to_string());
-    }
 
     let destination = unique_download_path(&directory, &file_name);
     fs::write(&destination, &bytes).map_err(|error| {
@@ -563,6 +575,102 @@ pub async fn download_feed_image(
     Ok(FeedImageDownload {
         path,
         file_name: saved_name,
+        directory: directory.to_string_lossy().to_string(),
+    })
+}
+
+/// 一键下载一帖的全部原图：同批重名（忽略大小写）或目标目录已有同名文件时跳过，
+/// 不加 ` (1)` 后缀重复落盘。并发限制为 4，单张失败不影响其余图片。
+#[tauri::command]
+pub async fn download_feed_images(
+    state: State<'_, Arc<Mutex<ConfigService>>>,
+    urls: Vec<String>,
+) -> Result<FeedBatchImageDownload, String> {
+    use futures_util::stream::{self, StreamExt};
+
+    let directory = configured_feed_download_dir(&state)?;
+    fs::create_dir_all(&directory).map_err(|error| {
+        let msg = format!(
+            "Failed to create download directory '{}': {}",
+            directory.display(),
+            error
+        );
+        log_warn!("[download_feed_images] {}", msg);
+        msg
+    })?;
+
+    let mut seen = std::collections::HashSet::new();
+    let mut skipped = 0usize;
+    let mut pending: Vec<(usize, String, String)> = Vec::new();
+    for (index, raw_url) in urls.into_iter().enumerate() {
+        let url = raw_url.trim().to_string();
+        if !(url.starts_with("https://") || url.starts_with("http://")) {
+            skipped += 1;
+            continue;
+        }
+        let file_name = feed_download_file_name(&url, &format!("{}_{}", SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0), index));
+        if !seen.insert(file_name.to_lowercase()) || directory.join(&file_name).exists() {
+            skipped += 1;
+            continue;
+        }
+        pending.push((index, url, file_name));
+    }
+
+    let dir_for_tasks = directory.clone();
+    let mut outcomes: Vec<(usize, Result<FeedImageDownload, String>)> = stream::iter(
+        pending.into_iter().map(|(index, url, file_name)| {
+            let dir = dir_for_tasks.clone();
+            async move {
+                let result = async {
+                    let client = crate::utils::http_client::create_client();
+                    let bytes = fetch_feed_image_bytes(&client, &url).await?;
+                    let destination = dir.join(&file_name);
+                    fs::write(&destination, &bytes).map_err(|error| {
+                        format!(
+                            "Failed to save image to '{}': {}",
+                            destination.display(),
+                            error
+                        )
+                    })?;
+                    Ok(FeedImageDownload {
+                        path: destination.to_string_lossy().to_string(),
+                        file_name: file_name.clone(),
+                        directory: dir.to_string_lossy().to_string(),
+                    })
+                }
+                .await;
+                (index, result)
+            }
+        }),
+    )
+    .buffer_unordered(4)
+    .collect()
+    .await;
+
+    outcomes.sort_by_key(|(index, _)| *index);
+    let mut downloaded = Vec::new();
+    let mut failed = Vec::new();
+    for (_, outcome) in outcomes {
+        match outcome {
+            Ok(item) => downloaded.push(item),
+            Err(message) => {
+                log_warn!("[download_feed_images] {}", message);
+                failed.push(message);
+            }
+        }
+    }
+
+    log_info!(
+        "[download_feed_images] Saved {} images, skipped {}, failed {} -> {}",
+        downloaded.len(),
+        skipped,
+        failed.len(),
+        directory.display()
+    );
+    Ok(FeedBatchImageDownload {
+        downloaded,
+        skipped,
+        failed,
         directory: directory.to_string_lossy().to_string(),
     })
 }

@@ -1,6 +1,6 @@
 # IPC 命令索引（前端 invoke ↔ 后端定义）
 
-> 由脚本扫描 `#[tauri::command]` 与前端 `invoke('...')` 自动生成。共 235 个后端命令，其中 193 个在前端有调用；42 个未见前端调用。行号基于当前工作区版本。
+> 由脚本扫描 `#[tauri::command]` 与前端 `invoke('...')` 自动生成。共 236 个后端命令，其中 194 个在前端有调用；42 个未见前端调用。行号基于当前工作区版本。
 
 > 注：`browser_go_back` / `browser_go_forward` / `browser_reload` / `browser_navigate` / `browser_eval` / `browser_current_url` 经 `src/utils/browserViewService.ts` 的私有 `run(command, args)` 动态调用（`invoke(command, …)`，命令名不是字面量），脚本的字面量正则扫不到，已人工补录；`browser_set_skland_session` 的调用方是 `src/utils/sklandWebAuthService.ts`。
 
@@ -57,7 +57,8 @@
 | `do_attendance` | [src-tauri/src/commands/attendance.rs:183](backend/commands.md) | — |
 | `do_batch_attendance` | [src-tauri/src/commands/arknights.rs:119](backend/commands.md) | [src/utils/attendanceService.ts](../../src/utils/attendanceService.ts) |
 | `download_android_apk` | [src-tauri/src/commands/updater.rs:482](backend/commands.md) | [src/utils/updateService.ts](../../src/utils/updateService.ts) |
-| `download_feed_image` | [src-tauri/src/commands/image.rs:469](backend/commands.md) | [src/utils/imageDownloadService.ts](../../src/utils/imageDownloadService.ts) |
+| `download_feed_image` | [src-tauri/src/commands/image.rs:515](backend/commands.md) | [src/utils/imageDownloadService.ts](../../src/utils/imageDownloadService.ts) |
+| `download_feed_images` | [src-tauri/src/commands/image.rs:585](backend/commands.md) | [src/utils/imageDownloadService.ts](../../src/utils/imageDownloadService.ts) |
 | `download_file` | [src-tauri/src/commands/updater.rs:365](backend/commands.md) | — |
 | `download_image` | [src-tauri/src/commands/image.rs:218](backend/commands.md) | [src/components/cards/character-list/char-select-modal.tsx](../../src/components/cards/character-list/char-select-modal.tsx)<br>[src/utils/imageCacheManager.ts](../../src/utils/imageCacheManager.ts) |
 | `export_diagnostics` | [src-tauri/src/commands/diagnostics.rs:15](backend/commands.md) | [src/utils/diagnostics.ts](../../src/utils/diagnostics.ts) |
