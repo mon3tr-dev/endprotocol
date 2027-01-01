@@ -334,6 +334,16 @@ Applies to every repo in this workspace: `endprotocol`, `endprotocol-cloud`, `en
 
 ---
 
+## 10.6 Linear Planning Workflow (Conditional)
+
+Applies when Linear MCP tools are configured and available in the current session:
+
+- **Before implementation**: create or update a Linear issue with the implementation plan (scope, key steps, verification approach) and set it to an in-progress state; link or reference any existing GitHub issue.
+- **During / after implementation**: keep the issue updated as scope changes, and once work is complete and verified, post a summary comment (what changed, verification results, commit hash) and move the issue to the appropriate completed/review state.
+- **Fallback**: if Linear MCP is not configured or unavailable, skip this workflow silently — never block implementation on Linear access.
+
+---
+
 ## Agent skills
 
 ### Issue tracker
