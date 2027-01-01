@@ -429,6 +429,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 | `loadMoreRef` | media-feed.tsx:1350 | 指向最新 `loadMore` |
 | `handleVideoQueueExhausted` | media-feed.tsx:1454 | 连播队列到底后再拉视频流并并入主列表 |
 | `handlePostLoadNext` / `postNextLoading` | `replaceTopEntry` 之后 | 详情顶栏「下一篇」在已加载到底时的动态加载：调 `loadMoreRef.current(true, 10)` 拉 10 条新内容（`loadMore` 现返回去重后的新条目数组），有结果则 `replaceTopEntry(fresh[0])` 直接切过去 |
+| `handleFabRefresh` | media-feed.tsx:1667 | 右下角刷新 FAB（帖子流有内容时显示，宽屏唯一显式刷新入口）：先归零滚动容器 `scrollTop` 再走 `loadFirstPage` 换新会话 —— 回顶与刷新一体，避免新列表到达时 `scrollTop` 被夹在半截；`loading` 期间图标 `lg-spin` 自转。窄屏位置在底部导航上方（`narrow:bottom-[calc(5.5rem_+_var(--safe-area-bottom))]`）。与下拉刷新共用同一条 `loadFirstPage` 链路，i18n 复用 `media_feed_page.refresh` |
 | `FeedView`（`@/types/feed`）/ `viewStack` | media-feed.tsx:68 / 557 | 内容视图栈：空栈 = 首页帖子流，栈顶 = 当前视图；详情交叉淡出由 `closingDetail` / `isDetailCrossfading`（:566）控制 |
 | `unreadSeqRef` / `unreadOwnerRef` | media-feed.tsx:605 / 612 | 未读角标会话栅栏 / 所属账户（与 `sessionSeqRef` 分开） |
 | `refreshUnread` | media-feed.tsx:819 | 拉未读角标（用 `unreadTotalCount(count)`，带会话栅栏，窄屏首页快捷铃铛复用同一 `unreadTotal`） |

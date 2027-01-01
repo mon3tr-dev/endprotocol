@@ -1647,6 +1647,30 @@ export default function MediaFeedPage() {
     }
   }, [hasMore, postNextLoading, replaceTopEntry]);
 
+  /**
+   * 右下角刷新 FAB：一键「回到顶部 + 强制刷新」。
+   *
+   * # 为什么先回顶再刷新
+   *
+   * `loadFirstPage` 换新会话后整份列表会被替换，旧滚动位置对新内容没有意义
+   * （它自己也会把 `feedScrollRef` 清成 `null`）。如果用户滚到很深的位置才点
+   * 刷新，新列表到达时虚拟列表按新内容重新布局，`scrollTop` 会被夹到一个
+   * 不可预测的中间位置 —— 看起来像「刷新完落在了半截」。先把滚动容器归零，
+   * 新内容到达时自然从最上方开始展示，语义与官方客户端的刷新 FAB 一致。
+   *
+   * # 与下拉刷新的关系
+   *
+   * 下拉刷新只在 `scrollTop === 0` 时识别（触摸手势，窄屏专属）；这个 FAB 是
+   * 宽屏唯一的显式刷新入口（滚在深处时无需先滚回顶部），两者都走
+   * `loadFirstPage` —— 同一条「换新会话 listId」的链路，不引入第二套刷新逻辑。
+   */
+  const handleFabRefresh = useCallback(() => {
+    if (loading) return;
+    const scroller = feedScrollerRef.current;
+    if (scroller) scroller.scrollTop = 0;
+    void loadFirstPage(gameId, userId);
+  }, [gameId, loading, loadFirstPage, userId]);
+
   if (accounts.length === 0) {
     return (
       <div className="flex flex-col pb-28 wide:pb-8 narrow:px-4 narrow:pt-[calc(var(--safe-area-top)_+_1rem)]">
@@ -2258,6 +2282,27 @@ export default function MediaFeedPage() {
         </div>
       )}
       </div>
+
+      {/*
+       * 右下角刷新 FAB：滚在帖子流深处时唯一的显式刷新入口。
+       * 只在首页帖子流（`homeStream` 仅在无内容视图时挂载）且有内容时出现；
+       * 点击先归零滚动容器再走 `loadFirstPage` 换新会话（见 handleFabRefresh）。
+       * 刷新进行中（`loading` 且列表未被清空）图标自转给出反馈；`lg-material`
+       * 圆钮内只有图标、无 blur 子件，不违反玻璃嵌套约束。
+       */}
+      {entries.length > 0 ? (
+        <button
+          type="button"
+          aria-label={t("media_feed_page.refresh")}
+          title={t("media_feed_page.refresh")}
+          onClick={handleFabRefresh}
+          className="lg-material lg-glass-interactive absolute bottom-5 right-5 z-20 flex h-12 w-12 items-center justify-center rounded-full text-foreground shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 narrow:bottom-[calc(5.5rem_+_var(--safe-area-bottom))] narrow:right-4"
+        >
+          <RefreshIcon
+            className={`h-5 w-5 ${loading ? "lg-spin text-primary" : ""}`}
+          />
+        </button>
+      ) : null}
       </section>
     </div>
   );
