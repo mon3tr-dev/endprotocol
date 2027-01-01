@@ -114,7 +114,7 @@ export default {
   "entry": "main.js",
   "icon": "icon.svg",
   "update": {
-    "url": "https://github.com/mon3tr-dev/endprotocol-plugin-cloud/releases/latest/download/update.json",
+    "url": "https://updates.msk-network.cn/plugins/my-builtin/update.json",
     "auto": true,
     "intervalHours": 24
   }
@@ -275,7 +275,7 @@ ctx.registerSlot({
 - 下载与校验由 Rust 后端完成（`plugin_install_url`，复用全局代理），成功后自动热重载；失败会以消息中心警告提示，不会破坏当前已安装版本。
 - 若 `update.auto` 为 `false`，检查到新版本只展示「可更新」徽标和更新按钮，由用户手动确认。
 - **内置插件更新**：同样通过 `update.url` 检查与自动更新；更新包会安装到 `<app_data_dir>/plugins/<id>/` 作为**覆盖包**，其优先级高于随安装包分发的版本，但仅当 `id` 在随包内置索引中存在时才被识别为内置插件覆盖（不能伪造新内置 id）。在插件管理页点击「移除更新覆盖」会删除覆盖包并恢复随包版本，已启用的插件会自动重载为内置版本；未覆盖时 `uninstallPluginById` 对内建插件为空操作。
-- 内置插件发布侧可复制 `template/plugin-release.yml` 到插件仓库 `.github/workflows/release.yml`：推送与 `plugin.json` 版本一致的 `v*` tag（或手动触发）后自动构建、打包 `dist` 内容为 `<id>-<version>.zip`、计算 SHA-256，并发布含 `update.json` 的 GitHub Release；`update.url` 指向 `.../releases/latest/download/update.json` 即可被应用内更新器识别。当前 cloud 插件已按此部署 `.github/workflows/release.yml`。
+- 内置插件发布侧可复制 `template/plugin-release.yml` 到插件仓库 `.github/workflows/release.yml`：推送 `v*` tag（版本号从 tag 推导，工作流回写 `plugin.json` / `package.json`；不提供手动触发，重跑用 Actions 的 "Re-run jobs"）后自动构建、打包 `dist` 内容为 `<id>-<version>.zip`、计算 SHA-256，并发布含 `update.json`（`id` / `version` / `zipUrl` / `sha256` / `changelog` / `publishedAt`）的 GitHub Release（只保留最新一个）。管理控制台随后把最新 Release 镜像到 `https://updates.msk-network.cn/plugins/<id>/`（重写 `update.json` 的 `zipUrl` 指向镜像并清理旧镜像）；`update.url` 指向该镜像地址即可被应用内更新器识别（也可继续用 `.../releases/latest/download/update.json`）。当前 cloud 插件的 `update.url` 已指向镜像 `https://updates.msk-network.cn/plugins/cloud/update.json`（子模块 `plugins/cloud` 的 `plugin.json`）。
 - 安全提示：**每次**通过「从文件夹安装」或「从压缩包安装」添加第三方插件前，应用都会弹出风险警告，说明第三方插件不受官方监管与审核、需自行承担可能的后果，用户确认后才会继续。
 
 ### 3.6 权限沙箱与逐项授权
