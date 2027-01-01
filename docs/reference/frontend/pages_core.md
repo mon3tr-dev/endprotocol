@@ -150,24 +150,25 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 **职责**：全屏页面外壳（当前仅 `/marketplace` 插件市场页使用）。与 `DashboardLayout` 平级的独立前台：**不渲染**应用侧边栏、移动端底部导航与页面内边距，整窗空间交给页面自身布局（对标 Qoder 的全屏插件市场）。
 
 **保留的窗口级能力**（脱离 `DashboardLayout` 后必须自带）：
-- 背景三层：`dashboard-background` / `frost-main`（不挂 `frost-with-sidebar`）/ `dashboard-veil`，与数据模式同源；
+- 背景三层：`dashboard-background` / `frost-main`（传入 `frostSidebarWidth` 时改挂 `frost-with-sidebar` 并写入 `--frost-sidebar-w`，侧栏那半条横向磨砂才生效）/ `dashboard-veil`，与数据模式同源；
 - 桌面端 `CustomTitlebar`（`wide:` 显示，保留窗口拖拽区与窗口控制按钮；窄屏走 `main` 的 `narrow:pt-[var(--safe-area-top)]` 让开状态栏）；
 - `Suspense` 懒加载兜底（`GlassProgressCircle`，与页面自身加载态同款——原先由 `DashboardLayout` 提供）；
 - `<InAppBrowser />`（页面内 `openInAppBrowser` 的唯一挂载点必须存在，否则点了网页版没有反应）。
 
-**导出**：`export default function FullscreenLayout`（默认导出，props `{ children: React.ReactNode }`）。
+**导出**：`export default function FullscreenLayout`（默认导出，props `{ children: React.ReactNode; frostSidebarWidth?: string }`）。
 
 **主要依赖**：`@/components/custom-titlebar`（`CustomTitlebar`）、`@/components/in-app-browser`（`InAppBrowser`）、`@/components/ui/glass`（`GlassProgressCircle`）、`react`（`Suspense`）。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `FullscreenLayoutProps` | fullscreen.tsx:7 | 接口：`children: React.ReactNode` |
-| `default FullscreenLayout` | fullscreen.tsx:23 | 外壳：`div.relative.flex.h-screen.flex-col` → 背景三层 → 标题栏（`hidden wide:block`）→ `main[data-guide="page-content"]`（`relative z-10 flex-1 min-h-0`）内 `Suspense` → `{children}`，末尾挂 `<InAppBrowser />` |
+| `FullscreenLayoutProps` | fullscreen.tsx:7 | 接口：`children: React.ReactNode`；`frostSidebarWidth?: string`（页面左侧栏的 CSS 长度，如 `16rem`；传入时磨砂层挂 `frost-with-sidebar` 并内联 `--frost-sidebar-w`，不传只有标题栏那条磨砂） |
+| `default FullscreenLayout` | fullscreen.tsx:31 | 外壳：`div.relative.flex.h-screen.flex-col` → 背景三层（`frost-main` 按 `frostSidebarWidth` 决定是否追加 `frost-with-sidebar`）→ 标题栏（`hidden wide:block`）→ `main[data-guide="page-content"]`（`relative z-10 flex-1 min-h-0`）内 `Suspense` → `{children}`，末尾挂 `<InAppBrowser />` |
 
 **备注**：
 - 无 invoke 命令、无 config 键、无事件。
 - `main` 带 `data-guide="page-content"` 锚点（与 `DashboardLayout` 同约定），但该外壳不处理 `guidePreview` 示例预览分支——市场页不在蒙版引导的页面序列里。
 - 页面若需「返回应用」，自行用 `useNavigate`（有 `window.history.state.idx` 历史退一格，否则回 `/`），见 `pages/marketplace.tsx` 的 `goBackToApp`。
+- **侧栏毛玻璃**：`frostSidebarWidth` 的值必须与页面自己侧栏的宽度一致（`App.tsx` 给 `/marketplace` 传 `16rem`，对应 `pages/marketplace.tsx` 左栏 `w-64`）；页面侧栏本身不铺底色，磨砂来自布局层的 `frost-with-sidebar`。窄屏（`html[data-narrow-layout="on"]`）下 CSS 会撤掉横向遮罩，即使侧栏被 `hidden wide:flex` 隐藏也不会在左侧留下一条只有磨砂的空带。
 
 ## `src/pages/account.tsx`
 

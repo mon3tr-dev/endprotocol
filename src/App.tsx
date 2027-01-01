@@ -303,7 +303,7 @@ function App({ needsOobe = false, needsGuide = false }: AppProps) {
         />
         <Route
           element={
-            <FullscreenLayout>
+            <FullscreenLayout frostSidebarWidth="16rem">
               <MarketplacePage />
             </FullscreenLayout>
           }

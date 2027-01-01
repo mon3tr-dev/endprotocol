@@ -607,8 +607,15 @@ export default function MarketplacePage() {
 
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
-      {/* 左侧固定导航栏（桌面 wide；窄屏隐藏，改由顶栏返回 + 横向分类条） */}
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-separator/50 bg-foreground/[0.02] wide:flex">
+      {/*
+       * 左侧固定导航栏（桌面 wide；窄屏隐藏，改由顶栏返回 + 横向分类条）。
+       *
+       * 不铺自己的底色：毛玻璃来自 `FullscreenLayout` 的 `.frost-main.frost-with-sidebar`
+       * 磨砂层（与 `DashboardLayout` 的应用侧栏同源）。这里的 `w-64`（16rem）必须与
+       * `App.tsx` 传给 `FullscreenLayout` 的 `frostSidebarWidth` 保持一致，否则磨砂带
+       * 宽度和侧栏对不上。
+       */}
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-separator/50 wide:flex">
         <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-separator/40 px-4">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary-text">
             <StoreIcon className="h-4 w-4" />

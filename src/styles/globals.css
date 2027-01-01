@@ -672,6 +672,18 @@
       transparent calc(var(--frost-sidebar-w) + var(--lg-frost-fade))
     );
 }
+/* 窄屏（`<html data-narrow-layout="on">`，仅 Android）没有左侧栏（桌面侧栏是
+ * `hidden wide:flex`，插件市场全屏页的左栏同理），横向遮罩必须撤掉：否则左侧
+ * 会凭空多出一条只有磨砂、没有内容的竖带，把下面的内容糊掉一截。
+ * 只保留纵向（标题栏）那层遮罩。 */
+html[data-narrow-layout="on"] .frost-with-sidebar::before {
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 var(--lg-frost-titlebar-h),
+    transparent calc(var(--lg-frost-titlebar-h) + var(--lg-frost-fade))
+  );
+}
 /* 移动端抽屉：fixed 全高容器，只需要侧边栏的横向遮罩。
  *
  * ⚠️ 抽屉必须自带**不透明材质底**，不能只靠磨砂：
@@ -755,6 +767,15 @@
         #000 var(--frost-sidebar-w),
         transparent calc(var(--frost-sidebar-w) + var(--lg-frost-fade))
       );
+  }
+  /* 窄屏没有左侧栏，同上只保留纵向遮罩。 */
+  html[data-narrow-layout="on"] .frost-with-sidebar::before {
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      #000 0,
+      #000 var(--lg-frost-titlebar-h),
+      transparent calc(var(--lg-frost-titlebar-h) + var(--lg-frost-fade))
+    );
   }
   /* 抽屉不写 mask（见 .frost-drawer 注释），老 WebKit 兜底同样不写：
    * 否则这条兜底会让抽屉在 Safari < 18 上重新长出那条横向渐隐。 */
