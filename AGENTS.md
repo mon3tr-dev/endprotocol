@@ -9,9 +9,12 @@ Guidance for AI agents working in this repository.
 
 ## 📋 Quick Start
 
+> 🚨 **本文件会被宿主环境截断注入（2027-01-01 实际发生过：注入在 §6 中途截断，§10.6 Linear 工作流不可见导致流程违规）。任何会话中，动手改代码之前必须先用 Read 工具完整读取本文件全文，不要把注入的摘要当原文。本警告位于文件头部，截断后仍然可见——看到它就说明注入被截断了。**
+
 1. **Find what you need**: Open [`docs/README.md`](docs/README.md) — the master index with quick lookup tables.
 2. **Read before coding**: Check `docs/*.md` guides (frontend, backend, API, cards) for conventions.
 3. **Update indexes**: If you change files/symbols/commands/configs, update the matching reference docs in the same commit.
+4. **Planning workflow**: 当 Linear MCP 可用时，实现前先建/更新 Linear issue（计划 + In Progress），完成后发总结评论并移到完成态；所有 issue 必须归属对应版本项目（详见 §10.6——这也要求你已读全文）。
 
 ---
 
@@ -68,6 +71,11 @@ Use these lookup paths based on your question:
 ## 4. Pre-flight Checklist
 
 Before writing any code:
+
+### ✅ Planning Gate (hard requirement, do first)
+
+- **Read this file in full** (AGENTS.md) — see the 🚨 warning in Quick Start.
+- **Linear issue first** (when Linear MCP is available): create/update an issue with the implementation plan, set In Progress (§10.6). No code before the issue exists. Backfilling after the fact is a process violation.
 
 ### ✅ Read Relevant Guides
 
