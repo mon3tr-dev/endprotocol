@@ -1117,6 +1117,22 @@ fn apply_webview2_browser_args() {
 #[cfg(not(all(desktop, target_os = "windows")))]
 fn apply_webview2_browser_args() {}
 
+/// 官方鹰角 PC 游戏客户端的 WebView UA（与 `arknights_gacha_service.rs` 的
+/// `AK_GACHA_USER_AGENT` 同源，取自抓包）。
+///
+/// 用途：游戏内公告官方页（`ak-webview.hypergryph.com/gameBulletin`）的关闭按钮 /
+/// Escape / 外链走 `@hg/game-js-bridge-sdk`，它按 UA 判定宿主——UA 含 `hgwebpc`
+/// 时视为游戏客户端，改走 WVSDK；配合 iframe 参数 `hg_iframe=1`，WVSDK 会把这些
+/// 动作以 `{type: "close" | "openExternalBrowser", ...}` postMessage 给父窗口，
+/// 官方关闭按钮才能被主窗口接管。UA 不含 `hgwebpc` 时页面视为普通浏览器环境，
+/// 关闭按钮点击是无副作用的 no-op。
+///
+/// 影响面：`user_agent` 是**逐 webview** 的（wry 每个 webview 可独立设置），只有
+/// 主窗口及其 iframe 生效；tray-panel 与 in-app browser 子 webview 保持默认 UA。
+/// 页面只在公告弹窗与数据页图片等处依赖 UA，GitHub API / 二维码服务 / 森空岛
+/// 站内链接均不受影响。
+const HG_GAME_CLIENT_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 6.2; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) QtWebEngine/5.15.8 Chrome/87.0.4280.144 Safari/537.36 PC/WIN/HGSDK HGWebPC/1.40.3";
+
 /// 主窗口创建（仅桌面用动态建窗；移动端由 tauri.android.conf.json 静态创建）。
 ///
 /// `create_full_windows` / `tray::show_main_window_focus` 在移动端仍会调用本函数
@@ -1161,7 +1177,11 @@ pub(crate) fn create_main_window<R: Runtime>(
                         .effect(tauri::window::Effect::Acrylic)
                         .color(tauri::window::Color(18, 18, 20, 30))
                         .build(),
-                );
+                )
+                // 官方游戏客户端 UA：让明日方舟游戏内公告页（ak-webview）认为宿主
+                // 是游戏客户端，其自带关闭按钮/Escape/外链经 WVSDK iframe 桥回传
+                // 主窗口（见 `HG_GAME_CLIENT_USER_AGENT` 注释）。
+                .user_agent(HG_GAME_CLIENT_USER_AGENT);
         // 注意：WebView2 的启动参数**不在这里传**。逐窗口传会让主窗口、tray-panel、
         // in-app browser 的子 webview 参数不一致，而它们共用同一个 data directory，
         // WebView2 会直接拒绝创建（HRESULT 0x8007139F）。改由 `run()` 起点的

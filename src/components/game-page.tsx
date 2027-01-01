@@ -21,7 +21,10 @@ import { openInAppBrowser } from "@/stores/inAppBrowser";
 import { GameActionPanel } from "@/components/game-action-panel";
 import { GameSidebarRail } from "@/components/game-sidebar-rail";
 import { EndfieldScreenshotGallery } from "@/components/endfield-screenshot-gallery";
-import { GameBulletinModal } from "@/components/game-bulletin-modal";
+import {
+  GameBulletinModal,
+  supportsGameBulletin,
+} from "@/components/game-bulletin-modal";
 import { getGame, getGameIds, subscribeGames } from "@/plugins/gameRegistry";
 import { hostApi } from "@/plugins/hostApi";
 import logger from "@/utils/logger";
@@ -395,7 +398,7 @@ export function GamePageContent({ game, data }: GamePageProps) {
                     </button>
                   ))}
                 </div>
-                {game === "endfield" && (
+                {supportsGameBulletin(game) && (
                   <button
                     type="button"
                     aria-label={t("launcher.bulletin.open_bulletin")}
@@ -443,7 +446,7 @@ export function GamePageContent({ game, data }: GamePageProps) {
         </div>
       </div>
 
-      {game === "endfield" && (
+      {supportsGameBulletin(game) && (
         <GameBulletinModal
           isOpen={bulletinOpen}
           onClose={() => setBulletinOpen(false)}

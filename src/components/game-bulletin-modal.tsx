@@ -11,8 +11,16 @@ import type { LauncherGame } from "@/stores/launcherGame";
 const CloseIcon = createMorphIcon(X);
 const RetryIcon = createMorphIcon(RotateCw);
 
-const BULLETIN_ORIGIN = "https://ef-webview.hypergryph.com";
-const BULLETIN_PAGE = `${BULLETIN_ORIGIN}/page/game_bulletin`;
+// ========== 终末地（ef-webview，WVSDK postMessage 桥判定就绪） ==========
+
+const EF_BULLETIN_ORIGIN = "https://ef-webview.hypergryph.com";
+const EF_BULLETIN_PAGE = `${EF_BULLETIN_ORIGIN}/page/game_bulletin`;
+
+// ========== 明日方舟（ak-webview，页面自身无桥回执，用 iframe onLoad 判定就绪） ==========
+
+const AK_BULLETIN_ORIGIN = "https://ak-webview.hypergryph.com";
+const AK_BULLETIN_PAGE = `${AK_BULLETIN_ORIGIN}/gameBulletin`;
+
 const READ_HISTORY_KEY = "endprotocol.game_bulletin.read_history";
 const LEGACY_READ_CIDS_KEY = "endprotocol.game_bulletin.read_cids";
 const READ_TTL_SECONDS = 30 * 24 * 3600;
@@ -126,6 +134,14 @@ const SKELETON_ROWS = [0, 1, 2, 3, 4, 5, 6];
 const SKELETON_LINES = ["w-full", "w-[92%]", "w-[96%]", "w-[85%]", "w-[64%]"];
 
 /**
+ * 哪些游戏有官方「游戏内公告」页：终末地（ef-webview）与明日方舟（ak-webview）。
+ * 插件注册的游戏没有对应官方页面，游戏页不展示公告入口。
+ */
+export function supportsGameBulletin(game: LauncherGame): boolean {
+  return game === "endfield" || game === "arknights";
+}
+
+/**
  * 终末地官方游戏内公告页（ef-webview game_bulletin）。
  *
  * 官方 WVSDK iframe 桥（`hg_iframe=1` + `hg_parent_origin`）时序（源码已核对）：
@@ -136,6 +152,25 @@ const SKELETON_LINES = ["w-full", "w-[92%]", "w-[96%]", "w-[85%]", "w-[64%]"];
  * 因此父窗口用「收到 ready 前是否收到过 syncInfo」区分真就绪与报错页；假 ready 自动重挂 iframe 重试，
  * 避免 WebView2 首次代理连接冷启动超过 5s 后把「通讯异常」页面直接摆给用户。
  * 已读记录存父窗口 localStorage（跨应用重启保留），官方页在 Windows 平台不写自己的 localStorage。
+ */
+
+/**
+ * 明日方舟官方游戏内公告页（ak-webview gameBulletin，抓包 F:/catch4 + 源码已核对）。
+ *
+ * - 页面参数：`target=Windows&platform=Windows&channel=N&subChannel=N&lang=zh-cn`；
+ *   页面内部再派生列表接口 target（`platform=Windows && channel=2` → `BilibiliWindows`）。
+ * - 列表/详情接口（`/api/game/bulletinList`、`/api/game/bulletin/:cid`）为公开接口，
+ *   无需登录态；`u8_token` 仅用于问卷/外链类公告拼 token，不传不影响浏览。
+ * - 已读记录由页面自己写 iframe origin 的 localStorage（`cid → {readAt, updatedAt}`），
+ *   WebView2 用户数据目录跨应用重启保留，父窗口无需参与 syncInfo。
+ * - **关闭按钮接管**：页面关闭按钮/Escape/外链走 `@hg/game-js-bridge-sdk`
+ *   （`SC.close/ready/openUrl`），该 SDK 按 UA 判定宿主——主窗口 WebView 设了官方
+ *   游戏客户端 UA（含 `HGWebPC`，见后端 `HG_GAME_CLIENT_USER_AGENT`）后页面视为
+ *   游戏客户端，改走 WVSDK；配合 `hg_iframe=1`，WVSDK 把这些动作 postMessage 给
+ *   父窗口：`close` → 本组件 `onClose()`，`openExternalBrowser` → 应用内浏览器。
+ *   （若 UA 不含 `hgwebpc`，页面视为浏览器环境，这些全是 no-op——官方关闭按钮
+ *   点了没反应，公告内链接退化为 `window.open`。）
+ * - 页面不发任何就绪信号（未调用 `SC.ready`），就绪判定用 iframe `onLoad`。
  */
 export function GameBulletinModal({
   isOpen,
@@ -154,15 +189,32 @@ export function GameBulletinModal({
   const [attempt, setAttempt] = useState(1);
   const [reloadSeq, setReloadSeq] = useState(0);
 
+  /** AK 页面无桥回执：就绪判定从 postMessage 桥切换为 iframe onLoad。 */
+  const isArknights = game === "arknights";
+  const readyMode: "bridge" | "load" = isArknights ? "load" : "bridge";
+
   const channel = readGameChannel(game);
   const lang =
-    channel === "bilibili"
+    channel === "bilibili" || channel === "arknights_bilibili"
       ? "zh-cn"
       : i18n.resolvedLanguage?.startsWith("zh")
         ? "zh-cn"
         : "en-us";
 
   const baseSrc = useMemo(() => {
+    if (isArknights) {
+      const isBili = channel === "arknights_bilibili";
+      const params = new URLSearchParams({
+        target: "Windows",
+        platform: "Windows",
+        channel: isBili ? "2" : "1",
+        subChannel: isBili ? "2" : "1",
+        lang,
+        hg_iframe: "1",
+        hg_parent_origin: window.location.origin,
+      });
+      return `${AK_BULLETIN_PAGE}?${params.toString()}`;
+    }
     const params = new URLSearchParams({
       platform: "Windows",
       channel: channel === "bilibili" ? "2" : "1",
@@ -172,8 +224,10 @@ export function GameBulletinModal({
       hg_iframe: "1",
       hg_parent_origin: window.location.origin,
     });
-    return `${BULLETIN_PAGE}?${params.toString()}`;
-  }, [channel, lang]);
+    return `${EF_BULLETIN_PAGE}?${params.toString()}`;
+  }, [isArknights, channel, lang]);
+
+  const bulletinOrigin = isArknights ? AK_BULLETIN_ORIGIN : EF_BULLETIN_ORIGIN;
 
   const clearTimers = () => {
     timersRef.current.forEach((id) => window.clearTimeout(id));
@@ -192,11 +246,15 @@ export function GameBulletinModal({
     gotSyncInfoRef.current = false;
     setAttempt(1);
 
-    // 预热 game-hub 连接池（no-cors 不读响应），降低 iframe 内 axios 5s 首包超时概率
-    void fetch("https://game-hub.hypergryph.com/bulletin/v2/aggregate", {
-      mode: "no-cors",
-      cache: "no-store",
-    }).catch(() => {});
+    // 预热官方页/连接池（no-cors 不读响应），降低 iframe 冷启动白屏概率
+    if (isArknights) {
+      void fetch(AK_BULLETIN_PAGE, { mode: "no-cors", cache: "no-store" }).catch(() => {});
+    } else {
+      void fetch("https://game-hub.hypergryph.com/bulletin/v2/aggregate", {
+        mode: "no-cors",
+        cache: "no-store",
+      }).catch(() => {});
+    }
 
     const scheduleRetry = () => {
       if (attemptRef.current >= MAX_AUTO_ATTEMPTS) {
@@ -217,7 +275,7 @@ export function GameBulletinModal({
     const onMessage = (event: MessageEvent) => {
       const frameWin = iframeRef.current?.contentWindow;
       if (!frameWin || event.source !== frameWin) return;
-      if (event.origin !== BULLETIN_ORIGIN) return;
+      if (event.origin !== bulletinOrigin) return;
 
       let msg: BridgeMessage | null = null;
       try {
@@ -231,18 +289,26 @@ export function GameBulletinModal({
         onCloseRef.current();
         return;
       }
-      if (msg.type === "syncInfo") {
-        gotSyncInfoRef.current = true;
-      } else if (msg.type === "ready") {
-        if (gotSyncInfoRef.current) {
-          clearTimers();
-          setReady(true);
-          setFailed(false);
-        } else {
-          // `networkError` 分支也会发 ready——不给用户展示报错页，直接后台重试
-          scheduleRetry();
+
+      if (readyMode === "bridge") {
+        if (msg.type === "syncInfo") {
+          gotSyncInfoRef.current = true;
+        } else if (msg.type === "ready") {
+          if (gotSyncInfoRef.current) {
+            clearTimers();
+            setReady(true);
+            setFailed(false);
+          } else {
+            // `networkError` 分支也会发 ready——不给用户展示报错页，直接后台重试
+            scheduleRetry();
+          }
+          return;
         }
-        return;
+
+        if (msg.type === "readBulletin") {
+          const cid = msg.payload?.cid;
+          if (typeof cid === "string" && cid) addReadCid(cid, msg.payload?.version);
+        }
       }
 
       const rawUrl = msg.payload?.url;
@@ -255,14 +321,9 @@ export function GameBulletinModal({
         openInAppBrowser(url);
       }
 
-      if (msg.type === "readBulletin") {
-        const cid = msg.payload?.cid;
-        if (typeof cid === "string" && cid) addReadCid(cid, msg.payload?.version);
-      }
-
       if (msg.callbackId) {
         const replyPayload =
-          msg.type === "syncInfo"
+          readyMode === "bridge" && msg.type === "syncInfo"
             ? { list: buildReadList(msg.payload) }
             : { status: 0, errorCode: 0 };
         frameWin.postMessage(
@@ -271,7 +332,7 @@ export function GameBulletinModal({
             callbackId: msg.callbackId,
             payload: replyPayload,
           }),
-          BULLETIN_ORIGIN,
+          bulletinOrigin,
         );
       }
     };
@@ -281,9 +342,19 @@ export function GameBulletinModal({
       clearTimers();
       window.removeEventListener("message", onMessage);
     };
-  }, [isOpen, baseSrc]);
+  }, [isOpen, baseSrc, readyMode, bulletinOrigin]);
 
-  // 每次挂载新 iframe 的超时兜底：15s 未真就绪自动进入下一次尝试
+  // AK 模式：iframe onLoad 后短暂等待页面首帧绘制再淡入
+  const markFrameLoaded = () => {
+    if (readyMode !== "load" || ready) return;
+    const id = window.setTimeout(() => {
+      setReady(true);
+      setFailed(false);
+    }, 400);
+    timersRef.current.push(id);
+  };
+
+  // 每次挂载新 iframe 的超时兜底：15s 未就绪自动进入下一次尝试
   useEffect(() => {
     if (!isOpen || ready || failed) return;
     const t = window.setTimeout(() => {
@@ -340,6 +411,7 @@ export function GameBulletinModal({
                   src={iframeSrc}
                   title={t("launcher.bulletin.title")}
                   allow="autoplay"
+                  onLoad={markFrameLoaded}
                   className={`h-full w-full border-0 bg-transparent transition-opacity duration-500 ease-out ${
                     ready ? "opacity-100" : "opacity-0 pointer-events-none"
                   }`}
@@ -467,6 +539,7 @@ export function GameBulletinModal({
                   )}
                 </div>
               </div>
+
             </GlassModal.Dialog>
           </div>
         </GlassModal.Container>
