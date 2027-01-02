@@ -17,6 +17,7 @@ import type {
   PluginGameStatusInfo,
 } from "@/plugins/types";
 import {
+  CHANNEL_ICON_SRC,
   ICON_PILL_SM,
   PILL_BASE,
   PILL_INTERACTIVE,
@@ -131,17 +132,22 @@ function MainActionGlyph({
   );
 }
 
-function ChannelBadge({ item, active }: { item: PluginGameChannel; active: boolean }) {
+function ChannelBadge({ item }: { item: PluginGameChannel }) {
+  const src = item.icon || CHANNEL_ICON_SRC[item.id] || null;
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const text = item.short || item.id.slice(0, 2).toUpperCase();
+  if (src && failedSrc !== src) {
+    return (
+      <img
+        src={src}
+        alt=""
+        onError={() => setFailedSrc(src)}
+        className="h-full w-full rounded-full object-cover"
+      />
+    );
+  }
   return (
-    <span
-      className={cn(
-        "flex h-full w-full items-center justify-center rounded-full text-[10px] font-bold transition-colors",
-        active
-          ? "bg-white text-neutral-900"
-          : "bg-white/20 text-white hover:bg-white/30",
-      )}
-    >
+    <span className="flex h-full w-full items-center justify-center rounded-full bg-white/20 text-[10px] font-bold text-white">
       {text}
     </span>
   );
@@ -197,7 +203,10 @@ export function PluginGameHudPanel({
   const activeChannelItem =
     channels.find((c) => c.id === channel) ?? channels[0];
   const channelTargets = channels.filter((c) => c.id !== activeChannelItem?.id);
-  const expandedWidth = 4 + (channelTargets.length + 1) * 26 + (channelTargets.length + 1) * 6 + 26;
+  // 与终末地完全同源：胶囊高 32px（左半圆圆心 x=16），候选图标直径 24px（r=12），
+  // 左内边距 16-12=4px 使最左候选图标与左半圆严格同心；当前渠道图标 32×32 占满右端与收起态。
+  const expandedWidth =
+    4 + channelTargets.length * 24 + channelTargets.length * 6 + 32;
 
   const preload = statusInfo?.preload ?? null;
   const preloadProgress = preload?.progress ?? null;
@@ -432,7 +441,7 @@ export function PluginGameHudPanel({
           >
             <div
               className="flex h-full shrink-0 items-center justify-end"
-              style={{ width: expandedWidth, gap: 6, paddingLeft: 6 }}
+              style={{ width: expandedWidth, gap: 6, paddingLeft: 4 }}
             >
               {channelTargets.map((item) => (
                 <button
@@ -452,15 +461,15 @@ export function PluginGameHudPanel({
                   }}
                   className="block h-6 w-6 shrink-0 rounded-full overflow-hidden transition-[opacity,transform] duration-150 hover:scale-110 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
-                  <ChannelBadge item={item} active={false} />
+                  <ChannelBadge item={item} />
                 </button>
               ))}
               <div
                 title={`${title} · ${resolveLocalized(activeChannelItem.label, lang) || activeChannelItem.id}`}
                 aria-label={resolveLocalized(activeChannelItem.label, lang) || activeChannelItem.id}
-                className="relative h-6 w-6 shrink-0 rounded-full"
+                className="relative h-8 w-8 shrink-0 overflow-hidden rounded-full"
               >
-                <ChannelBadge item={activeChannelItem} active={true} />
+                <ChannelBadge item={activeChannelItem} />
               </div>
             </div>
           </div>

@@ -154,10 +154,15 @@ export function normalizeGameChannels(channels: PluginGameChannel[] | undefined)
     const id = channel.id.trim();
     if (!GAME_ID_PATTERN.test(id) || seen.has(id)) continue;
     seen.add(id);
+    const icon =
+      typeof channel.icon === "string" && channel.icon.trim()
+        ? channel.icon.trim()
+        : undefined;
     result.push({
       id,
       label: channel.label ?? id,
       short: channel.short ?? id.slice(0, 2).toUpperCase(),
+      ...(icon ? { icon } : {}),
     });
   }
   return result;

@@ -264,6 +264,8 @@ export interface PluginGameChannel {
   id: string;
   label: LocalizedText;
   short?: string;
+  /** 渠道品牌图标 URL（宿主路径或 data URI，建议方形满底以便圆形裁切）；未提供时回退内置映射或 short 文字标。 */
+  icon?: string;
 }
 
 export interface PluginGameStatusInfo {
