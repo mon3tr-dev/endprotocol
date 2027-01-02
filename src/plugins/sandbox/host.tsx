@@ -634,6 +634,9 @@ function createProxiedGameDefinition(
   const call = (method: string, args: any[]) => frame.callGame(gameId, method, args);
   const launcherRaw = serialized?.launcher ?? {};
   const launcher: PluginGameDefinition["launcher"] = {};
+  if (typeof launcherRaw.processName === "string" && launcherRaw.processName.trim()) {
+    launcher.processName = launcherRaw.processName.trim();
+  }
 
   if (isGameFnDescriptor(launcherRaw.status)) {
     launcher.status = (args) => call("status", [args]);

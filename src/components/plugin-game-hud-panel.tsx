@@ -8,7 +8,11 @@ import { FolderIcon } from "@/components/icons";
 import { cn } from "@/lib/cn";
 import { addMessage } from "@/utils/messageStore";
 import logger from "@/utils/logger";
-import { formatBytes } from "@/utils/launcherService";
+import {
+  formatBytes,
+  getGamePlaytime,
+  type GamePlaytime,
+} from "@/utils/launcherService";
 import { findPluginSettingsPage } from "@/plugins/registry";
 import { resolveLocalized, type PluginGameChannel } from "@/plugins/types";
 import type { RegisteredGame } from "@/plugins/gameRegistry";
@@ -24,6 +28,7 @@ import {
   PILL_TEXT,
 } from "@/components/game-action/constants";
 import { ButtonProgressRing } from "@/components/game-action/button-progress-ring";
+import { ElapsedTime } from "@/components/ui/elapsed-time";
 import {
   DownloadArrowIcon,
   DownloadProgressBody,
@@ -220,6 +225,33 @@ export function PluginGameHudPanel({
   const installed = Boolean(statusInfo?.installed);
   const gameRunning = Boolean(statusInfo?.running);
   const taskActive = mainProgress !== null;
+  const processName =
+    typeof definition.launcher?.processName === "string" &&
+    definition.launcher.processName.trim()
+      ? definition.launcher.processName.trim()
+      : undefined;
+
+  // 本游戏累计运行时长：与终末地一致每 5s 拉取后端快照，切换游戏时先清空避免串显。
+  const [playtime, setPlaytime] = useState<GamePlaytime | null>(null);
+  useEffect(() => {
+    setPlaytime(null);
+    if (!processName) return undefined;
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        const snap = await getGamePlaytime(game, processName);
+        if (!cancelled) setPlaytime(snap);
+      } catch (error) {
+        logger.warn(`getGamePlaytime failed for ${game}: ${error}`, "PluginGameHUD");
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [game, processName]);
 
   const mainView = resolvePluginMainAction({
     statusReady: statusReady || Boolean(preloadRunning),
@@ -315,18 +347,9 @@ export function PluginGameHudPanel({
     }
   };
 
-  const versionText = statusInfo?.localVersion
-    ? `v${statusInfo.localVersion}`
-    : t("plugins.game.not_installed");
-  const versionTooltip = [
-    `${t("launcher.local_version")}: ${statusInfo?.localVersion || "—"}`,
-    statusInfo?.remoteVersion
-      ? `${t("launcher.remote_version")}: ${statusInfo.remoteVersion}`
-      : null,
-    installPath || null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const playtimeTotal = playtime
+    ? playtime.total_seconds + playtime.session_seconds
+    : 0;
 
   const canCancelMainTask = Boolean(definition.launcher?.cancel);
   const carouselActive = taskActive && !cancelPending;
@@ -489,18 +512,31 @@ export function PluginGameHudPanel({
 
       {/* 主功能按钮行：与终末地完全同一组胶囊常量与排版 */}
       <div className="relative flex flex-wrap items-center justify-end gap-2 lg:inline-flex lg:flex-nowrap">
-        {/* 版本 / 状态胶囊（未安装且无版本号时不占位，避免与「安装游戏」信息重复） */}
-        {statusReady && (Boolean(statusInfo?.localVersion) || gameRunning) && (
+        {/* 本游戏累计运行时长（后端按进程独立计时），与终末地一样放在主按钮行最左侧；不显示版本胶囊 */}
+        {installed && processName && playtime && (
           <div
-            className={`${PILL_BASE} ${PILL_TEXT} gap-1.5 px-4 tabular-nums max-w-[200px]`}
-            title={versionTooltip}
+            className={`${PILL_BASE} ${PILL_TEXT} gap-1.5 px-4 tabular-nums`}
+            title={t("launcher.playtime_tooltip", { game: title })}
           >
-            {gameRunning ? (
-              <span className="h-2 w-2 rounded-full bg-emerald-400 shrink-0" />
-            ) : null}
-            <span className="truncate">
-              {gameRunning ? t("launcher.running") : versionText}
-            </span>
+            <svg
+              className="w-3.5 h-3.5"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
+              />
+            </svg>
+            <ElapsedTime
+              totalSeconds={playtimeTotal}
+              running={gameRunning}
+              className="min-w-[3.6em] justify-start"
+            />
           </div>
         )}
 

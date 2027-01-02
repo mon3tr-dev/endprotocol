@@ -1075,16 +1075,28 @@ fn same_install_root(exe_path: &std::path::Path, install_path: &str) -> bool {
 
 /// 获取某个游戏的累计运行时长快照（仅统计本软件运行期间）。
 ///
-/// `game` 取 `endfield` / `arknights`（缺省或非法一律按终末地处理）。两个游戏
-/// **各计各的**：各自的进程探测、各自的会话、各自的总时长键，所以必须带上游戏名，
-/// 不能像旧实现那样返回一个「本机游戏时长合计」。
+/// `game` 取 `endfield` / `arknights` 或插件游戏 id；插件游戏需同时传 `process_name`
+/// （纯进程文件名，如 `StarRail.exe`）用于后台按进程独立计时。`game` 为 `None` 时保持
+/// 历史兼容按终末地处理；未知游戏未传 `process_name` 时返回该游戏的零快照而非终末地数据。
 #[tauri::command]
-pub fn launcher_get_game_playtime(game: Option<String>) -> GamePlaytime {
-    let game = game
-        .as_deref()
-        .and_then(crate::utils::game_playtime::PlaytimeGame::parse)
-        .unwrap_or(crate::utils::game_playtime::PlaytimeGame::Endfield);
-    crate::utils::game_playtime::snapshot(game)
+pub fn launcher_get_game_playtime(
+    game: Option<String>,
+    process_name: Option<String>,
+) -> GamePlaytime {
+    use crate::utils::game_playtime::{
+        empty_snapshot, snapshot, snapshot_plugin, PlaytimeGame,
+    };
+    if game.is_none() {
+        return snapshot(PlaytimeGame::Endfield);
+    }
+    let raw_game = game.unwrap_or_default();
+    if let Some(g) = PlaytimeGame::parse(&raw_game) {
+        return snapshot(g);
+    }
+    match process_name {
+        Some(process_name) => snapshot_plugin(&raw_game, &process_name),
+        None => empty_snapshot(&raw_game),
+    }
 }
 
 /// 结束游戏进程。

@@ -600,12 +600,17 @@ export async function killGame(channel: GameChannel): Promise<boolean> {
  * 读取某个游戏的累计运行时长快照（`launcher_get_game_playtime`）。
  *
  * 后端按游戏各计各的：每个游戏一条会话、一个总时长键，所以**必须传游戏名**。
- * 两个游戏同时运行也互不影响。
+ * 内置游戏（`endfield` / `arknights`）直接查内置追踪器；插件游戏需同时传
+ * `processName`（主进程 exe 文件名，如 `StarRail.exe`）以注册/查询动态计时器。
  */
 export async function getGamePlaytime(
   game: LauncherGame,
+  processName?: string,
 ): Promise<GamePlaytime> {
-  return invoke<GamePlaytime>("launcher_get_game_playtime", { game });
+  return invoke<GamePlaytime>("launcher_get_game_playtime", {
+    game,
+    processName: processName ?? null,
+  });
 }
 
 export async function detectChannel(

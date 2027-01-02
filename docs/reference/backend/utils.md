@@ -479,41 +479,39 @@
 ---
 
 ## `src-tauri/src/utils/game_playtime.rs`
-**职责**：游戏运行时长统计（进程级单例）。只统计 EndProtocol 自身运行期间的游戏进程在线时长，**两个游戏各计各的**：后台每 5 秒分别探测 `Endfield.exe` 与 `Arknights.exe`，各自进程出现即开始一段会话、消失即把该段累加进**该游戏自己的**总时长并落盘；应用启动时若游戏已在运行则从启动时刻算起，应用退出时若仍在运行则计到退出时刻。两段会话互相独立：同时开两个游戏分别累加，关掉其中一个不会截断另一个的计时。
-**导出**：`TOTAL_SECONDS_KEY`、`ARKNIGHTS_TOTAL_SECONDS_KEY`、`PlaytimeGame`（`Endfield` / `Arknights`，含 `id` / `parse` / `total_key` / `process_name` / `index`）、`GamePlaytime`、`init`、`snapshot`、`finalize`；私有：常量 `POLL_SECONDS`/`FOLD_SECONDS`/`GAMES`、`Tracker`（含 `new`）、`Inner`、`STATE`、`CONFIG`、`state`、`now_secs`、`poll_loop`、`update`、`advance`、`snapshot_at`、`snapshot_of`、`persist`；`mod tests`（4 条，覆盖首轮探测、会话折叠、两游戏独立、键名/进程名互异）。
-**主要依赖**：`serde::Serialize`、`std::sync::{Arc, Mutex, OnceLock}`、`std::time::{SystemTime, UNIX_EPOCH}`、`crate::services::config_service::ConfigService`、`crate::utils::process::is_process_running`、`tauri::async_runtime`、`tokio::join!`、`tracing`。
+**职责**：游戏运行时长统计（进程级单例）。只统计 EndProtocol 自身运行期间的游戏进程在线时长，**每个游戏各计各的**：内置后台每 5 秒分别探测 `Endfield.exe` 与 `Arknights.exe`；插件游戏通过 `snapshot_plugin` 首次注册后同样进入后台 `poll_loop` 按进程名独立探测（如 `StarRail.exe`），切换页面不丢会话。各自进程出现即开始一段会话、消失即把该段累加进**该游戏自己的**总时长并落盘；应用启动时若内置游戏已在运行则从启动时刻算起（动态插件游戏从首次探测到运行时刻算起），应用退出时若仍在运行则计到退出时刻（`finalize`）。
+**导出**：`TOTAL_SECONDS_KEY`、`ARKNIGHTS_TOTAL_SECONDS_KEY`、`PlaytimeGame`（`Endfield` / `Arknights`，含 `id` / `parse` / `total_key` / `process_name` / `index`）、`GamePlaytime`、`init`、`snapshot`、`snapshot_plugin`、`empty_snapshot`、`finalize`；私有：常量 `POLL_SECONDS`/`FOLD_SECONDS`/`GAMES`/`MAX_DYNAMIC_GAMES`、`Tracker`（含 `new`）、`DynamicEntry`、`Inner`、`STATE`、`CONFIG`、`state`、`now_secs`、`poll_loop`、`update`、`update_dynamic`、`advance`、`snapshot_at`、`snapshot_of`、`is_valid_plugin_game_id`、`is_valid_process_name`、`dynamic_total_key`、`persist`、`persist_key`；`mod tests`（5 条，覆盖首轮探测、会话折叠、游戏独立、内置键名/进程名互异、插件参数校验）。
+**主要依赖**：`serde::Serialize`、`std::collections::BTreeMap`、`std::sync::{Arc, Mutex, OnceLock}`、`std::time::{SystemTime, UNIX_EPOCH}`、`crate::services::config_service::ConfigService`、`crate::utils::process::is_process_running`、`tauri::async_runtime`、`tokio::join!`、`tracing`。
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `TOTAL_SECONDS_KEY` | :26 | `"game_playtime_total_seconds"`，**终末地**累计总时长在 `app_config.json` 中的键（u64 秒）。沿用历史键名，升级前的「两游戏合计」值因此归给终末地，无需迁移 |
-| `ARKNIGHTS_TOTAL_SECONDS_KEY` | :29 | `"game_playtime_total_seconds_arknights"`，**明日方舟**累计总时长键（u64 秒） |
-| `POLL_SECONDS` / `FOLD_SECONDS` | :32 / :35 | 进程探测间隔 5s；运行中每累积 60s 把已过去时长折入总数并落盘（崩溃安全） |
-| `PlaytimeGame`（enum） | :39-44 | 统计口径的游戏维度：`Endfield` / `Arknights`。每个游戏一个进程名、一个总时长键，这是「独立计时」的支点 |
-| `GAMES` | :47 | `[Endfield, Arknights]`：固定顺序，下标即 `PlaytimeGame::index()` |
-| `PlaytimeGame::id` / `parse` | :51 / :59 | 与前端 `LauncherGame` 一致的标识（`endfield` / `arknights`）；`parse` 大小写不敏感，另接受「终末地」「ak」「明日方舟」，认不出返回 `None` |
-| `PlaytimeGame::total_key` / `process_name` / `index` | :68 / :76 / :84 | 该游戏的总时长键 / 进程名（`Endfield.exe` / `Arknights.exe`）/ 在 `Inner::trackers` 里的下标 |
-| `GamePlaytime`（struct，`Serialize`） | :94-103 | 前端快照（**单个游戏**）：`game`（`endfield`/`arknights`）、`total_seconds`（不含当前会话）、`session_seconds`（未运行为 0）、`running` |
-| `struct Tracker` | :106-122 | 单个游戏的计时状态：`total_seconds`、`session_start`、`running`、`first_poll`（含 `new()`） |
-| `struct Inner` | :124-128 | 内存态：`trackers: [Tracker; 2]`（按下标存两个游戏）+ `app_start` |
-| `static STATE / CONFIG` | :130-131 | `OnceLock<StdMutex<Inner>>` 与 `OnceLock<Arc<StdMutex<ConfigService>>>` 单例 |
-| `state()` / `now_secs()` | :133 / :142 | 惰性初始化单例（两个 `Tracker::new()`）；当前 Unix 秒（失败为 0） |
-| `init(config_service)` | :150 | 按各自键读回两个游戏的总时长，重置会话状态并记录 `app_start`，`CONFIG.set` 后 `tauri::async_runtime::spawn(poll_loop)`。lib.rs 在完整模式 setup 中调用 |
-| `poll_loop()`（私有 async） | :171 | 循环：`tokio::join!` 并发探测两个游戏的进程（一轮总耗时仍是一次快照的量级），对每个游戏 `update`，需要落盘时在**锁外** `persist`，然后 sleep 5s |
-| `update(game, running)`（私有） | :196 | 取锁 + 当前时刻/`app_start` 后委托 `advance`；返回 `Some(新总数)` 表示需要落盘 |
-| `advance(game, tracker, running, now, app_start)`（私有） | :205 | 单步推进的纯函数：会话开始（首轮探测从 `app_start` 算、否则从此刻算）；会话结束累加并返回总数；运行中每满 60s 折叠并返回总数。`now` 可注入，便于测试 |
-| `snapshot(game) -> GamePlaytime` | :255 | 取当前时刻并委托 `snapshot_at`（命令 `launcher_get_game_playtime` 的返回） |
-| `snapshot_at(game, now)`（私有） | :259 | 取锁后委托 `snapshot_of` |
-| `snapshot_of(game, tracker, now)`（私有） | :264 | 由不可变的 `Tracker` + 指定时刻算出快照；纯函数，供 `snapshot_at` 与测试共用 |
-| `finalize()` | :282 | 应用退出（`RunEvent::Exit`）时把仍在运行的各游戏计到此刻并落盘；释放锁后再逐个 `persist`，幂等 |
-| `persist(game, total_seconds)`（私有） | :304 | 把该游戏的 `total_seconds` 写入 `ConfigService`（`app_config.json`）的对应键 |
+| `TOTAL_SECONDS_KEY` | :27 | `"game_playtime_total_seconds"`，**终末地**累计总时长在 `app_config.json` 中的键（u64 秒）。沿用历史键名，无需迁移 |
+| `ARKNIGHTS_TOTAL_SECONDS_KEY` | :30 | `"game_playtime_total_seconds_arknights"`，**明日方舟**累计总时长键（u64 秒） |
+| `POLL_SECONDS` / `FOLD_SECONDS` | :33 / :36 | 进程探测间隔 5s；运行中每累积 60s 把已过去时长折入总数并落盘（崩溃安全） |
+| `PlaytimeGame`（enum） / `GAMES` | :40 / :48 | 内置游戏维度 `Endfield` / `Arknights` 及固定顺序数组（下标即 `index()`） |
+| `PlaytimeGame::id` / `parse` / `total_key` / `process_name` / `index` | :52 / :60 / :69 / :77 / :85 | 内置标识、解析、持久化键、进程名与内置数组下标 |
+| `GamePlaytime`（struct，`Serialize`） | :95 | 前端快照：`game: String`（内置 id 或插件游戏 id）、`total_seconds`、`session_seconds`、`running` |
+| `struct Tracker` / `impl Tracker` | :107 / :114 | 单个游戏计时状态：`total_seconds`、`session_start`、`running`、`first_poll`（含 `new()`） |
+| `struct DynamicEntry` / `MAX_DYNAMIC_GAMES` | :126 / :133 | 插件动态条目（`process_name`、`total_key`、`tracker`）与最多 32 个动态注册上限 |
+| `struct Inner` | :135 | `trackers: [Tracker; 2]`（内置两游戏）+ `dynamic: BTreeMap<String, DynamicEntry>`（插件游戏）+ `app_start` |
+| `static STATE / CONFIG` / `state()` / `now_secs()` | :143 / :144 / :146 / :156 | 单例状态与配置引用、惰性初始化、当前 Unix 秒 |
+| `init(config_service)` | :164 | 读回内置两游戏持久化总时长，记录 `app_start` 并启动 `poll_loop`（动态条目在首次查询时惰性读盘注册） |
+| `poll_loop()`（私有 async） | :185 | 每轮先并发探测内置两游戏并锁外落盘，再快照当前已注册动态条目进程名逐一探测、`update_dynamic` + `persist_key`，最后 sleep 5s |
+| `update` / `update_dynamic` | :227 / :236 | 锁内推进内置 / 动态游戏计时；动态返回 `Some((total_key, 新总数))` 供锁外落盘 |
+| `advance(game_id, tracker, running, now, app_start)`（私有） | :245 | 单步推进纯函数：会话开始/结束结算与 60s 折叠落盘点，`game_id` 用于日志 |
+| `snapshot` / `snapshot_at` / `snapshot_of` | :295 / :299 / :304 | 内置快照入口与按 `game_id` 计算的纯函数快照 |
+| `is_valid_plugin_game_id` / `is_valid_process_name` / `dynamic_total_key` | :321 / :329 / :338 | 校验插件 gameId（≤64 位字母数字 `-` `_`）与纯 exe 进程文件名（无路径分隔符/`..`，`.exe` 结尾）；动态键名 `game_playtime_total_seconds_<gameId>` |
+| `empty_snapshot(game_id)` | :343 | 未识别/参数非法插件游戏的零快照（**绝不回退成终末地时长**） |
+| `snapshot_plugin(game_id, process_name)` | :354 | 插件游戏计时快照：已注册直接读内存快照；未注册在状态锁外从 `ConfigService` 读持久化总数后插入 `dynamic`（`first_poll=false`），后台循环随即开始按进程计时 |
+| `finalize()` | :396 | 应用退出时把内置与动态仍在运行的会话计到此刻并锁外落盘 |
+| `persist` / `persist_key` | :438 / :442 | 写 `app_config.json` 对应配置键（`ConfigService.set`） |
 
 **备注**：
-- 事件/命令关联：`launcher_get_game_playtime`（commands/launcher.rs，参数 `game`）→ `PlaytimeGame::parse` → `snapshot`；lib.rs 的 `.setup()` 调用 `init`，`.run(|_, event| …)` 在 `RunEvent::Exit` 调用 `finalize`。
-- 仅统计 EndProtocol 运行期间；游戏在软件未运行时的时间段不计入。运行中每 60s 折叠落盘，进程被强杀最多丢 60s。
-- **两个游戏完全独立**：各自一个 `Tracker`、一条会话、一个总时长键。同时运行两个游戏时分别计时，退出其中一个不影响另一个继续计时。
-- 存储位置：`%LOCALAPPDATA%\cn.msk-network.endprotocol\app_config.json` 的 `game_playtime_total_seconds`（终末地）与 `game_playtime_total_seconds_arknights`（明日方舟）。
-- 会话判定与 `launcher_check_game_running` 同源（`process::is_process_running`，含顶层窗口 / 90 秒启动宽限过滤），崩溃残留的无窗口进程不会误计时长。
-- **驻守实例**（`--silent --launch-game`，游戏退出后自行退出）不调用 `init`：避免与同时运行的完整版重复累计，也减少多实例并发写配置文件；该会话的应用内时长不计入，由 Steam 记录游戏时长。
+- 事件/命令关联：`launcher_get_game_playtime`（commands/launcher.rs，参数 `game` + 可选 `processName`）→ 内置 `snapshot` / 插件 `snapshot_plugin`（未传 `processName` 的未知游戏走 `empty_snapshot`，`game=None` 保持历史兼容默认终末地）；lib.rs 的 `.setup()` 调用 `init`，`.run(|_, event| …)` 在 `RunEvent::Exit` 调用 `finalize`。
+- 仅统计 EndProtocol 运行期间；游戏在软件未运行时的时间段不计入。运行中每 60s 折叠落盘。
+- 存储位置：`%LOCALAPPDATA%\cn.msk-network.endprotocol\app_config.json` 的 `game_playtime_total_seconds`（终末地）、`game_playtime_total_seconds_arknights`（明日方舟）与 `game_playtime_total_seconds_<gameId>`（插件游戏，如 `game_playtime_total_seconds_honkai-star-rail`）。
+- 会话判定与 `launcher_check_game_running` 同源（`process::is_process_running`，含顶层窗口 / 90 秒启动宽限过滤）。
+- **驻守实例**（`--silent --launch-game`）不调用 `init`：避免与完整版重复累计。
 
 ---
 

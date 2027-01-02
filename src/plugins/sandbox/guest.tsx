@@ -363,6 +363,10 @@ function serializeGameDefinition(def: PluginGameDefinition): Record<string, any>
   const launcher = def.launcher;
   const serialLauncher: Record<string, any> | undefined = launcher
     ? {
+        processName:
+          typeof launcher.processName === "string" && launcher.processName.trim()
+            ? launcher.processName.trim()
+            : undefined,
         panel: launcher.panel ? { __epRpcPanel: true } : undefined,
         actions: launcher.actions?.map((action) => {
           const method = `action:${action.id}`;

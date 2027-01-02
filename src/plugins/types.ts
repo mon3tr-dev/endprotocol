@@ -324,6 +324,8 @@ export interface PluginGameProgress {
 }
 
 export interface PluginGameLauncher {
+  /** 游戏主进程 exe 文件名（如 `"StarRail.exe"`）；提供后宿主原生 HUD 显示与终末地一致的累计游戏计时器胶囊（后端按进程独立计时）。 */
+  processName?: string;
   status?: (
     args: PluginGameActionArgs,
   ) => Promise<PluginGameStatusInfo> | PluginGameStatusInfo;

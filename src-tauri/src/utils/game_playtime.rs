@@ -12,6 +12,7 @@
 //! - 软件退出时游戏仍在运行 → 计到退出时刻（[`finalize`]）；
 //! - 运行中每累积 [`FOLD_SECONDS`] 秒把已过去的时长折入总数并落盘，进程被强杀也只丢少量时长。
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -92,8 +93,8 @@ impl PlaytimeGame {
 /// 返回给前端的运行时长快照（**单个游戏**）。
 #[derive(Debug, Clone, Serialize)]
 pub struct GamePlaytime {
-    /// 所属游戏：`endfield` / `arknights`
-    pub game: &'static str,
+    /// 所属游戏：`endfield` / `arknights` 或插件游戏 id（如 `honkai-star-rail`）
+    pub game: String,
     /// 该游戏已累计的总时长（不含当前正在进行的会话），单位秒。
     pub total_seconds: u64,
     /// 该游戏当前会话已运行的时长（未运行时为 0），单位秒。
@@ -121,9 +122,21 @@ impl Tracker {
     }
 }
 
+/// 插件注册的动态游戏计时条目（如星穹铁道 `honkai-star-rail` → `StarRail.exe`）。
+struct DynamicEntry {
+    process_name: String,
+    total_key: String,
+    tracker: Tracker,
+}
+
+/// 动态游戏计时器最多同时注册的条目数，避免异常参数撑大内存与每轮进程枚举。
+const MAX_DYNAMIC_GAMES: usize = 32;
+
 struct Inner {
     /// 按 [`PlaytimeGame::index`] 排列，两个游戏互不影响。
     trackers: [Tracker; 2],
+    /// 插件游戏动态计时器，按游戏 id 隔离，互不干扰。
+    dynamic: BTreeMap<String, DynamicEntry>,
     app_start: u64,
 }
 
@@ -134,6 +147,7 @@ fn state() -> &'static StdMutex<Inner> {
     STATE.get_or_init(|| {
         StdMutex::new(Inner {
             trackers: [Tracker::new(), Tracker::new()],
+            dynamic: BTreeMap::new(),
             app_start: 0,
         })
     })
@@ -185,11 +199,28 @@ async fn poll_loop() {
                 persist(game, total);
             }
         }
+
+        // 插件游戏：只在有面板查询并注册过进程名后才探测，切换页面不丢会话。
+        let dynamic_specs: Vec<(String, String)> = {
+            let inner = state().lock().unwrap_or_else(|e| e.into_inner());
+            inner
+                .dynamic
+                .iter()
+                .map(|(id, entry)| (id.clone(), entry.process_name.clone()))
+                .collect()
+        };
+        for (id, process_name) in dynamic_specs {
+            let running =
+                crate::utils::process::is_process_running(&process_name).await;
+            if let Some((key, total)) = update_dynamic(&id, running) {
+                persist_key(&key, &id, total);
+            }
+        }
         tokio::time::sleep(Duration::from_secs(POLL_SECONDS)).await;
     }
 }
 
-/// 推进**单个游戏**的计时状态。
+/// 推进**内置单个游戏**的计时状态。
 ///
 /// 需要落盘时返回该游戏的新总数；调用方在**释放状态锁之后**再 [`persist`]，
 /// 否则一次写 `app_config.json` 的磁盘 I/O 会卡住另一个游戏的 `snapshot`（IPC 查询）。
@@ -198,12 +229,21 @@ fn update(game: PlaytimeGame, running: bool) -> Option<u64> {
     let mut inner = state().lock().unwrap_or_else(|e| e.into_inner());
     let app_start = inner.app_start;
     let tracker = &mut inner.trackers[game.index()];
-    advance(game, tracker, running, now, app_start)
+    advance(game.id(), tracker, running, now, app_start)
+}
+
+/// 推进插件动态游戏计时；返回 `Some((配置键, 新总数))` 供锁外落盘。
+fn update_dynamic(id: &str, running: bool) -> Option<(String, u64)> {
+    let now = now_secs();
+    let mut inner = state().lock().unwrap_or_else(|e| e.into_inner());
+    let entry = inner.dynamic.get_mut(id)?;
+    advance(id, &mut entry.tracker, running, now, now)
+        .map(|total| (entry.total_key.clone(), total))
 }
 
 /// 单步推进的纯函数：`now` / `app_start` 由调用方给出，便于测试。
 fn advance(
-    game: PlaytimeGame,
+    game_id: &str,
     tracker: &mut Tracker,
     running: bool,
     now: u64,
@@ -214,7 +254,7 @@ fn advance(
         tracker.session_start = Some(if tracker.first_poll { app_start } else { now });
         tracker.running = true;
         tracker.first_poll = false;
-        tracing::info!("[playtime] {} session started", game.id());
+        tracing::info!("[playtime] {} session started", game_id);
         return None;
     }
 
@@ -229,7 +269,7 @@ fn advance(
         tracker.first_poll = false;
         tracing::info!(
             "[playtime] {} session ended, total={}s",
-            game.id(),
+            game_id,
             tracker.total_seconds
         );
         return Some(tracker.total_seconds);
@@ -258,10 +298,10 @@ pub fn snapshot(game: PlaytimeGame) -> GamePlaytime {
 
 fn snapshot_at(game: PlaytimeGame, now: u64) -> GamePlaytime {
     let inner = state().lock().unwrap_or_else(|e| e.into_inner());
-    snapshot_of(game, &inner.trackers[game.index()], now)
+    snapshot_of(game.id(), &inner.trackers[game.index()], now)
 }
 
-fn snapshot_of(game: PlaytimeGame, tracker: &Tracker, now: u64) -> GamePlaytime {
+fn snapshot_of(game_id: &str, tracker: &Tracker, now: u64) -> GamePlaytime {
     let session_seconds = if tracker.running {
         tracker
             .session_start
@@ -271,11 +311,85 @@ fn snapshot_of(game: PlaytimeGame, tracker: &Tracker, now: u64) -> GamePlaytime 
         0
     };
     GamePlaytime {
-        game: game.id(),
+        game: game_id.to_string(),
         total_seconds: tracker.total_seconds,
         session_seconds,
         running: tracker.running,
     }
+}
+
+fn is_valid_plugin_game_id(game_id: &str) -> bool {
+    !game_id.is_empty()
+        && game_id.len() <= 64
+        && game_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn is_valid_process_name(process_name: &str) -> bool {
+    !process_name.is_empty()
+        && process_name.len() <= 128
+        && !process_name.contains('/')
+        && !process_name.contains('\\')
+        && !process_name.contains("..")
+        && process_name.to_ascii_lowercase().ends_with(".exe")
+}
+
+fn dynamic_total_key(game_id: &str) -> String {
+    format!("game_playtime_total_seconds_{game_id}")
+}
+
+/// 未识别的插件游戏快照（无持久化数据），绝不回退成终末地时长。
+pub fn empty_snapshot(game_id: &str) -> GamePlaytime {
+    GamePlaytime {
+        game: game_id.to_string(),
+        total_seconds: 0,
+        session_seconds: 0,
+        running: false,
+    }
+}
+
+/// 插件游戏计时快照：首次调用用 `process_name` 注册该游戏的计时条目并从
+/// `ConfigService` 读回已累计总数，之后由后台 `poll_loop` 按进程名独立探测计时。
+pub fn snapshot_plugin(game_id: &str, process_name: &str) -> GamePlaytime {
+    let game_id = game_id.trim();
+    let process_name = process_name.trim();
+    if !is_valid_plugin_game_id(game_id) || !is_valid_process_name(process_name) {
+        return empty_snapshot(game_id);
+    }
+
+    let now = now_secs();
+    {
+        let inner = state().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = inner.dynamic.get(game_id) {
+            return snapshot_of(game_id, &entry.tracker, now);
+        }
+    }
+
+    // 首次注册：在状态锁外读配置，避免持锁做配置 I/O。
+    let total_key = dynamic_total_key(game_id);
+    let saved_total = CONFIG
+        .get()
+        .and_then(|config| config.lock().ok())
+        .and_then(|config| config.get::<u64>(&total_key))
+        .unwrap_or(0);
+
+    let mut inner = state().lock().unwrap_or_else(|e| e.into_inner());
+    if inner.dynamic.len() >= MAX_DYNAMIC_GAMES && !inner.dynamic.contains_key(game_id) {
+        return empty_snapshot(game_id);
+    }
+    let entry = inner.dynamic.entry(game_id.to_string()).or_insert_with(|| {
+        let mut tracker = Tracker::new();
+        tracker.total_seconds = saved_total;
+        // 动态条目在插件面板加载时才注册：首次探测到运行从「此刻」起算而非整个软件启动时刻。
+        tracker.first_poll = false;
+        DynamicEntry {
+            process_name: process_name.to_string(),
+            total_key,
+            tracker,
+        }
+    });
+    snapshot_of(game_id, &entry.tracker, now)
 }
 
 /// 应用退出时收尾：仍在运行的游戏把当前会话计到此刻并落盘。
@@ -295,22 +409,45 @@ pub fn finalize() {
         }
         pending[game.index()] = tracker.total_seconds;
     }
+    let mut dynamic_pending: Vec<(String, String, u64)> = Vec::new();
+    for (id, entry) in inner.dynamic.iter_mut() {
+        if entry.tracker.running {
+            if let Some(start) = entry.tracker.session_start.take() {
+                entry.tracker.total_seconds = entry
+                    .tracker
+                    .total_seconds
+                    .saturating_add(now.saturating_sub(start));
+            }
+            entry.tracker.running = false;
+        }
+        dynamic_pending.push((
+            id.clone(),
+            entry.total_key.clone(),
+            entry.tracker.total_seconds,
+        ));
+    }
     drop(inner);
     for game in GAMES {
         persist(game, pending[game.index()]);
     }
+    for (id, key, total) in dynamic_pending {
+        persist_key(&key, &id, total);
+    }
 }
 
 fn persist(game: PlaytimeGame, total_seconds: u64) {
+    persist_key(game.total_key(), game.id(), total_seconds);
+}
+
+fn persist_key(key: &str, game_label: &str, total_seconds: u64) {
     let Some(config) = CONFIG.get() else {
         return;
     };
     let Ok(mut config) = config.lock() else {
         return;
     };
-    if let Err(error) = config.set(game.total_key().to_string(), serde_json::Value::from(total_seconds))
-    {
-        tracing::warn!("[playtime] failed to persist {} total: {error}", game.id());
+    if let Err(error) = config.set(key.to_string(), serde_json::Value::from(total_seconds)) {
+        tracing::warn!("[playtime] failed to persist {} total: {error}", game_label);
     }
 }
 
@@ -322,10 +459,10 @@ mod tests {
     #[test]
     fn first_poll_running_counts_from_app_start() {
         let mut tracker = Tracker::new();
-        assert_eq!(advance(PlaytimeGame::Endfield, &mut tracker, true, 1_000, 940), None);
+        assert_eq!(advance("endfield", &mut tracker, true, 1_000, 940), None);
         assert!(tracker.running);
 
-        let snapshot = snapshot_of(PlaytimeGame::Endfield, &tracker, 1_060);
+        let snapshot = snapshot_of("endfield", &tracker, 1_060);
         assert_eq!(snapshot.session_seconds, 120);
         assert_eq!(snapshot.total_seconds, 0);
     }
@@ -334,15 +471,15 @@ mod tests {
     #[test]
     fn session_end_folds_elapsed_into_total() {
         let mut tracker = Tracker::new();
-        advance(PlaytimeGame::Arknights, &mut tracker, true, 1_000, 1_000);
+        advance("arknights", &mut tracker, true, 1_000, 1_000);
         // 60 秒后仍在运行 → 触发折叠并落盘
         assert_eq!(
-            advance(PlaytimeGame::Arknights, &mut tracker, true, 1_060, 1_000),
+            advance("arknights", &mut tracker, true, 1_060, 1_000),
             Some(60)
         );
         // 再 30 秒后游戏退出 → 剩余时长并入总数
         assert_eq!(
-            advance(PlaytimeGame::Arknights, &mut tracker, false, 1_090, 1_000),
+            advance("arknights", &mut tracker, false, 1_090, 1_000),
             Some(90)
         );
         assert!(!tracker.running);
@@ -354,19 +491,19 @@ mod tests {
     fn games_are_tracked_independently() {
         let mut endfield = Tracker::new();
         let mut arknights = Tracker::new();
-        advance(PlaytimeGame::Endfield, &mut endfield, true, 0, 0);
-        advance(PlaytimeGame::Arknights, &mut arknights, true, 0, 0);
+        advance("endfield", &mut endfield, true, 0, 0);
+        advance("arknights", &mut arknights, true, 0, 0);
 
         // 终末地先退出，累计 100s
-        advance(PlaytimeGame::Endfield, &mut endfield, false, 100, 0);
+        advance("endfield", &mut endfield, false, 100, 0);
         // 明日方舟仍在运行，会话不受影响
-        let snapshot = snapshot_of(PlaytimeGame::Arknights, &arknights, 100);
+        let snapshot = snapshot_of("arknights", &arknights, 100);
         assert!(snapshot.running);
         assert_eq!(snapshot.session_seconds, 100);
         assert_eq!(snapshot.total_seconds, 0);
 
         // 明日方舟再跑到 200s 退出，累计 200s（不是 100s）
-        advance(PlaytimeGame::Arknights, &mut arknights, false, 200, 0);
+        advance("arknights", &mut arknights, false, 200, 0);
         assert_eq!(arknights.total_seconds, 200);
         assert_eq!(endfield.total_seconds, 100);
     }
@@ -387,5 +524,25 @@ mod tests {
         assert_eq!(PlaytimeGame::parse("nope"), None);
         assert_eq!(PlaytimeGame::Endfield.id(), "endfield");
         assert_eq!(PlaytimeGame::Arknights.id(), "arknights");
+    }
+
+    /// 插件游戏参数校验：防止把非法键名/路径注入配置键或跨游戏误计。
+    #[test]
+    fn plugin_game_params_are_validated() {
+        assert!(is_valid_plugin_game_id("honkai-star-rail"));
+        assert!(!is_valid_plugin_game_id(""));
+        assert!(!is_valid_plugin_game_id("a.b"));
+        assert!(!is_valid_process_name("StarRail"));
+        assert!(is_valid_process_name("StarRail.exe"));
+        assert!(!is_valid_process_name("../StarRail.exe"));
+        assert!(!is_valid_process_name(r"C:\StarRail.exe"));
+        assert_eq!(
+            dynamic_total_key("honkai-star-rail"),
+            "game_playtime_total_seconds_honkai-star-rail"
+        );
+        let empty = empty_snapshot("honkai-star-rail");
+        assert_eq!(empty.game, "honkai-star-rail");
+        assert_eq!(empty.total_seconds, 0);
+        assert!(!empty.running);
     }
 }

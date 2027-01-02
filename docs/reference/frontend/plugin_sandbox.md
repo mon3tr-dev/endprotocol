@@ -35,15 +35,15 @@
 | 符号 | 行 | 说明 |
 | --- | --- | --- |
 | `send` / `callHost` | 73 / 88 | 向宿主发消息 / 带超时与 id 的 RPC 调用 |
-| `createRpcProxy` | 107 | 任意层级 `api.*` 能力代理（函数跨 iframe 转路径字符串） |
-| `SandboxLink` / `SandboxNavLink` | 171 / 203 | 宿主路由导航的 iframe 侧链接组件 |
-| `createSandboxApi` | 251 | 构造沙箱 `HostApi`：本地 React / glass / icons / router / i18n + RPC 服务；`native.call(method, payload, timeoutMs?)` 透传可选超时，`listen` 注册到本地 `apiHandlers` 后调用 `api.listen` |
-| `createSandboxConfigApi` | 327 | 插件配置 RPC 代理（宿主按 `effective.config` 校验） |
-| `serializeGameDefinition` / `reviveRpcArgs` / `reviveViewProps` | 346 / 396 / 414 | 游戏定义函数、宿主回调（api / onProgress）与 view props 函数的句柄往返；`reviveViewProps` 用 `callHost("viewFn")` 恢复函数，因此 view 回调（如 `browseFolder`）可返回 Promise 结果 |
-| `createSandboxContext` | 430 | 构造沙箱 `PluginContext`（runtime 注册到宿主，view 本地捕获组件） |
-| `importPluginSource` | 576 | Blob ESM 动态导入插件入口 |
-| `mountView` / `handleInit` / `handleHostMessage` | 626 / 692 / 725 | 视图挂载、插件激活、宿主消息分发（`scope: "api"` 派发到 `apiHandlers`，`scope: "ctx"` 派发到 `ctxHandlers`） |
-| `startSandbox` | 836 | 入口：监听 `message` 并发送 `hello` |
+| `createRpcProxy` | 111 | 任意层级 `api.*` 能力代理（函数跨 iframe 转路径字符串） |
+| `SandboxLink` / `SandboxNavLink` | 165 / 197 | 宿主路由导航的 iframe 侧链接组件 |
+| `createSandboxApi` | 255 | 构造沙箱 `HostApi`：本地 React / glass / icons / router / i18n + RPC 服务；`native.call(method, payload, timeoutMs?)` 透传可选超时，`listen` 注册到本地 `apiHandlers` 后调用 `api.listen` |
+| `createSandboxConfigApi` | 342 | 插件配置 RPC 代理（宿主按 `effective.config` 校验） |
+| `serializeGameDefinition` / `reviveRpcArgs` / `reviveViewProps` | 361 / 424 / 442 | 游戏定义函数、宿主回调（api / onProgress）与 view props 函数的句柄往返（`launcher` 额外透传纯数据 `processName`）；`reviveViewProps` 用 `callHost("viewFn")` 恢复函数，因此 view 回调（如 `browseFolder`）可返回 Promise 结果 |
+| `createSandboxContext` | 458 | 构造沙箱 `PluginContext`（runtime 注册到宿主，view 本地捕获组件） |
+| `importPluginSource` | 604 | Blob ESM 动态导入插件入口 |
+| `mountView` / `handleInit` / `handleHostMessage` | 654 / 720 / 753 | 视图挂载、插件激活、宿主消息分发（`scope: "api"` 派发到 `apiHandlers`，`scope: "ctx"` 派发到 `ctxHandlers`） |
+| `startSandbox` | 864 | 入口：监听 `message` 并发送 `hello` |
 
 ### `src/plugins/sandbox/host.tsx`（宿主窗口运行）
 
@@ -58,13 +58,13 @@
 | `SandboxFrame` | 291 | iframe 生命周期与消息鉴权基类（持有 `eventOffs` 内存总线订阅与 `tauriEventOffs` Tauri 事件订阅两张表，`dispose` 时统一解绑） |
 | `SandboxFrame.handleCall` | 395 | 能力分发：`config.*`、`register*`、`on/off`、`api.listen`（:480，经 `host.getScopedApi(pluginId).listen` 订阅真实 Tauri 事件并校验白名单）、`emit`、`viewFn`（:521，返回 `handleViewCallback` 的结果供 `callHost` 回传）、`readAsset`、`log`、`api.*` |
 | `SandboxFrame.callGame` | 567 | 宿主调用 sandbox 游戏函数（含 `onProgress` 回调句柄） |
-| `createProxiedGameDefinition` | 629 | 把序列化游戏定义还原成带 RPC 函数的 `PluginGameDefinition` |
-| `makeSandboxViewComponent` / `SandboxView` | 691 / 711 | 页面 / 槽位 / 游戏面板的宿主代理组件（`gamePanel` 传入 `browseFolder` 等宿主回调时经 `encodeViewProps` 转为 `__epViewFn` 句柄） |
-| `PluginSandbox` | 854 | 外部插件的 runtime iframe 封装（`ready` / `callGame` / `dispose`） |
+| `createProxiedGameDefinition` | 629 | 把序列化游戏定义还原成带 RPC 函数的 `PluginGameDefinition`（含纯数据字段 `processName`） |
+| `makeSandboxViewComponent` / `SandboxView` | 700 / 720 | 页面 / 槽位 / 游戏面板的宿主代理组件（`gamePanel` 传入 `browseFolder` 等宿主回调时经 `encodeViewProps` 转为 `__epViewFn` 句柄） |
+| `PluginSandbox` | 863 | 外部插件的 runtime iframe 封装（`ready` / `callGame` / `dispose`） |
 
 ### 其它
 
-- `src/components/plugin-game-action-panel.tsx` / `src/components/plugin-game-hud-panel.tsx` / `src/components/game-action/plugin-hud-model.ts`：插件游戏右下角 HUD。未声明 `launcher.panel` 时直接渲染主窗口 React 组件 `PluginGameHudPanel`（无 iframe、无原生 `<select>`，复用终末地 `PILL_BASE`/`lg-media-chip`/`ButtonProgressRing`/`ProgressFlyout` 与 portal 汉堡菜单；渠道胶囊与终末地同心几何一致（32px 当前图标、24px 候选图标、`paddingLeft: 4`、最左圆心 x=16 同心），图标按 `channels[].icon`（`PluginGameChannel.icon`，`normalizeGameChannels` 透传）→ `CHANNEL_ICON_SRC[id]` → `short` 回退）；`launcher.status` 的 `progress`/`preload`/`lastTask`/`canResume` 与 `launcher.preload`/`launcher.cancel` 驱动进度环、取消、预下载、断点续传按钮文案（`!installed && canResume` 时主按钮显示 `launcher.resume`「继续下载」并触发 `start-install`）与终态通知（沙箱桥 `guest.tsx`/`host.tsx` 已代理 `preload`/`cancel`）。任务进行中主按钮走终末地同款 2.8s 三段轮播（`computePluginTaskStats` / `resolvePluginCarouselItems`：「下载中 N%」（校验为「校验中 N%」）/ 速度 / 剩余时间，1s 快照节流，悬停停住显示取消，网格探针锁宽）；浮层标题由 `resolvePluginProgressTitle` 推导，`downloading` 固定显示 `launcher.downloading`，不透出插件原生状态长句，`currentFile` 仅用于真实文件路径。显式声明 `launcher.panel` 时才走沙箱 iframe 自定义面板。
+- `src/components/plugin-game-action-panel.tsx` / `src/components/plugin-game-hud-panel.tsx` / `src/components/game-action/plugin-hud-model.ts`：插件游戏右下角 HUD。未声明 `launcher.panel` 时直接渲染主窗口 React 组件 `PluginGameHudPanel`（无 iframe、无原生 `<select>`，复用终末地 `PILL_BASE`/`lg-media-chip`/`ButtonProgressRing`/`ProgressFlyout` 与 portal 汉堡菜单；渠道胶囊与终末地同心几何一致（32px 当前图标、24px 候选图标、`paddingLeft: 4`、最左圆心 x=16 同心），图标按 `channels[].icon`（`PluginGameChannel.icon`，`normalizeGameChannels` 透传）→ `CHANNEL_ICON_SRC[id]` → `short` 回退；**不显示版本胶囊**；主按钮行最左侧为与终末地一致的游戏累计运行时长胶囊：当 `launcher.processName`（可选字符串，如 `"StarRail.exe"`，沙箱桥 `guest.tsx`/`host.tsx` 已透传）存在且 `installed=true` 时，每 5s 调 `getGamePlaytime(game, processName)` → `launcher_get_game_playtime` 拉取后端按进程动态计时的快照，用时钟图标 + `<ElapsedTime>` 平滑滚动展示，`running` 取插件 `status.running`）；`launcher.status` 的 `progress`/`preload`/`lastTask`/`canResume` 与 `launcher.preload`/`launcher.cancel` 驱动进度环、取消、预下载、断点续传按钮文案（`!installed && canResume` 时主按钮显示 `launcher.resume`「继续下载」并触发 `start-install`）与终态通知（沙箱桥 `guest.tsx`/`host.tsx` 已代理 `preload`/`cancel`）。任务进行中主按钮走终末地同款 2.8s 三段轮播（`computePluginTaskStats` / `resolvePluginCarouselItems`：「下载中 N%」（校验为「校验中 N%」）/ 速度 / 剩余时间，1s 快照节流，悬停停住显示取消，网格探针锁宽）；浮层标题由 `resolvePluginProgressTitle` 推导，`downloading` 固定显示 `launcher.downloading`，不透出插件原生状态长句，`currentFile` 仅用于真实文件路径。显式声明 `launcher.panel` 时才走沙箱 iframe 自定义面板。
 - `src/plugins/sandbox/entry.tsx`：IIFE 打包入口，导入 `globals.css` 并调用 `startSandbox()`。
 - `scripts/build-plugin-sandbox.mjs`：Vite lib 模式（IIFE）把 guest 打成 `public/__sandbox/guest.js` + `guest.css`；`npm run dev` / `npm run build` 前置执行；产物已在 `.gitignore` 中忽略。
 - `scripts/verify-package-content.mjs`：`npm run build` 末尾执行，断言 `dist/` 与 `tauri.conf.json` 的 `build.frontendDist` / `bundle.resources` 不含示例插件路径（`examples` / `sample-game` / `native-hello`）或 `plugin.json`（仅 `dist/__builtin/` 下内置插件清单例外），防止示例插件随安装包分发。

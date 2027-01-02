@@ -24,7 +24,7 @@ import { PluginGameHudPanel } from "./plugin-game-hud-panel";
  * 插件游戏的「原生风格」操作面板。
  *
  * 默认渲染与终末地一致的 `PluginGameHudPanel`（直接挂在主窗口 React 树，不走 iframe）：
- * 渠道胶囊、版本胶囊、预下载按钮、带进度环/悬停浮层的主按钮与 portal 汉堡菜单。
+ * 渠道胶囊、游戏计时器胶囊（不显示版本）、预下载按钮、带进度环/悬停浮层的主按钮与 portal 汉堡菜单。
  * 游戏在 `launcher` 上可选提供 `status.progress` / `status.preload` / `preload` / `cancel`
  * 来驱动进度环、取消按钮与预下载按钮；`launcher.actions` 收进汉堡菜单。
  * 显式提供 `launcher.panel` 的插件仍可使用沙箱自定义面板。

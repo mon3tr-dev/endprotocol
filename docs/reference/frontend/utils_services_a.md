@@ -503,7 +503,7 @@
 | `checkExecutable` | launcherService.ts:226 | invoke `launcher_check_executable`，参数 `{installPath, channel}`，返回 `boolean` |
 | `checkGameRunning` | launcherService.ts:236 | invoke `launcher_check_game_running`，参数 `{channel}`，返回 `boolean` |
 | `killGame` | launcherService.ts:456 | invoke `launcher_kill_game`，参数 `{channel}`，返回 `boolean`（`true` = 已结束，`false` = 本来就没有进程）。**失败时 reject**，错误串为 `<token>: <detail>`（token 为 `cancelled` / `kill_failed` / `unknown`，文案见 `KILL_TOKEN_KEYS`（:81））；后端在未提权时会经 UAC 以管理员权限终止进程（`process::terminate_processes`），因此这里可能弹出提权确认；就地终止判定为 `AccessDenied` 时才弹，响应几乎即时 |
-| `getGamePlaytime` | launcherService.ts:600 | invoke `launcher_get_game_playtime`，参数 `{game}`（`endfield` / `arknights`），返回**该游戏**的 `GamePlaytime {game, total_seconds, session_seconds, running}`（累计总时长 + 当前会话 + 运行态）。两个游戏后端各计各的，必须传游戏名 |
+| `getGamePlaytime` | launcherService.ts:606 | invoke `launcher_get_game_playtime`，参数 `{game, processName}`（内置游戏 `processName` 传 `null`；插件游戏传 `launcher.processName` 如 `StarRail.exe`），返回**该游戏**的 `GamePlaytime {game, total_seconds, session_seconds, running}`（累计总时长 + 当前会话 + 运行态）。后端各游戏各计各的，必须传游戏名 |
 | `detectChannel` | launcherService.ts:252 | invoke `launcher_detect_channel`，参数 `{installPath}`，返回 `GameChannel \| null` |
 | `scanInstallDir` | launcherService.ts:258 | invoke `launcher_scan_install_dir`，参数 `{channel, installPath}`，返回 `FileScanResult`（损坏/缺失文件清单与字节统计） |
 | `getDiskSpace` | launcherService.ts:268 | invoke `launcher_get_disk_space`，参数 `{path}`，返回 `DiskSpace {total, free}` |
@@ -517,8 +517,8 @@
 | `LAUNCH_TOKEN_KEYS` | launcherService.ts:60 | 启动结果 `<token>` → i18n 文案键的映射；新增 `overlay_unavailable` → `launcher.launch_overlay_unavailable` |
 | `LAUNCH_WARNING_TITLE_KEYS` | launcherService.ts:72 | `warning` 的标题映射：`fallback` → `launcher.launch_fallback_title`、`overlay_unavailable` → `launcher.launch_overlay_title`；缺省沿用 `fallback` 标题 |
 | `splitLaunchToken` | launcherService.ts:77 | 按第一个 `:` 拆成 `{token, detail}`；无冒号时 `token=""`、`detail=原文` |
-| `persistDetectedInstall` | launcherService.ts:733 | 识别出渠道后统一落盘（**async**）：按**渠道的归属游戏**写 `launcher_install_path[_arknights]` 与 `launcher_channel[_arknights]`（localStorage + 后端 `set_config` 双写），并清掉另一个分区里指向同一目录的旧路径与那个「不属于自己」的渠道。返回该渠道所属的 `LauncherGame`，供调用方同步 `launcherGame` store。**目录与渠道必须同属一个游戏**，否则 `check_status` 会拿错 exe 名判安装、`is_installed` 恒为 false |
-| `persistInstallPath` | launcherService.ts:781 | 只记安装目录、不动渠道（**async**，localStorage + 后端 `set_config` 双写）：用于「目录已选好但还没识别出渠道」（游戏还没装）的情况，路径留在当前游戏的分区里，渠道留给用户选 |
+| `persistDetectedInstall` | launcherService.ts:738 | 识别出渠道后统一落盘（**async**）：按**渠道的归属游戏**写 `launcher_install_path[_arknights]` 与 `launcher_channel[_arknights]`（localStorage + 后端 `set_config` 双写），并清掉另一个分区里指向同一目录的旧路径与那个「不属于自己」的渠道。返回该渠道所属的 `LauncherGame`，供调用方同步 `launcherGame` store。**目录与渠道必须同属一个游戏**，否则 `check_status` 会拿错 exe 名判安装、`is_installed` 恒为 false |
+| `persistInstallPath` | launcherService.ts:786 | 只记安装目录、不动渠道（**async**，localStorage + 后端 `set_config` 双写）：用于「目录已选好但还没识别出渠道」（游戏还没装）的情况，路径留在当前游戏的分区里，渠道留给用户选 |
 
 **内部结构**：
 
