@@ -693,7 +693,12 @@ export function PluginGameHudPanel({
               downloaded={Number(mainProgress.downloaded ?? 0)}
               total={Number(mainProgress.total ?? 0)}
               speed={Number(mainProgress.speed ?? 0)}
-              currentFile={mainProgress.currentFile ?? null}
+              currentFile={
+                mainProgress.currentFile &&
+                mainProgress.currentFile !== mainProgress.label
+                  ? mainProgress.currentFile
+                  : null
+              }
               calculatingLabel={t("launcher.calculating")}
             />
             {definition.launcher?.cancel && (

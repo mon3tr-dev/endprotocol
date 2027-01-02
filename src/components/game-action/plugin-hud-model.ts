@@ -94,7 +94,7 @@ export interface PluginTaskStats {
   etaSeconds: number | null;
 }
 
-/** 按钮轮播用的每秒快照数据：整数百分比、字节/秒速度、按当前速度估算的剩余秒数。 */
+/** 按钮轮播用的每秒快照数据：整数百分比、字节/秒速度，以及按当前速度估算的剩余秒数（未知为 null）。 */
 export function computePluginTaskStats(
   progress: PluginGameProgress | null | undefined,
 ): PluginTaskStats {
