@@ -37,13 +37,13 @@
 | `send` / `callHost` | 73 / 88 | 向宿主发消息 / 带超时与 id 的 RPC 调用 |
 | `createRpcProxy` | 107 | 任意层级 `api.*` 能力代理（函数跨 iframe 转路径字符串） |
 | `SandboxLink` / `SandboxNavLink` | 171 / 203 | 宿主路由导航的 iframe 侧链接组件 |
-| `createSandboxApi` | 251 | 构造沙箱 `HostApi`：本地 React / glass / icons / router / i18n + RPC 服务 |
+| `createSandboxApi` | 251 | 构造沙箱 `HostApi`：本地 React / glass / icons / router / i18n + RPC 服务；`native.call(method, payload, timeoutMs?)` 透传可选超时，`listen` 注册到本地 `apiHandlers` 后调用 `api.listen` |
 | `createSandboxConfigApi` | 327 | 插件配置 RPC 代理（宿主按 `effective.config` 校验） |
-| `serializeGameDefinition` / `reviveRpcArgs` / `reviveViewProps` | 346 / 396 / 414 | 游戏定义函数、宿主回调（api / onProgress）与 view props 函数的句柄往返 |
-| `createSandboxContext` | 429 | 构造沙箱 `PluginContext`（runtime 注册到宿主，view 本地捕获组件） |
-| `importPluginSource` | 575 | Blob ESM 动态导入插件入口 |
-| `mountView` / `handleInit` / `handleHostMessage` | 625 / 691 / 724 | 视图挂载、插件激活、宿主消息分发 |
-| `startSandbox` | 829 | 入口：监听 `message` 并发送 `hello` |
+| `serializeGameDefinition` / `reviveRpcArgs` / `reviveViewProps` | 346 / 396 / 414 | 游戏定义函数、宿主回调（api / onProgress）与 view props 函数的句柄往返；`reviveViewProps` 用 `callHost("viewFn")` 恢复函数，因此 view 回调（如 `browseFolder`）可返回 Promise 结果 |
+| `createSandboxContext` | 430 | 构造沙箱 `PluginContext`（runtime 注册到宿主，view 本地捕获组件） |
+| `importPluginSource` | 576 | Blob ESM 动态导入插件入口 |
+| `mountView` / `handleInit` / `handleHostMessage` | 626 / 692 / 725 | 视图挂载、插件激活、宿主消息分发（`scope: "api"` 派发到 `apiHandlers`，`scope: "ctx"` 派发到 `ctxHandlers`） |
+| `startSandbox` | 836 | 入口：监听 `message` 并发送 `hello` |
 
 ### `src/plugins/sandbox/host.tsx`（宿主窗口运行）
 
@@ -55,12 +55,12 @@
 | `syncSandboxRoute` / `broadcastSandboxTheme` / `broadcastSandboxLocale` | 70 / 85 / 89 | 由 `src/App.tsx` 的 `SandboxHostSync` 同步路由 / 主题 / 语言 |
 | `encodeViewProps` | 242 | 把 view props 中的函数替换为 `__epViewFn` 句柄，避免 structured clone 失败 |
 | `stripHostApi` | 277 | 从 view props 中剔除宿主 `api` 对象（guest 使用自己的 `apiProxy`） |
-| `SandboxFrame` | 290 | iframe 生命周期与消息鉴权基类 |
-| `SandboxFrame.handleCall` | 393 | 能力分发：`config.*`、`register*`、`on/off`、`emit`、`viewFn`、`readAsset`、`log`、`api.*` |
-| `SandboxFrame.callGame` | 542 | 宿主调用 sandbox 游戏函数（含 `onProgress` 回调句柄） |
-| `createProxiedGameDefinition` | 602 | 把序列化游戏定义还原成带 RPC 函数的 `PluginGameDefinition` |
-| `makeSandboxViewComponent` / `SandboxView` | 664 / 684 | 页面 / 槽位 / 游戏面板的宿主代理组件 |
-| `PluginSandbox` | 827 | 外部插件的 runtime iframe 封装（`ready` / `callGame` / `dispose`） |
+| `SandboxFrame` | 291 | iframe 生命周期与消息鉴权基类（持有 `eventOffs` 内存总线订阅与 `tauriEventOffs` Tauri 事件订阅两张表，`dispose` 时统一解绑） |
+| `SandboxFrame.handleCall` | 395 | 能力分发：`config.*`、`register*`、`on/off`、`api.listen`（:480，经 `host.getScopedApi(pluginId).listen` 订阅真实 Tauri 事件并校验白名单）、`emit`、`viewFn`（:521，返回 `handleViewCallback` 的结果供 `callHost` 回传）、`readAsset`、`log`、`api.*` |
+| `SandboxFrame.callGame` | 567 | 宿主调用 sandbox 游戏函数（含 `onProgress` 回调句柄） |
+| `createProxiedGameDefinition` | 629 | 把序列化游戏定义还原成带 RPC 函数的 `PluginGameDefinition` |
+| `makeSandboxViewComponent` / `SandboxView` | 691 / 711 | 页面 / 槽位 / 游戏面板的宿主代理组件（`gamePanel` 传入 `browseFolder` 等宿主回调时经 `encodeViewProps` 转为 `__epViewFn` 句柄） |
+| `PluginSandbox` | 854 | 外部插件的 runtime iframe 封装（`ready` / `callGame` / `dispose`） |
 
 ### 其它
 
@@ -75,7 +75,8 @@
 
 - `ctx.api.React` / `api.ui` / `api.icons` / `api.router` / `api.i18n` 在沙箱内是独立实例（同款 React 19 与玻璃组件，同一份全局样式），因此 `examples/plugins/sample-game/main.js` 等既有插件无需改动即可运行。
 - 函数与 React 组件无法跨 postMessage 传递：页面 `icon` 仅支持字符串图标名，游戏 `icon` 仅支持字符串或 `{ asset }`；`registerPage` / `registerSlot` 的 `component` 由宿主替换为 `SandboxView` 代理。
-- `api.listen`、`ctx.on` 与 `config.onChange` 通过宿主事件转发；`emit` 仅允许 `plugin:<id>:*` 与公共事件白名单。
+- `api.listen` 与 `ctx.on` 的事件来源不同：`api.listen` 经宿主 `getScopedApi(pluginId).listen` 订阅真实 Tauri 事件（范围限公共事件、`plugin:<id>:*`、`pluginConfigChanged`），因此能收到原生 DLL `host_call("emit")` 发出的 `plugin:<id>:*` 事件；`ctx.on` 订阅的是 `onPluginEvent` 插件内存事件总线（对应 `ctx.emit`）。两者在宿主侧分别缓存解绑函数（key 前缀 `tauri:` / `ctx:`），最后一个 guest handler 移除时发送 `off`（`scope: "api" | "ctx"`）解绑，`dispose` 兜底全部解绑。`config.onChange` 仍通过配置变更通知转发；`emit` 仅允许 `plugin:<id>:*` 与公共事件白名单。
+- 自定义游戏面板（`launcher.panel`）收到 `PluginGamePanelProps`（`src/plugins/types.ts`）：除 `installPath` / `channel` / `channels` / `setInstallPath` / `setChannel` 外，宿主 `src/components/plugin-game-action-panel.tsx` 还传入 `browseFolder()`——在宿主侧弹出系统目录选择框、持久化路径并自动调用 `launcher.detectChannel` 更新渠道，返回所选路径（取消/失败为 `null`）。沙箱面板无需也不能通过 `api.services.launcher` 自行选目录（该服务对外部插件默认拒绝）。
 
 
 ## 4. 内置插件宿主桥（builtin）

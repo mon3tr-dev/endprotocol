@@ -80,7 +80,11 @@ export interface NativePluginStatus {
 }
 
 export interface PluginNativeApi {
-  call: <T = any>(method: string, payload?: any) => Promise<T>;
+  call: <T = any>(
+    method: string,
+    payload?: any,
+    timeoutMs?: number,
+  ) => Promise<T>;
   status: () => Promise<NativePluginStatus>;
   start: () => Promise<NativePluginStatus>;
   stop: () => Promise<void>;
@@ -339,6 +343,8 @@ export interface PluginGamePanelProps {
   channels: PluginGameChannel[];
   setInstallPath: (path: string) => void;
   setChannel: (channel: string) => void;
+  /** 弹出宿主目录选择框，选中后自动更新安装路径并尝试检测渠道，返回所选路径。 */
+  browseFolder?: () => Promise<string | null>;
 }
 
 export interface PluginGameDefinition {

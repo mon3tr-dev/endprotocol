@@ -57,9 +57,11 @@
 | `HostBridge` | 49 | stdio JSON-RPC 客户端：分配请求 id、等待主进程授权结果 |
 | `ep_host_call_trampoline` | 156 | FFI 回调：DLL → 主进程申请能力 |
 | `ep_host_free_trampoline` | 173 | 释放 `host_call` 返回的缓冲区 |
-| `run_child_main` | 202 | 读取 `ENDPROTOCOL_PLUGIN_HOST_CONFIG`，`libloading::Library::new` 加载 DLL，解析 4 个导出符号，进入 RPC 循环 |
+| `run_child_main` | 202 | 读取 `ENDPROTOCOL_PLUGIN_HOST_CONFIG`，`libloading::Library::new` 加载 DLL，解析 4 个导出符号，进入 RPC 循环（外层 `"call"` 分派给 `ep_plugin_call`，并解包 DLL 返回的 `{"ok":bool,"value":...}` 信封） |
 
 DLL 导出符号：`ep_plugin_init`、`ep_plugin_call`、`ep_plugin_free_bytes`、`ep_plugin_shutdown`。
+
+子进程 `call` 响应规则：DLL 返回 `{"ok": false, "error": "..."}` 时子进程回 `{"id", "error"}`；返回 `{"ok": true, "value": ...}` 时回 `{"id", "result": value}`；其它未包装信封的 JSON 原样放入 `result`。`ep_plugin_call` 收到的请求体为 `{"method": <业务方法>, "payload": ...}`。
 
 ---
 
@@ -70,11 +72,12 @@ DLL 导出符号：`ep_plugin_init`、`ep_plugin_call`、`ep_plugin_free_bytes`�
 | 符号 | 行号 | 说明 |
 | --- | --- | --- |
 | `NativePluginStatus` | 39 | `{ running, pid, error }` |
-| `PluginProcess` | 63 | 子进程句柄、stdin 锁、RPC 请求 id 与等待队列 |
-| `NativePluginManager` | 124 | `start` / `call` / `stop` / `stop_all` / `status`；全局 `.manage(Arc<...>)` |
-| `NativePluginManager::start` | 164 | 校验 `effective.native`、路径边界与扩展名（`.dll`/`.so`/`.dylib`）；`env_clear()` 后仅注入最小环境变量；绑定 Windows Job Object；等待子进程 `ready` 信号 |
-| `NativePluginManager::start_reader` | 314 | 读取子进程 stdout，`host_call` 交主进程裁决，其它消息分派给等待中的调用 |
-| `handle_host_call` | 432 | 能力分发：`http_request` / `config_get` / `config_set` / `log` / `emit` / `invoke`；全部先查 `effective` |
+| `PluginProcess` | 55 | 子进程句柄、stdin 锁、RPC 请求 id 与等待队列；`PluginProcess::call`（:95）外层发送固定 `"method": "call"`，按传入 `timeout` 等待，超时/断开均清理 `pending` |
+| `NativePluginManager` | 134 | `start` / `call` / `stop` / `stop_all` / `status`；全局 `.manage(Arc<...>)` |
+| `NativePluginManager::start` | 174 | 校验 `effective.native`、路径边界与扩展名（`.dll`/`.so`/`.dylib`）；`env_clear()` 后仅注入最小环境变量；绑定 Windows Job Object；等待子进程 `ready` 信号 |
+| `NativePluginManager::start_reader` | 324 | 读取子进程 stdout，`host_call` 交主进程裁决，其它消息分派给等待中的调用 |
+| `NativePluginManager::call` | 395 | 签名 `(plugin_id, method, payload, timeout: Option<Duration>)`；超时默认 20s（`CALL_TIMEOUT`），钳制在 1s–600s；仅子进程断开、协议错误或进程已退出时调用 `self.stop`，普通业务错误/超时保留子进程 |
+| `handle_host_call` | 457 | 能力分发：`http_request` / `proxy_config`（:490，需 `network` 非空，返回 `global_proxy_config()` 字段）/ `config_get` / `config_set` / `log` / `emit`（Tauri `app.emit`）/ `invoke`；除 `proxy_config` 外先查 `effective.native` |
 
 备注：应用退出时 `lib.rs` 的 `RunEvent::Exit` 会调用 `stop_all()`。
 
@@ -101,12 +104,13 @@ DLL 导出符号：`ep_plugin_init`、`ep_plugin_call`、`ep_plugin_free_bytes`�
 | `plugin_http_request` | 135 | `plugin_id`、`request` | `PluginHttpResponse` | `effective.network` URL 白名单 |
 | `plugin_fetch_update_meta` | 195 | `plugin_id`、`update_url?` | `String`（JSON） | 优先清单 `update.url`，内置插件覆盖/随包场景可传兜底地址；强制 HTTPS |
 | `plugin_backend_call` | 204 | `plugin_id`、`method`、`args?` | `Value` | 内置插件 Rust 后端统一入口（`PluginBackendRegistry::dispatch`），不透明沙箱外部插件不可用 |
-| `plugin_native_start` | 209 | `plugin_id` | `NativePluginStatus` | `effective.native` + 路径边界 |
-| `plugin_native_call` | 219 | `plugin_id`、`method`、`payload` | `Value` | 子进程必须处于授权后的运行状态 |
-| `plugin_native_stop` | 230 | `plugin_id` | `()` | 终止子进程 |
-| `plugin_native_status` | 236 | `plugin_id` | `NativePluginStatus` | 只读 |
+| `plugin_native_start` | 233（async） | `plugin_id` | `NativePluginStatus` | `spawn_blocking` 执行 `native.start`；`effective.native` + 路径边界 |
+| `plugin_native_call` | 250（async） | `plugin_id`、`method`、`payload?`、`timeout_ms?` | `Value` | `spawn_blocking` 执行 `native.call`，透传可选超时；子进程必须处于授权后的运行状态 |
+| `plugin_native_stop` | 267 | `plugin_id` | `()` | 终止子进程 |
+| `plugin_native_status` | 273 | `plugin_id` | `NativePluginStatus` | 只读 |
+| `plugin_pick_folder` | 315 | — | `Option<String>` | 系统目录选择对话框（宿主直接调用，不在插件 `invoke` 白名单中） |
 
-说明：`plugin_uninstall` 会同步停止原生子进程并撤销授权；`dispatch_allowed_command`（146 行）是 JS 与原生插件共用的命令白名单分发点，`get_accounts` 只返回 `AccountSummary` 脱敏摘要（不含 `cred` / `token`）。
+说明：`plugin_uninstall` 会同步停止原生子进程并撤销授权；`dispatch_allowed_command`（147 行）是 JS 与原生插件共用的命令白名单分发点，`get_accounts` 只返回 `AccountSummary` 脱敏摘要（不含 `cred` / `token`）。非桌面平台的 `plugin_native_*` 同名桩命令（:282 起）同样返回 async `Result` 错误。
 
 ---
 
@@ -114,7 +118,7 @@ DLL 导出符号：`ep_plugin_init`、`ep_plugin_call`、`ep_plugin_free_bytes`�
 
 | 文件 | 职责 |
 | --- | --- |
-| `src/plugins/capabilities.ts` | `createScopedApi(pluginId, effective)`：按有效权限裁剪 `ctx.api`，`invoke` 改走 `plugin_invoke`，`http` 注入 `pluginId`，`listen` 限制事件前缀，`native` 仅在授权后提供 |
+| `src/plugins/capabilities.ts` | `createScopedApi(pluginId, effective)`：按有效权限裁剪 `ctx.api`，`invoke` 改走 `plugin_invoke`，`http` 注入 `pluginId`，`listen` 限制事件前缀（`plugin:<id>:*` 等，订阅真实 Tauri 事件），`native.call(method, payload, timeoutMs?)` 仅在授权后提供 |
 | `src/plugins/runtime.ts` | 扫描时同步权限状态；`needs_approval` 阻塞激活；权限声明变更自动回收并重新审批；授权 `native` 时自动拉起 / 停用时停止原生子进程 |
 | `src/pages/plugins.tsx` | 「权限与授权」逐项审批弹窗、撤销授权、原生后端启停状态 |
 | `src/utils/pluginService.ts` | 新增 `getPluginPermissions` / `grantPluginPermissions` / `revokePluginPermissions` / `pluginInvoke` / `fetchPluginUpdateMeta` / `native*` 封装 |

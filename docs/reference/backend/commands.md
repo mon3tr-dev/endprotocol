@@ -1470,8 +1470,8 @@ Tauri 的 `emit` 每次调用就是一次 webview 的 `evaluate_script`：序列
 | `plugin_http_request` | :136 | `plugin_id, request` | 按 `effective.network` 校验后转发 HTTP | `PluginHttpResponse` |
 | `plugin_fetch_update_meta` | :195 | `plugin_id, update_url?` | 读取清单 `update.url` 或内置插件兜底 HTTPS 地址并抓取更新 meta | `String`（JSON） |
 | `plugin_backend_call` | :204 | `plugin_id, method, args?` | `PluginBackendRegistry::dispatch`；cloud `syncOverwriteLocal` 后清账户缓存 | `Value` |
-| `plugin_native_start/call/stop/status` | :233 / :243 / :254 / :260 | `plugin_id`（call 另有 `method, payload`） | 原生插件子进程管理 | `NativePluginStatus` / `Value` / `()` |
-| `plugin_pick_folder` / `plugin_pick_zip` | :297 / :312（桌面另有 mobile 分支） | — | 系统文件选择对话框 | `Option<String>` |
+| `plugin_native_start` / `plugin_native_call` / `plugin_native_stop` / `plugin_native_status` | :233 / :250 / :267 / :273 | `plugin_id`（call 另有 `method, payload?, timeout_ms?`） | 原生插件子进程管理；`start` 与 `call` 为 async 命令经 `spawn_blocking` 执行，不阻塞主线程；`call` 透传 1s–600s 超时，超时/业务错误不杀子进程 | `NativePluginStatus` / `Value` / `()` |
+| `plugin_pick_folder` / `plugin_pick_zip` | :315 / :330 | — | 系统文件选择对话框 | `Option<String>` |
 
 **备注**：`plugin_backend_call` 是内置插件 Rust 后端的统一入口，具体插件 crate（如 `plugins/cloud/backend`）由 `PluginBackendRegistry` 映射；不再为云服务生成专属 `cloud_*` 命令。
 

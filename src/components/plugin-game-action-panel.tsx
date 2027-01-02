@@ -131,10 +131,10 @@ export function PluginGameActionPanel({ game }: { game: string }) {
     };
   }, [game, launcher, installPath, channel]);
 
-  const handleChooseFolder = async () => {
+  const handleChooseFolder = async (): Promise<string | null> => {
     try {
       const picked = await browseFolder();
-      if (!picked) return;
+      if (!picked) return null;
       updateInstallPath(picked);
       if (launcher?.detectChannel) {
         const detected = await launcher.detectChannel({
@@ -150,6 +150,7 @@ export function PluginGameActionPanel({ game }: { game: string }) {
           updateChannel(detected);
         }
       }
+      return picked;
     } catch (error) {
       addMessage({
         type: "warn",
@@ -157,6 +158,7 @@ export function PluginGameActionPanel({ game }: { game: string }) {
         body: error instanceof Error ? error.message : String(error),
         tag: "plugins-game",
       });
+      return null;
     }
   };
 
@@ -218,6 +220,7 @@ export function PluginGameActionPanel({ game }: { game: string }) {
       channels,
       setInstallPath: updateInstallPath,
       setChannel: updateChannel,
+      browseFolder: handleChooseFolder,
     };
     return <CustomPanel {...panelProps} />;
   }

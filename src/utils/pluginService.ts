@@ -264,12 +264,14 @@ export async function nativeCall<T = any>(
   pluginId: string,
   method: string,
   payload?: any,
+  timeoutMs?: number,
 ): Promise<T> {
   try {
     return await invoke<T>("plugin_native_call", {
       pluginId,
       method,
       payload: payload ?? null,
+      timeoutMs: timeoutMs ?? null,
     });
   } catch (error) {
     throw new Error(errorText(error));

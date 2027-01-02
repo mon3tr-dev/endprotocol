@@ -314,8 +314,8 @@ function createSandboxApi(effective: PluginContext["manifest"]["permissions"]): 
     },
     native: effective?.native
       ? {
-          call: <T = any>(method: string, payload?: any) =>
-            callHost<T>("api.native.call", [method, payload]),
+          call: <T = any>(method: string, payload?: any, timeoutMs?: number) =>
+            callHost<T>("api.native.call", [method, payload, timeoutMs]),
           status: () => callHost("api.native.status", []),
           start: () => callHost("api.native.start", []),
           stop: () => callHost("api.native.stop", []),
@@ -417,7 +417,8 @@ function reviveViewProps<T>(value: T): T {
     if (Array.isArray(item)) return item.map(revive);
     if (typeof item.__epViewFn === "string") {
       const path = item.__epViewFn;
-      return (...args: any[]) => notifyHost("viewFn", [path, args]);
+      // 使用 callHost 以便回调可返回 Promise 值（如 browseFolder 返回所选目录）。
+      return (...args: any[]) => callHost("viewFn", [path, args]);
     }
     const next: Record<string, any> = {};
     for (const [key, child] of Object.entries(item)) next[key] = revive(child);

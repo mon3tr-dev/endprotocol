@@ -132,8 +132,8 @@ export function createScopedApi(
 
   const nativeApi: HostApi["native"] = effective.native
     ? {
-        call: <T = any>(method: string, payload?: any) =>
-          nativeCall<T>(pluginId, method, payload),
+        call: <T = any>(method: string, payload?: any, timeoutMs?: number) =>
+          nativeCall<T>(pluginId, method, payload, timeoutMs),
         status: () => nativeStatus(pluginId),
         start: () => nativeStart(pluginId),
         stop: () => nativeStop(pluginId),

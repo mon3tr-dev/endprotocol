@@ -230,23 +230,36 @@ fn native_manager(app: &AppHandle) -> Result<Arc<NativePluginManager>, String> {
 
 #[cfg(desktop)]
 #[tauri::command]
-pub fn plugin_native_start(app: AppHandle, plugin_id: String) -> Result<NativePluginStatus, String> {
-    let native = native_manager(&app)?;
-    let (_dir, manifest) = plugin_service::find_plugin_dir(&plugin_id)?;
-    let rel = plugin_service::resolve_native_path(&manifest)
-        .ok_or_else(|| format!("Plugin '{plugin_id}' did not declare a native library"))?;
-    native.start(&plugin_id, &rel)
+pub async fn plugin_native_start(
+    app: AppHandle,
+    plugin_id: String,
+) -> Result<NativePluginStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let native = native_manager(&app)?;
+        let (_dir, manifest) = plugin_service::find_plugin_dir(&plugin_id)?;
+        let rel = plugin_service::resolve_native_path(&manifest)
+            .ok_or_else(|| format!("Plugin '{plugin_id}' did not declare a native library"))?;
+        native.start(&plugin_id, &rel)
+    })
+    .await
+    .map_err(|e| format!("plugin_native_start task failed: {e}"))?
 }
 
 #[cfg(desktop)]
 #[tauri::command]
-pub fn plugin_native_call(
+pub async fn plugin_native_call(
     app: AppHandle,
     plugin_id: String,
     method: String,
     payload: Option<Value>,
+    timeout_ms: Option<u64>,
 ) -> Result<Value, String> {
-    native_manager(&app)?.call(&plugin_id, &method, payload.unwrap_or(Value::Null))
+    let timeout = timeout_ms.map(std::time::Duration::from_millis);
+    tauri::async_runtime::spawn_blocking(move || {
+        native_manager(&app)?.call(&plugin_id, &method, payload.unwrap_or(Value::Null), timeout)
+    })
+    .await
+    .map_err(|e| format!("plugin_native_call task failed: {e}"))?
 }
 
 #[cfg(desktop)]
@@ -266,15 +279,20 @@ pub fn plugin_native_status(
 
 #[cfg(not(desktop))]
 #[tauri::command]
-pub fn plugin_native_start(plugin_id: String) -> Result<Value, String> {
+pub async fn plugin_native_start(plugin_id: String) -> Result<Value, String> {
     let _ = plugin_id;
     Err("Native plugins are only available on desktop".to_string())
 }
 
 #[cfg(not(desktop))]
 #[tauri::command]
-pub fn plugin_native_call(plugin_id: String, method: String, payload: Option<Value>) -> Result<Value, String> {
-    let _ = (plugin_id, method, payload);
+pub async fn plugin_native_call(
+    plugin_id: String,
+    method: String,
+    payload: Option<Value>,
+    timeout_ms: Option<u64>,
+) -> Result<Value, String> {
+    let _ = (plugin_id, method, payload, timeout_ms);
     Err("Native plugins are only available on desktop".to_string())
 }
 

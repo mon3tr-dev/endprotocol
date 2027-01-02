@@ -223,7 +223,7 @@ ctx.registerGame({
 - 左侧**游戏切换栏**新增条目（图标、名称、安装状态）；
 - 标题栏游戏名、启动器整页推移、`readGameInstallPath/readGameChannel` 配置按 `_<gameId>` 分区读写；
 - **游戏页**：`pageData` 提供背景 / 横幅 / 公告 / 侧栏；
-- **操作面板**：`GameActionPanel` 自动切换为 `PluginGameActionPanel`，复用 HUD 玻璃材质、目录选择、渠道切换、启动 / 停止 / 安装 / 校验与进度条；`launcher.panel` 可完全接管面板；
+- **操作面板**：`GameActionPanel` 自动切换为 `PluginGameActionPanel`，复用 HUD 玻璃材质、目录选择、渠道切换、启动 / 停止 / 安装 / 校验与进度条；`launcher.panel` 可完全接管面板（props 含 `installPath` / `channel` / `channels` / `setInstallPath` / `setChannel` 及 `browseFolder()` 系统选目录回调）；
 - 当前选中的插件游戏被卸载时自动回退到第一个可用游戏。
 
 ### 3.3 槽位
@@ -324,7 +324,15 @@ void ep_plugin_free_bytes(uint8_t *ptr, size_t len);
 void ep_plugin_shutdown(void *handle);
 ```
 
-`host_call` 支持的 `method`：`http_request`（走 `network` 白名单）、`config_get` / `config_set`（限 `plugin_config.<id>.*`）、`log`、`emit`（事件名限 `plugin:<id>:*`）、`invoke`（走 `invoke` 白名单）。前端通过 `ctx.api.native.call(method, payload)` 调用 DLL 的 `ep_plugin_call`，`method` 与 `payload` 会作为 JSON 原样传入。
+`host_call` 支持的 `method`：`http_request`（走 `network` 白名单）、`proxy_config`（读取宿主全局代理配置 `{ enabled, host, port, type, remoteDns, username, password, exclude }`，供 `env_clear` 后的子进程内 HTTP 客户端复用；需已声明 `network` 白名单）、`config_get` / `config_set`（限完整键名 `plugin_config.<id>.*`）、`log`、`emit`（通过 Tauri `app.emit` 发出真实事件，事件名限 `plugin:<id>:*`）、`invoke`（走 `invoke` 白名单）。
+
+前端通过 `ctx.api.native.call(method, payload, timeoutMs?)` 调用 DLL 的 `ep_plugin_call`：
+
+- 主进程发往子进程的外层协议固定为 `{"method": "call", "params": {"method": <业务方法>, "payload": <payload>}}`；DLL 收到的 `req` 即 `params`（含 `method` / `payload`）。
+- **返回信封**：子进程会解包 DLL 返回的 JSON——`{"ok": true, "value": ...}` 解包为 `value` 返回给前端；`{"ok": false, "error": "..."}` 转为 Promise reject；未含 `ok` 字段的裸 JSON 原样作为 `value` 返回（向后兼容）。
+- **超时与生命周期**：`timeoutMs` 默认 20000（20s），主进程钳制在 1s–600s。单次调用超时只会清理该次 pending 请求并返回超时错误，**不会杀掉原生子进程**；仅当子进程断开/退出时才停止并回收子进程。`plugin_native_start` 与 `plugin_native_call` 均为 async 命令并通过 `spawn_blocking` 执行，不阻塞 WebView 主线程。
+- **长耗时任务（如游戏下载）**：不要在前端 `await` 一个几十分钟的同步 `native.call`。推荐原生侧收到启动请求后立刻返回任务句柄，在后台线程执行下载，通过 `host_call("emit", { event: "plugin:<id>:progress", payload })` 推送节流进度，前端在 runtime 或 view 中用 `await api.listen("plugin:<id>:progress", cb)` 订阅（宿主 `api.listen` 走真实 Tauri 事件通道，区别于 `ctx.on` 的插件内存事件总线），并配合轮询 `native.call("task_status")` 兜底。注意 `ctx.api.native.call` 本身在 `launcher` 回调中受宿主游戏回调超时限制，应快速返回。
+- **自定义游戏面板选目录**：沙箱内 `api.services.launcher` 对外部插件默认拒绝。使用 `launcher.panel` 自定义面板时，可直接调用 props 上的 `await props.browseFolder()`（`PluginGamePanelProps.browseFolder`）：宿主弹出系统目录选择框，自动持久化安装路径、调用 `launcher.detectChannel` 检测渠道并返回所选路径（取消或失败返回 `null`）。
 
 编译示例：`cd examples/plugins/native-hello/native && cargo build --release`，把生成的 `native_hello.dll` / `libnative_hello.so` / `libnative_hello.dylib` 放到插件的 `native/` 目录，按平台在 `plugin.json` 的 `native` 字段声明路径，并在权限页授权 `native` 后启用。
 
@@ -343,8 +351,8 @@ void ep_plugin_shutdown(void *handle);
 | `api.services.accounts` | `getAccounts()`、`getSelectedAccount()` |
 | `api.services.messages.addMessage` | 写入通知中心 / 弹出消息 |
 | `api.services.launcher` | `launcherService` 全部导出（目录选择、启动器工具等） |
-| `api.invoke` / `api.listen` | **白名单命令调用**（经 `plugin_invoke`，不是裸 Tauri invoke）/ 受限事件订阅（公共事件或 `plugin:<id>:*`） |
-| `api.native`（可选） | 仅当 `native` 能力授权后提供：`call` / `start` / `stop` / `status`，调用本插件的 Rust 子进程后端 |
+| `api.invoke` / `api.listen` | **白名单命令调用**（经 `plugin_invoke`，不是裸 Tauri invoke）/ 受限 **Tauri 事件**订阅（公共事件或 `plugin:<id>:*`，原生 `host_call("emit")` 的事件由此接收；`ctx.on` 才是内存总线） |
+| `api.native`（可选） | 仅当 `native` 能力授权后提供：`call(method, payload, timeoutMs?)` / `start` / `stop` / `status`，调用本插件的 Rust 子进程后端 |
 | `api.http(options)` / `api.fetchJson(url, options?)` | 由 Rust 代发 HTTP（复用全局代理，绕过 WebView CORS；可选 `responseType: "base64"`） |
 | `api.openInAppBrowser(url)` | 在应用内嵌浏览器打开链接 |
 | `api.readAsset(pluginId, path)` | 读取插件资源 data URL |

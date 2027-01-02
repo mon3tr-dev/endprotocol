@@ -290,7 +290,19 @@ pub fn run_child_main() -> ! {
                     unsafe { free_fn(out_ptr, out_len) };
                     let parsed = serde_json::from_slice::<Value>(&raw)
                         .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&raw).into_owned()));
-                    json!({ "id": id, "result": parsed })
+                    match parsed.get("ok").and_then(Value::as_bool) {
+                        Some(false) => json!({
+                            "id": id,
+                            "error": parsed
+                                .get("error")
+                                .and_then(Value::as_str)
+                                .unwrap_or("native plugin call failed")
+                        }),
+                        Some(true) if parsed.get("value").is_some() => {
+                            json!({ "id": id, "result": parsed["value"] })
+                        }
+                        _ => json!({ "id": id, "result": parsed }),
+                    }
                 }
             }
             "shutdown" => {

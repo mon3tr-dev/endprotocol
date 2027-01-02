@@ -296,6 +296,7 @@ abstract class SandboxFrame {
   protected readonly pendingGames = new Map<string, PendingGameResult>();
   protected readonly registrations = new Map<string, () => void>();
   protected readonly eventOffs = new Map<string, () => void>();
+  protected readonly tauriEventOffs = new Map<string, () => void>();
   protected readonly configOffs = new Set<() => void>();
   protected readonly progressCallbacks = new Map<string, (progress: any) => void>();
   protected progressSeq = 0;
@@ -476,23 +477,45 @@ abstract class SandboxFrame {
         }
         return null;
       }
-      if (path === "on" || path === "api.listen") {
+      if (path === "api.listen") {
         const event = String(args[0] ?? "");
-        const scope = path === "on" ? "ctx" : "api";
-        const key = `${scope}:${event}`;
+        const key = `tauri:${event}`;
+        if (!this.tauriEventOffs.has(key)) {
+          const off = await host.getScopedApi(pluginId).listen(event, (payload) =>
+            this.send("event", { event, payload, scope: "api" }),
+          );
+          if (this.disposed) {
+            off();
+          } else {
+            this.tauriEventOffs.set(key, off);
+          }
+        }
+        return null;
+      }
+      if (path === "on") {
+        const event = String(args[0] ?? "");
+        const key = `ctx:${event}`;
         if (!this.eventOffs.has(key)) {
           const off = host.on(pluginId, event, (payload) =>
-            this.send("event", { event, payload, scope }),
+            this.send("event", { event, payload, scope: "ctx" }),
           );
           this.eventOffs.set(key, off);
         }
         return null;
       }
       if (path === "off") {
-        const key = `${String(args[1] ?? "ctx")}:${String(args[0] ?? "")}`;
-        const off = this.eventOffs.get(key);
-        if (off) off.call(null);
-        this.eventOffs.delete(key);
+        const scope = String(args[1] ?? "ctx");
+        const event = String(args[0] ?? "");
+        if (scope === "api") {
+          const offTauri = this.tauriEventOffs.get(`tauri:${event}`);
+          if (offTauri) offTauri();
+          this.tauriEventOffs.delete(`tauri:${event}`);
+        } else {
+          const key = `${scope}:${event}`;
+          const off = this.eventOffs.get(key);
+          if (off) off.call(null);
+          this.eventOffs.delete(key);
+        }
         return null;
       }
       if (path === "viewFn") {
@@ -581,6 +604,8 @@ abstract class SandboxFrame {
     this.progressCallbacks.clear();
     this.eventOffs.forEach((off) => off());
     this.eventOffs.clear();
+    this.tauriEventOffs.forEach((off) => off());
+    this.tauriEventOffs.clear();
     this.configOffs.forEach((off) => off());
     this.configOffs.clear();
     this.registrations.forEach((dispose) => dispose());

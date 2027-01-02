@@ -92,32 +92,42 @@ impl PluginProcess {
         true
     }
 
-    fn call(&self, method: &str, payload: Value) -> Result<Value, String> {
+    fn call(&self, method: &str, payload: Value, timeout: Duration) -> Result<Value, String> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         if let Ok(mut map) = self.pending.lock() {
             map.insert(id, tx);
         }
+        // 外层 method 固定为子进程协议方法 "call"，业务方法名放在 params.method。
         let request = json!({
             "id": id,
-            "method": method,
+            "method": "call",
             "params": { "method": method, "payload": payload }
         });
         if let Err(err) = self.write_line(&request) {
             if let Ok(mut map) = self.pending.lock() {
                 map.remove(&id);
             }
-            return Err(err);
+            return Err(format!("native plugin process disconnected: {err}"));
         }
-        let result = rx
-            .recv_timeout(CALL_TIMEOUT)
-            .map_err(|e| format!("native plugin call timed out: {e}"))?;
-        if result.is_err() {
-            if let Ok(mut map) = self.pending.lock() {
-                map.remove(&id);
+        match rx.recv_timeout(timeout) {
+            Ok(result) => result,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if let Ok(mut map) = self.pending.lock() {
+                    map.remove(&id);
+                }
+                Err(format!(
+                    "native plugin call '{method}' timed out after {}ms",
+                    timeout.as_millis()
+                ))
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                if let Ok(mut map) = self.pending.lock() {
+                    map.remove(&id);
+                }
+                Err("native plugin process disconnected".to_string())
             }
         }
-        result
     }
 }
 
@@ -382,7 +392,13 @@ impl NativePluginManager {
         });
     }
 
-    pub fn call(&self, plugin_id: &str, method: &str, payload: Value) -> Result<Value, String> {
+    pub fn call(
+        &self,
+        plugin_id: &str,
+        method: &str,
+        payload: Value,
+        timeout: Option<Duration>,
+    ) -> Result<Value, String> {
         let proc = self
             .processes
             .lock()
@@ -390,9 +406,18 @@ impl NativePluginManager {
             .get(plugin_id)
             .cloned()
             .ok_or_else(|| format!("Native plugin '{plugin_id}' is not running"))?;
-        let result = proc.call(method, payload);
-        if result.is_err() {
-            let _ = self.stop(plugin_id);
+        let timeout = timeout
+            .unwrap_or(CALL_TIMEOUT)
+            .clamp(Duration::from_secs(1), Duration::from_secs(600));
+        let result = proc.call(method, payload, timeout);
+        if let Err(err) = &result {
+            // 仅子进程断开/退出时清理进程；普通业务错误或单次超时保留子进程继续运行。
+            if err.starts_with("native plugin process disconnected")
+                || err.contains("unknown child method")
+                || !self.status(plugin_id).running
+            {
+                let _ = self.stop(plugin_id);
+            }
         }
         result
     }
@@ -461,6 +486,24 @@ async fn handle_host_call(
                 .map_err(|e| format!("invalid http_request params: {e}"))?;
             let response = plugin_service::plugin_http_request(plugin_id, req, &effective).await?;
             serde_json::to_value(response).map_err(|e| e.to_string())
+        }
+        "proxy_config" => {
+            // 供原生下载器在子进程内复用应用代理（env_clear 后子进程读不到主进程环境变量）。
+            // 仅在原生权限 + 声明了 network 白名单时开放。
+            if effective.network.is_empty() {
+                return Err("network permission is required for proxy_config".to_string());
+            }
+            let cfg = crate::utils::http_client::global_proxy_config().unwrap_or(Value::Null);
+            Ok(json!({
+                "enabled": cfg.get("enabled").and_then(Value::as_bool).unwrap_or(false),
+                "host": cfg.get("host").cloned().unwrap_or(Value::Null),
+                "port": cfg.get("port").cloned().unwrap_or(Value::Null),
+                "type": cfg.get("type").cloned().unwrap_or(Value::String("http".to_string())),
+                "remoteDns": cfg.get("remoteDns").and_then(Value::as_bool).unwrap_or(false),
+                "username": cfg.get("username").cloned().unwrap_or(Value::Null),
+                "password": cfg.get("password").cloned().unwrap_or(Value::Null),
+                "exclude": cfg.get("exclude").and_then(Value::as_str).unwrap_or(""),
+            }))
         }
         "config_get" => {
             if !effective.config {

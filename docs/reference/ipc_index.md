@@ -193,10 +193,10 @@
 | `plugin_install_zip` | [src-tauri/src/commands/plugin.rs:53](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
 | `plugin_invoke` | [src-tauri/src/commands/plugin.rs:123](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
 | `plugin_list` | [src-tauri/src/commands/plugin.rs:28](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
-| `plugin_native_call` | [src-tauri/src/commands/plugin.rs:243](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
+| `plugin_native_call` | [src-tauri/src/commands/plugin.rs:250](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
 | `plugin_native_start` | [src-tauri/src/commands/plugin.rs:233](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
-| `plugin_native_status` | [src-tauri/src/commands/plugin.rs:260](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
-| `plugin_native_stop` | [src-tauri/src/commands/plugin.rs:254](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
+| `plugin_native_status` | [src-tauri/src/commands/plugin.rs:273](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
+| `plugin_native_stop` | [src-tauri/src/commands/plugin.rs:267](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
 | `plugin_pick_folder` | [src-tauri/src/commands/plugin.rs:297](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
 | `plugin_pick_zip` | [src-tauri/src/commands/plugin.rs:312](backend/commands.md) | [src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
 | `plugin_read_asset` | [src-tauri/src/commands/plugin.rs:38](backend/commands.md) | [src/plugins/hostApi.ts](../../src/plugins/hostApi.ts)<br>[src/utils/pluginService.ts](../../src/utils/pluginService.ts) |
