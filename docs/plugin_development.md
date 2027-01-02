@@ -336,6 +336,8 @@ void ep_plugin_shutdown(void *handle);
 
 编译示例：`cd examples/plugins/native-hello/native && cargo build --release`，把生成的 `native_hello.dll` / `libnative_hello.so` / `libnative_hello.dylib` 放到插件的 `native/` 目录，按平台在 `plugin.json` 的 `native` 字段声明路径，并在权限页授权 `native` 后启用。
 
+完整的「纯 ESM 沙箱前端 + Rust cdylib 原生子进程」外部游戏插件实战示例可参考独立开源仓库 [`endprotocol-plugin-hoyo`](https://github.com/mon3tr-dev/endprotocol-plugin-hoyo)（崩坏：星穹铁道三渠道 Sophon 启动器拓展）：它演示了后台线程执行长耗时下载 + `host_call("emit")` 推送 `plugin:<id>:progress` 事件 + `api.native.call("task_status")` 轮询兜底、`launcher.panel` 内使用 `props.browseFolder()` 选目录、`pageData` 拉取官方内容以及 `kind: "settings"` 插件设置页的完整组合用法。
+
 ---
 
 ## 4. 宿主 API `ctx.api`
