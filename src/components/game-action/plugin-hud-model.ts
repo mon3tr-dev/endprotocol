@@ -27,6 +27,7 @@ export interface PluginMainLabels {
   running: string;
   stop: string;
   installing: string;
+  downloading: string;
   verifying: string;
   working: string;
   cancelDownload: string;
@@ -87,6 +88,64 @@ export function isVerifyProgress(
   return stage.includes("verif");
 }
 
+export interface PluginTaskStats {
+  percent: number;
+  speed: number;
+  etaSeconds: number | null;
+}
+
+/** 按钮轮播用的每秒快照数据：整数百分比、字节/秒速度、按当前速度估算的剩余秒数。 */
+export function computePluginTaskStats(
+  progress: PluginGameProgress | null | undefined,
+): PluginTaskStats {
+  const downloaded = Math.max(0, Number(progress?.downloaded ?? 0) || 0);
+  const total = Math.max(0, Number(progress?.total ?? 0) || 0);
+  const speed = Math.max(0, Number(progress?.speed ?? 0) || 0);
+  const etaSeconds =
+    total > downloaded && speed > 0
+      ? Math.max(0, Math.round((total - downloaded) / speed))
+      : null;
+  return {
+    percent: Math.floor(pluginProgressPercent(progress)),
+    speed,
+    etaSeconds,
+  };
+}
+
+export interface PluginCarouselFormatters {
+  progressLabel: (percent: number, verify: boolean) => string;
+  speedLabel: (speedBps: number) => string;
+  etaLabel: (etaSeconds: number) => string;
+}
+
+/** 终末地同款三段轮播文案：进度（下载中/校验中 N%）/ 速度 / 剩余时间。 */
+export function resolvePluginCarouselItems(
+  stats: PluginTaskStats,
+  verify: boolean,
+  formatters: PluginCarouselFormatters,
+): [string, string, string] {
+  return [
+    formatters.progressLabel(stats.percent, verify),
+    stats.speed > 0 ? formatters.speedLabel(stats.speed) : "—",
+    stats.etaSeconds !== null
+      ? formatters.etaLabel(stats.etaSeconds)
+      : "—",
+  ];
+}
+
+/** 进度浮层标题：下载阶段固定短文案「下载中」，不再直接展示原生内部状态长句。 */
+export function resolvePluginProgressTitle(
+  progress: PluginGameProgress | null | undefined,
+  labels: { downloading: string; verifying: string; preparing: string; working: string },
+): string {
+  if (!progress) return labels.working;
+  if (isVerifyProgress(progress)) return labels.verifying;
+  const stage = String(progress.stage ?? "").toLowerCase();
+  if (stage === "manifest") return labels.preparing;
+  if (stage === "downloading") return labels.downloading;
+  return progress.label || labels.working;
+}
+
 /** 推导插件游戏主按钮的状态（与终末地主按钮分支顺序一致，纯函数便于单测）。 */
 export function resolvePluginMainAction(
   input: PluginMainViewInput,
@@ -122,7 +181,7 @@ export function resolvePluginMainAction(
     const percent = pluginProgressPercent(taskProgress);
     const verify = isVerifyProgress(taskProgress);
     // 按钮文案只走固定短文案，长描述（如 manifest 说明）只放悬停浮层，避免按钮宽度抖动。
-    const baseLabel = verify ? labels.verifying : labels.installing;
+    const baseLabel = verify ? labels.verifying : labels.downloading;
     const normalLabel = percent > 0 ? `${baseLabel} ${Math.round(percent)}%` : baseLabel;
     if (input.canCancelTask) {
       return {

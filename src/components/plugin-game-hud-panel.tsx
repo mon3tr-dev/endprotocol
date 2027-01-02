@@ -8,6 +8,7 @@ import { FolderIcon } from "@/components/icons";
 import { cn } from "@/lib/cn";
 import { addMessage } from "@/utils/messageStore";
 import logger from "@/utils/logger";
+import { formatBytes } from "@/utils/launcherService";
 import { findPluginSettingsPage } from "@/plugins/registry";
 import { resolveLocalized, type PluginGameChannel } from "@/plugins/types";
 import type { RegisteredGame } from "@/plugins/gameRegistry";
@@ -27,10 +28,14 @@ import {
   DownloadProgressBody,
   ProgressFlyout,
 } from "@/components/game-action/progress-ui";
+import { formatEta } from "@/components/game-action/format";
 import {
+  computePluginTaskStats,
   isVerifyProgress,
   pluginProgressPercent,
+  resolvePluginCarouselItems,
   resolvePluginMainAction,
+  resolvePluginProgressTitle,
 } from "@/components/game-action/plugin-hud-model";
 
 export interface PluginGameHudPanelProps {
@@ -176,6 +181,7 @@ export function PluginGameHudPanel({
 
   const [channelHover, setChannelHover] = useState(false);
   const [btnHovered, setBtnHovered] = useState(false);
+  const [carouselIndex, setCarouselIndex] = useState(0);
   const [btnPos, setBtnPos] = useState<{ x: number; y: number } | null>(null);
   const [preloadHovered, setPreloadHovered] = useState(false);
   const [preloadPos, setPreloadPos] = useState<{ x: number; y: number } | null>(null);
@@ -227,8 +233,9 @@ export function PluginGameHudPanel({
       startGame: t("launcher.start_game"),
       running: t("launcher.running"),
       stop: t("launcher.stop"),
-      installing: t("launcher.installing").replace(/\.+$/, ""),
-      verifying: t("launcher.verifying").replace(/\.+$/, ""),
+      installing: t("launcher.installing").replace(/[.…]+$/u, ""),
+      downloading: t("launcher.downloading").replace(/[.…]+$/u, ""),
+      verifying: t("launcher.verifying").replace(/[.…]+$/u, ""),
       working: t("plugins.game.working"),
       cancelDownload: t("launcher.cancel_download"),
       cancelVerify: t("launcher.cancel_verify"),
@@ -312,6 +319,80 @@ export function PluginGameHudPanel({
     .filter(Boolean)
     .join(" · ");
 
+  const canCancelMainTask = Boolean(definition.launcher?.cancel);
+  const carouselActive = taskActive && !cancelPending;
+  // 与终末地一致：按钮上的百分比/速度/ETA 按 1 秒快照节流，避免高频事件导致数字乱跳。
+  const buttonStatsRef = useRef({
+    at: 0,
+    active: false,
+    percent: 0,
+    speed: 0,
+    etaSeconds: null as number | null,
+  });
+  if (!carouselActive) {
+    buttonStatsRef.current.active = false;
+  } else if (
+    !buttonStatsRef.current.active ||
+    Date.now() - buttonStatsRef.current.at >= 1000
+  ) {
+    const stats = computePluginTaskStats(mainProgress);
+    buttonStatsRef.current = {
+      at: Date.now(),
+      active: true,
+      percent: stats.percent,
+      speed: stats.speed,
+      etaSeconds: stats.etaSeconds,
+    };
+  }
+
+  // 每 2.8 秒轮换：进度 → 速度 → 剩余时间；悬停显示「取消…」时停住，任务结束复位。
+  useEffect(() => {
+    if (!carouselActive || (btnHovered && canCancelMainTask)) return undefined;
+    const id = window.setInterval(
+      () => setCarouselIndex((i) => (i + 1) % 3),
+      2800,
+    );
+    return () => window.clearInterval(id);
+  }, [carouselActive, btnHovered, canCancelMainTask]);
+
+  const buttonStats = buttonStatsRef.current;
+  const mainVerify = isVerifyProgress(mainProgress);
+  const carouselItems = resolvePluginCarouselItems(
+    {
+      percent: buttonStats.percent,
+      speed: buttonStats.speed,
+      etaSeconds: buttonStats.etaSeconds,
+    },
+    mainVerify,
+    {
+      progressLabel: (percent, verify) =>
+        verify
+          ? t("launcher.verifying_percent", { percent })
+          : t("launcher.downloading_percent", { percent }),
+      speedLabel: (speedBps) => `${formatBytes(Math.round(speedBps))}/s`,
+      etaLabel: (etaSeconds) =>
+        t("launcher.remaining_time", { time: formatEta(etaSeconds) }),
+    },
+  );
+  const cancelTaskLabel = mainVerify
+    ? t("launcher.cancel_verify")
+    : t("launcher.cancel_download");
+  const showHoverCancel = btnHovered && canCancelMainTask;
+  const carouselProbes = [
+    t("launcher.downloading_percent", { percent: 100 }),
+    t("launcher.verifying_percent", { percent: 100 }),
+    `${formatBytes(Math.round(999.99 * 1024 * 1024))}/s`,
+    t("launcher.remaining_time", { time: "99:59:59" }),
+    t("launcher.cancel_download"),
+    t("launcher.cancel_verify"),
+  ];
+  const progressTitle = resolvePluginProgressTitle(mainProgress, {
+    downloading: t("launcher.downloading"),
+    verifying: t("launcher.verifying"),
+    preparing: t("launcher.preparing"),
+    working: t("plugins.game.working"),
+  });
+
   const staticLabelProbes = useMemo(
     () => [
       mainView.label,
@@ -319,7 +400,8 @@ export function PluginGameHudPanel({
       t("launcher.resume"),
       t("launcher.update_game"),
       t("launcher.start_game"),
-      `${t("launcher.installing").replace(/\.+$/, "")} 100%`,
+      `${t("launcher.installing").replace(/[.…]+$/u, "")} 100%`,
+      `${t("launcher.downloading").replace(/[.…]+$/u, "")} 100%`,
       t("launcher.cancel_download"),
       t("launcher.cancel_verify"),
       t("launcher.cancelling"),
@@ -546,27 +628,66 @@ export function PluginGameHudPanel({
               <ButtonProgressRing progress={mainView.progressPercent} />
             )}
             <MainActionGlyph kind={mainView.icon} />
-            <span className="relative z-10 grid place-items-center">
-              {staticLabelProbes.map((probe, i) => (
-                <span
-                  key={`${i}-${probe}`}
-                  aria-hidden="true"
-                  className="col-start-1 row-start-1 whitespace-nowrap invisible"
-                >
-                  {probe}
-                </span>
-              ))}
-              <span className="col-start-1 row-start-1 whitespace-nowrap animate-fade-in">
-                {mainView.label}
+            {carouselActive ? (
+              /* 下载/校验中：与终末地相同的三段轮播（进度 / 速度 / 剩余时间），悬停显示取消 */
+              <span className="relative z-10 grid place-items-center">
+                {carouselProbes.map((probe, i) => (
+                  <span
+                    key={`carousel-probe-${i}`}
+                    aria-hidden="true"
+                    className="col-start-1 row-start-1 whitespace-nowrap invisible"
+                  >
+                    {probe}
+                  </span>
+                ))}
+                {carouselItems.map((item, i) => {
+                  const active = !showHoverCancel && i === carouselIndex;
+                  return (
+                    <span
+                      key={`carousel-item-${i}`}
+                      aria-hidden={!active}
+                      className={`col-start-1 row-start-1 whitespace-nowrap ${
+                        active ? "animate-fade-in" : "invisible"
+                      }`}
+                    >
+                      {item}
+                    </span>
+                  );
+                })}
+                {canCancelMainTask && (
+                  <span
+                    aria-hidden={!showHoverCancel}
+                    className={`col-start-1 row-start-1 whitespace-nowrap ${
+                      showHoverCancel ? "animate-fade-in" : "invisible"
+                    }`}
+                  >
+                    {cancelTaskLabel}
+                  </span>
+                )}
               </span>
-            </span>
+            ) : (
+              <span className="relative z-10 grid place-items-center">
+                {staticLabelProbes.map((probe, i) => (
+                  <span
+                    key={`${i}-${probe}`}
+                    aria-hidden="true"
+                    className="col-start-1 row-start-1 whitespace-nowrap invisible"
+                  >
+                    {probe}
+                  </span>
+                ))}
+                <span className="col-start-1 row-start-1 whitespace-nowrap animate-fade-in">
+                  {mainView.label}
+                </span>
+              </span>
+            )}
           </button>
         </div>
 
         {btnHovered && taskActive && btnPos && mainProgress && (
           <ProgressFlyout pos={btnPos}>
             <div className="mb-1.5 text-xs font-medium text-white/80 truncate">
-              {mainProgress.label || t("launcher.installing")}
+              {progressTitle}
             </div>
             <DownloadProgressBody
               downloaded={Number(mainProgress.downloaded ?? 0)}

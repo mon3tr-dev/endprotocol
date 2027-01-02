@@ -310,14 +310,14 @@ export interface PluginGameProgress {
   downloaded?: number;
   total?: number;
   stage?: string;
-  currentFile?: string | null;
+  currentFile?: string | null; // 真实当前文件路径（勿填状态描述文案，否则浮层底部会误显示为文件名）
   /** 当前下载速度（字节/秒），用于悬停进度浮层计算速度。 */
   speed?: number;
   /** 进度百分比（0–100）；不传时由 downloaded/total 计算。 */
   percent?: number;
   /** 任务模式标识（如 install / update / verify / preinstall），用于主按钮阶段文案与预下载区分。 */
   mode?: string;
-  /** 当前阶段的展示文案（可选，未提供时由宿主按模式给出默认文案）。 */
+  /** 当前阶段的简短展示文案（可选；下载阶段宿主固定用 i18n「下载中」系列文案，不直接展示长状态描述）。 */
   label?: string;
 }
 
