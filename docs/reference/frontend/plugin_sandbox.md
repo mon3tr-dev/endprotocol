@@ -64,7 +64,7 @@
 
 ### 其它
 
-- `src/components/plugin-game-action-panel.tsx` / `src/components/plugin-game-hud-panel.tsx` / `src/components/game-action/plugin-hud-model.ts`：插件游戏右下角 HUD。未声明 `launcher.panel` 时直接渲染主窗口 React 组件 `PluginGameHudPanel`（无 iframe、无原生 `<select>`，复用终末地 `PILL_BASE`/`lg-media-chip`/`ButtonProgressRing`/`ProgressFlyout` 与 portal 汉堡菜单）；`launcher.status` 的 `progress`/`preload`/`lastTask` 与 `launcher.preload`/`launcher.cancel` 驱动进度环、取消、预下载与终态通知（沙箱桥 `guest.tsx`/`host.tsx` 已代理 `preload`/`cancel`）。显式声明 `launcher.panel` 时才走沙箱 iframe 自定义面板。
+- `src/components/plugin-game-action-panel.tsx` / `src/components/plugin-game-hud-panel.tsx` / `src/components/game-action/plugin-hud-model.ts`：插件游戏右下角 HUD。未声明 `launcher.panel` 时直接渲染主窗口 React 组件 `PluginGameHudPanel`（无 iframe、无原生 `<select>`，复用终末地 `PILL_BASE`/`lg-media-chip`/`ButtonProgressRing`/`ProgressFlyout` 与 portal 汉堡菜单）；`launcher.status` 的 `progress`/`preload`/`lastTask`/`canResume` 与 `launcher.preload`/`launcher.cancel` 驱动进度环、取消、预下载、断点续传按钮文案（`!installed && canResume` 时主按钮显示 `launcher.resume`「继续下载」并触发 `start-install`）与终态通知（沙箱桥 `guest.tsx`/`host.tsx` 已代理 `preload`/`cancel`）。显式声明 `launcher.panel` 时才走沙箱 iframe 自定义面板。
 - `src/plugins/sandbox/entry.tsx`：IIFE 打包入口，导入 `globals.css` 并调用 `startSandbox()`。
 - `scripts/build-plugin-sandbox.mjs`：Vite lib 模式（IIFE）把 guest 打成 `public/__sandbox/guest.js` + `guest.css`；`npm run dev` / `npm run build` 前置执行；产物已在 `.gitignore` 中忽略。
 - `scripts/verify-package-content.mjs`：`npm run build` 末尾执行，断言 `dist/` 与 `tauri.conf.json` 的 `build.frontendDist` / `bundle.resources` 不含示例插件路径（`examples` / `sample-game` / `native-hello`）或 `plugin.json`（仅 `dist/__builtin/` 下内置插件清单例外），防止示例插件随安装包分发。

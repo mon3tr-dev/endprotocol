@@ -268,6 +268,8 @@ export interface PluginGameChannel {
 
 export interface PluginGameStatusInfo {
   installed?: boolean;
+  /** 未完成安装但本地已有可续传的分块/文件数据：未安装时主按钮显示「继续下载」而非「安装游戏」，且绝不误显示「启动游戏」。 */
+  canResume?: boolean;
   hasUpdate?: boolean;
   localVersion?: string | null;
   remoteVersion?: string | null;

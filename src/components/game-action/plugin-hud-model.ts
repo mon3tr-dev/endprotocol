@@ -21,6 +21,7 @@ export interface PluginMainLabels {
   checking: string;
   chooseDir: string;
   installGame: string;
+  resumeDownload: string;
   updateGame: string;
   startGame: string;
   running: string;
@@ -37,6 +38,7 @@ export interface PluginMainViewInput {
   statusReady: boolean;
   hasInstallPath: boolean;
   installed: boolean;
+  canResume?: boolean;
   hasUpdate: boolean;
   gameRunning: boolean;
   busy: boolean;
@@ -187,7 +189,7 @@ export function resolvePluginMainAction(
   if (!input.installed) {
     return {
       action: "start-install",
-      label: labels.installGame,
+      label: input.canResume ? labels.resumeDownload : labels.installGame,
       icon: "download",
       showProgressRing: false,
       progressPercent: 0,

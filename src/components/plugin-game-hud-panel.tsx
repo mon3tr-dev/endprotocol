@@ -210,6 +210,7 @@ export function PluginGameHudPanel({
     statusReady: statusReady || Boolean(preloadRunning),
     hasInstallPath: Boolean(installPath),
     installed,
+    canResume: Boolean(statusInfo?.canResume),
     hasUpdate: Boolean(statusInfo?.hasUpdate),
     gameRunning,
     busy: busy !== null,
@@ -221,6 +222,7 @@ export function PluginGameHudPanel({
       checking: t("launcher.checking"),
       chooseDir: t("plugins.game.choose_dir"),
       installGame: t("launcher.install_game"),
+      resumeDownload: t("launcher.resume"),
       updateGame: t("launcher.update_game"),
       startGame: t("launcher.start_game"),
       running: t("launcher.running"),
@@ -314,6 +316,7 @@ export function PluginGameHudPanel({
     () => [
       mainView.label,
       t("launcher.install_game"),
+      t("launcher.resume"),
       t("launcher.update_game"),
       t("launcher.start_game"),
       `${t("launcher.installing").replace(/\.+$/, "")} 100%`,
