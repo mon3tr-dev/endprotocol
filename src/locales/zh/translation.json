@@ -1129,6 +1129,7 @@
     "prev_banner": "上一张横幅",
     "next_banner": "下一张横幅",
     "banner_page": "第 {{page}} 张横幅",
+    "featured_event": "版本热点",
     "current_channel": "当前渠道",
     "switching": "切换中...",
     "switch_failed": "切换渠道失败",

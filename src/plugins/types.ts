@@ -230,6 +230,8 @@ export interface RegisteredSlot extends PluginSlotDefinition {
 export interface PluginGameBackground {
   image_url: string | null;
   video_url: string | null;
+  /** 与背景按同一 cover 几何对齐的官方透明叠加层（含游戏 logo 与版本主题字，2560×1440 参考画布） */
+  overlay_url?: string | null;
 }
 
 export interface PluginGameBanner {
@@ -253,11 +255,18 @@ export interface PluginGameSidebar {
   need_token: boolean;
 }
 
+export interface PluginGameFeaturedEvent {
+  image_url: string;
+  hover_image_url?: string;
+  jump_url: string;
+}
+
 export interface PluginGamePageData {
   background: PluginGameBackground | null;
   banners: PluginGameBanner[];
   announcements: PluginGameAnnouncement[];
   sidebars: PluginGameSidebar[];
+  featured_event?: PluginGameFeaturedEvent | null;
 }
 
 export interface PluginGameChannel {

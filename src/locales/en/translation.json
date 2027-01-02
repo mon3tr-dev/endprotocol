@@ -1129,6 +1129,7 @@
     "prev_banner": "Previous banner",
     "next_banner": "Next banner",
     "banner_page": "Banner {{page}}",
+    "featured_event": "Featured Event",
     "current_channel": "Current",
     "switching": "Switching...",
     "switch_failed": "Failed to switch channel",

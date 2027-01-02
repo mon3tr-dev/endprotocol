@@ -17,6 +17,8 @@
 也**不挂 `frost-with-sidebar`**（没有侧栏就不该有侧栏那半条横向磨砂）。
 标题栏与窄屏顶栏保留（窗口拖拽/关闭按钮、返回、消息入口不能丢），退出推流走标题栏的模式拨杆。
 
+**官方叠加层挂载**：游戏模式页面层（`pages.map` 每项的 `absolute inset-0 flex flex-col`）在背景层（`fixed inset-0 z-0`）之后、`CustomTitlebar brandOnly` 之前渲染 `<GameBackgroundOverlay overlayUrl={page.background?.overlay_url ?? null} featuredEvent={page.data.featured_event ?? null} />`（`src/components/game-background-overlay.tsx`），叠加星铁 logo、版本主题字与「版本热点」按钮并随整页推移一起移动。
+
 **导出**：`export default function DashboardLayout`（默认导出，React 组件，接收 `{ children }`）。
 内部拆成两层：`DashboardLayout` 只是一个 fragment——`<DashboardShell>{children}</DashboardShell>` + `<InAppBrowser />`；
 三个前台的整页渲染全在**未导出**的 `DashboardShell` 里。

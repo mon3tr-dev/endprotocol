@@ -199,9 +199,10 @@ ctx.registerGame({
     { id: "my_intl", label: { zh: "国际服", en: "Global" }, short: "G" },                            // 不传 icon 时回退内置 CHANNEL_ICON_SRC 或 short 文字标
   ],
   defaultChannel: "my_cn",
-  // 游戏页数据：背景 / 横幅 / 公告 / 右侧社媒栏
+  // 游戏页数据：背景（含可选 overlay_url） / 版本热点 featured_event / 横幅 / 公告 / 右侧社媒栏
   pageData: async ({ game, channel, api }) => ({
-    background: { image_url: "…", video_url: null },
+    background: { image_url: "…", video_url: null, overlay_url: null },
+    featured_event: { image_url: "…", hover_image_url: "…", jump_url: "…" },
     banners: [{ image_url: "…", jump_url: "…" }],
     announcements: [{ category: "公告", title: "…", date: "2026-01-01", jump_url: "…" }],
     sidebars: [],
@@ -226,7 +227,7 @@ ctx.registerGame({
 
 - 左侧**游戏切换栏**新增条目（图标、名称、安装状态）；
 - 标题栏游戏名、启动器整页推移、`readGameInstallPath/readGameChannel` 配置按 `_<gameId>` 分区读写；
-- **游戏页**：`pageData` 提供背景 / 横幅 / 公告 / 侧栏。`background.image_url` 必须是全屏壁纸级高清图（宿主按 `background-size: cover` 全屏铺放，16:9 建议 ≥2560×1440，**不要拿横幅轮播小图充当壁纸**，否则 cover 放大后模糊裁切观感像拉伸）；`background.video_url` 提供 WebM 动态壁纸时，跟随用户在宿主背景开关中的「视频 / 图片」选择播放。
+- **游戏页**：`pageData` 提供背景 / 官方叠加层与「版本热点」/ 横幅 / 公告 / 侧栏。`background.image_url` 必须是全屏壁纸级高清图（宿主按 `background-size: cover` 全屏铺放，16:9 建议 ≥2560×1440，**不要拿横幅轮播小图充当壁纸**，否则 cover 放大后模糊裁切观感像拉伸）；`background.video_url` 提供 WebM 动态壁纸时，跟随用户在宿主背景开关中的「视频 / 图片」选择播放。可选 `background.overlay_url` 为与背景同一参考画布（2560×1440，与 `image_url`/`object-cover` 视频按同一 cover 矩阵对齐）的官方透明叠加层（如 HYP `getAllGameBasicInfo` `backgrounds[].theme.url`，内含游戏 logo 与版本主题大字）；可选顶层 `featured_event`（`{ image_url, hover_image_url?, jump_url }`，来自同一 background 项 `icon`）由宿主 `GameBackgroundOverlay` 按 HoYoPlay/Collapse `GameEventButtonPosition.Default` 坐标（left=256、top=596、高 80，宽按图片比例自适应）放在同一 2560×1440 舞台叠放，悬停切 `hover_image_url`，点击经 `openInAppBrowser(jump_url)` 打开。两者均为纯数据，沙箱 `pageData` RPC 原样回传，无需改桥。
 - **操作面板（原生 HUD 默认路径）**：未提供 `launcher.panel` 时，`GameActionPanel` → `PluginGameActionPanel` 直接在**主窗口 React 树**渲染 `PluginGameHudPanel`（`src/components/plugin-game-hud-panel.tsx`），与终末地完全同源：复用 `PILL_BASE` / `PILL_INTERACTIVE` / `PILL_TEXT` / `ICON_PILL_SM`、`lg-media-chip` 玻璃、`ButtonProgressRing` 进度环、`ProgressFlyout` + `DownloadProgressBody` 悬停进度浮层与 `createPortal(document.body)` 汉堡菜单。布局为：正上方右侧渠道悬停展开胶囊（多渠道时，几何与终末地完全一致：胶囊高 32px，候选图标 24px、最左 `paddingLeft: 4` 使圆心 x=16 与左半圆同心，当前渠道图标 32×32 占满右端，收起宽 32px；图标取 `channels[].icon` → `CHANNEL_ICON_SRC[id]` → `short`，加载失败也回退 `short`）+ 选目录图标胶囊；游戏计时器胶囊（提供 `launcher.processName` 且已安装时显示，不显示版本号；与终末地同为时钟图标 + `<ElapsedTime>` 累计运行时长，每 5s 经 `launcher_get_game_playtime` 拉取后端按进程动态计时的快照，切游戏页不丢会话）+ 预下载胶囊（`status.preload.available` 时显示）+ 主操作按钮（选择目录 / 安装 / 更新 / 启动 / 游戏中悬停停止 / 任务中进度环与悬停取消）+ 汉堡菜单。
   - 原生 HUD 数据源为 `launcher.status` 返回的扩展字段：`progress`（主任务 `{ downloaded, total, percent?, speed?, stage?, mode?, currentFile?, label? }`，`null` 表示无任务；`currentFile` 只能是真实文件路径，状态描述不要填进去）、`preload`（`{ available?, running?, completed?, progress? }`）、`canResume`（可选布尔：未安装 `installed=false` 但本地已有可续传数据时，主按钮显示「继续下载」`t("launcher.resume")` 而非「安装游戏」并触发 `start-install`；插件应只在完整安装完成时上报 `installed=true`，避免提前落盘的主程序 exe 导致取消后误显示「启动游戏」）、`lastTask`（后台任务终态 `{ stage: "done" | "error" | "cancelled", mode?, error?, updatedAtMs? }`，宿主据此在任务结束时发一次消息中心通知）。宿主按串行定时器轮询 `status`：空闲 3s、任务进行中 0.8s；点击安装 / 校验 / 预下载或取消后 300ms/1.2s 补查一次，避免慢轮询延迟进度环出现。
   - 主按钮任务中文案与轮播和终末地一致（MON-50）：下载类任务（`install`/`update`/续传，非校验）显示「下载中 N%」而非「安装中」，并每 2.8s 在「进度 / 速度 / 剩余时间（`t("launcher.remaining_time")` + `formatEta`）」三段间轮播（`computePluginTaskStats` + `resolvePluginCarouselItems`，数字按 1s 快照节流；速度或 ETA 未知时显示 `—`）；悬停时暂停轮播并显示「取消下载 / 取消校验」，所有候选文案作为不可见网格探针锁定按钮宽度。浮层标题经 `resolvePluginProgressTitle` 推导：`downloading` 阶段固定显示 i18n「下载中…」、`manifest` 显示「准备中…」，不直接展示插件上报的「正在检查本地分块并下载」等内部状态长句。
@@ -344,7 +345,7 @@ void ep_plugin_shutdown(void *handle);
 
 编译示例：`cd examples/plugins/native-hello/native && cargo build --release`，把生成的 `native_hello.dll` / `libnative_hello.so` / `libnative_hello.dylib` 放到插件的 `native/` 目录，按平台在 `plugin.json` 的 `native` 字段声明路径，并在权限页授权 `native` 后启用。
 
-完整的「纯 ESM 沙箱前端 + Rust cdylib 原生子进程」外部游戏插件实战示例可参考独立开源仓库 [`endprotocol-plugin-hoyo`](https://github.com/mon3tr-dev/endprotocol-plugin-hoyo)（崩坏：星穹铁道三渠道 Sophon 启动器拓展）：它演示了后台线程执行长耗时下载 + 宿主原生 HUD（不提供 `launcher.panel`，通过 `status` 聚合原生 `task_status` 为 `progress`/`preload`/`lastTask`，提供 `preload` 与 `cancel` 回调驱动进度环、取消和预下载）、`pageData` 使用 HYP `getAllGameBasicInfo?launcher_id=…` 的 2560×1440 官方主背景与 WebM 动态壁纸（轮播/公告走 `getGameContent`）以及 `kind: "settings"` 插件设置页的完整组合用法。
+完整的「纯 ESM 沙箱前端 + Rust cdylib 原生子进程」外部游戏插件实战示例可参考独立开源仓库 [`endprotocol-plugin-hoyo`](https://github.com/mon3tr-dev/endprotocol-plugin-hoyo)（崩坏：星穹铁道三渠道 Sophon 启动器拓展）：它演示了后台线程执行长耗时下载 + 宿主原生 HUD（不提供 `launcher.panel`，通过 `status` 聚合原生 `task_status` 为 `progress`/`preload`/`lastTask`，提供 `preload` 与 `cancel` 回调驱动进度环、取消和预下载）、`pageData` 使用 HYP `getAllGameBasicInfo?launcher_id=…` 的 2560×1440 官方主背景、WebM 动态壁纸、同项 `theme` 叠加层（`background.overlay_url`）与 `icon` 版本热点入口（`featured_event`）（轮播/公告走 `getGameContent`）以及 `kind: "settings"` 插件设置页的完整组合用法。
 
 ---
 

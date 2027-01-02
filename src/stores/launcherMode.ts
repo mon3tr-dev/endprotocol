@@ -145,6 +145,8 @@ export function subscribeLauncherMode(fn: () => void): () => void {
 export interface LauncherBgMedia {
   image_url: string | null;
   video_url: string | null;
+  /** 可选官方透明叠加层（随背景一同按 cover 对齐） */
+  overlay_url?: string | null;
 }
 
 let currentBgMedia: LauncherBgMedia | null = null;

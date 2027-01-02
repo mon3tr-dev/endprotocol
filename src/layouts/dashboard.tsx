@@ -41,6 +41,7 @@ import {
 } from "@/stores/inAppBrowser";
 import { InAppBrowser } from "@/components/in-app-browser";
 import { GameBackgroundVideo } from "@/components/game-background-video";
+import { GameBackgroundOverlay } from "@/components/game-background-overlay";
 import { GameSwitchRail } from "@/components/game-switch-rail";
 import GuideSamplePage from "@/components/guide-sample-page";
 import { guideSnapshot } from "@/data/guideSnapshot";
@@ -631,6 +632,12 @@ function DashboardShell({ children }: DashboardLayoutProps) {
                 <div className="w-full h-full bg-gradient-to-br from-primary/10 via-background to-background" />
               )}
             </div>
+
+            {/* 官方叠加层（游戏 logo + 版本主题字 + 「版本热点」按钮）：随页面一起推移 */}
+            <GameBackgroundOverlay
+              overlayUrl={page.background?.overlay_url ?? null}
+              featuredEvent={page.data.featured_event ?? null}
+            />
 
             {/* 标题栏品牌区：随页面一起被推走 */}
             <CustomTitlebar game={page.game} brandOnly className="relative z-10" />

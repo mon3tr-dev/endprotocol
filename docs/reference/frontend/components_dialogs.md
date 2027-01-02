@@ -473,6 +473,21 @@
 
 ---
 
+## `src/components/game-background-overlay.tsx`
+**职责**：插件游戏页左上官方叠加层（游戏 logo + 版本主题大字 + 「版本热点」活动入口按钮）。把叠加图与按钮放进同一个 2560×1440 参考舞台，按与 CSS `background-size: cover` 相同的缩放居中矩阵整体变换，保证任意窗口宽高比下与背景图/16:9 `object-cover` 视频背景像素级对齐。
+**导出**：`GameBackgroundOverlay`；常量 `OVERLAY_FRAME_WIDTH`、`OVERLAY_FRAME_HEIGHT`、`FEATURED_ICON_LEFT`、`FEATURED_ICON_TOP`、`FEATURED_ICON_HEIGHT`；函数 `computeOverlayCoverScale`；类型 `GameBackgroundOverlayProps`
+**主要依赖**：`react`（useEffect/useRef/useState）、`react-i18next`（`useTranslation`）、`@/plugins/types`（`PluginGameFeaturedEvent`）、`@/stores/inAppBrowser`（`openInAppBrowser`）、`@/utils/logger`
+
+| 符号 | 位置 | 说明 |
+| --- | --- | --- |
+| `OVERLAY_FRAME_WIDTH` / `OVERLAY_FRAME_HEIGHT` | game-background-overlay.tsx:8-9 | 参考画布尺寸 `2560` / `1440`（与 HYP `theme` 原图一致） |
+| `FEATURED_ICON_LEFT` / `TOP` / `HEIGHT` | game-background-overlay.tsx:16-18 | 「版本热点」按钮在参考画布上的坐标与高度：`256` / `596` / `80`，取自 HoYoPlay/Collapse `GameEventButtonPosition.Default`（Left+Top，Margin(256,596,0,0)，宽按比例自适应） |
+| `computeOverlayCoverScale` | game-background-overlay.tsx:21-30 | 纯函数：`max(width / 2560, height / 1440)`，非法尺寸回退 `1` |
+| `GameBackgroundOverlayProps`（接口） | game-background-overlay.tsx:32-35 | `overlayUrl?: string \| null`、`featuredEvent?: PluginGameFeaturedEvent \| null` |
+| `GameBackgroundOverlay` | game-background-overlay.tsx:46-160 | `ResizeObserver` 监听容器尺寸计算 cover 缩放，舞台 `left:50%;top:50%;transform:translate(-50%,-50%) scale(s)`；`overlay` 以 `<img>` 铺满舞台，按钮绝对定位在 `(256,596)`、高 `80`、正常图 `h-full w-auto` 占位、悬停图绝对定位叠放淡入（按钮整体 `group-hover:scale-[1.03]`），点击 `jump_url` 非空时 `openInAppBrowser(jump_url)`。根节点 `pointer-events-none absolute inset-0 z-20 overflow-hidden`，仅按钮 `pointer-events-auto`（不遮挡标题栏拖拽与背景切换器点击）；图片加载失败记入 `failedUrls` 并 `logger.warn` 后隐藏对应元素；两者都无有效 URL 时返回 `null` |
+
+---
+
 ## `src/components/game-page.tsx`
 **职责**：游戏模式下的**「一页」**——某个游戏（终末地 / 明日方舟）的完整内容层（右侧官方社媒栏 + 截图图库（终末地 OCR 版 / 明日方舟按账号子目录版）+ 底部横幅公告盒 + 操作面板）。切游戏走**整页推移**（旧页与新页同时在场、各自被推走），所以每一页必须持有自己的数据，不能共用一份 state。
 **导出**：`GamePageContent`、`EMPTY_PAGE_DATA`、`fetchPageData`、`getCachedPageData`、`prefetchOtherGame`；类型 `GamePageData`、`GamePageProps`
@@ -480,14 +495,14 @@
 
 | 符号 | 位置 | 说明 |
 | --- | --- | --- |
-| `GamePageData`（接口） | game-page.tsx:22 | 一个游戏的页面数据：`background`（`{image_url, video_url}`）、`banners`、`announcements`、`sidebars` |
-| `EMPTY_PAGE_DATA` | game-page.tsx:28 | 空数据（还没拉到、或拉取失败） |
-| `pageCache` | game-page.tsx:35 | **模块级**缓存：按游戏存一份，跨切换保留。切回去时不用重新拉 |
-| `inflight` | game-page.tsx:38 | 正在进行的拉取，避免同一游戏并发拉两次 |
-| `getCachedPageData` | game-page.tsx:42 | 读缓存（无则 `undefined`） |
-| `fetchPageData` | game-page.tsx:48 | 拉某游戏的数据并写入缓存；已在拉或已拉到直接返回（**切换动画不能等网络**） |
-| `prefetchOtherGame` | game-page.tsx:72 | 预取另一个游戏的数据：第一次切过去时不用等网络，推移动画立刻就能播 |
-| `GamePageContent` | game-page.tsx:113 | 页面内容层。props `game`、`data`。内部自持横幅轮播状态（`bannerIndex`/`bannerHovered`/`bannerDir`/`outgoingBanner`/`bannerPrevRef`）——**每页独立**，推移时两页各转各的；右侧公告区只展示启动器公告（`data.announcements` 分类 Tab + 列表，点击走 `openInAppBrowser`），底部左下角不再混入游戏内公告。终末地与明日方舟页在右侧「公告新闻资讯」分类 Tab 行右端常驻游戏内公告图标按钮（`createMorphIcon(Megaphone)`，`supportsGameBulletin(game)` 判定挂载，插件游戏不显示；分类 Tab 横向滚动、图标 `shrink-0` 固定在最右端；分类为空时 Tab 行与图标仍保留），点击设置 `bulletinOpen=true` 打开 `GameBulletinModal`。横幅多于 1 张时悬停浮现**翻页键**：左右渐变箭头（`createMorphIcon(ChevronLeft/Right)`——lucide 包导出的是图标节点数组不是组件，直接 JSX 渲染会报 "got: array"，必须经 morph 封装）+ 底部页点（当前页加宽高亮），手动翻页直接 `setBannerIndex`，复用 URL 判据的「推动」动画 |
+| `GamePageData`（接口） | game-page.tsx:47-57 | 一个游戏的页面数据：`background`（`{image_url, video_url, overlay_url?}`）、`banners`、`announcements`、`sidebars`、`featured_event?`（`PluginGameFeaturedEvent`，插件「版本热点」） |
+| `EMPTY_PAGE_DATA` | game-page.tsx:60-66 | 空数据（还没拉到、或拉取失败），`featured_event: null` |
+| `pageCache` | game-page.tsx:69 | **模块级**缓存：按游戏存一份，跨切换保留。切回去时不用重新拉 |
+| `inflight` | game-page.tsx:72 | 正在进行的拉取，避免同一游戏并发拉两次 |
+| `getCachedPageData` | game-page.tsx:75 | 读缓存（无则 `undefined`） |
+| `fetchPageData` | game-page.tsx:84 | 拉某游戏的数据并写入缓存（插件游戏透传 `data.featured_event ?? null`，内置游戏 `featured_event: null`）；已在拉或已拉到直接返回（**切换动画不能等网络**） |
+| `prefetchOtherGames` / `prefetchOtherGame` | game-page.tsx:136 / 145 | 预取其他游戏的数据：第一次切过去时不用等网络，推移动画立刻就能播 |
+| `GamePageContent` | game-page.tsx:182 | 页面内容层。props `game`、`data`。内部自持横幅轮播状态（`bannerIndex`/`bannerHovered`/`bannerDir`/`outgoingBanner`/`bannerPrevRef`）——**每页独立**，推移时两页各转各的；右侧公告区只展示启动器公告（`data.announcements` 分类 Tab + 列表，点击走 `openInAppBrowser`），底部左下角不再混入游戏内公告。终末地与明日方舟页在右侧「公告新闻资讯」分类 Tab 行右端常驻游戏内公告图标按钮（`createMorphIcon(Megaphone)`，`supportsGameBulletin(game)` 判定挂载，插件游戏不显示；分类 Tab 横向滚动、图标 `shrink-0` 固定在最右端；分类为空时 Tab 行与图标仍保留），点击设置 `bulletinOpen=true` 打开 `GameBulletinModal`。横幅多于 1 张时悬停浮现**翻页键**：左右渐变箭头（`createMorphIcon(ChevronLeft/Right)`——lucide 包导出的是图标节点数组不是组件，直接 JSX 渲染会报 "got: array"，必须经 morph 封装）+ 底部页点（当前页加宽高亮），手动翻页直接 `setBannerIndex`，复用 URL 判据的「推动」动画 |
 
 **备注**：
 - **横幅与启动器公告均接 `openInAppBrowser`**：横幅 `<img>` 点 `banners[bannerIndex].jump_url`；启动器公告行点 `item.jump_url` 走 `openInAppBrowser`。游戏内官方公告网页只由右侧公告分类 Tab 行右端的公告图标打开 `GameBulletinModal`。横幅 `jump_url` 空串表示纯展示，此时不发请求。两者都带 `cursor-pointer`，**样式与行为必须一起搬**——`b631ce1` 把这套标记从 `layouts/dashboard.tsx` 搬进本文件时只搬了 `cursor-pointer`、漏掉了两个 `onClick`，于是横幅和公告行都「看起来能点、点下去毫无反应」，内置浏览器打不开。
@@ -691,8 +706,9 @@
 | app-guide.tsx | 307 | 默认 `AppGuide` |
 | guide-sample-page.tsx | 68 | 默认 `GuideSamplePage`、`GuideSamplePageProps`（分发到 `guide-sample/` 下 15 个模板文件与 `shared.tsx`） |
 | game-background-video.tsx | 77 | `GameBackgroundVideo`（命名 + 默认）、`GameBackgroundVideoProps`、`MAX_REBUILDS` |
+| game-background-overlay.tsx | 160 | `GameBackgroundOverlay`、`GameBackgroundOverlayProps`、`computeOverlayCoverScale`、叠加层/版本热点位置常量 |
 | background-tasks.tsx | 440 | `BackgroundTasksButton`、`formatTaskPercent`、`formatTaskEta`、`formatTaskBytes` |
-| game-page.tsx | 369 | `GamePageContent`、`EMPTY_PAGE_DATA`、`fetchPageData`、`getCachedPageData`、`prefetchOtherGame` |
+| game-page.tsx | 469 | `GamePageContent`、`EMPTY_PAGE_DATA`、`fetchPageData`、`getCachedPageData`、`prefetchOtherGame` |
 | game-bulletin-modal.tsx | 549 | `GameBulletinModal`、`supportsGameBulletin` |
 | endfield-screenshot-gallery.tsx | 1161 | `EndfieldScreenshotGallery` |
 | arknights-screenshot-gallery.tsx | 710 | `ArknightsScreenshotGallery` |

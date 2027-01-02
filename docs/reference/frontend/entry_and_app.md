@@ -561,7 +561,7 @@
 | `setLauncherMode` | launcherMode.ts:23-30 | 相同值直接 return；写内存 + localStorage（try/catch）+ emit |
 | `isGameMode` | launcherMode.ts:32-34 | `currentMode === "game"` |
 | `subscribeLauncherMode` | launcherMode.ts:36-41 | 注册/退订 view mode |
-| `LauncherBgMedia`（接口） | launcherMode.ts:44-47 | `{ image_url: string \| null; video_url: string \| null }` |
+| `LauncherBgMedia`（接口） | launcherMode.ts:145-150 | `{ image_url: string \| null; video_url: string \| null; overlay_url?: string \| null }`（`overlay_url` 为插件可选官方透明叠加层） |
 | `emitBg` | launcherMode.ts:52-54 | 通知背景媒体监听者 |
 | `getLauncherBgMedia` / `setLauncherBgMedia` / `subscribeLauncherBgMedia` | launcherMode.ts:56-70 | 背景媒体读写与订阅（**不持久化**，仅内存，随会话重置） |
 | `GameBgMode` | launcherMode.ts:73 | `"video" \| "image"` |

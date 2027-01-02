@@ -27,6 +27,7 @@ import {
   supportsGameBulletin,
 } from "@/components/game-bulletin-modal";
 import { getGame, getGameIds, subscribeGames } from "@/plugins/gameRegistry";
+import type { PluginGameFeaturedEvent } from "@/plugins/types";
 import { hostApi } from "@/plugins/hostApi";
 import logger from "@/utils/logger";
 
@@ -44,10 +45,15 @@ import logger from "@/utils/logger";
 
 /** 一个游戏对应的页面数据 */
 export interface GamePageData {
-  background: { image_url: string | null; video_url: string | null } | null;
+  background: {
+    image_url: string | null;
+    video_url: string | null;
+    overlay_url?: string | null;
+  } | null;
   banners: BannerItem[];
   announcements: AnnouncementItem[];
   sidebars: SidebarItem[];
+  featured_event?: PluginGameFeaturedEvent | null;
 }
 
 /** 空数据（还没拉到、或拉取失败） */
@@ -56,6 +62,7 @@ export const EMPTY_PAGE_DATA: GamePageData = {
   banners: [],
   announcements: [],
   sidebars: [],
+  featured_event: null,
 };
 
 /** 页面数据缓存：按游戏存一份，跨切换保留 */
@@ -90,6 +97,7 @@ export function fetchPageData(game: LauncherGame): Promise<void> {
           banners: data?.banners ?? [],
           announcements: data?.announcements ?? [],
           sidebars: data?.sidebars ?? [],
+          featured_event: data?.featured_event ?? null,
         });
       } catch (error) {
         logger.warn(`Plugin game '${game}' pageData failed: ${error}`, "GamePage");
@@ -110,6 +118,7 @@ export function fetchPageData(game: LauncherGame): Promise<void> {
       banners: content?.banners ?? [],
       announcements: content?.announcements ?? [],
       sidebars: content?.sidebars ?? [],
+      featured_event: null,
     });
   })();
 
