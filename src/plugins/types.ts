@@ -273,6 +273,22 @@ export interface PluginGameStatusInfo {
   remoteVersion?: string | null;
   running?: boolean;
   message?: string | null;
+  /** 正在执行的主任务进度（安装 / 更新 / 校验）；无任务时为 null。宿主据此驱动主按钮进度环与浮层。 */
+  progress?: PluginGameProgress | null;
+  /** 预下载状态：available 为 true 时宿主原生 HUD 显示预下载胶囊按钮。 */
+  preload?: {
+    available?: boolean;
+    running?: boolean;
+    completed?: boolean;
+    progress?: PluginGameProgress | null;
+  } | null;
+  /** 最近一次后台任务的终态快照（任务从 running 变为 idle 时宿主用于发一次完成/失败通知）。 */
+  lastTask?: {
+    stage?: string | null;
+    mode?: string | null;
+    error?: string | null;
+    updatedAtMs?: number | null;
+  } | null;
 }
 
 export interface PluginGameActionArgs {
@@ -288,10 +304,19 @@ export interface PluginGameLauncherResult {
 }
 
 export interface PluginGameProgress {
+  /** 已完成字节数（含本地断点/镜像复用字节，用于进度条分子）。 */
   downloaded?: number;
   total?: number;
   stage?: string;
   currentFile?: string | null;
+  /** 当前下载速度（字节/秒），用于悬停进度浮层计算速度。 */
+  speed?: number;
+  /** 进度百分比（0–100）；不传时由 downloaded/total 计算。 */
+  percent?: number;
+  /** 任务模式标识（如 install / update / verify / preinstall），用于主按钮阶段文案与预下载区分。 */
+  mode?: string;
+  /** 当前阶段的展示文案（可选，未提供时由宿主按模式给出默认文案）。 */
+  label?: string;
 }
 
 export interface PluginGameLauncher {
@@ -321,7 +346,15 @@ export interface PluginGameLauncher {
       onProgress?: (progress: PluginGameProgress) => void;
     },
   ) => Promise<PluginGameLauncherResult | void> | PluginGameLauncherResult | void;
-  /** 额外的原生风格操作按钮。 */
+  /** 预下载（可选）：后台启动预下载并立即返回；进度通过 status 的 preload 字段回报，取消走 cancel。 */
+  preload?: (
+    args: PluginGameActionArgs,
+  ) => Promise<PluginGameLauncherResult | void> | PluginGameLauncherResult | void;
+  /** 取消当前后台下载 / 校验 / 预下载任务（可选）；提供时宿主原生 HUD 允许点击运行中的主按钮取消任务。 */
+  cancel?: (
+    args: PluginGameActionArgs,
+  ) => Promise<boolean | PluginGameLauncherResult | void> | boolean | PluginGameLauncherResult | void;
+  /** 额外的操作入口：在宿主原生 HUD 中收进右侧汉堡菜单，不再平铺成多排按钮。 */
   actions?: Array<{
     id: string;
     label: LocalizedText;

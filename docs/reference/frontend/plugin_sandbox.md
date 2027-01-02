@@ -64,6 +64,7 @@
 
 ### 其它
 
+- `src/components/plugin-game-action-panel.tsx` / `src/components/plugin-game-hud-panel.tsx` / `src/components/game-action/plugin-hud-model.ts`：插件游戏右下角 HUD。未声明 `launcher.panel` 时直接渲染主窗口 React 组件 `PluginGameHudPanel`（无 iframe、无原生 `<select>`，复用终末地 `PILL_BASE`/`lg-media-chip`/`ButtonProgressRing`/`ProgressFlyout` 与 portal 汉堡菜单）；`launcher.status` 的 `progress`/`preload`/`lastTask` 与 `launcher.preload`/`launcher.cancel` 驱动进度环、取消、预下载与终态通知（沙箱桥 `guest.tsx`/`host.tsx` 已代理 `preload`/`cancel`）。显式声明 `launcher.panel` 时才走沙箱 iframe 自定义面板。
 - `src/plugins/sandbox/entry.tsx`：IIFE 打包入口，导入 `globals.css` 并调用 `startSandbox()`。
 - `scripts/build-plugin-sandbox.mjs`：Vite lib 模式（IIFE）把 guest 打成 `public/__sandbox/guest.js` + `guest.css`；`npm run dev` / `npm run build` 前置执行；产物已在 `.gitignore` 中忽略。
 - `scripts/verify-package-content.mjs`：`npm run build` 末尾执行，断言 `dist/` 与 `tauri.conf.json` 的 `build.frontendDist` / `bundle.resources` 不含示例插件路径（`examples` / `sample-game` / `native-hello`）或 `plugin.json`（仅 `dist/__builtin/` 下内置插件清单例外），防止示例插件随安装包分发。
@@ -76,7 +77,7 @@
 - `ctx.api.React` / `api.ui` / `api.icons` / `api.router` / `api.i18n` 在沙箱内是独立实例（同款 React 19 与玻璃组件，同一份全局样式），因此 `examples/plugins/sample-game/main.js` 等既有插件无需改动即可运行。
 - 函数与 React 组件无法跨 postMessage 传递：页面 `icon` 仅支持字符串图标名，游戏 `icon` 仅支持字符串或 `{ asset }`；`registerPage` / `registerSlot` 的 `component` 由宿主替换为 `SandboxView` 代理。
 - `api.listen` 与 `ctx.on` 的事件来源不同：`api.listen` 经宿主 `getScopedApi(pluginId).listen` 订阅真实 Tauri 事件（范围限公共事件、`plugin:<id>:*`、`pluginConfigChanged`），因此能收到原生 DLL `host_call("emit")` 发出的 `plugin:<id>:*` 事件；`ctx.on` 订阅的是 `onPluginEvent` 插件内存事件总线（对应 `ctx.emit`）。两者在宿主侧分别缓存解绑函数（key 前缀 `tauri:` / `ctx:`），最后一个 guest handler 移除时发送 `off`（`scope: "api" | "ctx"`）解绑，`dispose` 兜底全部解绑。`config.onChange` 仍通过配置变更通知转发；`emit` 仅允许 `plugin:<id>:*` 与公共事件白名单。
-- 自定义游戏面板（`launcher.panel`）收到 `PluginGamePanelProps`（`src/plugins/types.ts`）：除 `installPath` / `channel` / `channels` / `setInstallPath` / `setChannel` 外，宿主 `src/components/plugin-game-action-panel.tsx` 还传入 `browseFolder()`——在宿主侧弹出系统目录选择框、持久化路径并自动调用 `launcher.detectChannel` 更新渠道，返回所选路径（取消/失败为 `null`）。沙箱面板无需也不能通过 `api.services.launcher` 自行选目录（该服务对外部插件默认拒绝）。
+- 显式自定义游戏面板（`launcher.panel`，可选逃生舱）收到 `PluginGamePanelProps`（`src/plugins/types.ts`）：除 `installPath` / `channel` / `channels` / `setInstallPath` / `setChannel` 外，宿主 `src/components/plugin-game-action-panel.tsx` 还传入 `browseFolder()`——在宿主侧弹出系统目录选择框、持久化路径并自动调用 `launcher.detectChannel` 更新渠道，返回所选路径（取消/失败为 `null`）。沙箱面板无需也不能通过 `api.services.launcher` 自行选目录（该服务对外部插件默认拒绝）。
 
 
 ## 4. 内置插件宿主桥（builtin）

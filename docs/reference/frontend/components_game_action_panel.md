@@ -1,5 +1,6 @@
 # 游戏操作面板 game-action-panel.tsx — 功能参考
 
+> **插件游戏面板（MON-46）**：`GameActionPanel` 检测到 `getGame(game)?.source === "plugin"` 时转交 `src/components/plugin-game-action-panel.tsx` → 默认渲染 `plugin-game-hud-panel.tsx`（终末地同款原生 HUD，见 [plugin_sandbox.md](plugin_sandbox.md) 第 4 节前条目）；主按钮纯函数状态机在 `game-action/plugin-hud-model.ts`。
 > **子组件拆分（MON-11）**：面板内展示型子组件已抽到 `src/components/game-action/`：`constants.ts`（按钮样式令牌、渠道图标映射）、`channel-icon-avatar.tsx`（ChannelIconAvatar）、`format.ts`（formatDirLockError / formatEta）、`button-progress-ring.tsx`（ButtonProgressRing）、`progress-ui.tsx`（DownloadArrowIcon / ProgressFlyout / DownloadProgressBody）、`disk-space-bar.tsx`（DiskSpaceBar）。下文行号仅用于定位，请以符号名为准。
 
 

@@ -653,6 +653,12 @@ function createProxiedGameDefinition(
   if (isGameFnDescriptor(launcherRaw.verify)) {
     launcher.verify = (args) => call("verify", [args]);
   }
+  if (isGameFnDescriptor(launcherRaw.preload)) {
+    launcher.preload = (args) => call("preload", [args]);
+  }
+  if (isGameFnDescriptor(launcherRaw.cancel)) {
+    launcher.cancel = (args) => call("cancel", [args]);
+  }
   if (Array.isArray(launcherRaw.actions)) {
     launcher.actions = launcherRaw.actions
       .filter((action: any) => isGameFnDescriptor(action))

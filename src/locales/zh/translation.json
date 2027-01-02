@@ -1814,7 +1814,11 @@
       "stop_failed": "停止失败",
       "action_failed": "操作失败",
       "working": "处理中…",
-      "no_launcher_hint": "该插件未提供启动逻辑，仅展示页面与数据。"
+      "no_launcher_hint": "该插件未提供启动逻辑，仅展示页面与数据。",
+      "open_dir": "打开游戏目录",
+      "task_done": "游戏任务已完成",
+      "task_failed": "游戏任务失败",
+      "task_cancelled": "游戏任务已取消"
     },
     "remove_override": "移除更新覆盖",
     "remove_override_confirm_title": "移除更新覆盖？",

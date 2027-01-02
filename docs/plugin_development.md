@@ -29,7 +29,8 @@ EndProtocol 的插件系统参考 Cordis / DeepSeek Harness 的「一切皆插�
 | 游戏注册表 | `src/plugins/gameRegistry.ts` | 内置 + 插件游戏的统一动态注册表 |
 | 宿主 API | `src/plugins/hostApi.ts` | `ctx.api` 暴露的原生能力集合 |
 | 页面宿主 | `src/components/plugin-page-host.tsx`、`plugin-slot.tsx`、`plugin-error-boundary.tsx` | 渲染插件页面 / 槽位并隔离错误 |
-| 插件游戏面板 | `src/components/plugin-game-action-panel.tsx` | 插件游戏的 HUD 原生操作面板 |
+| 插件游戏面板 | `src/components/plugin-game-action-panel.tsx` | 插件游戏 HUD 容器（状态轮询、launcher 回调、`launcher.panel` 逃生舱） |
+| 插件原生 HUD | `src/components/plugin-game-hud-panel.tsx` / `src/components/game-action/plugin-hud-model.ts` | 终末地同款原生 HUD 组件与主按钮纯函数状态机 |
 | 管理界面 | `src/pages/plugins.tsx`（路由 `/plugins`） | 安装、启停、重载、卸载、查看错误（内置 / 外部插件分栏展示），页内嵌在线插件市场区块 |
 | 插件市场页 | `src/pages/marketplace.tsx`（路由 `/marketplace`） | 独立页面（仿 Qoder 插件市场：左侧分类栏 / 搜索 / 16:9 封面卡片 / 详情与配图画廊 / 一键安装）；数据经 `src/utils/marketplaceService.ts` 拉取，安装走 zip 下载 → SHA-256 校验 → `plugin_install_url` 热安装，安装前复用第三方风险确认弹窗；`/plugins` 页不再内嵌市场 |
 | 示例插件 | `examples/plugins/sample-game/` | 页面 + 游戏 + 槽位完整示例 |
@@ -210,10 +211,12 @@ ctx.registerGame({
     detectChannel: async ({ installPath }) => "my_cn",
     launch: async ({ installPath, channel, dx11 }) => ({ success: true, message: "已启动" }),
     stop: async () => true,
-    install: async ({ onProgress }) => { onProgress?.({ downloaded: 1, total: 2, stage: "…" }); return { success: true }; },
-    verify: async () => ({ success: true }),
+    install: async () => { await startBackgroundTask("install"); return { success: true }; }, // 立即返回，进度经 status 回报
+    verify: async () => { await startBackgroundTask("verify"); return { success: true }; },
+    preload: async () => { await startBackgroundTask("preinstall"); return { success: true }; }, // 可选
+    cancel: async () => { await cancelBackgroundTask(); return { success: true }; },             // 可选
     actions: [{ id: "website", label: { zh: "官网" }, tone: "default", run: ({ api }) => {} }],
-    // panel: MyPanel, // 可选：完全自定义面板，props 见 PluginGamePanelProps
+    // panel: MyPanel, // 可选：完全接管右下角面板（沙箱 iframe view），props 见 PluginGamePanelProps
   },
 });
 ```
@@ -222,8 +225,11 @@ ctx.registerGame({
 
 - 左侧**游戏切换栏**新增条目（图标、名称、安装状态）；
 - 标题栏游戏名、启动器整页推移、`readGameInstallPath/readGameChannel` 配置按 `_<gameId>` 分区读写；
-- **游戏页**：`pageData` 提供背景 / 横幅 / 公告 / 侧栏；
-- **操作面板**：`GameActionPanel` 自动切换为 `PluginGameActionPanel`，复用 HUD 玻璃材质、目录选择、渠道切换、启动 / 停止 / 安装 / 校验与进度条；`launcher.panel` 可完全接管面板（props 含 `installPath` / `channel` / `channels` / `setInstallPath` / `setChannel` 及 `browseFolder()` 系统选目录回调）；
+- **游戏页**：`pageData` 提供背景 / 横幅 / 公告 / 侧栏。`background.image_url` 必须是全屏壁纸级高清图（宿主按 `background-size: cover` 全屏铺放，16:9 建议 ≥2560×1440，**不要拿横幅轮播小图充当壁纸**，否则 cover 放大后模糊裁切观感像拉伸）；`background.video_url` 提供 WebM 动态壁纸时，跟随用户在宿主背景开关中的「视频 / 图片」选择播放。
+- **操作面板（原生 HUD 默认路径）**：未提供 `launcher.panel` 时，`GameActionPanel` → `PluginGameActionPanel` 直接在**主窗口 React 树**渲染 `PluginGameHudPanel`（`src/components/plugin-game-hud-panel.tsx`），与终末地完全同源：复用 `PILL_BASE` / `PILL_INTERACTIVE` / `PILL_TEXT` / `ICON_PILL_SM`、`lg-media-chip` 玻璃、`ButtonProgressRing` 进度环、`ProgressFlyout` + `DownloadProgressBody` 悬停进度浮层与 `createPortal(document.body)` 汉堡菜单。布局为：正上方右侧渠道悬停展开胶囊（多渠道时）+ 选目录图标胶囊；功能行为版本胶囊（有本地版本号或运行中时显示）+ 预下载胶囊（`status.preload.available` 时显示）+ 主操作按钮（选择目录 / 安装 / 更新 / 启动 / 游戏中悬停停止 / 任务中进度环与悬停取消）+ 汉堡菜单。
+  - 原生 HUD 数据源为 `launcher.status` 返回的扩展字段：`progress`（主任务 `{ downloaded, total, percent?, speed?, stage?, mode?, currentFile?, label? }`，`null` 表示无任务）、`preload`（`{ available?, running?, completed?, progress? }`）、`lastTask`（后台任务终态 `{ stage: "done" | "error" | "cancelled", mode?, error?, updatedAtMs? }`，宿主据此在任务结束时发一次消息中心通知）。宿主按串行定时器轮询 `status`：空闲 3s、任务进行中 0.8s；点击安装 / 校验 / 预下载或取消后 300ms/1.2s 补查一次，避免慢轮询延迟进度环出现。
+  - 提供 `launcher.cancel` 时运行中的主按钮悬停显示「取消下载 / 取消校验」并可点击取消；提供 `launcher.preload` 且 `status.preload.available` 为 true 时显示预下载按钮。`launcher.actions` 收进汉堡菜单，不再平铺按钮；汉堡菜单还含「游戏设置」（自动查找 `findPluginSettingsPage(pluginId)` 的插件设置页跳转）与「验证完整性」「打开游戏目录」（`@tauri-apps/plugin-opener` `openPath`）。选目录通过顶栏文件夹图标触发 `browseFolder()`，选完自动持久化并调用 `launcher.detectChannel` 同步渠道。
+  - **显式 `launcher.panel` 才走旧沙箱 iframe 面板**：宿主渲染沙箱 view 组件并传入 `PluginGamePanelProps`（含 `browseFolder()`）。iframe 内 `backdrop-filter` 采不到主窗口壁纸、浮层不能 portal 到主 `document.body`，新启动器插件优先用原生 HUD 而不要自定义 panel。
 - 当前选中的插件游戏被卸载时自动回退到第一个可用游戏。
 
 ### 3.3 槽位
@@ -332,11 +338,11 @@ void ep_plugin_shutdown(void *handle);
 - **返回信封**：子进程会解包 DLL 返回的 JSON——`{"ok": true, "value": ...}` 解包为 `value` 返回给前端；`{"ok": false, "error": "..."}` 转为 Promise reject；未含 `ok` 字段的裸 JSON 原样作为 `value` 返回（向后兼容）。
 - **超时与生命周期**：`timeoutMs` 默认 20000（20s），主进程钳制在 1s–600s。单次调用超时只会清理该次 pending 请求并返回超时错误，**不会杀掉原生子进程**；仅当子进程断开/退出时才停止并回收子进程。`plugin_native_start` 与 `plugin_native_call` 均为 async 命令并通过 `spawn_blocking` 执行，不阻塞 WebView 主线程。
 - **长耗时任务（如游戏下载）**：不要在前端 `await` 一个几十分钟的同步 `native.call`。推荐原生侧收到启动请求后立刻返回任务句柄，在后台线程执行下载，通过 `host_call("emit", { event: "plugin:<id>:progress", payload })` 推送节流进度，前端在 runtime 或 view 中用 `await api.listen("plugin:<id>:progress", cb)` 订阅（宿主 `api.listen` 走真实 Tauri 事件通道，区别于 `ctx.on` 的插件内存事件总线），并配合轮询 `native.call("task_status")` 兜底。注意 `ctx.api.native.call` 本身在 `launcher` 回调中受宿主游戏回调超时限制，应快速返回。
-- **自定义游戏面板选目录**：沙箱内 `api.services.launcher` 对外部插件默认拒绝。使用 `launcher.panel` 自定义面板时，可直接调用 props 上的 `await props.browseFolder()`（`PluginGamePanelProps.browseFolder`）：宿主弹出系统目录选择框，自动持久化安装路径、调用 `launcher.detectChannel` 检测渠道并返回所选路径（取消或失败返回 `null`）。
+- **选目录与自定义游戏面板**：使用宿主原生 HUD 时，顶栏文件夹按钮已直接调用宿主 `browseFolder()`，插件无需自行实现选目录 UI；选完宿主会自动持久化路径并调用 `launcher.detectChannel`。若显式提供 `launcher.panel` 自定义沙箱面板，沙箱内 `api.services.launcher` 对外部插件默认拒绝，请改用 props 上的 `await props.browseFolder()`（`PluginGamePanelProps.browseFolder`，返回所选路径，取消/失败为 `null`）。
 
 编译示例：`cd examples/plugins/native-hello/native && cargo build --release`，把生成的 `native_hello.dll` / `libnative_hello.so` / `libnative_hello.dylib` 放到插件的 `native/` 目录，按平台在 `plugin.json` 的 `native` 字段声明路径，并在权限页授权 `native` 后启用。
 
-完整的「纯 ESM 沙箱前端 + Rust cdylib 原生子进程」外部游戏插件实战示例可参考独立开源仓库 [`endprotocol-plugin-hoyo`](https://github.com/mon3tr-dev/endprotocol-plugin-hoyo)（崩坏：星穹铁道三渠道 Sophon 启动器拓展）：它演示了后台线程执行长耗时下载 + `host_call("emit")` 推送 `plugin:<id>:progress` 事件 + `api.native.call("task_status")` 轮询兜底、`launcher.panel` 内使用 `props.browseFolder()` 选目录、`pageData` 拉取官方内容以及 `kind: "settings"` 插件设置页的完整组合用法。
+完整的「纯 ESM 沙箱前端 + Rust cdylib 原生子进程」外部游戏插件实战示例可参考独立开源仓库 [`endprotocol-plugin-hoyo`](https://github.com/mon3tr-dev/endprotocol-plugin-hoyo)（崩坏：星穹铁道三渠道 Sophon 启动器拓展）：它演示了后台线程执行长耗时下载 + 宿主原生 HUD（不提供 `launcher.panel`，通过 `status` 聚合原生 `task_status` 为 `progress`/`preload`/`lastTask`，提供 `preload` 与 `cancel` 回调驱动进度环、取消和预下载）、`pageData` 使用 HYP `getAllGameBasicInfo?launcher_id=…` 的 2560×1440 官方主背景与 WebM 动态壁纸（轮播/公告走 `getGameContent`）以及 `kind: "settings"` 插件设置页的完整组合用法。
 
 ---
 

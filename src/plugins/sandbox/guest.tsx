@@ -366,7 +366,16 @@ function serializeGameDefinition(def: PluginGameDefinition): Record<string, any>
       }
     : undefined;
 
-  const methods = ["status", "detectChannel", "launch", "stop", "install", "verify"] as const;
+  const methods = [
+    "status",
+    "detectChannel",
+    "launch",
+    "stop",
+    "install",
+    "verify",
+    "preload",
+    "cancel",
+  ] as const;
   for (const method of methods) {
     const fn = launcher?.[method];
     if (typeof fn === "function") {

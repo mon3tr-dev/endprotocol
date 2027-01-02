@@ -1814,7 +1814,11 @@
       "stop_failed": "Failed to stop",
       "action_failed": "Action failed",
       "working": "Working…",
-      "no_launcher_hint": "This plugin does not provide launch logic; pages and data only."
+      "no_launcher_hint": "This plugin does not provide launch logic; pages and data only.",
+      "open_dir": "Open game folder",
+      "task_done": "Game task completed",
+      "task_failed": "Game task failed",
+      "task_cancelled": "Game task cancelled"
     },
     "remove_override": "Remove update override",
     "remove_override_confirm_title": "Remove update override?",
