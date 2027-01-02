@@ -54,12 +54,16 @@
 | 符号 | 行号 | 说明 |
 | --- | --- | --- |
 | `EpHostApi` | 32 | 传给 DLL 的 C ABI 回调表（version / `host_call` / `host_free` / `ctx`） |
-| `HostBridge` | 49 | stdio JSON-RPC 客户端：分配请求 id、等待主进程授权结果 |
-| `ep_host_call_trampoline` | 156 | FFI 回调：DLL → 主进程申请能力 |
+| `HostBridge` | 58 | stdio JSON-RPC 客户端：分配请求 id、线程安全写 stdout、分派主进程回包到等待队列（`pending: Mutex<HashMap<u64, mpsc::Sender<Value>>>`） |
+| `ep_host_call_trampoline` | 154 | FFI 回调：DLL → 主进程申请能力 |
 | `ep_host_free_trampoline` | 173 | 释放 `host_call` 返回的缓冲区 |
-| `run_child_main` | 202 | 读取 `ENDPROTOCOL_PLUGIN_HOST_CONFIG`，`libloading::Library::new` 加载 DLL，解析 4 个导出符号，进入 RPC 循环（外层 `"call"` 分派给 `ep_plugin_call`，并解包 DLL 返回的 `{"ok":bool,"value":...}` 信封） |
+| `run_child_main` | 202 | 读取 `ENDPROTOCOL_PLUGIN_HOST_CONFIG`，`libloading::Library::new` 加载 DLL，解析 4 个导出符号；启动**专职 stdin 读取线程** + **4 个 DLL worker 线程池**处理 `call`，主线程专职 `shutdown` 接收与进程退出 |
+| `build_call_reply` | 287 | 单次 DLL `ep_plugin_call` 调用与 `{"ok","value"/"error"}` 信封解包（在 worker 线程执行） |
+| `run_call_worker` | 331 | worker 循环：仅在取任务时短暂锁 `Arc<Mutex<Receiver>>`，DLL 调用期间释放锁让其他 worker 并行处理 `task_status`/`install_cancel` |
 
 DLL 导出符号：`ep_plugin_init`、`ep_plugin_call`、`ep_plugin_free_bytes`、`ep_plugin_shutdown`。
+
+子进程并发模型（MON-48 修复自死锁）：**stdin 只能由唯一的专职 reader 线程读取**并调用 `bridge.dispatch_reply` 分派 `host_call` 响应；`ep_plugin_call` 在 4 个 worker 线程上执行（`HostBridge` 通过 `Box::leak` 共享 `'static` 引用，`call_fn`/`free_fn` 函数指针 `Copy` 传入）。旧实现把 stdin 读取、`host_call` 回复分派和 `ep_plugin_call` 放在同一个线程里，一旦 DLL 在 `call` 内同步调用 `host_call`（如读取 `proxy_config`）就会永久自死锁 30s，导致后续所有调用超时；worker 池并发度设为 4 以避免单个慢网络元数据请求阻塞取消与状态轮询。
 
 子进程 `call` 响应规则：DLL 返回 `{"ok": false, "error": "..."}` 时子进程回 `{"id", "error"}`；返回 `{"ok": true, "value": ...}` 时回 `{"id", "result": value}`；其它未包装信封的 JSON 原样放入 `result`。`ep_plugin_call` 收到的请求体为 `{"method": <业务方法>, "payload": ...}`。
 

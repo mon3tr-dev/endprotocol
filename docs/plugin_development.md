@@ -336,7 +336,7 @@ void ep_plugin_shutdown(void *handle);
 
 - 主进程发往子进程的外层协议固定为 `{"method": "call", "params": {"method": <业务方法>, "payload": <payload>}}`；DLL 收到的 `req` 即 `params`（含 `method` / `payload`）。
 - **返回信封**：子进程会解包 DLL 返回的 JSON——`{"ok": true, "value": ...}` 解包为 `value` 返回给前端；`{"ok": false, "error": "..."}` 转为 Promise reject；未含 `ok` 字段的裸 JSON 原样作为 `value` 返回（向后兼容）。
-- **超时与生命周期**：`timeoutMs` 默认 20000（20s），主进程钳制在 1s–600s。单次调用超时只会清理该次 pending 请求并返回超时错误，**不会杀掉原生子进程**；仅当子进程断开/退出时才停止并回收子进程。`plugin_native_start` 与 `plugin_native_call` 均为 async 命令并通过 `spawn_blocking` 执行，不阻塞 WebView 主线程。
+- **超时与生命周期**：`timeoutMs` 默认 20000（20s），主进程钳制在 1s–600s；沙箱桥接层 `api.native.call` 的 RPC 超时为 `timeoutMs + 10s`（默认即 30s），避免固定 20s 桥接超时抢在原生超时之前报错。原生子进程采用**专职 stdin reader 线程 + 4 个 DLL worker 线程池**，因此插件原生函数在 `call` 内同步调用 `host_call`（读代理/配置、发进度事件）不会与 stdin 读取自死锁，慢元数据请求也不会独占所有状态/取消查询。单次调用超时只会清理该次 pending 请求并返回超时错误，**不会杀掉原生子进程**；仅当子进程断开/退出时才停止并回收子进程。`plugin_native_start` 与 `plugin_native_call` 均为 async 命令并通过 `spawn_blocking` 执行，不阻塞 WebView 主线程。
 - **长耗时任务（如游戏下载）**：不要在前端 `await` 一个几十分钟的同步 `native.call`。推荐原生侧收到启动请求后立刻返回任务句柄，在后台线程执行下载，通过 `host_call("emit", { event: "plugin:<id>:progress", payload })` 推送节流进度，前端在 runtime 或 view 中用 `await api.listen("plugin:<id>:progress", cb)` 订阅（宿主 `api.listen` 走真实 Tauri 事件通道，区别于 `ctx.on` 的插件内存事件总线），并配合轮询 `native.call("task_status")` 兜底。注意 `ctx.api.native.call` 本身在 `launcher` 回调中受宿主游戏回调超时限制，应快速返回。
 - **选目录与自定义游戏面板**：使用宿主原生 HUD 时，顶栏文件夹按钮已直接调用宿主 `browseFolder()`，插件无需自行实现选目录 UI；选完宿主会自动持久化路径并调用 `launcher.detectChannel`。若显式提供 `launcher.panel` 自定义沙箱面板，沙箱内 `api.services.launcher` 对外部插件默认拒绝，请改用 props 上的 `await props.browseFolder()`（`PluginGamePanelProps.browseFolder`，返回所选路径，取消/失败为 `null`）。
 

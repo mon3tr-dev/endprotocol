@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::io::{self, BufRead, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 
 use libloading::{Library, Symbol};
 use serde_json::{json, Value};
@@ -212,7 +212,7 @@ pub fn run_child_main() -> ! {
         Err(e) => fatal(&format!("failed to load native plugin '{dll_path}': {e}")),
     };
 
-    let (init_fn, call_fn, free_fn, shutdown_fn) = unsafe {
+    let (init_fn, call_fn, free_fn, _shutdown_fn) = unsafe {
         let init: Symbol<InitFn> = match lib.get(b"ep_plugin_init\0") {
             Ok(s) => s,
             Err(e) => fatal(&format!("missing ep_plugin_init: {e}")),
@@ -246,6 +246,27 @@ pub fn run_child_main() -> ! {
     // 通知主进程 DLL 已成功加载并完成初始化。
     let _ = bridge.write_line(&json!({ "ready": true }));
 
+    // 关键并发模型：主循环线程专职读 stdin 并分派 `host_call` 回复，DLL 的 `call_fn`
+    // 放到独立 worker 线程串行执行。
+    // 若仍在读 stdin 的同一线程里同步执行 `call_fn`，DLL 内部再调 `host_call` 时会阻塞
+    // 等待父进程回复，而唯一能读 stdin 分派该回复的线程正是它自己——自死锁至 30s 超时。
+    // 拆成 reader + worker 线程池后，DLL 在 call 内同步 host_call 的回复即时被 reader 分派。
+    let bridge_static: &'static HostBridge = bridge;
+    let (req_tx, req_rx) = mpsc::channel::<(u64, Value)>();
+    let shared_rx = Arc::new(Mutex::new(req_rx));
+    let handle_addr = handle as usize;
+    // 小池并发：避免单个慢网络请求（如 remote_info）独占 worker 而卡住 task_status / install_cancel。
+    // 调用本身仍由 DLL 内部状态锁保证一致性；取消/状态查询可在其他 worker 上立即执行。
+    for idx in 0..4 {
+        let rx = Arc::clone(&shared_rx);
+        std::thread::Builder::new()
+            .name(format!("ep-native-dll-worker-{idx}"))
+            .spawn(move || {
+                run_call_worker(bridge_static, call_fn, free_fn, handle_addr, rx);
+            })
+            .unwrap_or_else(|e| fatal(&format!("failed to spawn DLL worker thread: {e}")));
+    }
+
     let stdin = io::stdin();
     let mut reader = stdin.lock();
     let mut line = String::new();
@@ -255,67 +276,237 @@ pub fn run_child_main() -> ! {
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
-        let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else {
-            continue;
-        };
-        let id = msg.get("id").and_then(Value::as_u64).unwrap_or(0);
-        let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
-        if method == "host_call" {
-            continue;
+        if !handle_inbound_line(bridge_static, &req_tx, &line) {
+            break;
         }
-        if bridge.dispatch_reply(&line) {
-            continue;
+    }
+    drop(req_tx);
+    std::process::exit(0);
+}
+
+fn build_call_reply(
+    call_fn: CallFn,
+    free_fn: FreeFn,
+    handle_addr: usize,
+    id: u64,
+    params: &Value,
+) -> Value {
+    let req_bytes = serde_json::to_vec(params).unwrap_or_default();
+    let mut out_ptr: *mut u8 = std::ptr::null_mut();
+    let mut out_len: usize = 0;
+    let code = unsafe {
+        call_fn(
+            handle_addr as *mut c_void,
+            req_bytes.as_ptr(),
+            req_bytes.len(),
+            &mut out_ptr,
+            &mut out_len,
+        )
+    };
+    if code != 0 {
+        json!({ "id": id, "error": format!("ep_plugin_call failed with code {code}") })
+    } else if out_ptr.is_null() {
+        json!({ "id": id, "result": null })
+    } else {
+        let raw = unsafe { std::slice::from_raw_parts(out_ptr, out_len) }.to_vec();
+        unsafe { free_fn(out_ptr, out_len) };
+        let parsed = serde_json::from_slice::<Value>(&raw)
+            .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&raw).into_owned()));
+        match parsed.get("ok").and_then(Value::as_bool) {
+            Some(false) => json!({
+                "id": id,
+                "error": parsed
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("native plugin call failed")
+            }),
+            Some(true) if parsed.get("value").is_some() => {
+                json!({ "id": id, "result": parsed["value"] })
+            }
+            _ => json!({ "id": id, "result": parsed }),
         }
-        let reply = match method {
-            "call" => {
-                let params = msg.get("params").cloned().unwrap_or(Value::Null);
-                let req_bytes = serde_json::to_vec(&params).unwrap_or_default();
-                let mut out_ptr: *mut u8 = std::ptr::null_mut();
-                let mut out_len: usize = 0;
-                let code = unsafe {
-                    call_fn(
-                        handle,
-                        req_bytes.as_ptr(),
-                        req_bytes.len(),
-                        &mut out_ptr,
-                        &mut out_len,
-                    )
-                };
-                if code != 0 {
-                    json!({ "id": id, "error": format!("ep_plugin_call failed with code {code}") })
-                } else if out_ptr.is_null() {
-                    json!({ "id": id, "result": null })
-                } else {
-                    let raw = unsafe { std::slice::from_raw_parts(out_ptr, out_len) }.to_vec();
-                    unsafe { free_fn(out_ptr, out_len) };
-                    let parsed = serde_json::from_slice::<Value>(&raw)
-                        .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&raw).into_owned()));
-                    match parsed.get("ok").and_then(Value::as_bool) {
-                        Some(false) => json!({
-                            "id": id,
-                            "error": parsed
-                                .get("error")
-                                .and_then(Value::as_str)
-                                .unwrap_or("native plugin call failed")
-                        }),
-                        Some(true) if parsed.get("value").is_some() => {
-                            json!({ "id": id, "result": parsed["value"] })
-                        }
-                        _ => json!({ "id": id, "result": parsed }),
-                    }
-                }
-            }
-            "shutdown" => {
-                unsafe { shutdown_fn(handle) };
-                let _ = bridge.write_line(&json!({ "id": id, "result": null }));
-                std::process::exit(0);
-            }
-            _ => json!({ "id": id, "error": format!("unknown child method '{method}'") }),
+    }
+}
+
+fn run_call_worker(
+    bridge: &HostBridge,
+    call_fn: CallFn,
+    free_fn: FreeFn,
+    handle_addr: usize,
+    req_rx: Arc<Mutex<mpsc::Receiver<(u64, Value)>>>,
+) {
+    loop {
+        // 只在接收任务时短暂持锁，DLL 执行期间释放锁让其他 worker 并行处理取消/状态请求。
+        let job = match req_rx.lock() {
+            Ok(rx) => rx.recv(),
+            Err(_) => return,
         };
+        let Ok((id, params)) = job else {
+            break;
+        };
+        let reply = build_call_reply(call_fn, free_fn, handle_addr, id, &params);
         if bridge.write_line(&reply).is_err() {
             break;
         }
     }
-    unsafe { shutdown_fn(handle) };
-    std::process::exit(0);
+}
+
+/// 处理一行来自父进程的 JSON 消息；返回 `false` 表示收到 shutdown / 管道断开。
+/// 注意：只有**无 `method` 字段的响应行**才进入 `dispatch_reply`，避免父进程新请求的
+/// `id` 与进行中 `host_call` 的 `id` 数值相同时把新请求误吞成回复。
+fn handle_inbound_line(
+    bridge: &HostBridge,
+    req_tx: &mpsc::Sender<(u64, Value)>,
+    line: &str,
+) -> bool {
+    let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else {
+        return true;
+    };
+    let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+    if method == "host_call" {
+        return true;
+    }
+    if method.is_empty() && bridge.dispatch_reply(line) {
+        return true;
+    }
+    let id = msg.get("id").and_then(Value::as_u64).unwrap_or(0);
+    match method {
+        "call" => {
+            let params = msg.get("params").cloned().unwrap_or(Value::Null);
+            req_tx.send((id, params)).is_ok()
+        }
+        "shutdown" => {
+            let _ = bridge.write_line(&json!({ "id": id, "result": null }));
+            false
+        }
+        _ => {
+            let _ = bridge.write_line(&json!({ "id": id, "error": format!("unknown child method '{method}'") }));
+            true
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    unsafe extern "C" fn mock_free(ptr: *mut u8, len: usize) {
+        unsafe {
+            drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)));
+        }
+    }
+
+    static HOST_CALL_DONE: AtomicUsize = AtomicUsize::new(0);
+
+    /// 模拟插件 DLL：在 `ep_plugin_call` 内同步调用宿主 `proxy_config`，随后才返回结果。
+    unsafe extern "C" fn mock_call_with_host_call(
+        handle: *mut c_void,
+        _req: *const u8,
+        _req_len: usize,
+        out: *mut *mut u8,
+        out_len: *mut usize,
+    ) -> i32 {
+        let req = br#"{"method":"proxy_config","params":{}}"#;
+        let mut buf: *mut u8 = std::ptr::null_mut();
+        let mut len: usize = 0;
+        let code = ep_host_call_trampoline(
+            handle,
+            req.as_ptr(),
+            req.len(),
+            &mut buf,
+            &mut len,
+        );
+        let value = if code == 0 && !buf.is_null() {
+            let slice = unsafe { std::slice::from_raw_parts(buf, len) };
+            let parsed: Value = serde_json::from_slice(slice).unwrap_or(Value::Null);
+            ep_host_free_trampoline(std::ptr::null_mut(), buf, len);
+            parsed
+        } else {
+            json!({ "ok": false })
+        };
+        let body = json!({ "ok": true, "value": value }).to_string();
+        HOST_CALL_DONE.fetch_add(1, Ordering::SeqCst);
+        return_bytes(body.as_bytes(), out, out_len)
+    }
+
+    #[test]
+    fn parent_call_id_collision_does_not_get_swallowed_by_dispatch_reply() {
+        let bridge = HostBridge::new();
+        let (reply_tx, reply_rx) = mpsc::channel();
+        bridge.pending.lock().unwrap().insert(7, reply_tx);
+        let (req_tx, req_rx) = mpsc::channel();
+
+        // 父进程新请求的 id 恰好与进行中的 host_call id 相同：必须进入 worker 队列而非当作回复。
+        assert!(handle_inbound_line(
+            &bridge,
+            &req_tx,
+            r#"{"id":7,"method":"call","params":{"method":"status"}}"#,
+        ));
+        assert_eq!(req_rx.try_recv().unwrap(), (7, json!({ "method": "status" })));
+        assert!(reply_rx.try_recv().is_err());
+
+        // 真正的 host_call 响应（无 method 字段）正常分派给 host_call 等待方。
+        assert!(handle_inbound_line(
+            &bridge,
+            &req_tx,
+            r#"{"id":7,"result":{"ok":true}}"#,
+        ));
+        let got = reply_rx.try_recv().unwrap();
+        assert_eq!(got.get("ok").and_then(Value::as_bool), Some(true));
+        assert!(req_rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn worker_host_call_completes_without_stdin_reader_deadlock() {
+        let bridge: &'static HostBridge = Box::leak(Box::new(HostBridge::new()));
+        let (req_tx, req_rx) = mpsc::channel::<(u64, Value)>();
+        let handle_addr = bridge as *const HostBridge as usize;
+        let shared_rx = Arc::new(Mutex::new(req_rx));
+        let worker = std::thread::spawn(move || {
+            run_call_worker(
+                bridge,
+                mock_call_with_host_call,
+                mock_free,
+                handle_addr,
+                shared_rx,
+            );
+        });
+
+        assert!(handle_inbound_line(
+            bridge,
+            &req_tx,
+            r#"{"id":42,"method":"call","params":{"method":"remote_info"}}"#,
+        ));
+
+        // 父进程模拟器：看到 host_call 后回写响应（id 从 1 开始，与宿主调用序号一致）。
+        let mut host_reply_seen = false;
+        for _ in 0..40 {
+            if HOST_CALL_DONE.load(Ordering::SeqCst) > 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            if !host_reply_seen {
+                // 第一次 host_call 的 id 为 1；直接回复它即可解除 worker 阻塞。
+                handle_inbound_line(
+                    bridge,
+                    &req_tx,
+                    r#"{"id":1,"result":{"ok":true,"result":{"enabled":false}}}"#,
+                );
+                host_reply_seen = true;
+            }
+        }
+
+        assert_eq!(
+            HOST_CALL_DONE.load(Ordering::SeqCst),
+            1,
+            "worker must finish DLL host_call promptly instead of stalling for 30s"
+        );
+        drop(req_tx);
+        match worker.join() {
+            Ok(()) => {}
+            Err(_) => panic!("worker panicked"),
+        }
+    }
 }

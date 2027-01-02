@@ -85,13 +85,17 @@ function nextId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-function callHost<T = any>(path: string, args: any[] = []): Promise<T> {
+function callHost<T = any>(
+  path: string,
+  args: any[] = [],
+  timeoutMs: number = CALL_TIMEOUT_MS,
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const id = nextId();
     const timer = window.setTimeout(() => {
       pendingCalls.delete(id);
       reject(new Error(`Sandbox host call '${path}' timed out`));
-    }, CALL_TIMEOUT_MS);
+    }, timeoutMs);
     pendingCalls.set(id, { resolve, reject, timer });
     send("call", { path, args, id }, id);
   });
@@ -314,8 +318,19 @@ function createSandboxApi(effective: PluginContext["manifest"]["permissions"]): 
     },
     native: effective?.native
       ? {
-          call: <T = any>(method: string, payload?: any, timeoutMs?: number) =>
-            callHost<T>("api.native.call", [method, payload, timeoutMs]),
+          call: <T = any>(method: string, payload?: any, timeoutMs?: number) => {
+            // 桥接超时要大于原生调用自身的超时（原生默认 20s，钳制 1s–600s），
+            // 否则会固定 20s 把原生尚未返回的长超时调用提前判死。
+            const nativeTimeoutMs =
+              typeof timeoutMs === "number" && Number.isFinite(timeoutMs)
+                ? Math.min(Math.max(timeoutMs, 1000), 600000)
+                : CALL_TIMEOUT_MS;
+            return callHost<T>(
+              "api.native.call",
+              [method, payload, timeoutMs],
+              nativeTimeoutMs + 10000,
+            );
+          },
           status: () => callHost("api.native.status", []),
           start: () => callHost("api.native.start", []),
           stop: () => callHost("api.native.stop", []),
